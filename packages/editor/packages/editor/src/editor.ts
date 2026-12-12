@@ -1,11 +1,37 @@
-import { mount } from 'svelte'
+import { mount, unmount } from 'svelte'
 import './app.css'
 import Editor from './Editor.svelte'
-import { createEditorContext, type EditorContext, type EditorContextTab, type EditorHeaderButton, type EditorHeaderConfig, type EditorHeaderLogo } from './lib/editor-context'
+import Player from './Player.svelte'
+import {
+  createEditorContext,
+  type EditorContext,
+  type EditorContextTab,
+  type EditorHeaderButton,
+  type EditorHeaderConfig,
+  type EditorHeaderLogo,
+  type EditorHeaderSlot,
+} from './lib/editor-context'
+import type {
+  PlayerHeaderSlot,
+  PlayerMount,
+  PlayerOptions,
+  PlayerSeeInsideOption,
+} from './lib/player-types'
 import { initializeBuiltinPlugins, pluginHost, restoreExternalPlugins } from './lib/plugins'
 
-export { createEditorContext, Editor }
-export type { EditorContext, EditorContextTab, EditorHeaderButton, EditorHeaderConfig, EditorHeaderLogo }
+export { createEditorContext, Editor, Player }
+export type {
+  EditorContext,
+  EditorContextTab,
+  EditorHeaderButton,
+  EditorHeaderConfig,
+  EditorHeaderLogo,
+  EditorHeaderSlot,
+  PlayerHeaderSlot,
+  PlayerMount,
+  PlayerOptions,
+  PlayerSeeInsideOption,
+}
 export { DEFAULT_RUNTIME_BACKEND_ID, RUNTIME_BACKEND_STORAGE_KEY, RuntimeBackendRegistry, runtimeBackends } from './lib/runtime-backends'
 export type { RuntimeBackend, RuntimeBackendFactory, RuntimeBackendInfo, RuntimeBackendRegistration, RuntimeBackendStorage, RuntimeRenderer, RuntimeVM } from './lib/runtime-backends'
 export { builtinPlugins, initializeBuiltinPlugins, installBuiltinPlugins, PluginHost, pluginHost, restoreExternalPlugins } from './lib/plugins'
@@ -35,4 +61,24 @@ export function renderEditor(target: HTMLElement, context: EditorContext = creat
       context,
     },
   })
+}
+
+export function renderPlayer(
+  target: HTMLElement,
+  context: EditorContext = createEditorContext(),
+  options: PlayerOptions = {},
+): PlayerMount {
+  const component = mount(Player, {
+    target,
+    props: {
+      context,
+      options,
+    },
+  })
+  return {
+    context,
+    unmount: () => {
+      void unmount(component)
+    },
+  }
 }

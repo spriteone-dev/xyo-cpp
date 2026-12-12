@@ -2,6 +2,7 @@
   import { Blocks, ChevronDown, Download, FileText, Flag, FolderOpen, Moon, Pencil, Plus, Settings, Square, StepForward, Sun } from 'lucide-svelte'
   import SettingsDialog from '../features/Settings/SettingsDialog.svelte'
   import type { RuntimeSnapshot } from '@hikkaku/vm'
+  import { mountDomSlot } from '../lib/dom-slot'
   import type { EditorHeaderButton, EditorHeaderConfig, EditorHeaderLogo } from '../lib/editor-context'
   import type { PluginHost } from '../lib/plugins'
 
@@ -106,7 +107,7 @@
 </script>
 
 <header class="relative z-40 flex h-[52px] shrink-0 items-center border-b border-[#774dc5] bg-[#855cd6] text-white shadow-sm">
-  <div class="flex h-full min-w-max flex-1 items-center">
+  <div class={`flex h-full items-center ${header.center ? 'shrink-0' : 'min-w-max flex-1'}`}>
     <div class="flex h-full w-[136px] items-center justify-center border-r border-white/10">
       {#if header.logo?.element}
         {#if header.logo.href}
@@ -199,9 +200,25 @@
     </nav>
   </div>
 
+  {#if header.center}
+    <div
+      class="header-center-slot flex h-full min-w-0 flex-1 items-center justify-center px-3"
+      data-testid="header-center-slot"
+      use:mountDomSlot={header.center}
+    ></div>
+  {/if}
+
+  {#if header.actions}
+    <div
+      class="header-actions-slot flex h-full shrink-0 items-center gap-2 px-3"
+      data-testid="header-actions-slot"
+      use:mountDomSlot={header.actions}
+    ></div>
+  {/if}
+
   {#if header.authSlot}
     <div class="header-auth-slot" use:mountElement={header.authSlot}></div>
-  {:else}
+  {:else if !header.signUp?.hidden || !header.signIn?.hidden}
     <div class="flex h-full min-w-max items-center gap-7 px-5 text-[13px] font-bold">
       {#if !header.signUp?.hidden}
         {#if header.signUp?.element}

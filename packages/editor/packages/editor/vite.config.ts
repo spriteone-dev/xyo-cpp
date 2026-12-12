@@ -1,7 +1,40 @@
 import { defineConfig } from 'vite-plus'
+import { resolveConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import tailwindcss from '@tailwindcss/vite'
 import { compile } from 'svelte/compiler'
+
+function tailwindPackPlugin() {
+  const tailwindPlugins = tailwindcss()
+  const scanPlugin = tailwindPlugins.find((plugin) => plugin.name === '@tailwindcss/vite:scan')
+  const generatePlugin = tailwindPlugins.find((plugin) => plugin.name === '@tailwindcss/vite:generate:build')
+  let ready: Promise<void> | undefined
+
+  return {
+    name: 'hikkaku:tailwind-pack',
+    buildStart() {
+      ready ??= (async () => {
+        const config = await resolveConfig({ configFile: false, build: { cssMinify: false } }, 'build')
+        const hook = scanPlugin?.configResolved
+        if (typeof hook === 'function') await hook.call({} as never, config)
+        else if (hook && typeof hook === 'object' && 'handler' in hook) await hook.handler.call({} as never, config)
+      })()
+      return ready
+    },
+    transform: {
+      filter: {
+        id: /\.css(?:\?.*)?$/,
+      },
+      async handler(this: unknown, code: string, id: string) {
+        await ready
+        const hook = generatePlugin?.transform
+        const fn = typeof hook === 'function' ? hook : hook?.handler
+        if (!fn) return
+        return fn.call(this as never, code, id)
+      },
+    },
+  }
+}
 
 function sveltePackPlugin() {
   return {
@@ -39,7 +72,7 @@ export default defineConfig({
     css: {
       inject: true,
     },
-    plugins: [sveltePackPlugin()],
+    plugins: [tailwindPackPlugin(), sveltePackPlugin()],
   },
   build: {
     chunkSizeWarningLimit: 800,

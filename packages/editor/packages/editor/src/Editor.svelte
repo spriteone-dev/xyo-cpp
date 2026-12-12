@@ -418,7 +418,7 @@
     splitBitmapTextLines,
   } from './features/costumes/bitmap-text'
   import { scratchKeyName } from './features/input/scratch-key'
-  import { concatBytes, decodeImaAdpcmWav, extractSoundSelection, replaceSoundSelection as replaceWavSelection, selectionAfterTransform, soundSelectionByteRange as wavSelectionByteRange, transformWav as transformWavBytes, wavPeaks, wavWithSamples } from './features/sounds/wav'
+  import { concatBytes, extractSoundSelection, replaceSoundSelection as replaceWavSelection, selectionAfterTransform, soundSelectionByteRange as wavSelectionByteRange, transformWav as transformWavBytes, wavPeaks, wavWithSamples } from './features/sounds/wav'
   import { applyScratchFields, attachScratchBlockState, makeToolbox, monitorCallbackKey, monitorableReporterSpecs, registerScratchBlocklyBlocks, workspaceToScratchBlocks } from './lib/blockly-adapter'
   import { literalShadowTypeForInput, scratchMenuShadowFieldName } from './lib/block-input-specs'
   import { costumeLibrary, extensionLibrary, soundLibrary, spriteLibrary } from './lib/editor-libraries'
@@ -438,7 +438,18 @@
     trimHistoryStacks,
     type HistoryScopeGuard,
   } from './lib/paint-history'
+  import { createRuntimeAudioPlayer, bytesAsEditableWav, isWav } from './lib/runtime-audio'
   import { RuntimeWorkerController } from './lib/runtime-worker'
+  import {
+    animateStageFullscreenTransition,
+    applyMonitorSliderInput,
+    isQuestionInput as isStageQuestionInput,
+    isScratchRuntimeKey,
+    nextMonitorMode,
+    promptMonitorSliderLimit,
+    stagePointerData as computeStagePointerData,
+    stagePointerPosition as computeStagePointerPosition,
+  } from './lib/stage-interactions'
   import {
     assetBytes,
     bytesToLocalBase64,
@@ -3114,10 +3125,12 @@
   let soundClipboardMeta: Partial<ScratchSound> | undefined
   let previewAudio: AudioBufferSourceNode | undefined
   let previewAudioContext: AudioContext | undefined
-  let runtimeAudioContext: AudioContext | undefined
-  let runtimeAudioSources: AudioBufferSourceNode[] = []
-  let runtimeAudioVolumes = new Map<string, number>()
-  let runtimeAudioEffects = new Map<string, Record<string, number>>()
+  const runtimeAudio = createRuntimeAudioPlayer(vm, (message) => {
+    status = message
+  })
+  const playRuntimeSound = (targetName: string, sound: ScratchSound) => runtimeAudio.playSound(targetName, sound)
+  const stopRuntimeSounds = () => runtimeAudio.stopAll()
+  const ensureRuntimeAudioContext = () => runtimeAudio.ensureContext()
   let previewPlayheadTimer: ReturnType<typeof setInterval> | undefined
   let previewAudioStartedAt = 0
   let previewAudioDuration = 0
@@ -4770,7 +4783,7 @@
       if (!runtimeInWorker) renderer.attachCanvas(stageCanvas)
       attachedStageCanvas = stageCanvas
       vm.attachRenderer(renderer)
-      vm.attachAudioEngine(createRuntimeAudioEngine())
+      vm.attachAudioEngine(runtimeAudio.audioEngine)
       stageMounted = true
     } catch (cause) {
       if (!onInitializationError) throw cause
@@ -4854,9 +4867,8 @@
     void Promise.resolve().then(() => backend?.dispose?.()).catch((error) => console.error('Runtime backend disposal failed', error))
     stopRecordingSound(false)
     stopPreviewSound()
-    stopRuntimeSounds()
+    runtimeAudio.dispose()
     previewAudioContext?.close().catch(() => undefined)
-    runtimeAudioContext?.close().catch(() => undefined)
     if (costumePreviewUrl) URL.revokeObjectURL(costumePreviewUrl)
     costumePreviewSvg = ''
     costumeThumbnailThrottle.dispose()
@@ -6170,23 +6182,7 @@
       if (editorDestroyed) return
       if (workspace) Blockly.svgResize(workspace)
       renderer.requestDraw(snapshot)
-      const nextStageFrame = stagePaneElement?.querySelector<HTMLElement>('.stage-preview-frame')
-      if (firstRect && nextStageFrame && firstRect.width > 0 && firstRect.height > 0) {
-        const lastRect = nextStageFrame.getBoundingClientRect()
-        if (lastRect.width > 0 && lastRect.height > 0) {
-          const dx = firstRect.left - lastRect.left
-          const dy = firstRect.top - lastRect.top
-          const sx = firstRect.width / lastRect.width
-          const sy = firstRect.height / lastRect.height
-          nextStageFrame.animate(
-            [
-              { transformOrigin: 'top left', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
-              { transformOrigin: 'top left', transform: 'translate(0, 0) scale(1, 1)' },
-            ],
-            { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-          )
-        }
-      }
+      animateStageFullscreenTransition(stagePaneElement, firstRect)
     })
   }
 
@@ -6251,11 +6247,8 @@
   }
 
   function cycleMonitorMode(id: string) {
-    const monitor = project.monitors.find((item) => item.id === id)
-    if (!monitor) return
-    const modes = monitor.opcode === 'data_listcontents' ? ['list'] : ['default', 'large', 'slider']
-    const next = modes[(modes.indexOf(monitor.mode) + 1) % modes.length] ?? 'default'
-    setMonitorMode(id, next)
+    const next = nextMonitorMode(project.monitors, id)
+    if (next) setMonitorMode(id, next)
   }
 
   function setMonitorMode(id: string, mode: string) {
@@ -6264,27 +6257,12 @@
   }
 
   function editMonitorSliderLimit(id: string, field: 'sliderMin' | 'sliderMax') {
-    const monitor = project.monitors.find((item) => item.id === id)
-    if (!monitor) return
-    const current = field === 'sliderMin' ? monitor.sliderMin ?? 0 : monitor.sliderMax ?? 100
-    const label = field === 'sliderMin' ? '最小値' : '最大値'
-    const nextText = window.prompt(label, String(current))
-    if (nextText === null) return
-    const value = Number(nextText)
-    if (!Number.isFinite(value)) return
-    const min = field === 'sliderMin' ? value : Number(monitor.sliderMin ?? 0)
-    const max = field === 'sliderMax' ? value : Number(monitor.sliderMax ?? 100)
-    vm.setMonitorSliderRange(id, min, max, monitor.isDiscrete === true)
-    status = `Monitor ${label} updated`
+    const label = promptMonitorSliderLimit(vm, project.monitors, id, field)
+    if (label) status = `Monitor ${label} updated`
   }
 
   function updateMonitorSlider(id: string, field: 'sliderMin' | 'sliderMax', event: Event) {
-    const monitor = project.monitors.find((item) => item.id === id)
-    if (!monitor) return
-    const value = Number((event.currentTarget as HTMLInputElement).value)
-    const min = field === 'sliderMin' ? value : Number(monitor.sliderMin ?? 0)
-    const max = field === 'sliderMax' ? value : Number(monitor.sliderMax ?? 100)
-    vm.setMonitorSliderRange(id, min, max, monitor.isDiscrete === true)
+    applyMonitorSliderInput(vm, project.monitors, id, field, event)
   }
 
   async function addCostume() {
@@ -21178,30 +21156,6 @@
     }
   }
 
-  async function bytesAsEditableWav(bytes: Uint8Array, dataFormat = 'wav') {
-    const decodedAdpcm = decodeImaAdpcmWav(bytes)
-    if (decodedAdpcm) return decodedAdpcm
-    if (dataFormat === 'wav' && isWav(bytes)) return bytes
-    if (typeof AudioContext === 'undefined') throw new Error('Audio editing is not available in this browser')
-    const context = new AudioContext()
-    try {
-      const audioBytes = new Uint8Array(bytes)
-      const buffer = await context.decodeAudioData(audioBytes.buffer)
-      const samples = new Float32Array(buffer.length)
-      for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
-        const source = buffer.getChannelData(channel)
-        for (let i = 0; i < source.length; i += 1) samples[i] = (samples[i] ?? 0) + (source[i] ?? 0) / buffer.numberOfChannels
-      }
-      return floatSamplesToWav(samples, buffer.sampleRate)
-    } finally {
-      await context.close().catch(() => undefined)
-    }
-  }
-
-  function isWav(bytes: Uint8Array) {
-    return bytes.length >= 44 && String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WAVE'
-  }
-
   function wavSampleRate(bytes: Uint8Array) {
     return isWav(bytes) ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(24, true) : 44100
   }
@@ -21676,93 +21630,6 @@
     return true
   }
 
-  function createRuntimeAudioEngine() {
-    return {
-      playSound: (targetName: string, sound: ScratchSound) => playRuntimeSound(targetName, sound),
-      stopAllSounds: stopRuntimeSounds,
-      stopSoundsForTarget: stopRuntimeSounds,
-      setVolume: (targetName: string, volume: number) => {
-        runtimeAudioVolumes.set(targetName, volume)
-      },
-      setEffects: (targetName: string, effects: Record<string, number>) => {
-        runtimeAudioEffects.set(targetName, effects)
-      },
-    }
-  }
-
-  async function playRuntimeSound(targetName: string, sound: ScratchSound) {
-    try {
-      const context = ensureRuntimeAudioContext()
-      await context.resume().catch(() => undefined)
-      const key = sound.md5ext ?? sound.assetId
-      const bytes = key ? await vm.loadAsset(key, sound.dataFormat ?? '') : undefined
-      if (!bytes || bytes.byteLength === 0) return
-      const audioBytes = new Uint8Array(bytes)
-      const buffer = await decodeRuntimeAudio(context, audioBytes, sound.dataFormat)
-      return playDecodedRuntimeBuffer(targetName, buffer)
-    } catch (error) {
-      status = error instanceof Error ? `Could not play sound: ${error.message}` : 'Could not play sound'
-      return
-    }
-  }
-
-  async function decodeRuntimeAudio(context: AudioContext, bytes: Uint8Array, dataFormat = '') {
-    try {
-      return await context.decodeAudioData(audioDecodeBuffer(bytes))
-    } catch {
-      const decodedAdpcm = decodeImaAdpcmWav(bytes)
-      if (decodedAdpcm) return context.decodeAudioData(audioDecodeBuffer(decodedAdpcm))
-      if (dataFormat && dataFormat !== 'wav') {
-        const editable = await bytesAsEditableWav(bytes, dataFormat)
-        return context.decodeAudioData(audioDecodeBuffer(editable))
-      }
-      throw new Error('Unable to decode audio data')
-    }
-  }
-
-  function audioDecodeBuffer(bytes: Uint8Array) {
-    const buffer = new ArrayBuffer(bytes.byteLength)
-    new Uint8Array(buffer).set(bytes)
-    return buffer
-  }
-
-  async function playDecodedRuntimeBuffer(targetName: string, buffer: AudioBuffer) {
-    const context = ensureRuntimeAudioContext()
-    const source = context.createBufferSource()
-    const gain = context.createGain()
-    const panner = new StereoPannerNode(context)
-    const effects = runtimeAudioEffects.get(targetName) ?? {}
-    const target = vm.getTarget(targetName)
-    const volume = runtimeAudioVolumes.get(targetName) ?? target?.volume ?? 100
-    source.buffer = buffer
-    source.detune.value = effects.PITCH ?? effects.pitch ?? 0
-    gain.gain.value = Math.max(0, Math.min(1, volume / 100))
-    panner.pan.value = Math.max(-1, Math.min(1, (effects.PAN ?? effects.pan ?? 0) / 100))
-    source.connect(gain)
-    gain.connect(panner)
-    panner.connect(context.destination)
-    runtimeAudioSources = [...runtimeAudioSources, source]
-    return new Promise<void>((resolve) => {
-      source.onended = () => {
-        runtimeAudioSources = runtimeAudioSources.filter((item) => item !== source)
-        resolve()
-      }
-      source.start()
-    })
-  }
-
-  function stopRuntimeSounds() {
-    for (const source of runtimeAudioSources) {
-      source.onended = null
-      try {
-        source.stop()
-      } catch {
-        // The source may already have ended.
-      }
-    }
-    runtimeAudioSources = []
-  }
-
   async function previewSound(index: number) {
     if (!selectedTarget) return
     stopPreviewSound()
@@ -21825,11 +21692,6 @@
   function ensurePreviewAudioContext() {
     previewAudioContext ??= new AudioContext()
     return previewAudioContext
-  }
-
-  function ensureRuntimeAudioContext() {
-    runtimeAudioContext ??= new AudioContext()
-    return runtimeAudioContext
   }
 
   function updatePreviewPlayhead() {
@@ -21924,22 +21786,11 @@
   }
 
   function stagePointerPosition(event: MouseEvent | PointerEvent): { x: number; y: number } {
-    const data = stagePointerData(event)
-    return { x: data.scratchX, y: data.scratchY }
+    return computeStagePointerPosition(stageCanvas, event)
   }
 
   function stagePointerData(event: MouseEvent | PointerEvent) {
-    const rect = stageCanvas.getBoundingClientRect()
-    const canvasX = event.clientX - rect.left
-    const canvasY = event.clientY - rect.top
-    return {
-      x: canvasX,
-      y: canvasY,
-      scratchX: (canvasX / rect.width) * 480 - 240,
-      scratchY: 180 - (canvasY / rect.height) * 360,
-      canvasWidth: rect.width,
-      canvasHeight: rect.height,
-    }
+    return computeStagePointerData(stageCanvas, event)
   }
 
   function pickSprite(event: MouseEvent) {
@@ -22037,7 +21888,7 @@
   // moved without waiting for a keyup that may never arrive.
   function handleWindowBlurForNudge() { void flushNudgePending() }
   function isQuestionInput(target: EventTarget | null): boolean {
-    return target instanceof HTMLInputElement && target.dataset.testid === 'stage-answer-input'
+    return isStageQuestionInput(target)
   }
   function handleKeyDown(event: KeyboardEvent) {
     if (isQuestionInput(event.target)) {
@@ -22360,10 +22211,6 @@
     const data = { key: scratchKeyName(event), isDown: false, pressed: false }
     if (runtimeInWorker) runtimeWorker.postKeyboard(data)
     else vm.postKeyboard(data)
-  }
-
-  function isScratchRuntimeKey(event: KeyboardEvent) {
-    return event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === ' '
   }
 
   function trimSilence(samples: Float32Array) {

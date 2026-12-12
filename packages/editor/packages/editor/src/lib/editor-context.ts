@@ -1,6 +1,9 @@
 import { ScratchCanvasRenderer, ScratchVM } from '@hikkaku/vm'
+import type { DomSlot } from './dom-slot'
 import type { PluginHost } from './plugins'
 import type { RuntimeBackend, RuntimeVM } from './runtime-backends'
+
+export type EditorHeaderSlot = DomSlot
 
 export type EditorHeaderButton = {
   label?: string
@@ -25,6 +28,8 @@ export type EditorHeaderLogo = {
 
 export type EditorHeaderConfig = {
   logo?: EditorHeaderLogo
+  center?: EditorHeaderSlot | null
+  actions?: EditorHeaderSlot | null
   signUp?: EditorHeaderButton
   signIn?: EditorHeaderButton
   authSlot?: Element

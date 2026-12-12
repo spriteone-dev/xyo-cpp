@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { Flag, Maximize2, Minimize2, Pause, Square } from 'lucide-svelte'
+  import { Code2, Flag, Maximize2, Minimize2, Pause, Square } from 'lucide-svelte'
+  import { mountDomSlot } from '../../lib/dom-slot'
   import { menuTransition } from '../../lib/menu-transition'
+  import type { PlayerHeaderSlot, PlayerSeeInsideOption } from '../../lib/player-types'
   import type { RuntimeSnapshot } from '@hikkaku/vm'
 
   type Monitor = RuntimeSnapshot['project']['monitors'][number]
@@ -14,6 +16,8 @@
     visibleMonitors,
     question = null,
     questionId = '',
+    headerRight = null,
+    seeInside = null,
     answerQuestion,
     toggleStageFullscreen,
     pickSprite,
@@ -39,6 +43,8 @@
     visibleMonitors: Monitor[]
     question?: string | null
     questionId?: string
+    headerRight?: PlayerHeaderSlot | null
+    seeInside?: PlayerSeeInsideOption | null
     answerQuestion: (answer: string) => void
     toggleStageFullscreen: () => void
     pickSprite: (event: MouseEvent) => void
@@ -197,17 +203,47 @@
         >{#if llvmStats.total === 0}compiled in {llvmStats.ms}ms (nothing to compile){:else}compiled in {llvmStats.ms}ms (passed {llvmStats.passed}/{llvmStats.total}){/if}</span>
       {/if}
     </div>
-    <div class="flex overflow-hidden rounded border border-[#c8c8d0] bg-white">
-      <button class="flex h-9 w-10 items-center justify-center text-[#575e75] hover:bg-[#f2f2f2]" aria-label={stageFullscreen ? 'Exit fullscreen' : 'Fullscreen'} title={stageFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onclick={toggleStageFullscreen}>
-        {#if stageFullscreen}
-          <Minimize2 size={20} strokeWidth={3} />
+    <div class="flex items-center gap-2">
+      {#if headerRight}
+        <div class="flex items-center gap-2" data-testid="player-header-right" use:mountDomSlot={headerRight}></div>
+      {/if}
+      {#if seeInside}
+        {#if seeInside.href}
+          <a
+            class="inline-flex h-9 items-center gap-1.5 rounded border border-[#774dc5] bg-[#855cd6] px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#774dc5]"
+            href={seeInside.href}
+            target={seeInside.target}
+            rel={seeInside.rel ?? (seeInside.target === '_blank' ? 'noreferrer' : undefined)}
+            aria-label={seeInside.ariaLabel ?? seeInside.label ?? 'See Inside'}
+            onclick={(event) => seeInside.onClick?.(event)}
+          >
+            <Code2 size={15} strokeWidth={2.5} aria-hidden="true" />
+            <span>{seeInside.label ?? 'See Inside'}</span>
+          </a>
         {:else}
-          <Maximize2 size={20} strokeWidth={3} />
+          <button
+            type="button"
+            class="inline-flex h-9 items-center gap-1.5 rounded border border-[#774dc5] bg-[#855cd6] px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#774dc5]"
+            aria-label={seeInside.ariaLabel ?? seeInside.label ?? 'See Inside'}
+            onclick={(event) => seeInside.onClick?.(event)}
+          >
+            <Code2 size={15} strokeWidth={2.5} aria-hidden="true" />
+            <span>{seeInside.label ?? 'See Inside'}</span>
+          </button>
         {/if}
-      </button>
+      {/if}
+      <div class="flex overflow-hidden rounded border border-[#c8c8d0] bg-white">
+        <button class="flex h-9 w-10 items-center justify-center text-[#575e75] hover:bg-[#f2f2f2]" aria-label={stageFullscreen ? 'Exit fullscreen' : 'Fullscreen'} title={stageFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onclick={toggleStageFullscreen}>
+          {#if stageFullscreen}
+            <Minimize2 size={20} strokeWidth={3} />
+          {:else}
+            <Maximize2 size={20} strokeWidth={3} />
+          {/if}
+        </button>
+      </div>
     </div>
   </div>
-  <div bind:this={stageFrame} class="stage-preview-frame relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-[#b8c6d8] bg-white">
+  <div bind:this={stageFrame} class={`stage-preview-frame relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-[#b8c6d8] bg-white ${stageFullscreen ? 'mx-auto max-h-[calc(100svh-4rem)] max-w-[calc((100svh-4rem)*4/3)]' : ''}`}>
     <canvas
       data-testid="stage-canvas"
       bind:this={stageCanvas}
