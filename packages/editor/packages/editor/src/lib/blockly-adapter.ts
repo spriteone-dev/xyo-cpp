@@ -3,6 +3,8 @@ import { blockPalette as moduleBlockPalette } from '@hikkaku/vm'
 import type { ScratchBlock as ModuleScratchBlock, ScratchMonitor as ModuleScratchMonitor, ScratchTarget as ModuleScratchTarget } from '@hikkaku/vm'
 import { blockInputSpec, literalCodeForInput, literalShadowTypeForInput, scratchMenuShadowFieldName, toolboxShadowInputsForOpcode, valueInputNames } from './block-input-specs'
 import { extensionLibrary } from './editor-libraries'
+import { keyMenuOptions } from './key-menu'
+import { animateDropdownClose } from './dropdown-close-animation'
 
 let scratchBlocksRegistered = false
 let variableMenuOptions: Array<[string, string]> = [['my variable', 'my variable']]
@@ -48,7 +50,7 @@ class ScratchDataDropdown extends BlocklyModule.FieldDropdown {
   }
 }
 
-type ScratchMenuKind = 'destination' | 'towards' | 'touchingObject' | 'cloneTarget' | 'broadcast' | 'backdrop' | 'backdropChoice' | 'costume' | 'costumeChoice' | 'sound' | 'sensingObject'
+type ScratchMenuKind = 'destination' | 'towards' | 'touchingObject' | 'cloneTarget' | 'broadcast' | 'backdrop' | 'backdropChoice' | 'costume' | 'costumeChoice' | 'sound' | 'sensingObject' | 'key'
 
 class ScratchMenuDropdown extends BlocklyModule.FieldDropdown {
   constructor(private readonly menuKind: ScratchMenuKind, value?: string) {
@@ -59,6 +61,11 @@ class ScratchMenuDropdown extends BlocklyModule.FieldDropdown {
   static fromJson(options: BlocklyModule.FieldConfig) {
     const config = options as BlocklyModule.FieldConfig & { kind?: ScratchMenuKind; text?: string; value?: string }
     return new ScratchMenuDropdown(config.kind ?? 'destination', config.value ?? config.text)
+  }
+
+  protected dropdownDispose_() {
+    if (this.menuKind === 'key') animateDropdownClose()
+    super.dropdownDispose_()
   }
 
   doClassValidation_(newValue: unknown) {
@@ -381,6 +388,7 @@ function clampByte(value: number) {
 }
 
 function scratchMenuOptions(kind: ScratchMenuKind) {
+  if (kind === 'key') return keyMenuOptions
   if (kind === 'towards') return pointTowardsMenuOptions
   if (kind === 'touchingObject') return touchingObjectMenuOptions
   if (kind === 'cloneTarget') return cloneTargetMenuOptions
@@ -412,7 +420,7 @@ function insertMenuOption(options: Array<[string, string]>, value: string) {
 const blockDefinitions = [
   { type: 'colour_picker', message0: '%1', args0: [{ type: 'field_scratch_colour', name: 'COLOUR', value: '#000000' }], output: 'Colour', colour: '#5cb1d6' },
   { type: 'event_whenflagclicked', message0: 'when green flag clicked', colour: '#ffbf00', nextStatement: null },
-  { type: 'event_whenkeypressed', message0: 'when %1 key pressed', args0: [{ type: 'field_input', name: 'KEY_OPTION', text: 'space' }], colour: '#ffbf00', nextStatement: null },
+  { type: 'event_whenkeypressed', message0: '%1 キーが押されたとき', args0: [{ type: 'field_scratch_menu_dropdown', name: 'KEY_OPTION', kind: 'key', value: 'space' }], colour: '#ffbf00', nextStatement: null },
   { type: 'event_whenthisspriteclicked', message0: 'when this sprite clicked', colour: '#ffbf00', nextStatement: null },
   { type: 'event_whentouchingobject', message0: 'when touching %1', args0: [{ type: 'input_value', name: 'TOUCHINGOBJECTMENU' }], colour: '#ffbf00', nextStatement: null },
   { type: 'event_whenbackdropswitchesto', message0: 'when backdrop switches to %1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BACKDROP', kind: 'backdrop', value: 'backdrop1' }], colour: '#ffbf00', nextStatement: null },

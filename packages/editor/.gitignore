@@ -41,3 +41,5 @@ browser-profile-*/
 
 # pnpm sometimes materialises a store inside the workspace
 .pnpm-store/
+
+.tmp
