@@ -49,6 +49,9 @@ import {
   paperZoomThenClamp,
 } from '../src/features/costumes/viewport-scroll-clamp'
 import { zoomViewportAtSurfacePoint } from '../src/features/costumes/costume-viewport'
+import { hasScratchReference } from './scratch-reference'
+
+const hasRef = hasScratchReference()
 
 const REF_VIEW = join(import.meta.dir, '../../../.tmp/scratch-editor/packages/scratch-paint/src/helper/view.js')
 const REF_SCROLLABLE = join(
@@ -164,7 +167,7 @@ function rectErr(a: Rect, b: Rect): number {
   return Math.max(Math.abs(a.left - b.left), Math.abs(a.top - b.top), Math.abs(a.right - b.right), Math.abs(a.bottom - b.bottom))
 }
 
-describe('oracle: independent reference caller-order trace (read-only)', () => {
+describe.skipIf(!hasRef)('oracle: independent reference caller-order trace (read-only)', () => {
   it('resetZoom is zoom 0.5 then setWorkspaceBounds(true) then clamp (clipEmpty=true)', async () => {
     const src = await readText(REF_VIEW)
     const block = src.slice(src.indexOf('const resetZoom'), src.indexOf('const pan'))

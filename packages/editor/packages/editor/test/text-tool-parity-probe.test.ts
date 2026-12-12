@@ -24,6 +24,9 @@ import {
   splitVectorTextLines,
   vectorTextLineHeight,
 } from '../src/features/costumes/vector-text'
+import { hasScratchReference } from './scratch-reference'
+
+const hasRef = hasScratchReference()
 
 /**
  * Static parity probe: scratch-paint text tool vs the current inline text.
@@ -45,7 +48,7 @@ async function readScratch(relative: string) {
 }
 
 describe('text-tool parity probe (static)', () => {
-  it('locks the font shortlist against the scratch-paint list', async () => {
+  it.skipIf(!hasRef)('locks the scratch-paint font shortlist (reference)', async () => {
     const fontsSource = await readScratch('lib/fonts.js')
     // Reference: 9 entries incl. Scratch-hosted webfonts + CJK stacks.
     for (const name of [
@@ -62,7 +65,9 @@ describe('text-tool parity probe (static)', () => {
       expect(fontsSource).toContain(name)
     }
     expect(fontsSource).toContain('Hiragino Kaku Gothic')
+  })
 
+  it('locks the font shortlist on the unified toolbar', () => {
     // Unified toolbar: 9 reference literals + 5 pre-existing system stacks.
     expect(VECTOR_TEXT_FONT_OPTIONS).toHaveLength(14)
     expect(VECTOR_TEXT_FONT_OPTIONS.slice(0, 9).map((option) => option.label)).toEqual([
@@ -88,14 +93,16 @@ describe('text-tool parity probe (static)', () => {
     expect(VECTOR_TEXT_DEFAULT_FONT_FAMILY).toBe('Sans Serif')
   })
 
-  it('locks initial values and size ranges on both sides', async () => {
+  it.skipIf(!hasRef)('locks initial values in scratch-paint text-tool (reference)', async () => {
     const textTool = await readScratch('helper/tools/text-tool.js')
     // Reference hard-codes new-text geometry in the click handler.
     expect(textTool).toContain('fontSize: 40')
     expect(textTool).toContain('leading: 46.15')
     expect(textTool).toContain('TEXT_PADDING')
     expect(textTool).toContain('TYPING_TIMEOUT_MILLIS')
+  })
 
+  it('locks initial values and size ranges', () => {
     // Unified defaults: Sans Serif at 40 (reference PointText default).
     expect(VECTOR_TEXT_DEFAULT_FONT_SIZE).toBe(40)
     expect(VECTOR_TEXT_MIN_FONT_SIZE).toBe(8)
@@ -131,7 +138,7 @@ describe('text-tool parity probe (static)', () => {
     expect(isBitmapTextEmpty('  ')).toBe(true)
   })
 
-  it('documents the Escape-key layering difference (Paper vs DOM)', async () => {
+  it.skipIf(!hasRef)('documents the Escape-key layering in scratch-paint (reference)', async () => {
     const textTool = await readScratch('helper/tools/text-tool.js')
     // Reference compares against Paper-normalized 'escape': paper-core's
     // getKey() hyphenates multi-char keys, so DOM 'Escape' arrives as
@@ -141,6 +148,9 @@ describe('text-tool parity probe (static)', () => {
     // Reference Escape ends editing and keeps the text (endTextEdit saves an
     // undo snapshot); it does not delete the draft.
     expect(textTool).toContain('endTextEdit()')
+  })
+
+  it('documents the Escape-key layering on the DOM overlay', async () => {
     // Current listens on the DOM textarea and compares 'Escape' (correct at
     // the DOM layer) and commits the draft. Same visible outcome (text kept),
     // different layer and different history path (one capture per commit).
@@ -150,10 +160,13 @@ describe('text-tool parity probe (static)', () => {
     expect(overlay).toContain("event.key === 'Escape'")
   })
 
-  it('documents the IME composition guard (fixed: reference has none)', async () => {
+  it.skipIf(!hasRef)('documents that scratch-paint has no IME composition guard (reference)', async () => {
     const textTool = await readScratch('helper/tools/text-tool.js')
     expect(textTool).not.toContain('isComposing')
     expect(textTool).not.toContain('composition')
+  })
+
+  it('documents the IME composition guard', async () => {
     const overlay = await Bun.file(
       new URL('../src/features/CostumeEditor/BitmapEditor.svelte', import.meta.url),
     ).text()
@@ -173,11 +186,14 @@ describe('text-tool parity probe (static)', () => {
     expect(helper).toContain('229')
   })
 
-  it('documents outside-click / focus-change commit parity', async () => {
+  it.skipIf(!hasRef)('documents outside-click commit in scratch-paint (reference)', async () => {
     const textTool = await readScratch('helper/tools/text-tool.js')
     // Reference: clicking away from the item ends the current mode
     // (endTextEdit / endSelect + commitText for bitmap).
     expect(textTool).toContain('We clicked away from the item, so end the current mode')
+  })
+
+  it('documents outside-click / focus-change commit parity', async () => {
     const overlay = await Bun.file(
       new URL('../src/features/CostumeEditor/BitmapEditor.svelte', import.meta.url),
     ).text()
@@ -187,10 +203,13 @@ describe('text-tool parity probe (static)', () => {
     expect(overlay).toContain('void commitInlineText()')
   })
 
-  it('documents RTL handling: reference justification vs current right anchor', async () => {
+  it.skipIf(!hasRef)('documents RTL justification in scratch-paint (reference)', async () => {
     const textTool = await readScratch('helper/tools/text-tool.js')
     expect(textTool).toContain('setRtl')
     expect(textTool).toContain('justification')
+  })
+
+  it('documents RTL handling: current right anchor', async () => {
     const overlay = await Bun.file(
       new URL('../src/features/CostumeEditor/BitmapEditor.svelte', import.meta.url),
     ).text()
@@ -212,7 +231,7 @@ describe('text-tool parity probe (static)', () => {
     expect(vector).toContain('direction="rtl"')
   })
 
-  it('documents the scaled-text divergence (reference flag has no reader)', async () => {
+  it.skipIf(!hasRef)('documents the scaled-text divergence (reference flag has no reader)', async () => {
     const scaleTool = await readScratch('helper/selection-tools/scale-tool.js')
     expect(scaleTool).toContain('wasScaled')
     // No consumer of `wasScaled` exists in the vendored scratch-paint src, so

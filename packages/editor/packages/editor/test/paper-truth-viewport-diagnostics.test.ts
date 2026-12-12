@@ -60,6 +60,9 @@ import {
   paperZoomStepAdditive,
   resolvePaperFitZoom,
 } from '../src/features/costumes/paper-viewport-parity'
+import { hasScratchReference } from './scratch-reference'
+
+const hasRef = hasScratchReference()
 
 const REF_VIEW = join(import.meta.dir, '../../../.tmp/scratch-editor/packages/scratch-paint/src/helper/view.js')
 const REF_LAYER = join(import.meta.dir, '../../../.tmp/scratch-editor/packages/scratch-paint/src/helper/layer.js')
@@ -80,7 +83,7 @@ async function readRef(path: string): Promise<string> {
   return await Bun.file(path).text()
 }
 
-describe('paper-truth: board/camera constants (read-only pins)', () => {
+describe.skipIf(!hasRef)('paper-truth: board/camera constants (read-only pins)', () => {
   it('pins ART_BOARD 960x720 / SVG 480x360 / CENTER 480,360 [確定 view.js:12-16]', async () => {
     const src = await readRef(REF_VIEW)
     expect(src).toContain('SVG_ART_BOARD_WIDTH = 480')
@@ -205,7 +208,7 @@ describe('paper-truth: 480 stage-units -> screen CSS px (camera表)', () => {
 })
 
 describe('paper-truth: anchor world座標 (selection固定点)', () => {
-  it('zoomOnSelection の固定点則 [確定 view.js:125-142]', async () => {
+  it.skipIf(!hasRef)('zoomOnSelection の固定点則 [確定 view.js:125-142]', async () => {
     const src = await readRef(REF_VIEW)
     expect(src).toContain('zoomOnSelection')
     expect(src).toContain('rect.center')
@@ -242,7 +245,7 @@ describe('paper-truth: anchor world座標 (selection固定点)', () => {
 })
 
 describe('paper-truth: 初期reset / 同期・非同期', () => {
-  it('初期系列は setup→resetZoom(同期)→importImage→maybeZoomToFit [確定 paper-canvas.jsx:45-71,194-205]', async () => {
+  it.skipIf(!hasRef)('初期系列は setup→resetZoom(同期)→importImage→maybeZoomToFit [確定 paper-canvas.jsx:45-71,194-205]', async () => {
     const src = await readRef(REF_PAPER_CANVAS)
     expect(src).toContain('paper.setup(this.canvas)')
     expect(src).toContain("paper.view.on('resize'")
@@ -253,7 +256,7 @@ describe('paper-truth: 初期reset / 同期・非同期', () => {
     expect(src).toContain('paper.view.matrix = this.shouldZoomToFit')
   })
 
-  it('非同期点は recalibrateSize setTimeout(0) / bitmap onload / svg sandbox-promise [確定]', async () => {
+  it.skipIf(!hasRef)('非同期点は recalibrateSize setTimeout(0) / bitmap onload / svg sandbox-promise [確定]', async () => {
     const src = await readRef(REF_PAPER_CANVAS)
     expect(src).toContain('window.setTimeout(')
     expect(src).toContain('imgElement.onload')
@@ -275,7 +278,7 @@ describe('paper-truth: 初期reset / 同期・非同期', () => {
 })
 
 describe('paper-truth: reset・wheel・button・pan limits', () => {
-  it('reset は zoom=0.5 + workspace再設定 + clamp [確定 view.js:144-149]', async () => {
+  it.skipIf(!hasRef)('reset は zoom=0.5 + workspace再設定 + clamp [確定 view.js:144-149]', async () => {
     const src = await readRef(REF_VIEW)
     expect(src).toContain('paper.project.view.zoom = .5')
     expect(src).toContain('setWorkspaceBounds(true')
@@ -294,7 +297,7 @@ describe('paper-truth: reset・wheel・button・pan limits', () => {
     expect(paperStepForCssScaleStep(0.2, VECTOR_PAPER_TO_CSS_DENSITY)).toBeCloseTo(0.5, 12)
   })
 
-  it('wheel は ctrl/meta のみzoom (-dy/1000)、他はpan (dx/zoom) [確定 scrollable-canvas.jsx:94-127]', async () => {
+  it.skipIf(!hasRef)('wheel は ctrl/meta のみzoom (-dy/1000)、他はpan (dx/zoom) [確定 scrollable-canvas.jsx:94-127]', async () => {
     const src = await readRef(REF_SCROLLABLE)
     expect(src).toContain('event.metaKey || event.ctrlKey')
     expect(src).toContain('zoomOnFixedPoint(-deltaY / 1000, fixedPoint)')
@@ -310,7 +313,7 @@ describe('paper-truth: reset・wheel・button・pan limits', () => {
     expect(120 / 0.5).toBe(240)
   })
 
-  it('pan limits は workspace clamp (Paperはclamp、現行CSSは無制限) [確定 view.js:78-93]', async () => {
+  it.skipIf(!hasRef)('pan limits は workspace clamp (Paperはclamp、現行CSSは無制限) [確定 view.js:78-93]', async () => {
     const src = await readRef(REF_VIEW)
     expect(src).toContain('scrollBy(new paper.Point(_workspaceBounds.left - left, 0))')
     expect(src).toContain('setWorkspaceBounds()')
@@ -330,7 +333,7 @@ describe('paper-truth: reset・wheel・button・pan limits', () => {
     expect(atReset).toEqual({ x: 480, y: 360 })
   })
 
-  it('scrollbar は tx += dx*zoom*2 (panの /zoom と逆向きのgain) [確定 scrollable-canvas.jsx:55,80]', async () => {
+  it.skipIf(!hasRef)('scrollbar は tx += dx*zoom*2 (panの /zoom と逆向きのgain) [確定 scrollable-canvas.jsx:55,80]', async () => {
     const src = await readRef(REF_SCROLLABLE)
     expect(src).toContain('dx * paper.view.zoom * 2')
     expect(src).toContain('dy * paper.view.zoom * 2')
@@ -348,7 +351,7 @@ describe('paper-truth: reset・wheel・button・pan limits', () => {
   })
 })
 
-describe('paper-truth: fit / workspace clamp と現行差', () => {
+describe.skipIf(!hasRef)('paper-truth: fit / workspace clamp と現行差', () => {
   it('fit式は (bounds(+50 bitmapのみ))*1.5 / client / base0.5 / ratio[0.125,1] [確定 view.js:168-201]', async () => {
     const src = await readRef(REF_VIEW)
     expect(src).toContain('.expand(BUFFER)')

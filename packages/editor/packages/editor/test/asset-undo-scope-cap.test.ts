@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { join } from 'node:path'
 
 import {
   PAINT_HISTORY_MAX_BYTES,
@@ -8,6 +9,7 @@ import {
   isGuardCurrent,
   trimHistoryStacks,
 } from '../src/lib/paint-history'
+import { hasScratchReference, readScratchReference, SCRATCH_REFERENCE_DIR } from './scratch-reference'
 
 /**
  * Scratch Paint undo と Editor 描画/音声分離履歴のスコープ・上限・変換/
@@ -42,23 +44,14 @@ import {
  * - packages/editor/src/lib/paint-history.ts (純粋 helper)
  */
 
-const scratchUndo = await Bun.file(
-  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/reducers/undo.js', import.meta.url),
-).text()
-const scratchHelper = await Bun.file(
-  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/helper/undo.js', import.meta.url),
-).text()
-const scratchPaperCanvas = await Bun.file(
-  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/containers/paper-canvas.jsx', import.meta.url),
-).text()
+const hasRef = hasScratchReference()
+const scratchUndo = await readScratchReference(join(SCRATCH_REFERENCE_DIR, 'src/reducers/undo.js'))
+const scratchHelper = await readScratchReference(join(SCRATCH_REFERENCE_DIR, 'src/helper/undo.js'))
+const scratchPaperCanvas = await readScratchReference(join(SCRATCH_REFERENCE_DIR, 'src/containers/paper-canvas.jsx'))
 const editorSource = await Bun.file(new URL('../src/Editor.svelte', import.meta.url)).text()
 const paintHistorySource = await Bun.file(new URL('../src/lib/paint-history.ts', import.meta.url)).text()
-const scratchBitmapHelper = await Bun.file(
-  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/helper/bitmap.js', import.meta.url),
-).text()
-const scratchFormatReducer = await Bun.file(
-  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/reducers/format.js', import.meta.url),
-).text()
+const scratchBitmapHelper = await readScratchReference(join(SCRATCH_REFERENCE_DIR, 'src/helper/bitmap.js'))
+const scratchFormatReducer = await readScratchReference(join(SCRATCH_REFERENCE_DIR, 'src/reducers/format.js'))
 
 function bodyOf(source: string, fn: string, length = 2500): string {
   let start = source.indexOf(fn)
@@ -102,7 +95,7 @@ function newTrim(undo: Entry[], redo: Entry[], maxEntries: number, maxBytes: num
 }
 
 describe('scratch-paint undo (参照, 100件) の要点', () => {
-  it('上限100・pointer方式・redo切捨て・CLEARを持つ', () => {
+  it.skipIf(!hasRef)('上限100・pointer方式・redo切捨て・CLEARを持つ', () => {
     expect(scratchUndo).toContain('const MAX_STACK_SIZE = 100')
     expect(scratchUndo).toContain('pointer: -1')
     // 新規 SNAPSHOT は pointer 以降 (redo 側) を切り捨てる
@@ -125,7 +118,7 @@ describe('scratch-paint undo (参照, 100件) の要点', () => {
     expect(state.stack.at(-1)).toBe('s100')
   })
 
-  it('undo 復元は skipSnapshot で履歴を増やさず、形式は SKIP_CONVERT で戻す', () => {
+  it.skipIf(!hasRef)('undo 復元は skipSnapshot で履歴を増やさず、形式は SKIP_CONVERT で戻す', () => {
     // helper: _restore → onUpdateImage(true /* skipSnapshot */)
     expect(scratchHelper).toContain('onUpdateImage(true /* skipSnapshot */)')
     // undo/redo 後の format は VECTOR_SKIP_CONVERT / BITMAP_SKIP_CONVERT (変換なし)
@@ -138,7 +131,7 @@ describe('scratch-paint undo (参照, 100件) の要点', () => {
     expect(scratchHelper).toContain('paintEditorFormat')
   })
 
-  it('コスチューム選択・対象切替ではスタックを CLEAR する', () => {
+  it.skipIf(!hasRef)('コスチューム選択・対象切替ではスタックを CLEAR する', () => {
     // paper-canvas switchCostume: レイヤ掃除 → clearUndo (CLEAR dispatch)
     expect(scratchPaperCanvas).toContain('switchCostume (format, image, rotationCenterX')
     expect(scratchPaperCanvas).toContain('this.props.clearUndo()')
@@ -146,7 +139,7 @@ describe('scratch-paint undo (参照, 100件) の要点', () => {
     expect(scratchPaperCanvas).toContain('performSnapshot(this.props.undoSnapshot, Formats.VECTOR_SKIP_CONVERT)')
   })
 
-  it('bitmap/vector 転換は変換後に snapshot を1件積む (redo は捨てる)', () => {
+  it.skipIf(!hasRef)('bitmap/vector 転換は変換後に snapshot を1件積む (redo は捨てる)', () => {
     // bitmap.js: convertToBitmap/convertToVector は onUpdateImage(false=履歴あり, 形式override)
     expect(scratchBitmapHelper).toContain('onUpdateImage(false /* skipSnapshot */, Formats.BITMAP')
     expect(scratchBitmapHelper).toContain('onUpdateImage(false /* skipSnapshot */, Formats.VECTOR')
@@ -415,7 +408,9 @@ describe('Editor 描画/音声の分離履歴 (上限100+予算, 新仕様)', ()
     // 自側の新規編集: redo 切捨て。
     ;({ undo, redo } = newTrim([...undo, { kind: 'costume', id: 'b', bytes: new Uint8Array([3]) }], [], 100, PAINT_HISTORY_MAX_BYTES))
     expect(redo).toEqual([])
-    // 参照 reducer も SNAPSHOT で redo 側を切り捨てる。
+  })
+
+  it.skipIf(!hasRef)('参照 reducer も SNAPSHOT で redo 側を切り捨てる', () => {
     expect(scratchUndo).toContain('state.stack.slice(0, state.pointer + 1).concat(action.snapshot)')
   })
 

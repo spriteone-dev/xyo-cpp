@@ -10,6 +10,9 @@ import {
 } from '../src/features/costumes/selection-shortcuts'
 import { trimBitmapRectToOpaque } from '../src/features/costumes/bitmap-selection'
 import { addTranslate, combineSvgTransforms } from '../src/features/costumes/vector-svg'
+import { hasScratchReference } from './scratch-reference'
+
+const hasRef = hasScratchReference()
 
 // Static parity for scratch-paint `copy-paste-hoc.jsx` (+ `bitmap.js`
 // convert/clear paths, `clipboard.js`, `undo.js`, `update-image-hoc.jsx`,
@@ -93,7 +96,7 @@ describe('paste offset parity (copy-paste-hoc.jsx L83-86 vs selection-shortcuts.
     expect(nextPasteOffset(1)).toBe(2)
   })
 
-  it('reference staggers Paper positions by 10 * pasteOffset and bumps the offset', async () => {
+  it.skipIf(!hasRef)('reference staggers Paper positions by 10 * pasteOffset and bumps the offset', async () => {
     const source = await read(copyPasteHocUrl)
     expect(source).toContain('position.x += 10 * this.props.pasteOffset')
     expect(source).toContain('position.y += 10 * this.props.pasteOffset')
@@ -124,7 +127,7 @@ describe('paste offset parity (copy-paste-hoc.jsx L83-86 vs selection-shortcuts.
 })
 
 describe('empty-selection copy fallback (copy-paste-hoc.jsx L45-53)', () => {
-  it('reference falls back to trimmed raster (bitmap) or every root item (vector)', async () => {
+  it.skipIf(!hasRef)('reference falls back to trimmed raster (bitmap) or every root item (vector)', async () => {
     const source = await read(copyPasteHocUrl)
     expect(source).toContain('getTrimmedRaster(false /* shouldInsert */)')
     expect(source).toContain('selectedItems = getAllRootItems()')
@@ -160,6 +163,9 @@ describe('empty-selection copy fallback (copy-paste-hoc.jsx L45-53)', () => {
     expect(source).toContain('if (cut) return')
     // Vector cut returns early on an empty selection instead of copying all.
     expect(source).toContain('never falls back to every object')
+  })
+
+  it.skipIf(!hasRef)('reference cut guards on selectedItems.length > 0 (keyboard-shortcuts-hoc.jsx L66-72)', async () => {
     const keyboard = await read(keyboardHocUrl)
     expect(keyboard).toContain('const selectedItems = getSelectedRootItems();')
     expect(keyboard).toContain('if (selectedItems.length > 0) {')
@@ -167,7 +173,7 @@ describe('empty-selection copy fallback (copy-paste-hoc.jsx L45-53)', () => {
 })
 
 describe('transparent-area handling (bitmap.js getHitBounds vs trimBitmapRectToOpaque)', () => {
-  it('reference treats any alpha !== 0 as opaque (rowBlank_/columnBlank_ check +3 !== 0)', async () => {
+  it.skipIf(!hasRef)('reference treats any alpha !== 0 as opaque (rowBlank_/columnBlank_ check +3 !== 0)', async () => {
     const source = await read(bitmapHelperUrl)
     expect(source).toContain('+ 3] !== 0')
   })
@@ -206,7 +212,7 @@ describe('transparent-area handling (bitmap.js getHitBounds vs trimBitmapRectToO
 })
 
 describe('mode-specific clipboard dispatch (keyboard-shortcuts-hoc.jsx changeToASelectMode)', () => {
-  it('reference forces a select mode before paste/select-all', async () => {
+  it.skipIf(!hasRef)('reference forces a select mode before paste/select-all', async () => {
     const source = await read(keyboardHocUrl)
     expect(source).toContain('changeToASelectMode')
     expect(source).toContain('Modes.BIT_SELECT')
@@ -233,7 +239,7 @@ describe('mode-specific clipboard dispatch (keyboard-shortcuts-hoc.jsx changeToA
 })
 
 describe('safe conversion procedure: vector -> bitmap (bitmap.js convertToBitmap)', () => {
-  it('reference exports drawnBounds translated to the origin with crispEdges then draws at floor(topLeft)', async () => {
+  it.skipIf(!hasRef)('reference exports drawnBounds translated to the origin with crispEdges then draws at floor(topLeft)', async () => {
     const source = await read(bitmapHelperUrl)
     expect(source).toContain('drawnBounds')
     expect(source).toContain('translate(-bounds.x, -bounds.y)')
@@ -267,7 +273,7 @@ describe('safe conversion procedure: vector -> bitmap (bitmap.js convertToBitmap
 })
 
 describe('safe conversion procedure: bitmap -> vector (bitmap.js convertToVector)', () => {
-  it('reference inserts the trimmed raster, clears the raster layer, and flips format to VECTOR', async () => {
+  it.skipIf(!hasRef)('reference inserts the trimmed raster, clears the raster layer, and flips format to VECTOR', async () => {
     const source = await read(bitmapHelperUrl)
     expect(source).toContain('getTrimmedRaster(true /* shouldInsert */)')
     expect(source).toContain('clearRaster()')
@@ -294,7 +300,7 @@ describe('safe conversion procedure: bitmap -> vector (bitmap.js convertToVector
 })
 
 describe('center / origin handling (view.js CENTER vs vectorRuntimeCostume)', () => {
-  it('reference centers on the 960x720 art board and derives rotation center from content bounds', async () => {
+  it.skipIf(!hasRef)('reference centers on the 960x720 art board and derives rotation center from content bounds', async () => {
     const view = await read(viewHelperUrl)
     expect(view).toContain('ART_BOARD_WIDTH = SVG_ART_BOARD_WIDTH * 2')
     expect(view).toContain('CENTER = new paper.Point(ART_BOARD_WIDTH / 2, ART_BOARD_HEIGHT / 2)')
@@ -327,7 +333,7 @@ describe('center / origin handling (view.js CENTER vs vectorRuntimeCostume)', ()
 })
 
 describe('Undo/Redo boundaries (undo.js MAX 100 Paper JSON vs paint/sound split cap 100)', () => {
-  it('reference snapshots Paper JSON (cap 100) and re-enters with SKIP_CONVERT so undo never reconverts', async () => {
+  it.skipIf(!hasRef)('reference snapshots Paper JSON (cap 100) and re-enters with SKIP_CONVERT so undo never reconverts', async () => {
     const reducer = await read(undoReducerUrl)
     expect(reducer).toContain('MAX_STACK_SIZE = 100')
     expect(reducer).toContain('stack.slice(0, state.pointer + 1).concat(action.snapshot)')
