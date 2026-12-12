@@ -561,6 +561,18 @@ body.is-resizing-stage-pane * {
   color: var(--app-text);
 }
 
+.valueReportBox {
+  min-width: 50px;
+  max-width: 300px;
+  max-height: 200px;
+  overflow: auto;
+  word-wrap: break-word;
+  text-align: center;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 0.8em;
+  color: var(--app-text-muted, #575e75);
+}
+
 /* Blockly supplies the menu colour from the block; do not obscure it in dark mode. */
 .blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItem {
   background-color: transparent;

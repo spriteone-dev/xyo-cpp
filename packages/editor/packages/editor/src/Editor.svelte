@@ -3927,8 +3927,7 @@
   let toolboxFlyoutScrollAnimation: number | undefined
   let toolboxCategorySyncAnimation: number | undefined
   let highlightedRuntimeBlockIds = new Set<string>()
-  let visualReportBubble: { id: string; value: string; left: number; top: number } | undefined
-  let visualReportTimer: ReturnType<typeof setTimeout> | undefined
+  const visualReportOwner = {} as unknown as Blockly.Field<unknown>
   let dataDialogNameInput: HTMLInputElement | undefined
   let dataDialog:
     | {
@@ -4858,7 +4857,7 @@
     unsubscribers.forEach((unsubscribe) => unsubscribe())
     if (tickTimer) clearInterval(tickTimer)
     if (llvmStatsTimer) clearInterval(llvmStatsTimer)
-    if (visualReportTimer) clearTimeout(visualReportTimer)
+    Blockly.DropDownDiv.hideIfOwner(visualReportOwner)
     endStagePaneResize()
     cancelContinuousFlyoutScroll()
     cancelToolboxCategorySync()
@@ -5024,11 +5023,7 @@
     closeLibrary()
     spriteContextMenu = undefined
     dataDialog = undefined
-    visualReportBubble = undefined
-    if (visualReportTimer) {
-      clearTimeout(visualReportTimer)
-      visualReportTimer = undefined
-    }
+    Blockly.DropDownDiv.hideIfOwner(visualReportOwner)
     if (costumePreviewUrl) {
       URL.revokeObjectURL(costumePreviewUrl)
       costumePreviewUrl = ''
@@ -22897,23 +22892,19 @@
 
   function showVisualReport(blockId: string, value: string) {
     status = `Value: ${value}`
-    if (!workspace || !blocklyHost) return
+    if (!workspace) return
     const block = (workspace.getBlockById(blockId) ?? workspace.getFlyout()?.getWorkspace()?.getBlockById(blockId)) as Blockly.BlockSvg | null
-    const blockRoot = block?.getSvgRoot()
-    if (!blockRoot) return
-    const hostRect = blocklyHost.getBoundingClientRect()
-    const blockRect = blockRoot.getBoundingClientRect()
-    visualReportBubble = {
-      id: blockId,
-      value,
-      left: Math.max(8, blockRect.right - hostRect.left + 8),
-      top: Math.max(8, blockRect.top - hostRect.top + blockRect.height / 2),
-    }
-    if (visualReportTimer) clearTimeout(visualReportTimer)
-    visualReportTimer = setTimeout(() => {
-      visualReportBubble = undefined
-      visualReportTimer = undefined
-    }, 2600)
+    if (!block) return
+    Blockly.DropDownDiv.hideWithoutAnimation()
+    Blockly.DropDownDiv.clearContent()
+    const contentDiv = Blockly.DropDownDiv.getContentDiv()
+    const valueReportBox = document.createElement('div')
+    valueReportBox.className = 'valueReportBox'
+    valueReportBox.setAttribute('data-testid', 'visual-report')
+    valueReportBox.textContent = value
+    contentDiv.appendChild(valueReportBox)
+    Blockly.DropDownDiv.setColour('var(--app-surface-raised, #ffffff)', 'var(--app-border, #aaaaaa)')
+    Blockly.DropDownDiv.showPositionedByBlock(visualReportOwner, block)
   }
 
   function syncRuntimeBlockHighlights() {
@@ -23379,15 +23370,6 @@
           >
             <Blocks size={26} strokeWidth={2.2} />
           </button>
-          {#if visualReportBubble}
-            <div
-              class="pointer-events-none absolute z-30 -translate-y-1/2 rounded-md border border-slate-300 bg-white px-3 py-1 text-sm font-semibold text-slate-700 shadow-md"
-              style={`left: ${visualReportBubble.left}px; top: ${visualReportBubble.top}px;`}
-              data-testid="visual-report"
-            >
-              {visualReportBubble.value}
-            </div>
-          {/if}
           <div class="absolute bottom-4 right-4 z-20 flex flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-sm">
             <button class="flex h-8 w-8 items-center justify-center border-b border-slate-200 text-slate-600 hover:bg-slate-50" aria-label="Zoom in" title="Zoom in" onclick={() => zoomBlockly(1)}>
               <Plus size={16} />
