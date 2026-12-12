@@ -95,7 +95,11 @@ export class TurboWarpRuntimeVM {
   private draggingTargetId: string | undefined
   private baseline: RuntimeSnapshot | undefined
   private committing = false
+  private workspaceOnlyEdit = false
+  private blocksDirty = false
   private blockExecution: ReturnType<typeof createTurboWarpBlockExecution> | undefined
+
+  get isWorkspaceOnlyEdit(): boolean { return this.workspaceOnlyEdit }
   private stepper: ReturnType<typeof createTurboWarpStep> | undefined
   private readonly wrappedListeners = new Map<string, Map<EventListener, EventListener>>()
 
@@ -160,6 +164,19 @@ export class TurboWarpRuntimeVM {
         if (key === 'greenFlag') return () => self.greenFlag()
         if (key === 'stopAll') return () => self.stopAll()
         if (key === 'toggleScript' || key === 'reportBlockValue') return (id: string, target?: ScratchTarget | string) => self.clickBlock(id, target)
+        if (key === 'applyWorkspaceChange' || key === 'replaceWorkspace' || key === 'shareBlocksToTarget') {
+          const fn = Reflect.get(target, key) as (...args: unknown[]) => unknown
+          return (...args: unknown[]) => {
+            const prev = self.workspaceOnlyEdit
+            self.workspaceOnlyEdit = true
+            self.blocksDirty = true
+            try {
+              return fn.apply(target, args)
+            } finally {
+              self.workspaceOnlyEdit = prev
+            }
+          }
+        }
         if (key === 'dispose') return () => self.dispose()
         if (key === 'quit') return () => self.dispose()
         if (key === 'snapshot' || key === 'lightweightSnapshot') return () => self.snapshot()
@@ -242,6 +259,12 @@ export class TurboWarpRuntimeVM {
   /** TW reports asynchronously via VISUAL_REPORT; neither click returns a synchronous value or thread. */
   private clickBlock(id: string, target?: ScratchTarget | string): undefined {
     if (this.disposed) throw new Error('TurboWarp runtime is disposed')
+    if (!this.loading && !this.live && this.blocksDirty) {
+      void this.syncProject().then(() => {
+        if (!this.disposed && this.live) this.clickBlock(id, target)
+      }).catch(() => {})
+      return undefined
+    }
     if (this.loading || !this.live) throw new Error('TurboWarp project is not synchronized')
     if (!this.blockExecution) {
       const runtime = this.engine.runtime as Partial<TurboWarpClickRuntime>
@@ -346,6 +369,7 @@ export class TurboWarpRuntimeVM {
       this.engine.setTurboMode(this.turboMode)
       if (this.compatibilityMode !== undefined) this.engine.setCompatibilityMode!(this.compatibilityMode)
       this.baseline = baseline
+      this.blocksDirty = false
       this.live = true
       this.active = runScripts
       this.loading = false
@@ -592,12 +616,15 @@ export class TurboWarpRuntimeVM {
 
   dispose(): void {
     if (this.disposed) return
-    this.stopAll()
-    this.disposed = true
-    for (const unsubscribe of this.subscriptions) unsubscribe()
-    this.subscriptions.clear()
-    for (const [event, listeners] of this.wrappedListeners) for (const wrapped of listeners.values()) this.model.off(event, wrapped)
-    this.wrappedListeners.clear()
-    this.model.quit()
+    try {
+      this.stopAll()
+    } finally {
+      this.disposed = true
+      for (const unsubscribe of this.subscriptions) unsubscribe()
+      this.subscriptions.clear()
+      for (const [event, listeners] of this.wrappedListeners) for (const wrapped of listeners.values()) this.model.off(event, wrapped)
+      this.wrappedListeners.clear()
+      this.model.quit()
+    }
   }
 }

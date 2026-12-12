@@ -18,7 +18,7 @@ export function createTurboWarpBackend(namespace: TurboWarpScaffoldingNamespace)
 
   // Defer/coalesce edits, and do not supersede a run requested in the meantime.
   const scheduleSync = () => {
-    if (!engine || disposed) return
+    if (!engine || disposed || adapter.isWorkspaceOnlyEdit) return
     // An edit can synchronously emit a nested PROJECT_CHANGED while the adapter
     // commits live state, before its revision changes. The outer notification
     // must update the queued revision rather than leave it permanently stale.
@@ -78,8 +78,11 @@ export function createTurboWarpBackend(namespace: TurboWarpScaffoldingNamespace)
       disposed = true
       if (frame !== undefined) cancelAnimationFrame(frame)
       for (const off of unlisten) off()
-      renderer.dispose()
-      adapter.dispose()
+      try {
+        adapter.dispose()
+      } finally {
+        renderer.dispose()
+      }
       disposal = adapter.settled().catch(() => {}).then(async () => {
         if (engine) await engine.dispose()
         else if (!transferred) {

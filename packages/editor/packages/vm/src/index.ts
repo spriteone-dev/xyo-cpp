@@ -4283,9 +4283,10 @@ export class ScratchVM {
         if (!target.lists[id]) target.lists[id] = structuredClone(list)
       }
     }
-    this.emit('PROJECT_CHANGED', this.snapshot())
-    this.emit('WORKSPACE_UPDATE', this.snapshot())
-    this.emit('BLOCKS_NEED_UPDATE', this.snapshot())
+    const snapshot = this.snapshot()
+    this.emit('PROJECT_CHANGED', snapshot)
+    this.emit('WORKSPACE_UPDATE', snapshot)
+    this.emit('BLOCKS_NEED_UPDATE', snapshot)
     return Promise.resolve(true)
   }
 
@@ -4294,9 +4295,10 @@ export class ScratchVM {
     if (!target) return
     target.blocks = normalizeBlocks(blocks)
     this.clearReporterCache()
-    this.emit('PROJECT_CHANGED', this.snapshot())
-    this.emit('WORKSPACE_UPDATE', this.snapshot())
-    this.emit('BLOCKS_NEED_UPDATE', this.snapshot())
+    const snapshot = this.snapshot()
+    this.emit('PROJECT_CHANGED', snapshot)
+    this.emit('WORKSPACE_UPDATE', snapshot)
+    this.emit('BLOCKS_NEED_UPDATE', snapshot)
   }
 
   private applyBlockEvent(targetName: string, event: unknown): void {
@@ -4327,9 +4329,10 @@ export class ScratchVM {
       const previous: Record<string, unknown> = isObject(existing) ? existing : {}
       target.comments[event.commentId] = { ...previous, ...event }
     }
-    this.emit('PROJECT_CHANGED', this.snapshot())
-    this.emit('WORKSPACE_UPDATE', this.snapshot())
-    this.emit('BLOCKS_NEED_UPDATE', this.snapshot())
+    const snapshot = this.snapshot()
+    this.emit('PROJECT_CHANGED', snapshot)
+    this.emit('WORKSPACE_UPDATE', snapshot)
+    this.emit('BLOCKS_NEED_UPDATE', snapshot)
   }
 
   greenFlag(): void {

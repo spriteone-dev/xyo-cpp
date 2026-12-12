@@ -191,3 +191,22 @@ test('disposes an unattached VM, including when constructor validation fails', a
   await backend.dispose!()
   expect(calls.filter((x) => x === 'quit')).toHaveLength(1)
 })
+test('skips full project reload on workspace-only block edits', async () => {
+  setup()
+  const backend = createTurboWarpBackend(namespace)
+  const synced = new Promise<void>((resolve) => {
+    const off = backend.vm.on('TURBOWARP_PROJECT_SYNCED', () => {
+      off()
+      resolve()
+    })
+  })
+  backend.renderer.attachCanvas(canvas)
+  await synced
+  expect(calls.filter((x) => x === 'load')).toHaveLength(1)
+  const target = backend.vm.snapshot().project.targets.find((t) => !t.isStage)!
+  backend.vm.applyWorkspaceChange(target.id ?? target.name, { blocks: {} })
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(calls.filter((x) => x === 'load')).toHaveLength(1)
+  await backend.dispose!()
+})
