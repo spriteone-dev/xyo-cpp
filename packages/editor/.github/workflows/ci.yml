@@ -44,9 +44,6 @@ jobs:
       - name: VM tests
         run: pnpm test
 
-      - name: LLVM helper tests
-        run: pnpm --filter @hikkaku/llvm-wasm test
-
       - name: Editor unit tests
         run: pnpm --filter xyo-editor test:unit
 

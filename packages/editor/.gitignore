@@ -38,6 +38,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # local experiment scratch areas (LLVM/xyo build trees, browser profiles)
 .work/
 browser-profile-*/
+packages/editor/public/xyo-cpp/
 
 # pnpm sometimes materialises a store inside the workspace
 .pnpm-store/
