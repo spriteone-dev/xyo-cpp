@@ -1411,7 +1411,7 @@
     // inheritances (safety net for explicit-asset forks). Key/mode switches
     // never call this for pristine keys.
     if (!key) return
-    viewportStates = new Map(viewportStates).set(key, { x: viewportX, y: viewportY, scale: viewportScale })
+    viewportStates.set(key, { x: viewportX, y: viewportY, scale: viewportScale })
   }
 
   function loadViewportState(key: string) {
@@ -2604,7 +2604,7 @@
   // pick right after an edit rarely waits, a failure keeps the previous
   // cache, and leaving vector mode drops it to free memory.
   $effect(() => {
-    if (costumeEditMode === 'vector') void refreshVectorEyedropperCache()
+    if (costumeEditMode === 'vector' && eyedropperActive) void refreshVectorEyedropperCache()
     if (!eyedropperActive && (eyedropperHover !== undefined || eyedropperPressed)) {
       eyedropperHover = undefined
       eyedropperPressed = false
@@ -2871,11 +2871,19 @@
 
   let loupeLayout = $derived(eyedropperLoupeLayout())
 
+  function isEraserToolActive() {
+    return (costumeEditMode === 'bitmap' && bitmapTool === 'eraser') || (costumeEditMode === 'vector' && vectorTool === 'eraser')
+  }
+
   function updateEraserCursor(event: PointerEvent) {
+    if (!isEraserToolActive()) {
+      if (eraserCursor !== undefined) eraserCursor = undefined
+      return
+    }
     const rect = editSurfaceNode?.getBoundingClientRect()
     const viewport = viewportNode?.getBoundingClientRect()
     if (!rect || !viewport || event.clientX < viewport.left || event.clientX >= viewport.right || event.clientY < viewport.top || event.clientY >= viewport.bottom || event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) {
-      eraserCursor = undefined
+      if (eraserCursor !== undefined) eraserCursor = undefined
       return
     }
     const x = (event.clientX - rect.left) * editSurfaceWidth() / rect.width
@@ -2955,6 +2963,26 @@
     handleCanvasMouseDown(event)
   }
 
+  let fillHoverRafId: number | undefined
+  let pendingFillHoverPoint: { x: number; y: number } | undefined
+
+  function scheduleVectorFillHover(point: { x: number; y: number }) {
+    pendingFillHoverPoint = point
+    if (fillHoverRafId !== undefined) return
+    if (typeof requestAnimationFrame !== 'function') {
+      const next = pendingFillHoverPoint
+      pendingFillHoverPoint = undefined
+      if (next) void requestVectorFillHover(next)
+      return
+    }
+    fillHoverRafId = requestAnimationFrame(() => {
+      fillHoverRafId = undefined
+      const next = pendingFillHoverPoint
+      pendingFillHoverPoint = undefined
+      if (next && isVectorFillHoverActive()) void requestVectorFillHover(next)
+    })
+  }
+
   function handleCanvasPointerMove(event: PointerEvent) {
     // The loupe follows the pointer even without buttons pressed (like the
     // reference picker loop); painting gestures still need the pointer id.
@@ -2963,7 +2991,7 @@
       updateEyedropperHover(event)
     }
     if (!(costumeEditMode === 'bitmap' && activeCanvasPointerId !== undefined) && !eyedropperActive) updateEraserCursor(event)
-    else if (eyedropperActive) eraserCursor = undefined
+    else if (eyedropperActive && eraserCursor !== undefined) eraserCursor = undefined
     if (activeCanvasPointerId === event.pointerId) handleCanvasMouseMove(event)
     // Fill hover preview: pointermove only (mouseover/out bubble per child
     // and miss moves inside one shape), no buttons pressed, fill tool only.
@@ -2980,7 +3008,7 @@
       clearFillHoverPreview()
       return
     }
-    void requestVectorFillHover(hoverPoint)
+    scheduleVectorFillHover(hoverPoint)
   }
 
   function handleCanvasPointerUp(event: PointerEvent) {

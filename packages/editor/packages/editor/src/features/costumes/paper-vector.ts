@@ -78,7 +78,48 @@ export function disposeVectorPaperScope() {
   paperScope = undefined
 }
 
+const PAPER_OBJECT_LIST_CACHE_MAX = 32
+const paperObjectListCache = new Map<string, VectorObjectInfo[]>()
+
+function paperBoundsAndPointsForElement(scope: paper.PaperScope, element: Element): {
+  bounds: { x: number; y: number; width: number; height: number } | undefined
+  points: VectorPathPointInfo[]
+} {
+  const item = importPaperUnit(scope, element)
+  if (!item) return { bounds: undefined, points: [] }
+  try {
+    const rawBounds = item.bounds
+    const paperBounds = { x: rawBounds.x, y: rawBounds.y, width: rawBounds.width, height: rawBounds.height }
+    const bounds = isRtlVectorTextElement(element)
+      ? (correctedRtlTextBounds(element, paperBounds) ?? paperBounds)
+      : paperBounds
+    let points: VectorPathPointInfo[] = []
+    try {
+      const root = element.tagName.toLowerCase() === 'g' ? expandPaperShapesToPaths(item) : item
+      const collected: VectorPathPointInfo[] = []
+      const paths = paperPathItems(root)
+      countPaperSegmentsOrThrow(paths)
+      for (const path of paths) {
+        appendPaperPathPoints(path, collected)
+      }
+      points = collected
+    } catch (error) {
+      if (!isPaperTreeTooLarge(error)) throw error
+      points = []
+    }
+    return { bounds, points }
+  } finally {
+    item.remove()
+  }
+}
+
 export async function paperVectorObjectList(svgText: string) {
+  const cached = paperObjectListCache.get(svgText)
+  if (cached) {
+    paperObjectListCache.delete(svgText)
+    paperObjectListCache.set(svgText, cached)
+    return cached
+  }
   // Trust boundary: Paper.js `importSVG` parses markup; feed it only
   // sanitized SVG so a stored payload cannot re-arm via editing.
   const clean = sanitizeSvgForPaperImport(svgText)
@@ -88,10 +129,9 @@ export async function paperVectorObjectList(svgText: string) {
   if (svg.nodeName.toLowerCase() !== 'svg') return fallback
   try {
     const scope = await ensureVectorPaperScope()
-    return editableVectorUnits(svg).map((element, index) => {
+    const result = editableVectorUnits(svg).map((element, index) => {
       const base = fallback[index]
-      const bounds = paperBoundsForElement(scope, element)
-      const points = paperEditablePointsForElement(scope, element)
+      const { bounds, points } = paperBoundsAndPointsForElement(scope, element)
       return {
         ...(base ?? {
           index,
@@ -105,6 +145,12 @@ export async function paperVectorObjectList(svgText: string) {
         points: points.length > 0 ? points : base?.points,
       }
     }) as VectorObjectInfo[]
+    if (paperObjectListCache.size >= PAPER_OBJECT_LIST_CACHE_MAX) {
+      const oldest = paperObjectListCache.keys().next().value
+      if (oldest !== undefined) paperObjectListCache.delete(oldest)
+    }
+    paperObjectListCache.set(svgText, result)
+    return result
   } catch {
     return fallback
   }
@@ -2647,6 +2693,23 @@ export async function paperVectorHitIndex(elements: Element[], point: { x: numbe
   const target = new scope.Point(point.x, point.y)
   for (let index = elements.length - 1; index >= 0; index--) {
     const element = elements[index]!
+    // Cheap AABB pre-filter for simple untransformed leaves without text/RTL quirks
+    const tag = element.tagName.toLowerCase()
+    if (tag !== 'g' && tag !== 'text' && tag !== 'use' && !element.getAttribute('transform') && !hasAncestorTransform(element)) {
+      const approx = vectorObjectBounds(element)
+      if (approx && approx.width > 0 && approx.height > 0) {
+        const sw = Number.parseFloat(element.getAttribute('stroke-width') ?? '0')
+        const pad = tolerance + (Number.isFinite(sw) && sw > 0 ? sw : 0) + 4
+        if (
+          point.x < approx.x - pad ||
+          point.x > approx.x + approx.width + pad ||
+          point.y < approx.y - pad ||
+          point.y > approx.y + approx.height + pad
+        ) {
+          continue
+        }
+      }
+    }
     const item = importPaperUnit(scope, element)
     if (!item) continue
     try {
@@ -2663,6 +2726,15 @@ export async function paperVectorHitIndex(elements: Element[], point: { x: numbe
     }
   }
   return -1
+}
+
+function hasAncestorTransform(element: Element): boolean {
+  let parent = element.parentElement
+  while (parent && parent.tagName.toLowerCase() !== 'svg') {
+    if (parent.getAttribute('transform')) return true
+    parent = parent.parentElement
+  }
+  return false
 }
 
 // Mirror scratch-paint's processRectangularSelection: path items match when a

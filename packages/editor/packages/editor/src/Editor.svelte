@@ -1006,8 +1006,10 @@
       if (hsvLivePending !== pending) return
       if (!selectedTarget || stableTargetId(selectedTarget) !== pending.targetId || (selectedTarget.currentCostume ?? 0) !== pending.costumeIndex) return
       if (currentVectorStyleSelectionKey() !== pending.selectionKey) return
-      vectorObjects = await paperVectorObjectList(nextSvg)
-      await refreshCostumePreview(vm.getTarget(selectedTarget.name) ?? selectedTarget)
+      // Color-only edits (fill/stroke) do not change vector object geometry
+      // (bounds or path points), so skip the expensive full Paper.js re-import
+      // of every object in `paperVectorObjectList(nextSvg)` on every slider tick.
+      costumePreviewSvg = nextSvg
       pending.touched = true
       consumeVectorStyleDirty(pending.field)
     })

@@ -324,28 +324,94 @@ export function croppedSaveForTrim(
 /** Opaque bounds of RGBA bytes (alpha > 0 counts, incl. semitransparent). */
 export function opaqueTrimFromRgba(data: Uint8ClampedArray | Uint8Array, width: number, height: number): BitmapTrim | undefined {
   if (!(width > 0 && height > 0) || !data || data.length < width * height * 4) return undefined
+  const totalPixels = width * height
+  const u32 = (data.byteOffset & 3) === 0 ? new Uint32Array(data.buffer, data.byteOffset, totalPixels) : null
+  // Fast path: walk inward from top, bottom, left, right and exit on first opaque pixel.
+  let top = -1
+  if (u32) {
+    for (let y = 0; y < height; y += 1) {
+      const rowStart = y * width
+      const rowEnd = rowStart + width
+      for (let i = rowStart; i < rowEnd; i += 1) {
+        if ((u32[i]! & 0xff000000) !== 0) {
+          top = y
+          break
+        }
+      }
+      if (top !== -1) break
+    }
+    if (top === -1) return undefined
+    let bottom = top
+    for (let y = height - 1; y > top; y -= 1) {
+      const rowStart = y * width
+      const rowEnd = rowStart + width
+      for (let i = rowStart; i < rowEnd; i += 1) {
+        if ((u32[i]! & 0xff000000) !== 0) {
+          bottom = y
+          break
+        }
+      }
+      if (bottom !== top) break
+    }
+    let left = width
+    let right = -1
+    for (let y = top; y <= bottom; y += 1) {
+      const rowStart = y * width
+      const scanLeftEnd = Math.min(left, width)
+      for (let x = 0; x < scanLeftEnd; x += 1) {
+        if ((u32[rowStart + x]! & 0xff000000) !== 0) {
+          left = x
+          break
+        }
+      }
+      const scanRightStart = Math.max(right + 1, left)
+      for (let x = width - 1; x >= scanRightStart; x -= 1) {
+        if ((u32[rowStart + x]! & 0xff000000) !== 0) {
+          right = x
+          break
+        }
+      }
+      if (left === 0 && right === width - 1) break
+    }
+    if (right < left) return undefined
+    return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }
+  }
   let left = width
-  let top = height
+  let topFallback = height
   let right = -1
   let bottom = -1
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       if ((data[(y * width + x) * 4 + 3] ?? 0) === 0) continue
       if (x < left) left = x
-      if (y < top) top = y
+      if (y < topFallback) topFallback = y
       if (x > right) right = x
       if (y > bottom) bottom = y
     }
   }
   if (right < left) return undefined
-  return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }
+  return { x: left, y: topFallback, width: right - left + 1, height: bottom - topFallback + 1 }
 }
 
 /** Byte equality for the same-content Save guard (no empty Undo). */
 export function bytesEqual(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
   if (!a || !b) return false
-  if (a.byteLength !== b.byteLength) return false
-  for (let i = 0; i < a.byteLength; i += 1) {
+  if (a === b) return true
+  const len = a.byteLength
+  if (len !== b.byteLength) return false
+  if ((a.byteOffset & 3) === 0 && (b.byteOffset & 3) === 0) {
+    const words = len >> 2
+    const a32 = new Uint32Array(a.buffer, a.byteOffset, words)
+    const b32 = new Uint32Array(b.buffer, b.byteOffset, words)
+    for (let i = 0; i < words; i += 1) {
+      if (a32[i] !== b32[i]) return false
+    }
+    for (let i = words << 2; i < len; i += 1) {
+      if (a[i] !== b[i]) return false
+    }
+    return true
+  }
+  for (let i = 0; i < len; i += 1) {
     if (a[i] !== b[i]) return false
   }
   return true

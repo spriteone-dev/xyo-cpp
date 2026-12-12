@@ -4,6 +4,7 @@
 // instead of deleting the whole object.
 
 import { SVG_PLACEHOLDER, cleanSvgElementAttributes, sanitizeSvgFragmentForPaperImport } from './svg-sanitize';
+import { buildVectorBrushFillPathData } from './vector-brush-fill';
 
 export const VECTOR_ERASER_DEFAULT_SIZE = 40;
 
@@ -120,7 +121,31 @@ export function separateCompoundPath(compoundPath: paper.CompoundPath): paper.It
 }
 
 function buildEraserItem(scope: paper.PaperScope, points: Point[], size: number): paper.PathItem | undefined {
-  const radius = Math.max(0.5, size / 2);
+  if (points.length === 0) return undefined;
+  const diameter = Math.max(1, size);
+  const radius = Math.max(0.5, diameter / 2);
+  if (points.length === 1) {
+    const p = points[0]!;
+    return new scope.Path.Circle({
+      center: new scope.Point(p.x, p.y),
+      radius,
+      fillColor: 'black',
+    }) as unknown as paper.PathItem;
+  }
+  // O(M) round-capped ribbon outline instead of O(M^2) sequential boolean unite() per circle.
+  const pathData = buildVectorBrushFillPathData(points, diameter);
+  if (pathData) {
+    try {
+      const path = new scope.Path(pathData) as unknown as paper.PathItem;
+      path.fillColor = new scope.Color('black');
+      if (path.bounds && path.bounds.width > 0 && path.bounds.height > 0) {
+        return path;
+      }
+      (path as paper.Item).remove();
+    } catch {
+      // Fall through to circle fallback if path construction fails.
+    }
+  }
   const dense = lerpPoints(points, Math.max(1, size / 4));
   if (dense.length === 0) return undefined;
   let eraser: paper.PathItem | undefined;

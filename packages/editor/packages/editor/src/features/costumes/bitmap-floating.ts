@@ -258,6 +258,98 @@ export type BitmapFloatingCompositeResult = {
  * A patch whose clipped pixels are all transparent changes nothing and
  * returns the input reference with `changed: false`.
  */
+/**
+ * In-place variant of `compositeFloatingPatch`: stamps `patch` onto `target`
+ * without allocating a second full-canvas copy. Callers MUST pass a freshly
+ * owned `target.data` buffer.
+ */
+export function compositeFloatingPatchInto(
+  target: BitmapFloatingImage,
+  patch: BitmapFloatingPatch,
+  destX: number,
+  destY: number,
+): BitmapFloatingCompositeResult {
+  if (!isUsableBitmapFloatingImage(target) || !isUsableBitmapFloatingImage(patch)) {
+    return { ...unchangedImage(target), placedRect: undefined }
+  }
+  if (!Number.isFinite(destX) || !Number.isFinite(destY)) {
+    return { ...unchangedImage(target), placedRect: undefined }
+  }
+  const x = Math.trunc(destX)
+  const y = Math.trunc(destY)
+  const left = Math.max(0, x)
+  const top = Math.max(0, y)
+  const right = Math.min(target.width, x + patch.width)
+  const bottom = Math.min(target.height, y + patch.height)
+  if (right <= left || bottom <= top) return { ...unchangedImage(target), placedRect: undefined }
+
+  const data = target.data
+  const src = patch.data
+  const dst32 = (data.byteOffset & 3) === 0 ? new Uint32Array(data.buffer, data.byteOffset, data.byteLength >> 2) : null
+  const src32 = (src.byteOffset & 3) === 0 ? new Uint32Array(src.buffer, src.byteOffset, src.byteLength >> 2) : null
+  const baseW = target.width
+  const patchW = patch.width
+  let touched = false
+  for (let row = top; row < bottom; row += 1) {
+    const patchRowBase = (row - y) * patchW - x
+    const dstRowBase = row * baseW
+    for (let col = left; col < right; col += 1) {
+      const srcIdx = patchRowBase + col
+      const srcOffset = srcIdx << 2
+      const sA = src[srcOffset + 3]!
+      if (sA === 0) continue
+      touched = true
+      const dstIdx = dstRowBase + col
+      if (sA === 255) {
+        if (dst32 && src32) {
+          dst32[dstIdx] = src32[srcIdx]!
+        } else {
+          const dstOffset = dstIdx << 2
+          data[dstOffset] = src[srcOffset]!
+          data[dstOffset + 1] = src[srcOffset + 1]!
+          data[dstOffset + 2] = src[srcOffset + 2]!
+          data[dstOffset + 3] = 255
+        }
+        continue
+      }
+      const dstOffset = dstIdx << 2
+      const dA = data[dstOffset + 3]!
+      if (dA === 0) {
+        if (dst32 && src32) {
+          dst32[dstIdx] = src32[srcIdx]!
+        } else {
+          data[dstOffset] = src[srcOffset]!
+          data[dstOffset + 1] = src[srcOffset + 1]!
+          data[dstOffset + 2] = src[srcOffset + 2]!
+          data[dstOffset + 3] = sA
+        }
+        continue
+      }
+      const sR = src[srcOffset]!
+      const sG = src[srcOffset + 1]!
+      const sB = src[srcOffset + 2]!
+      const dR = data[dstOffset]!
+      const dG = data[dstOffset + 1]!
+      const dB = data[dstOffset + 2]!
+      const aS = sA / 255
+      const aD = dA / 255
+      const rest = aD * (1 - aS)
+      const outA = aS + rest
+      const k = 1 / outA
+      data[dstOffset] = Math.round((sR * aS + dR * rest) * k)
+      data[dstOffset + 1] = Math.round((sG * aS + dG * rest) * k)
+      data[dstOffset + 2] = Math.round((sB * aS + dB * rest) * k)
+      data[dstOffset + 3] = Math.round(outA * 255)
+    }
+  }
+  if (!touched) return { ...unchangedImage(target), placedRect: undefined }
+  return {
+    image: target,
+    changed: true,
+    placedRect: { x: left, y: top, width: right - left, height: bottom - top },
+  }
+}
+
 export function compositeFloatingPatch(
   base: BitmapFloatingImage,
   patch: BitmapFloatingPatch,
@@ -278,56 +370,14 @@ export function compositeFloatingPatch(
   const bottom = Math.min(base.height, y + patch.height)
   if (right <= left || bottom <= top) return { ...unchangedImage(base), placedRect: undefined }
 
-  const data = new Uint8ClampedArray(base.data)
-  const src = patch.data
-  let touched = false
-  for (let row = top; row < bottom; row += 1) {
-    const patchRow = row - y
-    for (let col = left; col < right; col += 1) {
-      const patchCol = col - x
-      const srcOffset = (patchRow * patch.width + patchCol) * 4
-      const sR = src[srcOffset]!
-      const sG = src[srcOffset + 1]!
-      const sB = src[srcOffset + 2]!
-      const sA = src[srcOffset + 3]!
-      if (sA === 0) continue
-      touched = true
-      const dstOffset = (row * base.width + col) * 4
-      if (sA === 255) {
-        data[dstOffset] = sR
-        data[dstOffset + 1] = sG
-        data[dstOffset + 2] = sB
-        data[dstOffset + 3] = 255
-        continue
-      }
-      const dR = data[dstOffset]!
-      const dG = data[dstOffset + 1]!
-      const dB = data[dstOffset + 2]!
-      const dA = data[dstOffset + 3]!
-      if (dA === 0) {
-        data[dstOffset] = sR
-        data[dstOffset + 1] = sG
-        data[dstOffset + 2] = sB
-        data[dstOffset + 3] = sA
-        continue
-      }
-      const aS = sA / 255
-      const aD = dA / 255
-      const outA = aS + aD * (1 - aS)
-      const k = 1 / outA
-      const rest = aD * (1 - aS)
-      data[dstOffset] = Math.round((sR * aS + dR * rest) * k)
-      data[dstOffset + 1] = Math.round((sG * aS + dG * rest) * k)
-      data[dstOffset + 2] = Math.round((sB * aS + dB * rest) * k)
-      data[dstOffset + 3] = Math.round(outA * 255)
-    }
+  const copy: BitmapFloatingImage = {
+    width: base.width,
+    height: base.height,
+    data: new Uint8ClampedArray(base.data),
   }
-  if (!touched) return { ...unchangedImage(base), placedRect: undefined }
-  return {
-    image: { width: base.width, height: base.height, data },
-    changed: true,
-    placedRect: { x: left, y: top, width: right - left, height: bottom - top },
-  }
+  const result = compositeFloatingPatchInto(copy, patch, x, y)
+  if (!result.changed) return { ...unchangedImage(base), placedRect: undefined }
+  return result
 }
 
 /**
@@ -410,18 +460,45 @@ export function scaleFloatingPatch(
   const flipY = scaleY < 0
   const data = new Uint8ClampedArray(outWidth * outHeight * 4)
   const src = patch.data
-  for (let outY = 0; outY < outHeight; outY += 1) {
-    let srcY = Math.min(patch.height - 1, Math.floor((outY * patch.height) / outHeight))
-    if (flipY) srcY = patch.height - 1 - srcY
-    for (let outX = 0; outX < outWidth; outX += 1) {
-      let srcX = Math.min(patch.width - 1, Math.floor((outX * patch.width) / outWidth))
-      if (flipX) srcX = patch.width - 1 - srcX
-      const srcOffset = (srcY * patch.width + srcX) * 4
-      const dstOffset = (outY * outWidth + outX) * 4
-      data[dstOffset] = src[srcOffset]!
-      data[dstOffset + 1] = src[srcOffset + 1]!
-      data[dstOffset + 2] = src[srcOffset + 2]!
-      data[dstOffset + 3] = src[srcOffset + 3]!
+  const dst32 = new Uint32Array(data.buffer, data.byteOffset, outWidth * outHeight)
+  const src32 = (src.byteOffset & 3) === 0 ? new Uint32Array(src.buffer, src.byteOffset, patch.width * patch.height) : null
+  const pw = patch.width
+  const ph = patch.height
+  const maxSrcX = pw - 1
+  const maxSrcY = ph - 1
+  // Precompute srcX lookup table for inner loop
+  const srcXMap = new Int32Array(outWidth)
+  for (let outX = 0; outX < outWidth; outX += 1) {
+    let sx = Math.floor((outX * pw) / outWidth)
+    if (sx > maxSrcX) sx = maxSrcX
+    srcXMap[outX] = flipX ? maxSrcX - sx : sx
+  }
+  if (src32) {
+    for (let outY = 0; outY < outHeight; outY += 1) {
+      let srcY = Math.floor((outY * ph) / outHeight)
+      if (srcY > maxSrcY) srcY = maxSrcY
+      if (flipY) srcY = maxSrcY - srcY
+      const srcRowBase = srcY * pw
+      const dstRowBase = outY * outWidth
+      for (let outX = 0; outX < outWidth; outX += 1) {
+        dst32[dstRowBase + outX] = src32[srcRowBase + srcXMap[outX]!]!
+      }
+    }
+  } else {
+    for (let outY = 0; outY < outHeight; outY += 1) {
+      let srcY = Math.floor((outY * ph) / outHeight)
+      if (srcY > maxSrcY) srcY = maxSrcY
+      if (flipY) srcY = maxSrcY - srcY
+      const srcRowBase = srcY * pw
+      const dstRowBase = outY * outWidth
+      for (let outX = 0; outX < outWidth; outX += 1) {
+        const srcOffset = (srcRowBase + srcXMap[outX]!) << 2
+        const dstOffset = (dstRowBase + outX) << 2
+        data[dstOffset] = src[srcOffset]!
+        data[dstOffset + 1] = src[srcOffset + 1]!
+        data[dstOffset + 2] = src[srcOffset + 2]!
+        data[dstOffset + 3] = src[srcOffset + 3]!
+      }
     }
   }
   return { patch: { width: outWidth, height: outHeight, data }, changed: true }
@@ -553,26 +630,35 @@ export function rotateFloatingPatch(
 
   const data = new Uint8ClampedArray(outWidth * outHeight * 4)
   const src = patch.data
+  const dst32 = new Uint32Array(data.buffer, data.byteOffset, outWidth * outHeight)
+  const src32 = (src.byteOffset & 3) === 0 ? new Uint32Array(src.buffer, src.byteOffset, patch.width * patch.height) : null
   const outCx = outWidth / 2
   const outCy = outHeight / 2
+  const pw = patch.width
+  const ph = patch.height
   // Inverse-map each destination pixel (counter-clockwise) to the source.
   const icos = Math.cos(radians)
   const isin = Math.sin(radians)
+  const baseDx = 0.5 - outCx
   for (let outY = 0; outY < outHeight; outY += 1) {
+    const dy = outY + 0.5 - outCy
+    const rowBaseX = dy * isin + hw + baseDx * icos
+    const rowBaseY = dy * icos + hh - baseDx * isin
+    const dstRowBase = outY * outWidth
     for (let outX = 0; outX < outWidth; outX += 1) {
-      const dx = outX + 0.5 - outCx
-      const dy = outY + 0.5 - outCy
-      const srcCenterX = dx * icos + dy * isin + hw
-      const srcCenterY = -dx * isin + dy * icos + hh
-      const srcX = Math.floor(srcCenterX)
-      const srcY = Math.floor(srcCenterY)
-      if (srcX < 0 || srcY < 0 || srcX >= patch.width || srcY >= patch.height) continue
-      const srcOffset = (srcY * patch.width + srcX) * 4
-      const dstOffset = (outY * outWidth + outX) * 4
-      data[dstOffset] = src[srcOffset]!
-      data[dstOffset + 1] = src[srcOffset + 1]!
-      data[dstOffset + 2] = src[srcOffset + 2]!
-      data[dstOffset + 3] = src[srcOffset + 3]!
+      const srcX = Math.floor(rowBaseX + outX * icos)
+      const srcY = Math.floor(rowBaseY - outX * isin)
+      if (srcX < 0 || srcY < 0 || srcX >= pw || srcY >= ph) continue
+      if (src32) {
+        dst32[dstRowBase + outX] = src32[srcY * pw + srcX]!
+      } else {
+        const srcOffset = (srcY * pw + srcX) << 2
+        const dstOffset = (dstRowBase + outX) << 2
+        data[dstOffset] = src[srcOffset]!
+        data[dstOffset + 1] = src[srcOffset + 1]!
+        data[dstOffset + 2] = src[srcOffset + 2]!
+        data[dstOffset + 3] = src[srcOffset + 3]!
+      }
     }
   }
   return { patch: { width: outWidth, height: outHeight, data }, changed: true }

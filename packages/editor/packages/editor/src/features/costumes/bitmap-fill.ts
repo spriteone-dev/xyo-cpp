@@ -167,55 +167,60 @@ export function floodFillBitmap(
   if (oldR === newR && oldG === newG && oldB === newB && oldA === newA) return noChange(image);
 
   const data = new Uint8ClampedArray(image.data);
-  // Flat stack of pending seeds: [x0, y0, x1, y1, ...]. Pushed at most once per
-  // contiguous neighbour run (see lastLeftMatched / lastRightMatched below).
+  const u32 = new Uint32Array(data.buffer, data.byteOffset, width * height);
+  const oldWord = u32[y * width + x]!;
+  // Pack newColor in the same endianness as Uint32Array by writing 1 pixel via a tiny view or shift
+  data[seedIndex] = newR;
+  data[seedIndex + 1] = newG;
+  data[seedIndex + 2] = newB;
+  data[seedIndex + 3] = newA;
+  const newWord = u32[y * width + x]!;
+  u32[y * width + x] = oldWord;
+
+  // Horizontal scanline flood fill (cache-friendly row-major spans)
   const stack: number[] = [x, y];
   let filledCount = 0;
   while (stack.length > 0) {
-    const seedY = stack.pop()!;
-    const seedX = stack.pop()!;
+    const sy = stack.pop()!;
+    const sx = stack.pop()!;
+    const rowBase = sy * width;
+    if (u32[rowBase + sx] !== oldWord) continue;
 
-    // Walk up to the top of this column's matching run (mirrors the
-    // `while (y > 0 && matchesColor_(x, y - 1, ...)) y--` preamble upstream).
-    let row = seedY;
-    while (row > 0) {
-      const above = ((row - 1) * width + seedX) * 4;
-      if (data[above] !== oldR || data[above + 1] !== oldG || data[above + 2] !== oldB || data[above + 3] !== oldA) break;
-      row -= 1;
+    let left = sx;
+    while (left > 0 && u32[rowBase + left - 1] === oldWord) left -= 1;
+    let right = sx;
+    while (right + 1 < width && u32[rowBase + right + 1] === oldWord) right += 1;
+
+    for (let col = left; col <= right; col += 1) {
+      u32[rowBase + col] = newWord;
     }
+    filledCount += right - left + 1;
 
-    let lastLeftMatched = false;
-    let lastRightMatched = false;
-    for (; row < height; row += 1) {
-      const index = (row * width + seedX) * 4;
-      if (data[index] !== oldR || data[index + 1] !== oldG || data[index + 2] !== oldB || data[index + 3] !== oldA) break;
-      data[index] = newR;
-      data[index + 1] = newG;
-      data[index + 2] = newB;
-      data[index + 3] = newA;
-      filledCount += 1;
-      if (seedX > 0) {
-        // Same-row left neighbour lives 4 bytes before this pixel.
-        const left = index - 4;
-        if (data[left] === oldR && data[left + 1] === oldG && data[left + 2] === oldB && data[left + 3] === oldA) {
-          if (!lastLeftMatched) {
-            stack.push(seedX - 1, row);
-            lastLeftMatched = true;
+    if (sy > 0) {
+      const aboveBase = rowBase - width;
+      let inRun = false;
+      for (let col = left; col <= right; col += 1) {
+        if (u32[aboveBase + col] === oldWord) {
+          if (!inRun) {
+            stack.push(col, sy - 1);
+            inRun = true;
           }
         } else {
-          lastLeftMatched = false;
+          inRun = false;
         }
       }
-      if (seedX < width - 1) {
-        // Same-row right neighbour lives 4 bytes after this pixel.
-        const right = index + 4;
-        if (data[right] === oldR && data[right + 1] === oldG && data[right + 2] === oldB && data[right + 3] === oldA) {
-          if (!lastRightMatched) {
-            stack.push(seedX + 1, row);
-            lastRightMatched = true;
+    }
+    if (sy + 1 < height) {
+      const belowBase = rowBase + width;
+      let inRun = false;
+      for (let col = left; col <= right; col += 1) {
+        if (u32[belowBase + col] === oldWord) {
+          if (!inRun) {
+            stack.push(col, sy + 1);
+            inRun = true;
           }
         } else {
-          lastRightMatched = false;
+          inRun = false;
         }
       }
     }
@@ -227,11 +232,6 @@ export function floodFillBitmap(
 /**
  * Global exact-match replacement of the seed pixel's color.
  * Shift-click in scratch-paint's fill tool (`floodFillAll`).
- *
- * Single strided pass over the pixel buffer (row-major, +4 bytes per pixel):
- * no per-pixel function calls and no per-pixel coordinate multiply. Painted
- * pixels cannot re-match because old and new colors differ, so one pass
- * suffices and `filledCount` is exact.
  */
 export function floodFillAllBitmap(
   image: BitmapFillImage,
@@ -255,13 +255,20 @@ export function floodFillAllBitmap(
   if (oldR === newR && oldG === newG && oldB === newB && oldA === newA) return noChange(image);
 
   const data = new Uint8ClampedArray(image.data);
+  const totalPixels = width * height;
+  const u32 = new Uint32Array(data.buffer, data.byteOffset, totalPixels);
+  const oldWord = u32[y * width + x]!;
+  data[seedIndex] = newR;
+  data[seedIndex + 1] = newG;
+  data[seedIndex + 2] = newB;
+  data[seedIndex + 3] = newA;
+  const newWord = u32[y * width + x]!;
+  u32[y * width + x] = oldWord;
+
   let filledCount = 0;
-  for (let index = 0; index < data.length; index += 4) {
-    if (data[index] === oldR && data[index + 1] === oldG && data[index + 2] === oldB && data[index + 3] === oldA) {
-      data[index] = newR;
-      data[index + 1] = newG;
-      data[index + 2] = newB;
-      data[index + 3] = newA;
+  for (let i = 0; i < totalPixels; i += 1) {
+    if (u32[i] === oldWord) {
+      u32[i] = newWord;
       filledCount += 1;
     }
   }
@@ -345,28 +352,138 @@ function readSeedColor(image: BitmapFillImage, startX: number, startY: number): 
  */
 export function floodFillMaskBitmap(image: BitmapFillImage, startX: number, startY: number): BitmapFillMaskResult {
   if (!isUsableImage(image)) return emptyMask();
-  const seed = readSeedColor(image, startX, startY);
-  if (!seed) return maskNoChange(image.width, image.height);
-  const sentinel: BitmapFillRGBA = [(seed[0] + 1) & 255, seed[1], seed[2], seed[3]];
-  const repainted = floodFillBitmap(image, startX, startY, sentinel);
-  if (!repainted.changed) return maskNoChange(image.width, image.height);
-  const result = maskFromRepainted(image, repainted.image);
-  // The seed color is the matched color, not the sentinel-painted one.
-  return { ...result, seedColor: seed };
+  const x = Math.trunc(startX);
+  const y = Math.trunc(startY);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return maskNoChange(image.width, image.height);
+  if (x < 0 || y < 0 || x >= image.width || y >= image.height) return maskNoChange(image.width, image.height);
+
+  const { width, height, data } = image;
+  const seedIdx = (y * width + x) * 4;
+  const seed: [number, number, number, number] = [data[seedIdx]!, data[seedIdx + 1]!, data[seedIdx + 2]!, data[seedIdx + 3]!];
+  const totalPixels = width * height;
+  const mask = new Uint8Array(totalPixels);
+  const u32 = (data.byteOffset & 3) === 0
+    ? new Uint32Array(data.buffer, data.byteOffset, totalPixels)
+    : new Uint32Array(new Uint8ClampedArray(data).buffer, 0, totalPixels);
+  const oldWord = u32[y * width + x]!;
+
+  const stack: number[] = [x, y];
+  let filledCount = 0;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  while (stack.length > 0) {
+    const sy = stack.pop()!;
+    const sx = stack.pop()!;
+    const rowBase = sy * width;
+    if (mask[rowBase + sx] !== 0 || u32[rowBase + sx] !== oldWord) continue;
+
+    let left = sx;
+    while (left > 0 && mask[rowBase + left - 1] === 0 && u32[rowBase + left - 1] === oldWord) left -= 1;
+    let right = sx;
+    while (right + 1 < width && mask[rowBase + right + 1] === 0 && u32[rowBase + right + 1] === oldWord) right += 1;
+
+    mask.fill(1, rowBase + left, rowBase + right + 1);
+    filledCount += right - left + 1;
+    if (left < minX) minX = left;
+    if (right > maxX) maxX = right;
+    if (sy < minY) minY = sy;
+    if (sy > maxY) maxY = sy;
+
+    if (sy > 0) {
+      const aboveBase = rowBase - width;
+      let inRun = false;
+      for (let col = left; col <= right; col += 1) {
+        if (mask[aboveBase + col] === 0 && u32[aboveBase + col] === oldWord) {
+          if (!inRun) {
+            stack.push(col, sy - 1);
+            inRun = true;
+          }
+        } else {
+          inRun = false;
+        }
+      }
+    }
+    if (sy + 1 < height) {
+      const belowBase = rowBase + width;
+      let inRun = false;
+      for (let col = left; col <= right; col += 1) {
+        if (mask[belowBase + col] === 0 && u32[belowBase + col] === oldWord) {
+          if (!inRun) {
+            stack.push(col, sy + 1);
+            inRun = true;
+          }
+        } else {
+          inRun = false;
+        }
+      }
+    }
+  }
+  if (filledCount === 0) return maskNoChange(width, height);
+  return {
+    width,
+    height,
+    mask,
+    changed: true,
+    filledCount,
+    seedColor: seed,
+    bounds: { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 },
+  };
 }
 
 /**
  * Global exact-match region as a mask: the same whole-canvas replacement set
  * `floodFillAllBitmap` would paint (Shift-click), but as `1` bytes.
- * Derived the same way as `floodFillMaskBitmap` so the two stay in lockstep.
  */
 export function floodFillAllMaskBitmap(image: BitmapFillImage, startX: number, startY: number): BitmapFillMaskResult {
   if (!isUsableImage(image)) return emptyMask();
-  const seed = readSeedColor(image, startX, startY);
-  if (!seed) return maskNoChange(image.width, image.height);
-  const sentinel: BitmapFillRGBA = [(seed[0] + 1) & 255, seed[1], seed[2], seed[3]];
-  const repainted = floodFillAllBitmap(image, startX, startY, sentinel);
-  if (!repainted.changed) return maskNoChange(image.width, image.height);
-  const result = maskFromRepainted(image, repainted.image);
-  return { ...result, seedColor: seed };
+  const x = Math.trunc(startX);
+  const y = Math.trunc(startY);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return maskNoChange(image.width, image.height);
+  if (x < 0 || y < 0 || x >= image.width || y >= image.height) return maskNoChange(image.width, image.height);
+
+  const { width, height, data } = image;
+  const seedIdx = (y * width + x) * 4;
+  const seed: [number, number, number, number] = [data[seedIdx]!, data[seedIdx + 1]!, data[seedIdx + 2]!, data[seedIdx + 3]!];
+  const totalPixels = width * height;
+  const mask = new Uint8Array(totalPixels);
+  const u32 = (data.byteOffset & 3) === 0
+    ? new Uint32Array(data.buffer, data.byteOffset, totalPixels)
+    : new Uint32Array(new Uint8ClampedArray(data).buffer, 0, totalPixels);
+  const oldWord = u32[y * width + x]!;
+
+  let filledCount = 0;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let row = 0; row < height; row += 1) {
+    const rowBase = row * width;
+    let rowHit = false;
+    for (let col = 0; col < width; col += 1) {
+      if (u32[rowBase + col] === oldWord) {
+        mask[rowBase + col] = 1;
+        filledCount += 1;
+        rowHit = true;
+        if (col < minX) minX = col;
+        if (col > maxX) maxX = col;
+      }
+    }
+    if (rowHit) {
+      if (row < minY) minY = row;
+      if (row > maxY) maxY = row;
+    }
+  }
+  if (filledCount === 0) return maskNoChange(width, height);
+  return {
+    width,
+    height,
+    mask,
+    changed: true,
+    filledCount,
+    seedColor: seed,
+    bounds: { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 },
+  };
 }

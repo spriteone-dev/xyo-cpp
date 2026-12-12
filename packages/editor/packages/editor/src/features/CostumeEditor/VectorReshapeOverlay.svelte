@@ -139,7 +139,7 @@
     return sanitizeSvgForDisplay(new XMLSerializer().serializeToString(root))
   }
 
-  const outline = $derived(sanitizeSvgForDisplay(outlineMarkup(svg, object.index)))
+  const outline = $derived(outlineMarkup(svg, object.index))
   // Group reshape shows the flattened leaf anchors of the whole `<g>` unit
   // (rect/ellipse/line leaves are pathized in the Paper import, same ordering
   // as the move/add/delete helpers). A leaf click (curve/fill area, not a
@@ -209,17 +209,28 @@
       nearestIndex = undefined
       return
     }
-    const elements = container.querySelectorAll('[data-vector-path-point]')
+    const containerRect = container.getBoundingClientRect()
+    const localX = clientX - containerRect.left
+    const localY = clientY - containerRect.top
     let best: number | undefined
-    let bestDistance = NEAREST_THRESHOLD_PX
-    for (const element of elements) {
-      const rect = (element as HTMLElement).getBoundingClientRect()
-      const centerX = rect.left + rect.width / 2
-      const centerY = rect.top + rect.height / 2
-      const distance = Math.hypot(clientX - centerX, clientY - centerY)
-      if (distance < bestDistance) {
-        bestDistance = distance
-        best = Number((element as HTMLElement).dataset.pointIndex)
+    let bestDistSq = NEAREST_THRESHOLD_PX * NEAREST_THRESHOLD_PX
+    for (const point of points) {
+      if (point.kind === 'control') continue
+      const dx = localX - (left + point.x * scale)
+      const dy = localY - (top + point.y * scale)
+      const distSq = dx * dx + dy * dy
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq
+        best = point.index
+      }
+    }
+    for (const point of controls) {
+      const dx = localX - (left + point.x * scale)
+      const dy = localY - (top + point.y * scale)
+      const distSq = dx * dx + dy * dy
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq
+        best = point.index
       }
     }
     nearestIndex = best

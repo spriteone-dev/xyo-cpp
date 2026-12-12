@@ -653,32 +653,60 @@ export function restorePendingShapePreviewBase(
  * atomic), so an invalid input never mutates it and a partial failure leaves
  * either the untouched canvas or the exact base — never a half pass.
  */
+let pooledDetachedCanvas: { width: number; height: number } | undefined
+let pooledDetachedCtx: CanvasRenderingContext2D | undefined
+
 function makeDetachedPaintContext(
   width: number,
   height: number,
 ): CanvasRenderingContext2D | undefined {
+  if (pooledDetachedCanvas && pooledDetachedCtx) {
+    try {
+      if (pooledDetachedCanvas.width !== width || pooledDetachedCanvas.height !== height) {
+        pooledDetachedCanvas.width = width
+        pooledDetachedCanvas.height = height
+      }
+      if (typeof pooledDetachedCtx.setTransform === 'function') {
+        pooledDetachedCtx.setTransform(1, 0, 0, 1, 0, 0)
+      }
+      pooledDetachedCtx.globalAlpha = 1
+      pooledDetachedCtx.globalCompositeOperation = 'source-over'
+      return pooledDetachedCtx
+    } catch {
+      pooledDetachedCanvas = undefined
+      pooledDetachedCtx = undefined
+    }
+  }
   try {
     const doc = (globalThis as { document?: unknown }).document as
-      | { createElement?: (tag: string) => { width: number; height: number; getContext?: (kind: string) => unknown } }
+      | { createElement?: (tag: string) => { width: number; height: number; getContext?: (kind: string, opts?: unknown) => unknown } }
       | undefined
     if (doc && typeof doc.createElement === 'function') {
       const canvas = doc.createElement('canvas')
       canvas.width = width
       canvas.height = height
-      const ctx = canvas.getContext?.('2d') as CanvasRenderingContext2D | null | undefined
-      if (ctx) return ctx
+      const ctx = canvas.getContext?.('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | null | undefined
+      if (ctx) {
+        pooledDetachedCanvas = canvas
+        pooledDetachedCtx = ctx
+        return ctx
+      }
     }
   } catch {
     // Fall through to OffscreenCanvas / undefined.
   }
   try {
     const Offscreen = (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas as
-      | (new (width: number, height: number) => { getContext?: (kind: string) => unknown })
+      | (new (width: number, height: number) => { width: number; height: number; getContext?: (kind: string, opts?: unknown) => unknown })
       | undefined
     if (typeof Offscreen === 'function') {
       const canvas = new Offscreen(width, height)
-      const ctx = canvas.getContext?.('2d') as CanvasRenderingContext2D | null | undefined
-      if (ctx) return ctx
+      const ctx = canvas.getContext?.('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | null | undefined
+      if (ctx) {
+        pooledDetachedCanvas = canvas
+        pooledDetachedCtx = ctx
+        return ctx
+      }
     }
   } catch {
     // No detached canvas available (e.g. Bun unit mocks).
@@ -768,16 +796,7 @@ export function compositePendingBitmapShapePreview(
       } catch {
         return undefined
       }
-      try {
-        return context.getImageData(0, 0, width, height)
-      } catch {
-        try {
-          context.putImageData(frame, 0, 0)
-        } catch {
-          // Best effort only; the readback itself already failed.
-        }
-        return undefined
-      }
+      return result
     }
 
     try {

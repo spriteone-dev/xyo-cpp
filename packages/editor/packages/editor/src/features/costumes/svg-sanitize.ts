@@ -405,6 +405,34 @@ function isPaperDataAttribute(name: string): boolean {
  * geometry-only patches (`d`) land on the original live leaf, which may carry
  * attacker attributes that rode in on the live Element. Never throws.
  */
+const MAYBE_DANGEROUS_ATTR_RE = /[&\\(:@/;]/
+
+function isSafeStaticAttrValue(value: string): boolean {
+  return !MAYBE_DANGEROUS_ATTR_RE.test(value)
+}
+
+const SANITIZE_DISPLAY_CACHE_MAX = 64
+const SANITIZE_DISPLAY_CACHE_MAX_LEN = 512 * 1024
+const sanitizeDisplayCache = new Map<string, string>()
+
+function getCachedSanitizedSvg(key: string): string | undefined {
+  const hit = sanitizeDisplayCache.get(key)
+  if (hit === undefined) return undefined
+  sanitizeDisplayCache.delete(key)
+  sanitizeDisplayCache.set(key, hit)
+  return hit
+}
+
+function setCachedSanitizedSvg(key: string, value: string): void {
+  if (key.length > SANITIZE_DISPLAY_CACHE_MAX_LEN) return
+  if (sanitizeDisplayCache.has(key)) sanitizeDisplayCache.delete(key)
+  else if (sanitizeDisplayCache.size >= SANITIZE_DISPLAY_CACHE_MAX) {
+    const oldest = sanitizeDisplayCache.keys().next().value
+    if (oldest !== undefined) sanitizeDisplayCache.delete(oldest)
+  }
+  sanitizeDisplayCache.set(key, value)
+}
+
 export function cleanSvgElementAttributes(element: Element): void {
   try {
     for (const attr of Array.from(element.attributes)) {
@@ -428,13 +456,15 @@ export function cleanSvgElementAttributes(element: Element): void {
         continue
       }
       if (lower.startsWith('data-')) continue
+      const val = attr.value
+      if (isSafeStaticAttrValue(val)) continue
       if (lower === 'style') {
-        if (containsExternalUrl(attr.value) || containsExternalCssImageFunction(attr.value) || containsDangerousCss(attr.value)) {
+        if (containsExternalUrl(val) || containsExternalCssImageFunction(val) || containsDangerousCss(val)) {
           element.removeAttribute(name)
         }
         continue
       }
-      if (containsExternalUrl(attr.value) || containsExternalCssImageFunction(attr.value) || containsDangerousCss(attr.value)) {
+      if (containsExternalUrl(val) || containsExternalCssImageFunction(val) || containsDangerousCss(val)) {
         element.removeAttribute(name)
       }
     }
@@ -470,6 +500,8 @@ export function sanitizeSvgForDisplay(dirty: unknown): string {
     if (typeof window === 'undefined' || typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
       return SVG_PLACEHOLDER
     }
+    const cached = getCachedSanitizedSvg(dirty)
+    if (cached !== undefined) return cached
     const normalizedDirty = ensureXlinkNamespaceDeclared(dirty)
     const firstPass = DOMPurify.sanitize(normalizedDirty, {
       USE_PROFILES: { svg: true },
@@ -489,6 +521,8 @@ export function sanitizeSvgForDisplay(dirty: unknown): string {
     if (!postProcessDocument(doc)) return SVG_PLACEHOLDER
     const serialized = new XMLSerializer().serializeToString(doc.documentElement)
     if (!/<svg[\s>]/i.test(serialized)) return SVG_PLACEHOLDER
+    setCachedSanitizedSvg(dirty, serialized)
+    if (serialized !== dirty) setCachedSanitizedSvg(serialized, serialized)
     return serialized
   } catch {
     return SVG_PLACEHOLDER
@@ -533,8 +567,8 @@ export function sanitizeSvgFragmentForPaperImport(dirty: unknown): string {
 export function sanitizeSvgForPaperImport(dirty: unknown): string {
   if (typeof dirty !== 'string') return SVG_PLACEHOLDER
   if (dirty.length === 0 || dirty.length > SVG_SANITIZE_MAX_CHARS) return SVG_PLACEHOLDER
-  const asDocument = sanitizeSvgForDisplay(dirty)
-  if (asDocument !== SVG_PLACEHOLDER) return asDocument
-  if (looksLikeFullSvgDocument(dirty)) return SVG_PLACEHOLDER
+  if (looksLikeFullSvgDocument(dirty)) {
+    return sanitizeSvgForDisplay(dirty)
+  }
   return sanitizeSvgFragmentForPaperImport(dirty)
 }

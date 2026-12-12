@@ -30,7 +30,7 @@
 
 import {
   clearFloatingRectForMove,
-  compositeFloatingPatch,
+  compositeFloatingPatchInto,
   extractFloatingPatch,
   flipFloatingPatch,
   isNoopFloatingTransform,
@@ -226,7 +226,7 @@ export function renderBitmapFloatingSession(
       data: new Uint8ClampedArray(session.committed.data),
     }
     : clearFloatingRectForMove(session.committed, session.sourceRect).image
-  const stamped = compositeFloatingPatch(base, session.patch, x, y)
+  const stamped = compositeFloatingPatchInto(base, session.patch, x, y)
   if (!stamped.changed) {
     if (copy) {
       return { image: session.committed, changed: false, placedRect: undefined, destX: x, destY: y, copy }

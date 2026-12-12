@@ -34,6 +34,8 @@
   }>();
 
   let canvas: HTMLCanvasElement | undefined = $state();
+  let sourceCanvas: HTMLCanvasElement | undefined;
+  let sourceImageData: ImageData | undefined;
 
   $effect(() => {
     const node = canvas;
@@ -59,16 +61,21 @@
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, edge, edge);
     if (pixels && pixels.length >= diameter * diameter * 4) {
-      const source = document.createElement('canvas');
-      source.width = diameter;
-      source.height = diameter;
-      const sourceContext = source.getContext('2d');
+      if (!sourceCanvas) sourceCanvas = document.createElement('canvas');
+      if (sourceCanvas.width !== diameter || sourceCanvas.height !== diameter) {
+        sourceCanvas.width = diameter;
+        sourceCanvas.height = diameter;
+        sourceImageData = undefined;
+      }
+      const sourceContext = sourceCanvas.getContext('2d');
       if (sourceContext) {
-        const image = sourceContext.createImageData(diameter, diameter);
-        image.data.set(pixels.subarray(0, diameter * diameter * 4));
-        sourceContext.putImageData(image, 0, 0);
+        if (!sourceImageData || sourceImageData.width !== diameter || sourceImageData.height !== diameter) {
+          sourceImageData = sourceContext.createImageData(diameter, diameter);
+        }
+        sourceImageData.data.set(pixels.subarray(0, diameter * diameter * 4));
+        sourceContext.putImageData(sourceImageData, 0, 0);
         context.imageSmoothingEnabled = false;
-        context.drawImage(source, 0, 0, edge, edge);
+        context.drawImage(sourceCanvas, 0, 0, edge, edge);
       }
     }
     // Center cell: exactly oneloupe-grid cell at the cursor, filled with the
