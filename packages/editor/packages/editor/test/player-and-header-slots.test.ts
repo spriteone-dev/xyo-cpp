@@ -119,7 +119,7 @@ describe('createStageResizeSynchronizer', () => {
     else Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow })
   })
 
-  it('forwards CSS pixel sizes, deduplicates identical DPR+dimensions, and reacts to DPR changes', () => {
+  it('forwards DPR-snapped CSS pixel sizes, deduplicates identical DPR+dimensions, and reacts to DPR changes', () => {
     const resizeCalls: Array<[number, number]> = []
     let active = false
     let dpr = 1
@@ -149,18 +149,26 @@ describe('createStageResizeSynchronizer', () => {
     expect(resizeCalls).toEqual([[540, 405]])
 
     dpr = 2
-    sync.resize(540, 405)
+    sync.resize(507.183, 380.183)
     expect(resizeCalls).toEqual([
       [540, 405],
+      [507, 380],
+    ])
+
+    sync.resize(507.4, 380.4)
+    expect(resizeCalls).toEqual([
       [540, 405],
+      [507, 380],
+      [507.5, 380.5],
     ])
 
     sync.reset()
-    sync.resize(540, 405)
+    sync.resize(507.4, 380.4)
     expect(resizeCalls).toEqual([
       [540, 405],
-      [540, 405],
-      [540, 405],
+      [507, 380],
+      [507.5, 380.5],
+      [507.5, 380.5],
     ])
   })
 })

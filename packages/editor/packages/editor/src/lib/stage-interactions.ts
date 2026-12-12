@@ -80,8 +80,9 @@ export function animateStageFullscreenTransition(container: HTMLElement | undefi
 }
 
 /**
- * Deduplicates stage resize calls by CSS dimensions and devicePixelRatio while
- * passing CSS pixel dimensions through to renderers (e.g. RenderWebGL scales by DPR internally).
+ * Deduplicates stage resize calls by DPR-snapped CSS dimensions and devicePixelRatio
+ * (matching TurboWarp Scaffolding's relayout) while passing CSS pixel dimensions
+ * through to renderers (RenderWebGL scales by DPR internally).
  */
 export function createStageResizeSynchronizer(
   getRenderer: () => RuntimeRenderer | undefined,
@@ -97,12 +98,12 @@ export function createStageResizeSynchronizer(
         typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
           ? window.devicePixelRatio
           : 1
-      const safeWidth = Math.max(1, Math.round(width))
-      const safeHeight = Math.max(1, Math.round(height))
-      const key = `${safeWidth}x${safeHeight}@${dpr}`
+      const snappedWidth = Math.max(1 / dpr, Math.round(width * dpr) / dpr)
+      const snappedHeight = Math.max(1 / dpr, Math.round(height * dpr) / dpr)
+      const key = `${snappedWidth}x${snappedHeight}@${dpr}`
       if (key === lastResizeKey) return
       lastResizeKey = key
-      renderer.resize(safeWidth, safeHeight)
+      renderer.resize(snappedWidth, snappedHeight)
     },
     reset() {
       lastResizeKey = ''

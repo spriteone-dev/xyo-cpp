@@ -86,15 +86,25 @@
     void stageFullscreen
     if (!canvas || !resize) return
 
-    const syncStageSize = () => {
-      const rect = canvas.getBoundingClientRect()
-      if (rect.width <= 0 || rect.height <= 0) return
-      resize(Math.max(1, Math.round(rect.width)), Math.max(1, Math.round(rect.height)))
+    const syncStageSize = (entryWidth?: number, entryHeight?: number) => {
+      // Read layout CSS dimensions (clientWidth/clientHeight or ResizeObserver
+      // contentRect), never getBoundingClientRect(), so WAAPI fullscreen
+      // transform animations cannot report pre-fullscreen scaled sizes.
+      const width = entryWidth && entryWidth > 0 ? entryWidth : canvas.clientWidth
+      const height = entryHeight && entryHeight > 0 ? entryHeight : canvas.clientHeight
+      if (width <= 0 || height <= 0) return
+      resize(width, height)
     }
 
     syncStageSize()
-    const rafId = typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(syncStageSize) : undefined
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncStageSize) : undefined
+    const rafId = typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(() => syncStageSize()) : undefined
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver((entries) => {
+            const entry = entries[entries.length - 1]
+            syncStageSize(entry?.contentRect.width, entry?.contentRect.height)
+          })
+        : undefined
     observer?.observe(canvas)
 
     let dprQuery: MediaQueryList | undefined
