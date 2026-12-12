@@ -43,9 +43,14 @@ export function createTurboWarpBackend(namespace: TurboWarpScaffoldingNamespace)
     try {
       adapter.bindRuntimeEvents(engineVM)
       engineVM.start()
+      let wasRunning = false
       const tick = () => {
         if (disposed) return
-        adapter.notifyFrame()
+        const running = adapter.hasActiveThreads()
+        if (running || wasRunning) {
+          adapter.notifyFrame(adapter.revision, { throttleSnapshotMs: 200 })
+        }
+        wasRunning = running
         frame = requestAnimationFrame(tick)
       }
       frame = requestAnimationFrame(tick)
@@ -58,14 +63,7 @@ export function createTurboWarpBackend(namespace: TurboWarpScaffoldingNamespace)
   } as unknown as new (canvas: HTMLCanvasElement) => import('./turbowarp-renderer').TurboWarpRenderer, {
     // The official VM owns and updates the live scene, not the editing snapshot.
     syncSnapshot: () => {},
-    getTargets: () => engineVM.runtime.targets.flatMap((value) => {
-      const target = value as { id?: unknown; drawableID?: unknown; isStage?: boolean }
-      if (typeof target.id !== 'string' || typeof target.drawableID !== 'number') return []
-      // Originals use editor IDs; clones retain runtime IDs. Unmapped and
-      // ambiguous targets, including stale scenes during loading, are omitted.
-      const targetId = adapter.modelTargetId(target.id)
-      return targetId === undefined ? [] : [{ targetId, drawableId: target.drawableID, isStage: target.isStage }]
-    }),
+    getTargets: () => adapter.getDrawableTargets(),
     clearCachedCostumes: () => {},
   })
 

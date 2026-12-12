@@ -97,6 +97,8 @@ export class TurboWarpRuntimeVM {
   private committing = false
   private workspaceOnlyEdit = false
   private blocksDirty = false
+  private cachedFrameSnapshot: { snapshot: RuntimeSnapshot; at: number } | undefined
+  private emittingRuntimeSnapshot: RuntimeSnapshot | undefined
   private blockExecution: ReturnType<typeof createTurboWarpBlockExecution> | undefined
 
   get isWorkspaceOnlyEdit(): boolean { return this.workspaceOnlyEdit }
@@ -121,6 +123,7 @@ export class TurboWarpRuntimeVM {
       } finally {
         ++self.generation
         self.clearBlockExecution()
+        self.cachedFrameSnapshot = undefined
         self.active = false
         self.loading = false
         self.live = false
@@ -222,6 +225,10 @@ export class TurboWarpRuntimeVM {
     let wrapped = listeners.get(listener)
     if (!wrapped) {
       wrapped = (payload, ...args) => {
+        if (this.emittingRuntimeSnapshot !== undefined) {
+          listener(this.emittingRuntimeSnapshot, ...args)
+          return
+        }
         const value = payload as Partial<RuntimeSnapshot> | null
         const isSnapshot = value && typeof value === 'object' && value.project && typeof value.selectedTargetId === 'string' && typeof value.running === 'boolean' && Array.isArray(value.threads)
         listener(isSnapshot ? this.snapshot() : payload, ...args)
@@ -300,6 +307,7 @@ export class TurboWarpRuntimeVM {
   /** TW returns live threads (and undefined for unknown hats), not model snapshots. */
   private startHats(opcode: string, fields: Record<string, unknown> = {}, target?: ScratchTarget | string): RuntimeSnapshot['threads'] {
     this.requireSynchronized()
+    this.cachedFrameSnapshot = undefined
     const runtime = this.engine.runtime as any
     if (typeof runtime.startHats !== 'function') throw new Error('TurboWarp runtime does not support startHats')
     if (Object.values(fields).some(value => typeof value !== 'string')) throw new TypeError('TurboWarp hat match fields must be strings')
@@ -338,6 +346,7 @@ export class TurboWarpRuntimeVM {
       isLoading: () => this.loading,
     })
     const revision = this.generation
+    this.cachedFrameSnapshot = undefined
     this.stepper.step()
     this.notifyFrame(revision)
   }
@@ -354,6 +363,7 @@ export class TurboWarpRuntimeVM {
   private queueProject(runScripts: boolean): void {
     if (this.disposed) throw new Error('TurboWarp runtime is disposed')
     this.stopAll()
+    this.cachedFrameSnapshot = undefined
     const generation = ++this.generation
     this.loading = true
     this.active = false
@@ -390,6 +400,7 @@ export class TurboWarpRuntimeVM {
   stopAll(): void {
     if (this.disposed) throw new Error('TurboWarp runtime is disposed')
     this.stepper?.requestStop()
+    this.cachedFrameSnapshot = undefined
     const shouldCommit = this.live
     ++this.generation
     this.clearBlockExecution()
@@ -487,36 +498,80 @@ export class TurboWarpRuntimeVM {
     return zipSync(files)
   }
 
-  private targetPairs(live: RuntimeSnapshot): Map<string, string> {
+  private computeTargetPairs(
+    runtimeTargets: readonly { id?: string; isStage?: boolean; isClone?: boolean; name?: string }[],
+  ): Map<string, string> {
     const modelTargets = (this.baseline ?? this.model.snapshot()).project.targets.filter(t => !t.isClone)
-    const runtimeTargets = live.project.targets.filter(t => !t.isClone)
+    const originals = runtimeTargets.filter(t => !t.isClone)
     const pairs = new Map<string, string>()
     for (const target of modelTargets) {
-      const candidates = runtimeTargets.filter(t => target.isStage ? t.isStage : !t.isStage && t.name === target.name)
+      const candidates = originals.filter(t => target.isStage ? t.isStage : !t.isStage && t.name === target.name)
       const modelMatches = modelTargets.filter(t => target.isStage ? t.isStage : !t.isStage && t.name === target.name)
       if (target.id && candidates.length === 1 && modelMatches.length === 1 && candidates[0].id) pairs.set(target.id, candidates[0].id!)
     }
     return pairs
   }
 
+  private targetPairs(live: RuntimeSnapshot): Map<string, string> {
+    return this.computeTargetPairs(live.project.targets)
+  }
+
+  private lightweightRuntimeTargets(): { id: string; isStage: boolean; isClone: boolean; name: string; drawableId?: number }[] {
+    const rawTargets = (this.engine.runtime as { targets?: unknown[] } | undefined)?.targets
+    if (!Array.isArray(rawTargets)) return []
+    const targets: { id: string; isStage: boolean; isClone: boolean; name: string; drawableId?: number }[] = []
+    for (let index = 0; index < rawTargets.length; index++) {
+      const raw = rawTargets[index] as { id?: unknown; isStage?: unknown; isOriginal?: unknown; sprite?: { name?: unknown }; drawableID?: unknown } | null | undefined
+      if (!raw || typeof raw.id !== 'string') continue
+      const isStage = Boolean(raw.isStage)
+      const rawName = raw.sprite && typeof raw.sprite === 'object' ? raw.sprite.name : undefined
+      const name = typeof rawName === 'string' && rawName.length > 0 ? rawName : (isStage ? 'Stage' : `Sprite${index}`)
+      targets.push({
+        id: raw.id,
+        isStage,
+        isClone: raw.isOriginal === false,
+        name,
+        drawableId: typeof raw.drawableID === 'number' ? raw.drawableID : undefined,
+      })
+    }
+    return targets
+  }
+
+  /** Map all live drawable targets back to editor IDs in one pass without cloning blocks. */
+  getDrawableTargets(): { targetId: string; drawableId: number; isStage?: boolean }[] {
+    if (!this.live) return []
+    const runtimeTargets = this.lightweightRuntimeTargets()
+    const pairs = this.computeTargetPairs(runtimeTargets)
+    const reverse = new Map<string, string>()
+    for (const [modelId, runtimeId] of pairs) reverse.set(runtimeId, modelId)
+    const result: { targetId: string; drawableId: number; isStage?: boolean }[] = []
+    for (const target of runtimeTargets) {
+      if (target.drawableId === undefined) continue
+      const targetId = target.isClone ? target.id : reverse.get(target.id)
+      if (targetId !== undefined) result.push({ targetId, drawableId: target.drawableId, isStage: target.isStage })
+    }
+    return result
+  }
+
   /** Map editor IDs to TW IDs. Runtime clones retain their TW IDs in snapshots. */
   runtimeTargetId(id: string): string | undefined {
     if (!this.live) return undefined
-    const live = turboWarpSnapshot(this.engine)
-    if (live.project.targets.some(t => t.isClone && t.id === id)) return id
+    const runtimeTargets = this.lightweightRuntimeTargets()
+    if (runtimeTargets.some(t => t.isClone && t.id === id)) return id
     const target = this.model.getTarget(id)
-    return target?.id ? this.targetPairs(live).get(target.id) : undefined
+    return target?.id ? this.computeTargetPairs(runtimeTargets).get(target.id) : undefined
   }
 
   /** Map TW IDs back to the editor IDs used by snapshot and renderer picking. */
   modelTargetId(id: string): string | undefined {
     if (!this.live) return undefined
-    const live = turboWarpSnapshot(this.engine)
-    if (live.project.targets.some(t => t.isClone && t.id === id)) return id
-    return [...this.targetPairs(live)].find(([, runtimeId]) => runtimeId === id)?.[0]
+    const runtimeTargets = this.lightweightRuntimeTargets()
+    if (runtimeTargets.some(t => t.isClone && t.id === id)) return id
+    return [...this.computeTargetPairs(runtimeTargets)].find(([, runtimeId]) => runtimeId === id)?.[0]
   }
 
   private startDrag(id: string): void {
+    this.cachedFrameSnapshot = undefined
     this.draggingTargetId = id
     this.model.startDrag(id)
     const runtimeId = this.runtimeTargetId(id)
@@ -526,6 +581,7 @@ export class TurboWarpRuntimeVM {
   }
 
   private stopDrag(id = this.draggingTargetId ?? ''): void {
+    this.cachedFrameSnapshot = undefined
     this.model.stopDrag(id)
     this.draggingTargetId = undefined
     const runtimeId = this.runtimeTargetId(id)
@@ -536,6 +592,7 @@ export class TurboWarpRuntimeVM {
 
   private postSpriteInfo(data: unknown): void {
     if (!data || typeof data !== 'object') throw new TypeError('Sprite info must be an object')
+    this.cachedFrameSnapshot = undefined
     const value = data as Record<string, unknown>
     const id = String(value.targetId ?? value.id ?? value.name ?? this.draggingTargetId ?? this.model.snapshot().selectedTargetId)
     const runtimeId = this.runtimeTargetId(id)
@@ -555,16 +612,49 @@ export class TurboWarpRuntimeVM {
   /** Host frame callbacks should pass the revision captured when they were scheduled. */
   get revision(): number { return this.generation }
 
-  /** Returns false for disposed, loading, stale or invalidated runtime notifications. */
-  notifyFrame(revision = this.generation): boolean {
-    return this.notifyRuntimeEvent('RUNTIME_STEP', revision)
+  hasActiveThreads(): boolean {
+    const threads = (this.engine.runtime as { threads?: Array<{ updateMonitor?: boolean; isKilled?: boolean; status?: number }> } | undefined)?.threads
+    return Array.isArray(threads) && threads.some(t => !t.updateMonitor && !t.isKilled && t.status !== 4)
   }
 
-  notifyRuntimeEvent(event: 'RUNTIME_STEP' | 'TARGETS_UPDATE' | 'MONITORS_UPDATE' | 'PROJECT_RUN_START' | 'PROJECT_RUN_STOP', revision = this.generation): boolean {
+  /** Returns false for disposed, loading, stale or invalidated runtime notifications. */
+  notifyFrame(revision = this.generation, options?: { throttleSnapshotMs?: number }): boolean {
+    return this.notifyRuntimeEvent('RUNTIME_STEP', revision, options)
+  }
+
+  notifyRuntimeEvent(
+    event: 'RUNTIME_STEP' | 'TARGETS_UPDATE' | 'MONITORS_UPDATE' | 'PROJECT_RUN_START' | 'PROJECT_RUN_STOP',
+    revision = this.generation,
+    options?: { throttleSnapshotMs?: number },
+  ): boolean {
     if (this.disposed || this.loading || !this.live || revision !== this.generation) return false
-    if (event === 'PROJECT_RUN_START') this.active = true
-    if (event === 'PROJECT_RUN_STOP') this.active = false
-    this.model.emit(event, this.snapshot())
+    if (event === 'PROJECT_RUN_START') {
+      this.active = true
+      this.cachedFrameSnapshot = undefined
+    } else if (event === 'PROJECT_RUN_STOP') {
+      this.active = false
+      this.cachedFrameSnapshot = undefined
+    }
+    const throttleMs = options?.throttleSnapshotMs ?? 0
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const emitRuntimeSnapshot = (snap: RuntimeSnapshot) => {
+      const previous = this.emittingRuntimeSnapshot
+      this.emittingRuntimeSnapshot = snap
+      try {
+        this.model.emit(event, snap)
+      } finally {
+        this.emittingRuntimeSnapshot = previous
+      }
+    }
+    if (throttleMs > 0 && this.cachedFrameSnapshot && now - this.cachedFrameSnapshot.at < throttleMs) {
+      const running = this.active && this.hasActiveThreads()
+      const cached = this.cachedFrameSnapshot.snapshot
+      emitRuntimeSnapshot(running === cached.running ? cached : { ...cached, running })
+      return true
+    }
+    const snap = this.snapshot()
+    this.cachedFrameSnapshot = { snapshot: snap, at: now }
+    emitRuntimeSnapshot(snap)
     return true
   }
 
@@ -573,7 +663,10 @@ export class TurboWarpRuntimeVM {
     if (this.disposed) throw new Error('TurboWarp runtime is disposed')
     const events = ['TARGETS_UPDATE', 'MONITORS_UPDATE', 'PROJECT_RUN_START', 'PROJECT_RUN_STOP'] as const
     const listeners = events.map(event => {
-      const listener = () => { this.notifyRuntimeEvent(event) }
+      const listener = () => {
+        const throttleSnapshotMs = (event === 'MONITORS_UPDATE' || event === 'TARGETS_UPDATE') && this.active ? 200 : 0
+        this.notifyRuntimeEvent(event, this.generation, throttleSnapshotMs ? { throttleSnapshotMs } : undefined)
+      }
       source.on(event, listener)
       return { event, listener }
     })

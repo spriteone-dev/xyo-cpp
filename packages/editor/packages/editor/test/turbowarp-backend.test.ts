@@ -210,3 +210,67 @@ test('skips full project reload on workspace-only block edits', async () => {
   expect(calls.filter((x) => x === 'load')).toHaveLength(1)
   await backend.dispose!()
 })
+test('skips idle RUNTIME_STEP snapshots and throttles active-frame snapshots during rapid RAF ticks', async () => {
+  setup()
+  const rafQueue: FrameRequestCallback[] = []
+  globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+    rafQueue.push(cb)
+    return rafQueue.length
+  }
+  const backend = createTurboWarpBackend(namespace)
+  let steps = 0
+  backend.vm.on('RUNTIME_STEP', () => {
+    steps += 1
+  })
+  const synced = new Promise<void>((resolve) => {
+    const off = backend.vm.on('TURBOWARP_PROJECT_SYNCED', () => {
+      off()
+      resolve()
+    })
+  })
+  backend.renderer.attachCanvas(canvas)
+  await synced
+
+  // Idle ticks must not emit RUNTIME_STEP snapshots.
+  const idleTicks = rafQueue.splice(0)
+  for (const tick of idleTicks) tick(16)
+  expect(steps).toBe(0)
+
+  // Spy on VM target cloning inside turboWarpSnapshot by tracking blocks getter access when active.
+  let blockClones = 0
+  const stage = backend.vm.snapshot().project.targets.find((t) => t.isStage)!
+  const runtime = VM.latest.runtime as { targets: unknown[]; threads?: unknown[] }
+  const blocksObj = {
+    get _blocks() {
+      blockClones += 1
+      return {}
+    },
+  }
+  runtime.targets.push({
+    id: 'tw-stage',
+    isOriginal: true,
+    isStage: true,
+    sprite: { name: stage.name, costumes: [], sounds: [] },
+    variables: {},
+    blocks: blocksObj,
+  })
+  runtime.threads = [{ updateMonitor: false, isKilled: false, status: 0, target: { sprite: { name: stage.name } }, topBlock: 'hat' }]
+
+  for (let i = 0; i < 5; i += 1) {
+    const next = rafQueue.splice(0)
+    for (const tick of next) tick(16 * (i + 2))
+  }
+  expect(steps).toBe(5)
+  expect(blockClones).toBe(1)
+
+  // Returning to idle emits one settling step and stops snapshotting thereafter.
+  runtime.threads = []
+  const settle = rafQueue.splice(0)
+  for (const tick of settle) tick(120)
+  expect(steps).toBe(6)
+  const afterIdle = rafQueue.splice(0)
+  for (const tick of afterIdle) tick(136)
+  expect(steps).toBe(6)
+
+  await backend.dispose!()
+})

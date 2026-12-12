@@ -443,13 +443,12 @@
   import {
     animateStageFullscreenTransition,
     applyMonitorSliderInput,
+    createStagePointerController,
     createStageResizeSynchronizer,
     isQuestionInput as isStageQuestionInput,
     isScratchRuntimeKey,
     nextMonitorMode,
     promptMonitorSliderLimit,
-    stagePointerData as computeStagePointerData,
-    stagePointerPosition as computeStagePointerPosition,
   } from './lib/stage-interactions'
   import {
     assetBytes,
@@ -3883,24 +3882,12 @@
   let draggedCodeSourceTarget = ''
   let draggedCostumeIndex: number | undefined
   let draggedSoundIndex: number | undefined
-  let stageSpriteDrag:
-    | {
-        targetId: string
-        pointerId: number
-        startClientX: number
-        startClientY: number
-        offsetX: number
-        offsetY: number
-        moved: boolean
-      }
-    | undefined
   let stagePaneResize:
     | {
         startClientX: number
         startWidth: number
       }
     | undefined
-  let suppressNextStageClick = false
   let spriteContextMenu: { name: string; x: number; y: number } | undefined
   let libraryPanel: LibraryPanel
   let libraryHistoryOpen = false
@@ -4828,7 +4815,6 @@
     window.addEventListener('keydown', handleKeyDown, { capture: true })
     window.addEventListener('keyup', handleKeyUp, { capture: true })
     window.addEventListener('blur', handleWindowBlurForNudge)
-    window.addEventListener('blur', cancelStageSpriteDrag)
     window.addEventListener('blur', clearQuestionKeys)
     window.addEventListener('popstate', handleHistoryPop)
     window.addEventListener('beforeunload', handleBitmapPendingBeforeUnload)
@@ -4864,6 +4850,7 @@
     endStagePaneResize()
     cancelContinuousFlyoutScroll()
     cancelToolboxCategorySync()
+    stagePointer.dispose()
     resizeObserver?.disconnect()
     if (blocklyPointerUpHandler) blocklyHost?.removeEventListener('pointerup', blocklyPointerUpHandler)
     if (blocklySelectedCategoryPointerDownHandler) {
@@ -4888,7 +4875,6 @@
     window.removeEventListener('keydown', handleKeyDown, { capture: true })
     window.removeEventListener('keyup', handleKeyUp, { capture: true })
     window.removeEventListener('blur', handleWindowBlurForNudge)
-    window.removeEventListener('blur', cancelStageSpriteDrag)
     window.removeEventListener('blur', clearQuestionKeys)
     window.removeEventListener('popstate', handleHistoryPop)
     window.removeEventListener('beforeunload', handleBitmapPendingBeforeUnload)
@@ -21791,101 +21777,38 @@
     return `left:${left}%;top:${top}%;transform:translate(-50%,-50%) rotate(${(target.direction ?? 90) - 90}deg);`
   }
 
-  function stagePointerPosition(event: MouseEvent | PointerEvent): { x: number; y: number } {
-    return computeStagePointerPosition(stageCanvas, event)
-  }
-
-  function stagePointerData(event: MouseEvent | PointerEvent) {
-    return computeStagePointerData(stageCanvas, event)
-  }
-
-  function pickSprite(event: MouseEvent) {
-    if (suppressNextStageClick) {
-      suppressNextStageClick = false
-      event.preventDefault()
-      return
-    }
-    const { x, y } = stagePointerPosition(event)
-    const picked = renderer.pick(x, y)
-    if (picked) {
-      vm.selectTarget(picked)
-    }
-  }
-
-  function updateMouse(event: MouseEvent | PointerEvent, patch: Record<string, unknown> = {}) {
-    const data = {
-      ...stagePointerData(event),
-      isDown: event.buttons > 0,
-      down: event.buttons > 0,
-      buttons: event.buttons,
-      ...patch,
-    }
-    if (runtimeInWorker) runtimeWorker.postMouse(data)
-    else vm.postMouse(data)
-  }
-
-  function beginStageSpriteDrag(event: PointerEvent) {
-    suppressNextStageClick = false
-    updateMouse(event)
-    if (stageSpriteDrag) cancelStageSpriteDrag()
-    if (event.button !== 0) return
-    const { x, y } = stagePointerPosition(event)
-    const picked = renderer.pick(x, y)
-    if (!picked) return
-    const target = vm.getTarget(picked)
-    if (!target || target.isStage) return
-    vm.selectTarget(target.id ?? target.name)
-    if (runtimeInWorker) runtimeWorker.startDrag(target.id ?? target.name)
-    else vm.startDrag(target.id ?? target.name)
-    stageCanvas.setPointerCapture(event.pointerId)
-    stageSpriteDrag = {
-      targetId: target.id ?? target.name,
-      pointerId: event.pointerId,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
-      offsetX: x - (target.x ?? 0),
-      offsetY: y - (target.y ?? 0),
-      moved: false,
-    }
-  }
-
-  function dragStageSprite(event: PointerEvent) {
-    updateMouse(event)
-    if (!stageSpriteDrag || stageSpriteDrag.pointerId !== event.pointerId) return
-    if (!stageSpriteDrag.moved && Math.hypot(event.clientX - stageSpriteDrag.startClientX, event.clientY - stageSpriteDrag.startClientY) < 4) return
-    const { x, y } = stagePointerPosition(event)
-    const next = renderer.getFencedPositionOfDrawable(stageSpriteDrag.targetId, [
-      x - stageSpriteDrag.offsetX,
-      y - stageSpriteDrag.offsetY,
-    ])
-    const target = vm.getTarget(stageSpriteDrag.targetId)
-    if (!target) return
-    if (Math.abs((target.x ?? 0) - next[0]) > 0.01 || Math.abs((target.y ?? 0) - next[1]) > 0.01) {
-      stageSpriteDrag.moved = true
-      const data = { targetId: stageSpriteDrag.targetId, x: next[0], y: next[1] }
+  const stagePointer = createStagePointerController({
+    getCanvas: () => stageCanvas,
+    getRenderer: () => renderer,
+    getTarget: (id) => vm.getTarget(id),
+    isRunning: () => snapshot.running,
+    allowSelectOnClick: true,
+    dragStoppedSprites: true,
+    postMouse: (data) => {
+      if (runtimeInWorker) runtimeWorker.postMouse(data)
+      else vm.postMouse(data)
+    },
+    selectTarget: (targetId) => vm.selectTarget(targetId),
+    startDrag: (targetId) => {
+      if (runtimeInWorker) runtimeWorker.startDrag(targetId)
+      else vm.startDrag(targetId)
+    },
+    stopDrag: (targetId) => {
+      if (runtimeInWorker) runtimeWorker.stopDrag(targetId)
+      else vm.stopDrag(targetId)
+    },
+    postSpriteInfo: (data) => {
       if (runtimeInWorker) runtimeWorker.postSpriteInfo(data)
       else vm.postSpriteInfo(data)
-    }
-  }
+    },
+  })
 
-  function endStageSpriteDrag(event: PointerEvent) {
-    updateMouse(event, { wasDragged: stageSpriteDrag?.moved === true })
-    if (!stageSpriteDrag || stageSpriteDrag.pointerId !== event.pointerId) return
-    suppressNextStageClick = true
-    if (runtimeInWorker) runtimeWorker.stopDrag(stageSpriteDrag.targetId)
-    else vm.stopDrag(stageSpriteDrag.targetId)
-    if (stageCanvas.hasPointerCapture(event.pointerId)) stageCanvas.releasePointerCapture(event.pointerId)
-    stageSpriteDrag = undefined
-  }
-
-  function cancelStageSpriteDrag(event?: PointerEvent | Event) {
-    if (!stageSpriteDrag) return
-    if (runtimeInWorker) runtimeWorker.stopDrag(stageSpriteDrag.targetId)
-    else vm.stopDrag(stageSpriteDrag.targetId)
-    const pointerId = event instanceof PointerEvent ? event.pointerId : stageSpriteDrag.pointerId
-    if (stageCanvas?.hasPointerCapture?.(pointerId)) stageCanvas.releasePointerCapture(pointerId)
-    stageSpriteDrag = undefined
-  }
+  const pickSprite = (event: MouseEvent) => stagePointer.pickSprite(event)
+  const updateMouse = (event: MouseEvent | PointerEvent) => stagePointer.updateMouse(event)
+  const beginStageSpriteDrag = (event: PointerEvent) => stagePointer.beginDrag(event)
+  const dragStageSprite = (event: PointerEvent) => stagePointer.moveDrag(event)
+  const endStageSpriteDrag = (event: PointerEvent) => stagePointer.endDrag(event)
+  const cancelStageSpriteDrag = (event?: PointerEvent | Event) => stagePointer.cancelDrag(event)
 
   const questionKeys = new Set<string>()
   const runtimeKeys = new Set<string>()
