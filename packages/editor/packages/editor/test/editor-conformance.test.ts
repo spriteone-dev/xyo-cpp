@@ -242,6 +242,13 @@ describe('editor browser conformance', () => {
     ]) {
       await currentPage.setViewportSize({ width: viewport.width, height: viewport.height })
       await currentPage.goto(baseUrl, { waitUntil: 'networkidle' })
+      const toggle = currentPage.getByRole('button', { name: 'ステージ', exact: true })
+      if (viewport.width < 1024) {
+        expect(await currentPage.getByTestId('stage-pane').isVisible()).toBe(false)
+        await toggle.click()
+      } else {
+        expect(await toggle.isVisible()).toBe(false)
+      }
       await currentPage.getByTestId('stage-canvas').waitFor({ state: 'visible' })
       const screenshotPath = join(artifactRoot, `${viewport.name}.png`)
       await currentPage.screenshot({ path: screenshotPath, fullPage: true })
@@ -609,13 +616,16 @@ describe('editor browser conformance', () => {
     }
 
     await expectScrollbarAtPaletteEdge()
-    for (const width of ['70%', '90%', '100%']) {
+    await currentPage.setViewportSize({ width: 800, height: 948 })
+    await currentPage.locator('.blocklyToolboxCategory', { hasText: '動き' }).first().click()
+    await expectScrollbarAtPaletteEdge()
+    for (const width of ['', '70%', '90%', '100%']) {
       await currentPage.getByTestId('blockly-host').evaluate((host, value) => {
         const flyout = host.querySelector<SVGSVGElement>('.blocklyToolboxFlyout')!
         const scrollbar = [...host.querySelectorAll<SVGElement>('.blocklyFlyoutScrollbar')]
           .find((element) => element.getBoundingClientRect().height > 0 && element.getBoundingClientRect().left > flyout.getBoundingClientRect().left)!
         scrollbar.style.transform = 'translate(10000px, 0px)'
-        host.style.width = value
+        if (value) host.style.width = value
       }, width)
       await expectScrollbarAtPaletteEdge()
     }
@@ -710,12 +720,27 @@ describe('editor browser conformance', () => {
   it('keeps renderer resize and pixel matrix stable across viewport and stage size changes', async () => {
     const currentPage = requirePage()
     for (const viewport of [
+      { width: 828, height: 1044 },
       { width: 390, height: 844 },
       { width: 1280, height: 800 },
       { width: 1600, height: 900 },
     ]) {
       await currentPage.setViewportSize(viewport)
       await currentPage.goto(baseUrl, { waitUntil: 'networkidle' })
+      const toggle = currentPage.getByRole('button', { name: 'ステージ', exact: true })
+      if (viewport.width < 1024) {
+        expect(await currentPage.getByTestId('stage-pane').isVisible()).toBe(false)
+        const extension = currentPage.getByTestId('open-extension-library')
+        await extension.click({ trial: true, timeout: 3000 })
+        const button = (await toggle.boundingBox())!
+        expect(button.x).toBeGreaterThan(viewport.width / 2)
+        expect(button.x + button.width).toBeCloseTo(viewport.width)
+        const bounds = (await extension.boundingBox())!
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(button.y)
+        await toggle.click()
+      } else {
+        expect(await toggle.isVisible()).toBe(false)
+      }
       await currentPage.getByTestId('stage-canvas').waitFor({ state: 'visible' })
       await expectStageMatrix(currentPage)
       // Current stage size control is the resizable stage pane handle
@@ -750,6 +775,12 @@ describe('editor browser conformance', () => {
         )
       }
       await expectStageMatrix(currentPage)
+      if (viewport.width < 1024) {
+        await currentPage.getByLabel('Sprite x', { exact: true }).waitFor()
+        await toggle.click()
+        expect(await currentPage.getByTestId('editor-workspace').isVisible()).toBe(true)
+        await currentPage.getByTestId('stage-pane').waitFor({ state: 'hidden' })
+      }
     }
   }, 30000)
 
@@ -935,6 +966,7 @@ describe('editor browser conformance', () => {
     const currentPage = requirePage()
     await currentPage.setViewportSize({ width: 900, height: 650 })
     await currentPage.goto(baseUrl, { waitUntil: 'networkidle' })
+    await currentPage.getByRole('button', { name: 'ステージ', exact: true }).click()
     await currentPage.getByTestId('stage-canvas').waitFor({ state: 'visible' })
 
     await currentPage

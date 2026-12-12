@@ -26,6 +26,7 @@
   import CodeEditor from './features/CodeEditor/CodeEditor.svelte'
   import SoundEditor from './features/SoundEditor/SoundEditor.svelte'
   import StagePanel from './features/Stage/StagePanel.svelte'
+  import StageToggle from './features/Stage/StageToggle.svelte'
   import SpritePane from './features/Targets/SpritePane.svelte'
   import { createTargetThumbnails } from './features/Targets/target-thumbnails'
   import { createThumbnailThrottle } from './lib/thumbnail-throttle'
@@ -554,6 +555,8 @@
   let selectedTab: EditorTab = 'code'
   let selectedExternalTabId = context.tabs?.[0]?.id ?? ''
   let stageFullscreen = false
+  let stageOpen = false
+  let stagePaneElement: HTMLElement
   let workspaceExpanded = false
   let stagePaneWidth = 540
   let pluginState: PluginEditorState = {
@@ -22910,7 +22913,8 @@
     const scrollbarRect = scrollbar.getBoundingClientRect()
     const targetLeft = flyoutRect.left + toolboxFlyoutWidth - scrollbarRect.width - 3
     const [currentX, currentY] = svgTranslate(scrollbar)
-    scrollbar.style.transform = `translate(${currentX + targetLeft - scrollbarRect.left}px, ${currentY}px)`
+    scrollbar.classList.add('palette-scrollbar')
+    scrollbar.style.setProperty('--palette-scrollbar-position', `translate(${currentX + targetLeft - scrollbarRect.left}px, ${currentY}px)`)
   }
 
   function scrollContinuousFlyoutToCategory(categoryName?: string) {
@@ -23981,7 +23985,10 @@
       onkeydown={adjustStagePaneWidth}
     ></button>
 
-    <aside data-testid="stage-pane" class={`${workspaceExpanded ? 'hidden' : 'flex'} min-h-0 flex-col overflow-hidden border-t border-[#b8c6d8] bg-[#e8f1fc] lg:border-t-0 ${stageFullscreen ? 'fixed inset-0 z-50 border-0 lg:border-0' : ''}`}>
+    {#if !workspaceExpanded && !stageFullscreen}
+      <StageToggle bind:open={stageOpen} />
+    {/if}
+    <aside bind:this={stagePaneElement} id="stage-pane" class:stage-drawer={!stageFullscreen} class:stage-open={stageOpen} data-testid="stage-pane" class={`${workspaceExpanded ? 'hidden' : 'flex'} min-h-0 flex-col overflow-hidden border-t border-[#b8c6d8] bg-[#e8f1fc] lg:border-t-0 ${stageFullscreen ? 'fixed inset-0 z-50 border-0 lg:border-0' : ''}`}>
       <StagePanel
         bind:stageCanvas
         {stageFullscreen}

@@ -81,29 +81,52 @@ body {
   overflow: hidden;
 }
 
-/* Responsive editor shell (layout-only, no paint/vector logic).
- * Mobile/tablet (<1024px): stack workspace above stage and scroll the shell
- * vertically. The old `minmax(0, 1fr) / auto` pair let a tall stage steal
- * every pixel (workspace collapsed to 0px, paint surface height 0, tabs
- * covered by the stage so Costumes/More were unreachable). Both rows are
- * `auto` now with a guaranteed workspace minimum, so editor + stage stay
- * reachable via shell scroll and nothing hides under sticky overlays.
- */
-.editor-shell {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  overflow-y: auto;
-  overflow-x: clip;
-  overscroll-behavior-y: contain;
-  scrollbar-gutter: stable;
+@media (width < 1024px) {
+  .editor-shell > [data-testid='editor-workspace'],
+  .stage-drawer {
+    grid-area: 1 / 1;
+  }
+
+  .editor-shell:has(> .stage-drawer.stage-open:not(.hidden)) > [data-testid='editor-workspace'] {
+    visibility: hidden;
+  }
+
+  .stage-drawer {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    transform: translateY(100%);
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .stage-drawer.stage-open {
+    transform: translateY(0);
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .stage-drawer > section:first-child {
+    width: min(100%, 540px);
+    margin-inline: auto;
+  }
+
+  .stage-drawer > section:last-child {
+    min-height: 26rem;
+  }
 }
 
-[data-testid='editor-workspace'] {
-  min-height: 32rem;
-}
+@media (width < 1024px) and (prefers-reduced-motion: no-preference) {
+  .editor-shell:has(> .stage-drawer.stage-open:not(.hidden)) > [data-testid='editor-workspace'] {
+    transition: visibility 0s linear 180ms;
+  }
 
-[data-testid='stage-pane'] {
-  overflow: visible;
+  .stage-drawer {
+    transition: transform 180ms ease-in, visibility 0s linear 180ms;
+  }
+
+  .stage-drawer.stage-open {
+    transition: transform 180ms ease-out, visibility 0s linear 0s;
+  }
 }
 
 @media (min-width: 1024px) {
@@ -253,7 +276,7 @@ body.is-resizing-stage-pane * {
   background: var(--app-surface);
   border-right: 1px solid var(--app-border);
   color: var(--app-text-muted);
-  padding: 9px 0 52px;
+  padding: 9px 0 56px;
   scrollbar-width: thin;
   scrollbar-color: #cfcfd2 transparent;
 }
@@ -488,6 +511,11 @@ body.is-resizing-stage-pane * {
 .blocklyDropdownField > text {
   fill: #ffffff !important;
   font-weight: 700;
+}
+
+/* Blockly rewrites the inline transform when the flyout content changes. */
+.blocklyFlyoutScrollbar.palette-scrollbar {
+  transform: var(--palette-scrollbar-position) !important;
 }
 
 .blocklyScrollbarHandle {
