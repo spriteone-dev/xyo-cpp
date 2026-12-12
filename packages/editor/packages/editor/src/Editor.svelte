@@ -4177,6 +4177,7 @@
   }
 
   const refresh = (next = vm.snapshot(), source: 'main' | 'worker' = 'main', draw = true) => {
+    if (next === snapshot) return
     // Direct-VM hostile hook: retain staged work BEFORE the Svelte snapshot
     // swap triggers any canvas reload/teardown. Detects stable
     // identity/projectGeneration drift via the live VM + incoming snapshot,
@@ -22298,9 +22299,8 @@
         return
       }
       if (
-        event.type === Blockly.Events.BLOCK_DRAG ||
+        (event.type === Blockly.Events.BLOCK_DRAG && (event as Blockly.Events.BlockDrag).isStart) ||
         event.type === Blockly.Events.BLOCK_MOVE ||
-        event.type === Blockly.Events.VIEWPORT_CHANGE ||
         event.type === Blockly.Events.BLOCK_DELETE
       ) {
         Blockly.DropDownDiv.hideIfOwner(visualReportOwner)
