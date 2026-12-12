@@ -1,4 +1,4 @@
-import type { RuntimeSnapshot, ScratchBounds, ScratchCostume, ScratchSound } from '@hikkaku/vm'
+import type { RuntimeSnapshot, ScratchBlock, ScratchBounds, ScratchCostume, ScratchSound } from '@hikkaku/vm'
 import { parseSvgRootGeometryBytes, sanitizeSvgByteStream } from '@hikkaku/vm'
 import type { RuntimeVM } from './runtime-backends'
 
@@ -131,12 +131,12 @@ export class RuntimeWorkerController {
     this.postRuntimeCommand({ type: 'step' })
   }
 
-  toggleScript(topBlockId: string, targetId: string): void {
-    this.postRuntimeCommand({ type: 'toggleScript', topBlockId, targetId })
+  toggleScript(topBlockId: string, targetId: string, blocks?: Record<string, ScratchBlock>): void {
+    this.postRuntimeCommand({ type: 'toggleScript', topBlockId, targetId, blocks })
   }
 
-  reportBlockValue(blockId: string, targetId: string): void {
-    this.postRuntimeCommand({ type: 'reportBlockValue', blockId, targetId })
+  reportBlockValue(blockId: string, targetId: string, blocks?: Record<string, ScratchBlock>): void {
+    this.postRuntimeCommand({ type: 'reportBlockValue', blockId, targetId, blocks })
   }
 
   setTurboMode(enabled: boolean): void {

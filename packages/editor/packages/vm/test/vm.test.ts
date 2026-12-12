@@ -221,6 +221,38 @@ describe('ScratchVM clean-room core', () => {
     expect(vm.getTarget('Sprite1')?.x).toBe(9)
   })
 
+  it('runs and reports transient flyout blocks without mutating target blocks', () => {
+    const vm = new ScratchVM()
+    const project = createDefaultProject()
+    const sprite = project.targets[1]!
+    sprite.blocks = {}
+    vm.loadProject(project)
+
+    const flyoutMoveBlocks = {
+      flyoutMove: { opcode: 'motion_movesteps', next: null, parent: null, topLevel: true, inputs: { STEPS: [1, [4, '25']] } },
+    }
+    const thread = vm.toggleScript('flyoutMove', 'Sprite1', flyoutMoveBlocks)
+    expect(thread?.currentBlockId).toBe('flyoutMove')
+    vm.step()
+    expect(vm.getTarget('Sprite1')?.x).toBe(25)
+    expect(vm.getTarget('Sprite1')?.blocks).toEqual({})
+
+    const flyoutReporterBlocks = {
+      flyoutAdd: {
+        opcode: 'operator_add',
+        next: null,
+        parent: null,
+        topLevel: true,
+        inputs: { NUM1: [1, [4, '10']], NUM2: [1, [4, '15']] },
+      },
+    }
+    const reported: Array<{ id: string; value: string }> = []
+    vm.on('VISUAL_REPORT', (payload) => reported.push(payload as { id: string; value: string }))
+    expect(vm.reportBlockValue('flyoutAdd', 'Sprite1', flyoutReporterBlocks)).toBe(25)
+    expect(reported).toEqual([{ id: 'flyoutAdd', value: '25' }])
+    expect(vm.getTarget('Sprite1')?.blocks).toEqual({})
+  })
+
   it('allows motion blocks to place sprites outside the stage', () => {
     const vm = new ScratchVM()
     const project = createDefaultProject()

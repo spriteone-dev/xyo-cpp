@@ -2,6 +2,7 @@ import {
   ScratchCanvasRenderer,
   ScratchVM,
   type RuntimeSnapshot,
+  type ScratchBlock,
   type ScratchBounds,
   type ScratchSound,
 } from '@hikkaku/vm'
@@ -16,8 +17,8 @@ type RuntimeWorkerCommand =
   | { type: 'probeSvg'; targetName?: string; syncId?: number }
   | { type: 'stopAll'; syncId?: number }
   | { type: 'step'; syncId?: number }
-  | { type: 'toggleScript'; topBlockId: string; targetId: string; syncId?: number }
-  | { type: 'reportBlockValue'; blockId: string; targetId: string; syncId?: number }
+  | { type: 'toggleScript'; topBlockId: string; targetId: string; blocks?: Record<string, ScratchBlock>; syncId?: number }
+  | { type: 'reportBlockValue'; blockId: string; targetId: string; blocks?: Record<string, ScratchBlock>; syncId?: number }
   | { type: 'setTurboMode'; enabled: boolean; syncId?: number }
   | { type: 'answerPrompt'; value: string; syncId?: number }
   | { type: 'postMouse'; data: unknown; syncId?: number }
@@ -255,12 +256,12 @@ self.onmessage = async (event: MessageEvent<RuntimeWorkerCommand>) => {
         vm.step()
         break
       case 'toggleScript':
-        vm.toggleScript(command.topBlockId, command.targetId)
+        vm.toggleScript(command.topBlockId, command.targetId, command.blocks)
         if (vm.isRunning()) beginFrameTimer()
         else stopFrameTimer()
         break
       case 'reportBlockValue':
-        vm.reportBlockValue(command.blockId, command.targetId)
+        vm.reportBlockValue(command.blockId, command.targetId, command.blocks)
         break
       case 'setTurboMode':
         vm.setTurboMode(command.enabled)

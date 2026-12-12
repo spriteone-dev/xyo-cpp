@@ -1271,6 +1271,17 @@ export function workspaceToScratchBlocks(workspace: BlocklyModule.WorkspaceSvg, 
   return { ...blocks, ...syntheticShadows }
 }
 
+export function blockStackToScratchBlocks(rootBlock: BlocklyModule.BlockSvg, target?: ModuleScratchTarget, stage?: ModuleScratchTarget): Record<string, ModuleScratchBlock> {
+  const blocks: Record<string, ModuleScratchBlock> = {}
+  const syntheticShadows: Record<string, ModuleScratchBlock> = {}
+  for (const block of rootBlock.getDescendants(false) as BlocklyModule.BlockSvg[]) {
+    if (block.isShadow() && !shouldSerializeShadowBlock(block)) continue
+    if (!block.isShadow() && block !== rootBlock && block.getParent() && primitiveReporterLiteral(block)) continue
+    blocks[block.id] = blockToScratch(block, target, stage, syntheticShadows)
+  }
+  return { ...blocks, ...syntheticShadows }
+}
+
 function preserveProcedurePrototypeArgumentShadows(blocks: Record<string, ModuleScratchBlock>, target?: ModuleScratchTarget) {
   const sourceBlocks = target?.blocks ?? {}
   for (const [id, block] of Object.entries(sourceBlocks)) {

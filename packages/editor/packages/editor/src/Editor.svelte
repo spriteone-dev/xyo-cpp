@@ -419,7 +419,7 @@
   } from './features/costumes/bitmap-text'
   import { scratchKeyName } from './features/input/scratch-key'
   import { concatBytes, extractSoundSelection, replaceSoundSelection as replaceWavSelection, selectionAfterTransform, soundSelectionByteRange as wavSelectionByteRange, transformWav as transformWavBytes, wavPeaks, wavWithSamples } from './features/sounds/wav'
-  import { applyScratchFields, attachScratchBlockState, makeToolbox, monitorCallbackKey, monitorableReporterSpecs, registerScratchBlocklyBlocks, workspaceToScratchBlocks } from './lib/blockly-adapter'
+  import { applyScratchFields, attachScratchBlockState, blockStackToScratchBlocks, makeToolbox, monitorCallbackKey, monitorableReporterSpecs, registerScratchBlocklyBlocks, workspaceToScratchBlocks } from './lib/blockly-adapter'
   import { literalShadowTypeForInput, scratchMenuShadowFieldName } from './lib/block-input-specs'
   import { costumeLibrary, extensionLibrary, soundLibrary, spriteLibrary } from './lib/editor-libraries'
   import type { AssetHistoryEntry, BitmapTool, EditorTab, LibraryItem, LibraryPanel, SoundEffect, VectorObjectInfo, VectorResizeHandle } from './lib/editor-types'
@@ -22272,6 +22272,7 @@
     registerDataMonitorCallbacks()
     tick().then(() => {
       keepToolboxExpanded()
+      ensureFlyoutClickListener()
       renderMonitorCheckboxesInFlyout()
     })
     blocklyPointerUpHandler = () => requestAnimationFrame(() => {
@@ -22576,6 +22577,7 @@
     const selected = toolbox.getSelectedItem?.()
     const flyout = toolbox.getFlyout?.()
     flyout?.setAutoClose?.(false)
+    ensureFlyoutClickListener()
     const flyoutVisible = flyout?.isVisible?.() === true
     if (selected && flyoutVisible && !forceRefresh) {
       const selectedName = toolboxItemName(selected)
@@ -22833,30 +22835,50 @@
     return [Number(translate?.[1] ?? 0), Number(translate?.[2] ?? 0)]
   }
 
-  function handleBlocklyClick(event: Blockly.Events.Abstract) {
-    if (!selectedTarget || selectedTarget.isStage || !workspace) return
+  const boundFlyoutWorkspaces = new WeakSet<Blockly.WorkspaceSvg>()
+
+  function ensureFlyoutClickListener() {
+    const flyoutWorkspace = workspace?.getFlyout()?.getWorkspace()
+    if (!flyoutWorkspace || boundFlyoutWorkspaces.has(flyoutWorkspace)) return
+    boundFlyoutWorkspaces.add(flyoutWorkspace)
+    flyoutWorkspace.addChangeListener((event) => {
+      if (loadingBlockly) return
+      if (event.type === Blockly.Events.CLICK) {
+        handleBlocklyClick(event, flyoutWorkspace)
+      }
+    })
+  }
+
+  function handleBlocklyClick(event: Blockly.Events.Abstract, sourceWorkspace: Blockly.WorkspaceSvg | undefined = workspace) {
+    if (!selectedTarget || selectedTarget.isStage || !workspace || !sourceWorkspace) return
     const click = event as Blockly.Events.Abstract & { blockId?: string; targetType?: string }
     if (click.targetType !== 'block' || !click.blockId) return
-    const block = workspace.getBlockById(click.blockId) as Blockly.BlockSvg | null
-    if (!block || block.isInFlyout) return
+    let block = sourceWorkspace.getBlockById(click.blockId) as Blockly.BlockSvg | null
+    while (block?.isShadow()) {
+      block = block.getParent() as Blockly.BlockSvg | null
+    }
+    if (!block) return
+    const isFlyout = sourceWorkspace !== workspace || block.isInFlyout
     const targetId = selectedTarget.id ?? selectedTarget.name
     if (block.outputConnection) {
-      if (runtimeInWorker) runtimeWorker.reportBlockValue(block.id, targetId)
+      const flyoutBlocks = isFlyout ? blockStackToScratchBlocks(block, selectedTarget, stage) : undefined
+      if (runtimeInWorker) runtimeWorker.reportBlockValue(block.id, targetId, flyoutBlocks)
       else {
         try {
-          vm.reportBlockValue(block.id, targetId)
+          vm.reportBlockValue(block.id, targetId, flyoutBlocks)
         } catch (error) {
           status = error instanceof Error ? error.message : String(error)
         }
       }
       return
     }
-    const rootBlock = (block?.getRootBlock() ?? block) as Blockly.BlockSvg | null
-    if (!rootBlock || rootBlock.isInFlyout) return
-    if (runtimeInWorker) runtimeWorker.toggleScript(rootBlock.id, targetId)
+    const rootBlock = (block.getRootBlock() ?? block) as Blockly.BlockSvg | null
+    if (!rootBlock) return
+    const flyoutBlocks = isFlyout ? blockStackToScratchBlocks(rootBlock, selectedTarget, stage) : undefined
+    if (runtimeInWorker) runtimeWorker.toggleScript(rootBlock.id, targetId, flyoutBlocks)
     else {
       try {
-        vm.toggleScript(rootBlock.id, targetId)
+        vm.toggleScript(rootBlock.id, targetId, flyoutBlocks)
       } catch (error) {
         status = error instanceof Error ? error.message : String(error)
         return
@@ -22868,7 +22890,7 @@
   function showVisualReport(blockId: string, value: string) {
     status = `Value: ${value}`
     if (!workspace || !blocklyHost) return
-    const block = workspace.getBlockById(blockId) as Blockly.BlockSvg | null
+    const block = (workspace.getBlockById(blockId) ?? workspace.getFlyout()?.getWorkspace()?.getBlockById(blockId)) as Blockly.BlockSvg | null
     const blockRoot = block?.getSvgRoot()
     if (!blockRoot) return
     const hostRect = blocklyHost.getBoundingClientRect()

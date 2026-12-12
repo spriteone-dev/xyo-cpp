@@ -677,6 +677,7 @@ type StatementInfo = {
 interface RuntimeThread {
   target: ScratchTarget
   topBlockId: string
+  blockMap?: Record<string, ScratchBlock>
   currentBlockId: string | null
   waitUntil: number
   waitingBlockId?: string
@@ -834,7 +835,7 @@ export class ScratchVM {
     createNewGlobalVariable: (name: string, type?: string, isCloud?: boolean) => string
     getAllVarNamesOfType: (type?: string) => string[]
     startHats: (opcode: string, matchFields?: Record<string, unknown>, target?: ScratchTarget | string) => ThreadSnapshot[]
-    toggleScript: (topBlockId: string, target?: ScratchTarget | string) => ThreadSnapshot | undefined
+    toggleScript: (topBlockId: string, target?: ScratchTarget | string, blocks?: Record<string, ScratchBlock>) => ThreadSnapshot | undefined
     stopForTarget: (target: ScratchTarget | string) => void
     isActiveThread: (thread: unknown) => boolean
     isWaitingThread: (thread: unknown) => boolean
@@ -970,6 +971,7 @@ export class ScratchVM {
   private lastStep = Date.now()
   private stopAllGeneration = 0
   private currentThread?: RuntimeThread
+  private currentBlockMap?: Record<string, ScratchBlock>
   private stationaryPenDown = new WeakMap<ScratchTarget, { x: number; y: number; moved: boolean }>()
   private locale = 'en'
   private localeMessages: Record<string, unknown> = {}
@@ -1116,7 +1118,7 @@ export class ScratchVM {
       createNewGlobalVariable: (name: string, type = '', isCloud = false) => this.createNewGlobalVariable(name, type, isCloud),
       getAllVarNamesOfType: (type = '') => this.getAllVarNamesOfType(type),
       startHats: (opcode: string, matchFields: Record<string, unknown> = {}, target?: ScratchTarget | string) => this.startRuntimeHats(opcode, matchFields, target),
-      toggleScript: (topBlockId: string, target?: ScratchTarget | string) => this.toggleScript(topBlockId, target),
+      toggleScript: (topBlockId: string, target?: ScratchTarget | string, blocks?: Record<string, ScratchBlock>) => this.toggleScript(topBlockId, target, blocks),
       stopForTarget: (target: ScratchTarget | string) => this.stopForTarget(target),
       isActiveThread: (thread: unknown) => this.isActiveThread(thread),
       isWaitingThread: (thread: unknown) => this.isWaitingThread(thread),
@@ -2341,7 +2343,11 @@ export class ScratchVM {
     return this.startRuntimeHats(opcode, matchFields, target)
   }
 
-  toggleScript(topBlockId: string, target?: ScratchTarget | string): ThreadSnapshot | undefined {
+  private getRuntimeBlock(target: ScratchTarget, blockId: string, blockMap?: Record<string, ScratchBlock>): ScratchBlock | undefined {
+    return blockMap?.[blockId] ?? this.currentBlockMap?.[blockId] ?? this.currentThread?.blockMap?.[blockId] ?? target.blocks[blockId]
+  }
+
+  toggleScript(topBlockId: string, target?: ScratchTarget | string, blocks?: Record<string, ScratchBlock>): ThreadSnapshot | undefined {
     const active = this.threads.find((thread) => thread.topBlockId === topBlockId && !thread.done && (!target || thread.target === this.resolveRuntimeTarget(target)))
     if (active) {
       active.done = true
@@ -2351,10 +2357,11 @@ export class ScratchVM {
       this.emit('RUNTIME_STEP', this.snapshot())
       return undefined
     }
+    const blockMap = blocks ? normalizeBlocks(blocks) : undefined
     const owner = this.resolveRuntimeTarget(target) ?? this.project.targets.find((candidate) => candidate.blocks[topBlockId])
-    if (!owner || !owner.blocks[topBlockId]) return undefined
+    if (!owner || !(blockMap?.[topBlockId] ?? owner.blocks[topBlockId])) return undefined
     const wasRunning = this.running
-    const thread = this.startThread(owner, topBlockId)
+    const thread = this.startThread(owner, topBlockId, blockMap)
     this.running = true
     if (!wasRunning) {
       this.emit('PROJECT_START', this.snapshot())
@@ -2411,13 +2418,20 @@ export class ScratchVM {
     return this.threadSnapshot(thread)
   }
 
-  reportBlockValue(blockId: string, target?: ScratchTarget | string): ScratchValue | undefined {
+  reportBlockValue(blockId: string, target?: ScratchTarget | string, blocks?: Record<string, ScratchBlock>): ScratchValue | undefined {
+    const blockMap = blocks ? normalizeBlocks(blocks) : undefined
     const owner = this.resolveRuntimeTarget(target) ?? this.project.targets.find((candidate) => candidate.blocks[blockId])
-    const block = owner?.blocks[blockId]
+    const block = blockMap?.[blockId] ?? owner?.blocks[blockId]
     if (!owner || !block) return undefined
-    const value = this.reporterValue(owner, block)
-    this.visualReport(blockId, value)
-    return value
+    const previousBlockMap = this.currentBlockMap
+    this.currentBlockMap = blockMap
+    try {
+      const value = this.reporterValue(owner, block)
+      this.visualReport(blockId, value)
+      return value
+    } finally {
+      this.currentBlockMap = previousBlockMap
+    }
   }
 
   setExecutablePosition(target: ScratchTarget | string, index: number): void {
@@ -4553,11 +4567,12 @@ export class ScratchVM {
     return snapshot
   }
 
-  private startThread(target: ScratchTarget, topBlockId: string): RuntimeThread {
-    const topBlock = target.blocks[topBlockId]
-    const thread = {
+  private startThread(target: ScratchTarget, topBlockId: string, blockMap?: Record<string, ScratchBlock>): RuntimeThread {
+    const topBlock = this.getRuntimeBlock(target, topBlockId, blockMap)
+    const thread: RuntimeThread = {
       target,
       topBlockId,
+      blockMap,
       currentBlockId: topBlock && this.getIsHat(topBlock.opcode) ? (topBlock.next ?? null) : topBlockId,
       waitUntil: 0,
       stack: [],
@@ -4615,7 +4630,7 @@ export class ScratchVM {
         warpBudgetApplied = true
       }
       if (this.threadInWarpProcedure(thread) && runtimeNow() >= frameDeadline) return false
-      const block = thread.target.blocks[thread.currentBlockId]
+      const block = this.getRuntimeBlock(thread.target, thread.currentBlockId, thread.blockMap)
       if (!block) {
         thread.done = true
         return true
@@ -4651,7 +4666,7 @@ export class ScratchVM {
           thread.currentBlockId = frame.returnTo
           continue
         }
-        const loopBlock = thread.target.blocks[frame.blockId]
+        const loopBlock = this.getRuntimeBlock(thread.target, frame.blockId, thread.blockMap)
         if (frame.until && loopBlock && truthy(this.inputValue(thread.target, loopBlock, 'CONDITION', false))) {
           thread.stack.pop()
           thread.currentBlockId = loopBlock.next ?? null
@@ -4677,7 +4692,7 @@ export class ScratchVM {
         thread.currentBlockId = loopBlock ? firstSubstack(loopBlock) : null
         if (!thread.currentBlockId) {
           thread.stack.pop()
-          thread.currentBlockId = thread.target.blocks[frame.blockId]?.next ?? null
+          thread.currentBlockId = this.getRuntimeBlock(thread.target, frame.blockId, thread.blockMap)?.next ?? null
         }
         if (isLoopOpcode(loopBlock?.opcode) && thread.currentBlockId && !this.threadInWarpProcedure(thread)) return 'yield'
         continue
@@ -5380,7 +5395,7 @@ export class ScratchVM {
       return String(literal ?? fallback)
     }
     if (typeof value === 'string') {
-      const child = target.blocks[value]
+      const child = this.getRuntimeBlock(target, value)
       if (child) return this.reporterValue(target, child)
     }
     return fallback
@@ -5867,7 +5882,7 @@ export class ScratchVM {
     if (typeof value === 'string') {
       const childId = value
       return (target) => {
-        const child = target.blocks[childId]
+        const child = this.getRuntimeBlock(target, childId)
         return child ? this.reporterValue(target, child) : fallback
       }
     }
