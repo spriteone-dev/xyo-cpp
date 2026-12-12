@@ -1,5 +1,5 @@
 import type { RuntimeSnapshot } from '@hikkaku/vm'
-import type { RuntimeVM } from './runtime-backends'
+import type { RuntimeRenderer, RuntimeVM } from './runtime-backends'
 
 export type StageMonitor = RuntimeSnapshot['project']['monitors'][number]
 
@@ -77,4 +77,35 @@ export function animateStageFullscreenTransition(container: HTMLElement | undefi
     ],
     { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
   )
+}
+
+/**
+ * Deduplicates stage resize calls by CSS dimensions and devicePixelRatio while
+ * passing CSS pixel dimensions through to renderers (e.g. RenderWebGL scales by DPR internally).
+ */
+export function createStageResizeSynchronizer(
+  getRenderer: () => RuntimeRenderer | undefined,
+  canResize: () => boolean,
+): { resize: (width: number, height: number) => void; reset: () => void } {
+  let lastResizeKey = ''
+  return {
+    resize(width: number, height: number) {
+      if (!canResize()) return
+      const renderer = getRenderer()
+      if (!renderer?.resize) return
+      const dpr =
+        typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+          ? window.devicePixelRatio
+          : 1
+      const safeWidth = Math.max(1, Math.round(width))
+      const safeHeight = Math.max(1, Math.round(height))
+      const key = `${safeWidth}x${safeHeight}@${dpr}`
+      if (key === lastResizeKey) return
+      lastResizeKey = key
+      renderer.resize(safeWidth, safeHeight)
+    },
+    reset() {
+      lastResizeKey = ''
+    },
+  }
 }

@@ -8,6 +8,7 @@ export interface TurboWarpRenderer {
   readonly canvas: HTMLCanvasElement
   draw(): void
   resize(width: number, height: number): void
+  setUseHighQualityRender?(enabled: boolean): void
   pick(x: number, y: number, width?: number, height?: number, candidates?: number[]): number
   getBounds(id: number): { left: number; right: number; top: number; bottom: number } | null
   getFencedPositionOfDrawable(id: number, position: [number, number]): [number, number]
@@ -73,12 +74,17 @@ export function createTurboWarpRenderer(
       }
       renderer = new Renderer(canvas)
       if (renderer.canvas !== canvas) throw new Error('TurboWarp renderer was constructed with a different canvas')
+      renderer.setUseHighQualityRender?.(true)
     },
     requestDraw(snapshot) {
       const r = requireRenderer()
       options.syncSnapshot(r, snapshot)
       r.draw()
     },
+    /**
+     * RenderWebGL.resize(cssWidth, cssHeight) multiplies by window.devicePixelRatio
+     * internally, so callers must pass CSS pixel dimensions (never pre-scaled by DPR).
+     */
     resize(width, height) { requireRenderer().resize(width, height) },
     pick(x, y, touchWidth = 1, touchHeight = 1, candidateIds) {
       const r = requireRenderer()

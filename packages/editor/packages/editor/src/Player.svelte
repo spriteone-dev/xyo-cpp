@@ -11,6 +11,7 @@
   import {
     animateStageFullscreenTransition,
     applyMonitorSliderInput,
+    createStageResizeSynchronizer,
     isQuestionInput,
     isScratchRuntimeKey,
     nextMonitorMode,
@@ -40,7 +41,11 @@
   let attachedStageCanvas: HTMLCanvasElement | undefined
   let stageMounted = $state(false)
   let destroyed = false
-  let runtimeInWorker = false
+  let runtimeInWorker = $state(false)
+  const stageResizeSync = createStageResizeSynchronizer(
+    () => renderer,
+    () => !destroyed && stageMounted && !runtimeInWorker,
+  )
   let applyingWorkerSnapshot = false
   let stageFullscreen = $state(false)
   let snapshot = $state.raw<RuntimeSnapshot>(vm.snapshot())
@@ -402,6 +407,7 @@
   $effect(() => {
     if (stageMounted && stageCanvas && stageCanvas !== attachedStageCanvas) {
       attachedStageCanvas = stageCanvas
+      stageResizeSync.reset()
       if (runtimeInWorker) runtimeWorker.attachCanvas(stageCanvas, snapshot)
       else {
         renderer.attachCanvas(stageCanvas)
@@ -465,6 +471,7 @@
 
   onDestroy(() => {
     destroyed = true
+    stageMounted = false
     themeObserver?.disconnect()
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', handleKeyDown, { capture: true })
@@ -500,6 +507,7 @@
     questionId={stageQuestionId}
     headerRight={options.headerRight ?? null}
     seeInside={options.seeInside ?? null}
+    onStageResize={stageMounted && !runtimeInWorker ? stageResizeSync.resize : undefined}
     answerQuestion={(answer) => {
       if (runtimeInWorker) {
         stageQuestion = null

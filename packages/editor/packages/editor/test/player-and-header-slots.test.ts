@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it } from 'bun:test'
 import { createEditorContext, type EditorHeaderConfig } from '../src/lib/editor-context'
 import { mountDomSlot } from '../src/lib/dom-slot'
+import { createStageResizeSynchronizer } from '../src/lib/stage-interactions'
+import type { RuntimeRenderer } from '../src/lib/runtime-backends'
 
 function createMockNode() {
   const node = {
@@ -106,5 +108,59 @@ describe('editor header slots and mountDomSlot', () => {
 
     action.destroy()
     expect(node.children).toEqual([])
+  })
+})
+
+describe('createStageResizeSynchronizer', () => {
+  const originalWindow = globalThis.window
+
+  afterEach(() => {
+    if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow })
+  })
+
+  it('forwards CSS pixel sizes, deduplicates identical DPR+dimensions, and reacts to DPR changes', () => {
+    const resizeCalls: Array<[number, number]> = []
+    let active = false
+    let dpr = 1
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        get devicePixelRatio() {
+          return dpr
+        },
+      },
+    })
+
+    const renderer = {
+      resize(width: number, height: number) {
+        resizeCalls.push([width, height])
+      },
+    } as unknown as RuntimeRenderer
+
+    const sync = createStageResizeSynchronizer(() => renderer, () => active)
+
+    sync.resize(540, 405)
+    expect(resizeCalls).toEqual([])
+
+    active = true
+    sync.resize(540.4, 405.2)
+    sync.resize(540.2, 405.4)
+    expect(resizeCalls).toEqual([[540, 405]])
+
+    dpr = 2
+    sync.resize(540, 405)
+    expect(resizeCalls).toEqual([
+      [540, 405],
+      [540, 405],
+    ])
+
+    sync.reset()
+    sync.resize(540, 405)
+    expect(resizeCalls).toEqual([
+      [540, 405],
+      [540, 405],
+      [540, 405],
+    ])
   })
 })

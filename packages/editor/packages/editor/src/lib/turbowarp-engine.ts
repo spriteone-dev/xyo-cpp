@@ -112,6 +112,7 @@ export function createTurboWarpEngine(namespace: TurboWarpScaffoldingNamespace, 
     vm.setStageSize(480, 360)
     renderer = new lib.Renderer(canvas, -240, 240, -180, 180)
     if (renderer.canvas !== canvas) throw new Error('TurboWarp renderer did not use the supplied canvas')
+    renderer.setUseHighQualityRender?.(true)
     vm.attachRenderer(renderer)
     const storage = new lib.Storage()
     vm.attachStorage(storage)

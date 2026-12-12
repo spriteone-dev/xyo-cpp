@@ -20,6 +20,9 @@ class Renderer implements TurboWarpRenderer {
   resize(width: number, height: number) {
     this.calls.push(['resize', width, height])
   }
+  setUseHighQualityRender(enabled: boolean) {
+    this.calls.push(['hq', enabled])
+  }
   pick(...args: [number, number, number?, number?, number[]?]) {
     this.calls.push(['pick', ...args])
     return 7
@@ -63,11 +66,14 @@ describe('TurboWarp renderer adapter', () => {
     adapter.attachCanvas(canvas)
     expect(Renderer.instances).toHaveLength(1)
     const r = Renderer.instances[0]!
+    expect(r.calls[0]).toEqual(['hq', true])
+    adapter.resize?.(960, 720)
+    expect(r.calls[1]).toEqual(['resize', 960, 720])
     adapter.requestDraw({} as never)
     expect(syncs).toBe(1)
-    expect(r.calls[0]).toEqual(['draw'])
+    expect(r.calls[2]).toEqual(['draw'])
     expect(adapter.pick(120, 60, 4, 6)).toBe('sprite')
-    expect(r.calls[1]).toEqual(['pick', 720, 180, 8, 9, [7]])
+    expect(r.calls[3]).toEqual(['pick', 720, 180, 8, 9, [7]])
     expect(adapter.pick(0, 0, 1, 1, ['missing'])).toBeNull()
     expect(adapter.getBounds?.('sprite')).toEqual({
       left: -4,

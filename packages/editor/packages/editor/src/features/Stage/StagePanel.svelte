@@ -18,6 +18,7 @@
     questionId = '',
     headerRight = null,
     seeInside = null,
+    onStageResize = undefined,
     answerQuestion,
     toggleStageFullscreen,
     pickSprite,
@@ -45,6 +46,7 @@
     questionId?: string
     headerRight?: PlayerHeaderSlot | null
     seeInside?: PlayerSeeInsideOption | null
+    onStageResize?: (width: number, height: number) => void
     answerQuestion: (answer: string) => void
     toggleStageFullscreen: () => void
     pickSprite: (event: MouseEvent) => void
@@ -77,6 +79,44 @@
   }
   let monitorContextMenu = $state<{ monitorId: string; x: number; y: number } | undefined>()
   let monitorContextMenuNode = $state<HTMLDivElement | undefined>()
+
+  $effect(() => {
+    const canvas = stageCanvas
+    const resize = onStageResize
+    void stageFullscreen
+    if (!canvas || !resize) return
+
+    const syncStageSize = () => {
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      resize(Math.max(1, Math.round(rect.width)), Math.max(1, Math.round(rect.height)))
+    }
+
+    syncStageSize()
+    const rafId = typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(syncStageSize) : undefined
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncStageSize) : undefined
+    observer?.observe(canvas)
+
+    let dprQuery: MediaQueryList | undefined
+    const handleDprChange = () => {
+      syncStageSize()
+      watchDpr()
+    }
+    const watchDpr = () => {
+      dprQuery?.removeEventListener('change', handleDprChange)
+      dprQuery = undefined
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+      dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+      dprQuery.addEventListener('change', handleDprChange)
+    }
+    watchDpr()
+
+    return () => {
+      if (rafId !== undefined) cancelAnimationFrame(rafId)
+      observer?.disconnect()
+      dprQuery?.removeEventListener('change', handleDprChange)
+    }
+  })
 
   $effect(() => {
     if (!monitorContextMenu) return

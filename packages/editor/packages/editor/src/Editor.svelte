@@ -443,6 +443,7 @@
   import {
     animateStageFullscreenTransition,
     applyMonitorSliderInput,
+    createStageResizeSynchronizer,
     isQuestionInput as isStageQuestionInput,
     isScratchRuntimeKey,
     nextMonitorMode,
@@ -500,6 +501,10 @@
   const backend = context.backend?.vm === vm ? context.backend : undefined
   const renderer = backend?.renderer ?? new ScratchCanvasRenderer()
   let runtimeInWorker = false
+  const stageResizeSync = createStageResizeSynchronizer(
+    () => renderer,
+    () => !editorDestroyed && stageMounted && !runtimeInWorker,
+  )
   let applyingWorkerSnapshot = false
   function applyWorkerRuntimeSnapshot(next: RuntimeSnapshot, event = '') {
     const merged = event === 'WORKER_READY' || event === 'WORKER_SYNC'
@@ -4754,6 +4759,7 @@
   }
   $: if (stageMounted && stageCanvas && stageCanvas !== attachedStageCanvas) {
     attachedStageCanvas = stageCanvas
+    stageResizeSync.reset()
     if (runtimeInWorker) runtimeWorker.attachCanvas(stageCanvas, snapshot)
     else {
       renderer.attachCanvas(stageCanvas)
@@ -4830,6 +4836,7 @@
 
   onDestroy(() => {
     editorDestroyed = true
+    stageMounted = false
     // Pending session teardown: no canvas touch, no VM write; the staged
     // pending is dropped with the session (commit gates quarantine on
     // conflict, never here). Explicit user recovery stays via export/discard
@@ -23868,6 +23875,7 @@
         {visibleMonitors}
         question={stageQuestion}
         questionId={stageQuestionId}
+        onStageResize={stageMounted && !runtimeInWorker ? stageResizeSync.resize : undefined}
         answerQuestion={(answer) => {
           if (runtimeInWorker) { stageQuestion = null; runtimeWorker.answerPrompt(answer) }
           else vm.answerPrompt(answer)
