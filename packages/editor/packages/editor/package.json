@@ -27,7 +27,7 @@
     "pack": "vp pack",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
-    "pack:llvm": "bun scripts/pack-llvm-artifacts.mjs",
+    "pack:xyo-cpp": "bun scripts/pack-xyo-cpp.mjs",
     "test:unit": "bun scripts/run-unit-tests.ts",
     "test:browser": "pnpm build && bun test test/editor-conformance.test.ts test/plugin-editor.browser.test.ts",
     "test:paint": "bun scripts/run-paint-browser-tests.ts",
@@ -40,7 +40,6 @@
     "paper": "^0.12.18"
   },
   "devDependencies": {
-    "@hikkaku/llvm-wasm": "workspace:*",
     "@hikkaku/vm": "workspace:*",
     "@hikkaku/xyo-cpp-wasm": "workspace:*",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",

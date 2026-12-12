@@ -106,11 +106,6 @@ body {
   overflow: visible;
 }
 
-.editor-shell.editor-shell--workspace-expanded {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-}
-
 @media (min-width: 1024px) {
   .editor-shell {
     grid-template-columns: minmax(420px, 1fr) 8px var(--stage-pane-width, 540px);
@@ -118,29 +113,6 @@ body {
     overflow: hidden;
     overscroll-behavior-y: auto;
     scrollbar-gutter: auto;
-    transition: grid-template-columns 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .editor-shell.editor-shell--workspace-expanded {
-    grid-template-columns: minmax(420px, 1fr) 0px 0px;
-  }
-
-  .editor-shell > .stage-pane-resizer,
-  .editor-shell > [data-testid='stage-pane'] {
-    transition: opacity 180ms ease;
-  }
-
-  .editor-shell.editor-shell--workspace-expanded > .stage-pane-resizer,
-  .editor-shell.editor-shell--workspace-expanded > [data-testid='stage-pane'] {
-    border-width: 0;
-    min-width: 0;
-    opacity: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
-  body.is-resizing-stage-pane .editor-shell {
-    transition: none;
   }
 
   [data-testid='editor-workspace'] {
@@ -149,14 +121,6 @@ body {
 
   [data-testid='stage-pane'] {
     overflow: hidden;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .editor-shell,
-  .editor-shell > .stage-pane-resizer,
-  .editor-shell > [data-testid='stage-pane'] {
-    transition: none;
   }
 }
 
@@ -325,6 +289,7 @@ body.is-resizing-stage-pane * {
   box-sizing: border-box;
   padding-top: 33px !important;
   padding-left: 0 !important;
+  padding-right: 0 !important;
 }
 
 .blocklyToolboxCategoryContainer::before,
@@ -563,9 +528,38 @@ body.is-resizing-stage-pane * {
 }
 
 :root[data-theme='dark'] .blocklyWidgetDiv,
-:root[data-theme='dark'] .blocklyDropDownDiv,
-:root[data-theme='dark'] .blocklyMenuItem {
+:root[data-theme='dark'] .blocklyDropDownDiv {
   background-color: var(--app-surface-raised);
+  color: var(--app-text);
+}
+
+/* Blockly supplies the menu colour from the block; do not obscure it in dark mode. */
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItem {
+  background-color: transparent;
+  color: #fff;
+  font-weight: 700;
+}
+
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItemSelected {
+  background-color: rgb(0 0 0 / 0.16);
+}
+
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItemHighlight,
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItem:hover {
+  background-color: rgb(0 0 0 / 0.25);
+}
+
+/* Avoid relying on Blockly's external sprite sheet for the selected mark. */
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItemSelected .blocklyMenuItemCheckbox {
+  background: none;
+  color: #fff;
+}
+
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItemSelected .blocklyMenuItemCheckbox::before {
+  content: '✓';
+}
+
+:root[data-theme='dark'] .blocklyWidgetDiv .blocklyMenuItem {
   color: var(--app-text);
 }
 

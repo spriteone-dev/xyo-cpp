@@ -17,12 +17,6 @@
 //   resetZoom zoom=0.5 / zoomOnFixedPoint floor / pan scrollBy /
 //   zoomToFit expand+pad+ratio / setWorkspaceBounds+clampViewBounds /
 //   getActionBounds
-//
-// 任意参照の運用: `.tmp/scratch-editor` は git-ignored の任意チェックアウトで
-// あり、clean clone には存在しない。参照ソース読取に依存する表明は
-// `it.skipIf(!HAS_SCRATCH_REFERENCE)` で明示スキップし、製品側の独立表明は
-// 常に実行する (詳細は `test/scratch-reference.ts`)。
-const HAS_SCRATCH_REFERENCE = hasScratchReference()
 // - layer.js: createCanvas 960x720 / raster position CENTER / guide masks
 // - containers/paper-canvas.jsx: importImage bitmap (480-cx,360-cy) 二重
 //   drawImage + 既定中心 w/2,h/2 / importSvg scaleWithStrokes 2x +
@@ -34,7 +28,6 @@ const HAS_SCRATCH_REFERENCE = hasScratchReference()
 //   shift横パン / scrollbar tx += dx*zoom*2
 import { describe, expect, it } from 'bun:test'
 import { join } from 'node:path'
-import { hasScratchReference } from './scratch-reference'
 import {
   BITMAP_SPRITE_ARTBOARD_HEIGHT as CURRENT_BITMAP_DEFAULT_H,
   BITMAP_SPRITE_ARTBOARD_WIDTH as CURRENT_BITMAP_DEFAULT_W,
@@ -88,19 +81,13 @@ async function readRef(path: string): Promise<string> {
 }
 
 describe('paper-truth: board/camera constants (read-only pins)', () => {
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'pins ART_BOARD 960x720 / SVG 480x360 / CENTER 480,360 [確定 view.js:12-16] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_VIEW)
-      expect(src).toContain('SVG_ART_BOARD_WIDTH = 480')
-      expect(src).toContain('SVG_ART_BOARD_HEIGHT = 360')
-      expect(src).toContain('ART_BOARD_WIDTH = SVG_ART_BOARD_WIDTH * 2')
-      expect(src).toContain('ART_BOARD_HEIGHT = SVG_ART_BOARD_HEIGHT * 2')
-      expect(src).toContain('ART_BOARD_WIDTH / 2, ART_BOARD_HEIGHT / 2')
-    },
-  )
-
-  it('product board/center wiring matches the pinned oracle (independent)', () => {
+  it('pins ART_BOARD 960x720 / SVG 480x360 / CENTER 480,360 [確定 view.js:12-16]', async () => {
+    const src = await readRef(REF_VIEW)
+    expect(src).toContain('SVG_ART_BOARD_WIDTH = 480')
+    expect(src).toContain('SVG_ART_BOARD_HEIGHT = 360')
+    expect(src).toContain('ART_BOARD_WIDTH = SVG_ART_BOARD_WIDTH * 2')
+    expect(src).toContain('ART_BOARD_HEIGHT = SVG_ART_BOARD_HEIGHT * 2')
+    expect(src).toContain('ART_BOARD_WIDTH / 2, ART_BOARD_HEIGHT / 2')
     // 自前対応値の一致 (clean-room 再計算、コピーではない).
     expect(PAPER_ART_BOARD).toEqual({ width: 960, height: 720 })
     expect(PAPER_ART_CENTER).toEqual({ x: 480, y: 360 })
@@ -109,27 +96,21 @@ describe('paper-truth: board/camera constants (read-only pins)', () => {
     expect(CURRENT_BITMAP_DEFAULT_H).toBe(720)
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'pins zoom floor/reset/step + fit/pan定数 [確定 view.js:17-21, paint-editor.jsx:72-73, scrollable-canvas.jsx:16-17] (reference source oracle)',
-    async () => {
-      const [view, paint, scroll] = await Promise.all([
-        readRef(REF_VIEW),
-        readRef(REF_PAINT_EDITOR),
-        readRef(REF_SCROLLABLE),
-      ])
-      expect(view).toContain('OUTERMOST_ZOOM_LEVEL = 0.333')
-      expect(view).toContain('BUFFER = 50')
-      expect(view).toContain('PADDING_PERCENT = 25')
-      expect(view).toContain('MIN_RATIO = .125')
-      expect(view).toContain('view.zoom = .5')
-      expect(paint).toContain('ZOOM_INCREMENT')
-      expect(paint).toContain('return 0.5')
-      expect(scroll).toContain('ZOOM_INCREMENT')
-      expect(scroll).toContain('-deltaY / 1000')
-    },
-  )
-
-  it('product zoom/fit/pan constants match the pinned oracle (independent)', () => {
+  it('pins zoom floor/reset/step + fit/pan定数 [確定 view.js:17-21, paint-editor.jsx:72-73, scrollable-canvas.jsx:16-17]', async () => {
+    const [view, paint, scroll] = await Promise.all([
+      readRef(REF_VIEW),
+      readRef(REF_PAINT_EDITOR),
+      readRef(REF_SCROLLABLE),
+    ])
+    expect(view).toContain('OUTERMOST_ZOOM_LEVEL = 0.333')
+    expect(view).toContain('BUFFER = 50')
+    expect(view).toContain('PADDING_PERCENT = 25')
+    expect(view).toContain('MIN_RATIO = .125')
+    expect(view).toContain('view.zoom = .5')
+    expect(paint).toContain('ZOOM_INCREMENT')
+    expect(paint).toContain('return 0.5')
+    expect(scroll).toContain('ZOOM_INCREMENT')
+    expect(scroll).toContain('-deltaY / 1000')
     expect(PAPER_OUTERMOST_ZOOM_LEVEL).toBe(0.333)
     expect(PAPER_RESET_ZOOM).toBe(0.5)
     expect(PAPER_ZOOM_INCREMENT).toBe(0.5)
@@ -140,17 +121,11 @@ describe('paper-truth: board/camera constants (read-only pins)', () => {
     expect(PAPER_FIT_MAX_ZOOM).toBe(4)
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'pins workspace bounds式 [確定 view.js:23-27] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_VIEW)
-      expect(src).toContain('-ART_BOARD_WIDTH / 4')
-      expect(src).toContain('-ART_BOARD_HEIGHT / 4')
-      expect(src).toContain('ART_BOARD_WIDTH * 1.5')
-    },
-  )
-
-  it('workspace bounds numeric examples (independent)', () => {
+  it('pins workspace bounds式 [確定 view.js:23-27]', async () => {
+    const src = await readRef(REF_VIEW)
+    expect(src).toContain('-ART_BOARD_WIDTH / 4')
+    expect(src).toContain('-ART_BOARD_HEIGHT / 4')
+    expect(src).toContain('ART_BOARD_WIDTH * 1.5')
     // 数値例 (wiring用): (-240,-180,1440,1080).
     expect(-960 / 4).toBe(-240)
     expect(-720 / 4).toBe(-180)
@@ -158,22 +133,16 @@ describe('paper-truth: board/camera constants (read-only pins)', () => {
     expect(720 * 1.5).toBe(1080)
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'pins bitmap/vector import transform [確定 paper-canvas.jsx:163-177,271-317] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_PAPER_CANVAS)
-      // bitmap: 既定中心 w/2,h/2, 配置 (480-cx,360-cy) の二重drawImage.
-      expect(src).toContain('imgElement.width / 2')
-      expect(src).toContain('(ART_BOARD_WIDTH / 2) - rotationCenterX')
-      expect(src).toContain('(ART_BOARD_HEIGHT / 2) - rotationCenterY')
-      // vector: 2x import + CENTER-rotationPoint*2 (+viewBox減算).
-      expect(src).toContain('scaleWithStrokes(item, 2')
-      expect(src).toContain('rotationPoint.multiply(2)')
-      expect(src).toContain('rotationPoint.subtract(viewBox[0], viewBox[1])')
-    },
-  )
-
-  it('import transform numeric examples (independent)', () => {
+  it('pins bitmap/vector import transform [確定 paper-canvas.jsx:163-177,271-317]', async () => {
+    const src = await readRef(REF_PAPER_CANVAS)
+    // bitmap: 既定中心 w/2,h/2, 配置 (480-cx,360-cy) の二重drawImage.
+    expect(src).toContain('imgElement.width / 2')
+    expect(src).toContain('(ART_BOARD_WIDTH / 2) - rotationCenterX')
+    expect(src).toContain('(ART_BOARD_HEIGHT / 2) - rotationCenterY')
+    // vector: 2x import + CENTER-rotationPoint*2 (+viewBox減算).
+    expect(src).toContain('scaleWithStrokes(item, 2')
+    expect(src).toContain('rotationPoint.multiply(2)')
+    expect(src).toContain('rotationPoint.subtract(viewBox[0], viewBox[1])')
     // 数値例: 96x96 res1 (cx48,cy48) -> 原点 (432,312).
     expect(480 - 48).toBe(432)
     expect(360 - 48).toBe(312)
@@ -182,15 +151,12 @@ describe('paper-truth: board/camera constants (read-only pins)', () => {
     expect(360 - 400 * 2).toBe(-440)
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'pins layer raster既定 [確定 layer.js:29-48] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_LAYER)
-      expect(src).toContain('canvas.width = width ? width : ART_BOARD_WIDTH')
-      expect(src).toContain('raster.position = CENTER')
-      expect(src).toContain('imageSmoothingEnabled = false')
-    },
-  )
+  it('pins layer raster既定 [確定 layer.js:29-48]', async () => {
+    const src = await readRef(REF_LAYER)
+    expect(src).toContain('canvas.width = width ? width : ART_BOARD_WIDTH')
+    expect(src).toContain('raster.position = CENTER')
+    expect(src).toContain('imageSmoothingEnabled = false')
+  })
 })
 
 describe('paper-truth: 480 stage-units -> screen CSS px (camera表)', () => {
@@ -239,16 +205,13 @@ describe('paper-truth: 480 stage-units -> screen CSS px (camera表)', () => {
 })
 
 describe('paper-truth: anchor world座標 (selection固定点)', () => {
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'zoomOnSelection の固定点則 [確定 view.js:125-142] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_VIEW)
-      expect(src).toContain('zoomOnSelection')
-      expect(src).toContain('rect.center')
-      expect(src).toContain('paper.project.view.center')
-      expect(src).toContain('zoomOnFixedPoint(deltaZoom, fixedPoint)')
-    },
-  )
+  it('zoomOnSelection の固定点則 [確定 view.js:125-142]', async () => {
+    const src = await readRef(REF_VIEW)
+    expect(src).toContain('zoomOnSelection')
+    expect(src).toContain('rect.center')
+    expect(src).toContain('paper.project.view.center')
+    expect(src).toContain('zoomOnFixedPoint(deltaZoom, fixedPoint)')
+  })
 
   it('zoomOnFixedPoint の数値例 (view.zoom0.5, 中心480,360, 固定点580,410, +0.5)', () => {
     // view.js:108-117 の式を自前再計算 (コピーではなく同値式):
@@ -279,30 +242,24 @@ describe('paper-truth: anchor world座標 (selection固定点)', () => {
 })
 
 describe('paper-truth: 初期reset / 同期・非同期', () => {
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    '初期系列は setup→resetZoom(同期)→importImage→maybeZoomToFit [確定 paper-canvas.jsx:45-71,194-205] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_PAPER_CANVAS)
-      expect(src).toContain('paper.setup(this.canvas)')
-      expect(src).toContain("paper.view.on('resize'")
-      expect(src).toContain('resetZoom()')
-      expect(src).toContain('this.importImage(')
-      expect(src).toContain('maybeZoomToFit')
-      expect(src).toContain('zoomToFit(isBitmapMode)')
-      expect(src).toContain('paper.view.matrix = this.shouldZoomToFit')
-    },
-  )
+  it('初期系列は setup→resetZoom(同期)→importImage→maybeZoomToFit [確定 paper-canvas.jsx:45-71,194-205]', async () => {
+    const src = await readRef(REF_PAPER_CANVAS)
+    expect(src).toContain('paper.setup(this.canvas)')
+    expect(src).toContain("paper.view.on('resize'")
+    expect(src).toContain('resetZoom()')
+    expect(src).toContain('this.importImage(')
+    expect(src).toContain('maybeZoomToFit')
+    expect(src).toContain('zoomToFit(isBitmapMode)')
+    expect(src).toContain('paper.view.matrix = this.shouldZoomToFit')
+  })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    '非同期点は recalibrateSize setTimeout(0) / bitmap onload / svg sandbox-promise [確定] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_PAPER_CANVAS)
-      expect(src).toContain('window.setTimeout(')
-      expect(src).toContain('imgElement.onload')
-      expect(src).toContain('getPaperSandbox().then')
-      expect(src).toContain('this._importGeneration')
-    },
-  )
+  it('非同期点は recalibrateSize setTimeout(0) / bitmap onload / svg sandbox-promise [確定]', async () => {
+    const src = await readRef(REF_PAPER_CANVAS)
+    expect(src).toContain('window.setTimeout(')
+    expect(src).toContain('imgElement.onload')
+    expect(src).toContain('getPaperSandbox().then')
+    expect(src).toContain('this._importGeneration')
+  })
 
   it('初回は shouldZoomToFit=true のため表示zoomはreset0.5ではない [確定 49-57,194-204]', () => {
     // zoomLevelId なし: updateViewBounds(matrix) のみ (reset直後の0.5行列).
@@ -318,17 +275,11 @@ describe('paper-truth: 初期reset / 同期・非同期', () => {
 })
 
 describe('paper-truth: reset・wheel・button・pan limits', () => {
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'reset は zoom=0.5 + workspace再設定 + clamp [確定 view.js:144-149] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_VIEW)
-      expect(src).toContain('paper.project.view.zoom = .5')
-      expect(src).toContain('setWorkspaceBounds(true')
-      expect(src).toContain('clampViewBounds()')
-    },
-  )
-
-  it('product reset zoom matches the pinned oracle (independent)', () => {
+  it('reset は zoom=0.5 + workspace再設定 + clamp [確定 view.js:144-149]', async () => {
+    const src = await readRef(REF_VIEW)
+    expect(src).toContain('paper.project.view.zoom = .5')
+    expect(src).toContain('setWorkspaceBounds(true')
+    expect(src).toContain('clampViewBounds()')
     expect(PAPER_RESET_ZOOM).toBe(0.5)
   })
 
@@ -343,19 +294,13 @@ describe('paper-truth: reset・wheel・button・pan limits', () => {
     expect(paperStepForCssScaleStep(0.2, VECTOR_PAPER_TO_CSS_DENSITY)).toBeCloseTo(0.5, 12)
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'wheel は ctrl/meta のみzoom (-dy/1000)、他はpan (dx/zoom) [確定 scrollable-canvas.jsx:94-127] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_SCROLLABLE)
-      expect(src).toContain('event.metaKey || event.ctrlKey')
-      expect(src).toContain('zoomOnFixedPoint(-deltaY / 1000, fixedPoint)')
-      expect(src).toContain('deltaY / paper.view.zoom')
-      expect(src).toContain('deltaX / paper.view.zoom')
-      expect(src).toContain("deltaMode === 0x1 ? 15 : 1")
-    },
-  )
-
-  it('wheel/pan numeric examples match the pinned oracle (independent)', () => {
+  it('wheel は ctrl/meta のみzoom (-dy/1000)、他はpan (dx/zoom) [確定 scrollable-canvas.jsx:94-127]', async () => {
+    const src = await readRef(REF_SCROLLABLE)
+    expect(src).toContain('event.metaKey || event.ctrlKey')
+    expect(src).toContain('zoomOnFixedPoint(-deltaY / 1000, fixedPoint)')
+    expect(src).toContain('deltaY / paper.view.zoom')
+    expect(src).toContain('deltaX / paper.view.zoom')
+    expect(src).toContain("deltaMode === 0x1 ? 15 : 1")
     // 数値例: -100 tick @0.5 -> 0.6; +120 @0.5 -> 0.38 (floor上).
     expect(paperWheelZoomAdditive(0.5, -100)).toBeCloseTo(0.6, 12)
     expect(paperWheelZoomAdditive(0.5, 120)).toBeCloseTo(0.38, 12)
@@ -365,16 +310,10 @@ describe('paper-truth: reset・wheel・button・pan limits', () => {
     expect(120 / 0.5).toBe(240)
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'pan limits は workspace clamp (Paperはclamp、現行CSSは無制限) [確定 view.js:78-93] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_VIEW)
-      expect(src).toContain('scrollBy(new paper.Point(_workspaceBounds.left - left, 0))')
-      expect(src).toContain('setWorkspaceBounds()')
-    },
-  )
-
-  it('workspace-center clamp numeric examples (independent)', () => {
+  it('pan limits は workspace clamp (Paperはclamp、現行CSSは無制限) [確定 view.js:78-93]', async () => {
+    const src = await readRef(REF_VIEW)
+    expect(src).toContain('scrollBy(new paper.Point(_workspaceBounds.left - left, 0))')
+    expect(src).toContain('setWorkspaceBounds()')
     // 数値例: 可視 1600x1200 @0.5 (=3200x2400 world) は workspace より
     // 大きいため中心にsnapする.
     const tiny = clampPaperCenterToWorkspace(
@@ -391,16 +330,10 @@ describe('paper-truth: reset・wheel・button・pan limits', () => {
     expect(atReset).toEqual({ x: 480, y: 360 })
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'scrollbar は tx += dx*zoom*2 (panの /zoom と逆向きのgain) [確定 scrollable-canvas.jsx:55,80] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_SCROLLABLE)
-      expect(src).toContain('dx * paper.view.zoom * 2')
-      expect(src).toContain('dy * paper.view.zoom * 2')
-    },
-  )
-
-  it('scrollbar gain numeric example (independent)', () => {
+  it('scrollbar は tx += dx*zoom*2 (panの /zoom と逆向きのgain) [確定 scrollable-canvas.jsx:55,80]', async () => {
+    const src = await readRef(REF_SCROLLABLE)
+    expect(src).toContain('dx * paper.view.zoom * 2')
+    expect(src).toContain('dy * paper.view.zoom * 2')
     // 数値例: dx=10 @0.5 -> matrix tx +10 (matrix単位は zoom*2 倍).
     expect(10 * 0.5 * 2).toBe(10)
   })
@@ -416,18 +349,12 @@ describe('paper-truth: reset・wheel・button・pan limits', () => {
 })
 
 describe('paper-truth: fit / workspace clamp と現行差', () => {
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'fit式は (bounds(+50 bitmapのみ))*1.5 / client / base0.5 / ratio[0.125,1] [確定 view.js:168-201] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_VIEW)
-      expect(src).toContain('.expand(BUFFER)')
-      expect(src).toContain('PADDING_PERCENT / 100')
-      expect(src).toContain('canvas.clientWidth')
-      expect(src).toContain('paper.view.zoom / ratio')
-    },
-  )
-
-  it('fit zoom numeric examples match the pinned oracle (independent)', () => {
+  it('fit式は (bounds(+50 bitmapのみ))*1.5 / client / base0.5 / ratio[0.125,1] [確定 view.js:168-201]', async () => {
+    const src = await readRef(REF_VIEW)
+    expect(src).toContain('.expand(BUFFER)')
+    expect(src).toContain('PADDING_PERCENT / 100')
+    expect(src).toContain('canvas.clientWidth')
+    expect(src).toContain('paper.view.zoom / ratio')
     // 400x300 bitmap in 800x600: padded (450,350)*1.5=(675,525),
     // ratio=0.5*max(675/800,525/600)=0.4375 -> fit=0.5/0.4375=1.142857.
     const fit = resolvePaperFitZoom({ width: 400, height: 300 }, { width: 800, height: 600 }, true)
@@ -439,13 +366,10 @@ describe('paper-truth: fit / workspace clamp と現行差', () => {
     expect(fit).toBeLessThan(vfit)
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)(
-    'mouse作用域は bitmap=ART_BOARD、vector=view∩workspace [確定 view.js:161-166] (reference source oracle)',
-    async () => {
-      const src = await readRef(REF_VIEW)
-      expect(src).toContain('if (isBitmap)')
-      expect(src).toContain('return ART_BOARD_BOUNDS')
-      expect(src).toContain('paper.view.bounds.unite(ART_BOARD_BOUNDS).intersect(MAX_WORKSPACE_BOUNDS)')
-    },
-  )
+  it('mouse作用域は bitmap=ART_BOARD、vector=view∩workspace [確定 view.js:161-166]', async () => {
+    const src = await readRef(REF_VIEW)
+    expect(src).toContain('if (isBitmap)')
+    expect(src).toContain('return ART_BOARD_BOUNDS')
+    expect(src).toContain('paper.view.bounds.unite(ART_BOARD_BOUNDS).intersect(MAX_WORKSPACE_BOUNDS)')
+  })
 })

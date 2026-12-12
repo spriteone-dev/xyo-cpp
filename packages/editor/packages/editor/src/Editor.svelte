@@ -555,7 +555,6 @@
   let selectedExternalTabId = context.tabs?.[0]?.id ?? ''
   let stageFullscreen = false
   let workspaceExpanded = false
-  let stagePaneElement: HTMLElement | undefined
   let stagePaneWidth = 540
   let pluginState: PluginEditorState = {
     projectTitle,
@@ -6163,6 +6162,7 @@
     const stageFrame = stagePaneElement?.querySelector<HTMLElement>('.stage-preview-frame')
     const firstRect = !prefersReducedMotion && stageFrame ? stageFrame.getBoundingClientRect() : null
     stageFullscreen = !stageFullscreen
+    if (stageFullscreen) workspaceExpanded = false
     tick().then(() => {
       if (editorDestroyed) return
       if (workspace) Blockly.svgResize(workspace)
@@ -6187,6 +6187,16 @@
     })
   }
 
+  function toggleWorkspaceExpanded() {
+    workspaceExpanded = !workspaceExpanded
+    if (workspaceExpanded) stageFullscreen = false
+    tick().then(() => {
+      if (editorDestroyed) return
+      if (workspace) Blockly.svgResize(workspace)
+      if (!workspaceExpanded) renderer.requestDraw(snapshot)
+    })
+  }
+
   function clampStagePaneWidth(width: number) {
     if (typeof window === 'undefined') return Math.min(820, Math.max(360, width))
     const viewportMax = Math.max(360, window.innerWidth - 420)
@@ -6194,7 +6204,7 @@
   }
 
   function beginStagePaneResize(event: PointerEvent) {
-    if (stageFullscreen) return
+    if (stageFullscreen || workspaceExpanded) return
     event.preventDefault()
     stagePaneResize = {
       startClientX: event.clientX,
@@ -22454,6 +22464,11 @@
       requestAnimationFrame(() => {
         if (!editorDestroyed) normalizeToolboxFlyoutWidth()
       })
+      if (!loadingBlockly && !selectedExternalTabId && selectedTab === 'code') {
+        tick().then(() => {
+          if (!editorDestroyed) ensureFlyoutBottomPadding()
+        })
+      }
     })
     resizeObserver.observe(blocklyHost)
     if (!selectedExternalTabId && selectedTab === 'code' && selectedTarget) loadTargetWorkspace(selectedTarget)
@@ -23345,7 +23360,7 @@
     {plugins}
   />
 
-  <section class={`editor-shell grid min-h-0 flex-1 grid-cols-1 overflow-hidden ${workspaceExpanded ? 'editor-shell--workspace-expanded grid-rows-1' : 'grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(420px,1fr)_8px_var(--stage-pane-width)] lg:grid-rows-1'}`} style={`--stage-pane-width: ${stagePaneWidth}px;`}>
+  <section class={`editor-shell grid min-h-0 flex-1 grid-cols-1 overflow-hidden ${workspaceExpanded ? 'grid-rows-1' : 'grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(420px,1fr)_8px_var(--stage-pane-width)] lg:grid-rows-1'}`} style={`--stage-pane-width: ${stagePaneWidth}px;`}>
     <section data-testid="editor-workspace" class={`${stageFullscreen ? 'hidden' : 'flex'} min-h-0 min-w-0 flex-col overflow-hidden bg-[#dce9f8]`}>
       <div class="flex min-h-[44px] shrink-0 items-end justify-between border-b border-[#b8c6d8] bg-[#dce9f8] px-3 pt-1">
         <div class="flex min-w-0 items-end">
@@ -23382,8 +23397,8 @@
             aria-label="Search blocks"
             placeholder="検索 (Ctrl+F)"
           />
-          <button class="rounded-md border border-slate-300 bg-white p-2 hover:bg-slate-50" aria-label={stageFullscreen ? 'Exit fullscreen' : 'Fullscreen'} title={stageFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onclick={toggleStageFullscreen}>
-            {#if stageFullscreen}
+          <button class="rounded-md border border-slate-300 bg-white p-2 hover:bg-slate-50" aria-label={workspaceExpanded ? 'Exit workspace fullscreen' : 'Expand workspace'} title={workspaceExpanded ? 'ワークスペースを元のサイズに戻す' : 'ワークスペースを拡大'} onclick={toggleWorkspaceExpanded}>
+            {#if workspaceExpanded}
               <Minimize2 size={17} />
             {:else}
               <Maximize2 size={17} />
@@ -23958,17 +23973,15 @@
     </section>
 
     <button
-      class={`stage-pane-resizer min-h-0 w-2 cursor-col-resize border-x border-[#b8c6d8] bg-[#d7e5f6] transition-colors hover:bg-[#b8d3f5] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#855cd6] ${stageFullscreen ? 'stage-pane-resizer--hidden' : ''}`}
+      class={`stage-pane-resizer min-h-0 w-2 cursor-col-resize border-x border-[#b8c6d8] bg-[#d7e5f6] transition-colors hover:bg-[#b8d3f5] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#855cd6] ${stageFullscreen || workspaceExpanded ? 'stage-pane-resizer--hidden' : ''}`}
       type="button"
       aria-label="Resize stage pane"
       title="Resize stage pane"
-      aria-hidden={workspaceExpanded || undefined}
-      tabindex={workspaceExpanded ? -1 : undefined}
       onpointerdown={beginStagePaneResize}
       onkeydown={adjustStagePaneWidth}
     ></button>
 
-    <aside bind:this={stagePaneElement} data-testid="stage-pane" inert={workspaceExpanded} class={`${workspaceExpanded ? 'hidden lg:flex' : 'flex'} min-h-0 flex-col overflow-hidden border-t border-[#b8c6d8] bg-[#e8f1fc] lg:border-t-0 ${stageFullscreen ? 'fixed inset-0 z-50 border-0 lg:border-0' : ''}`}>
+    <aside data-testid="stage-pane" class={`${workspaceExpanded ? 'hidden' : 'flex'} min-h-0 flex-col overflow-hidden border-t border-[#b8c6d8] bg-[#e8f1fc] lg:border-t-0 ${stageFullscreen ? 'fixed inset-0 z-50 border-0 lg:border-0' : ''}`}>
       <StagePanel
         bind:stageCanvas
         {stageFullscreen}

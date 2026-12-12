@@ -49,14 +49,6 @@ import {
   paperZoomThenClamp,
 } from '../src/features/costumes/viewport-scroll-clamp'
 import { zoomViewportAtSurfacePoint } from '../src/features/costumes/costume-viewport'
-import { hasScratchReference } from './scratch-reference'
-
-// Optional upstream oracle: `.tmp/scratch-editor` is git-ignored and absent
-// on clean clones. The caller-order trace below reads reference source, so it
-// skips when the checkout is missing; every independent product oracle in this
-// file (live wiring, local matrix, boundary, zoom, P1/P2, unreachable proofs)
-// keeps running. See `test/scratch-reference.ts`.
-const HAS_SCRATCH_REFERENCE = hasScratchReference()
 
 const REF_VIEW = join(import.meta.dir, '../../../.tmp/scratch-editor/packages/scratch-paint/src/helper/view.js')
 const REF_SCROLLABLE = join(
@@ -172,7 +164,7 @@ function rectErr(a: Rect, b: Rect): number {
   return Math.max(Math.abs(a.left - b.left), Math.abs(a.top - b.top), Math.abs(a.right - b.right), Math.abs(a.bottom - b.bottom))
 }
 
-describe.skipIf(!HAS_SCRATCH_REFERENCE)('oracle: independent reference caller-order trace (read-only)', () => {
+describe('oracle: independent reference caller-order trace (read-only)', () => {
   it('resetZoom is zoom 0.5 then setWorkspaceBounds(true) then clamp (clipEmpty=true)', async () => {
     const src = await readText(REF_VIEW)
     const block = src.slice(src.indexOf('const resetZoom'), src.indexOf('const pan'))

@@ -1,7 +1,4 @@
 import { describe, expect, it } from 'bun:test'
-import { fileURLToPath } from 'node:url'
-
-import { hasScratchReference, readScratchReference } from './scratch-reference'
 
 import {
   PAINT_HISTORY_MAX_BYTES,
@@ -36,9 +33,7 @@ import {
  * - 上限100 + encoded-bytes 予算 (paint 24MB / sound 32MB) で最古から
  *   追い出す。no-op は peek 破棄のみで redo に触れない。
  *
- * 参照 (読取のみ、任意チェックアウト。clean clone には存在しないため
- * 参照依存の表明は明示スキップし、製品側の独立表明は常に実行する。
- * 詳細は `test/scratch-reference.ts`):
+ * 参照 (読取のみ):
  * - .tmp/scratch-editor/packages/scratch-paint/src/reducers/undo.js (MAX 100)
  * - .tmp/scratch-editor/packages/scratch-paint/src/helper/undo.js
  * - .tmp/scratch-editor/packages/scratch-paint/src/hocs/undo-hoc.jsx
@@ -47,23 +42,23 @@ import {
  * - packages/editor/src/lib/paint-history.ts (純粋 helper)
  */
 
-// Optional upstream oracle (see `test/scratch-reference.ts`): lazy
-// conditional reads so this file loads on clean clones without the
-// git-ignored `.tmp/scratch-editor` checkout (no ENOENT at module top).
-// Reference-dependent assertions below skip via `it.skipIf` when absent.
-const HAS_SCRATCH_REFERENCE = hasScratchReference()
-
-function scratchPath(rel: string): string {
-  return fileURLToPath(new URL(`../../../.tmp/scratch-editor/packages/scratch-paint/${rel}`, import.meta.url))
-}
-
-const scratchUndo = (await readScratchReference(scratchPath('src/reducers/undo.js'))) ?? ''
-const scratchHelper = (await readScratchReference(scratchPath('src/helper/undo.js'))) ?? ''
-const scratchPaperCanvas = (await readScratchReference(scratchPath('src/containers/paper-canvas.jsx'))) ?? ''
-const scratchBitmapHelper = (await readScratchReference(scratchPath('src/helper/bitmap.js'))) ?? ''
-const scratchFormatReducer = (await readScratchReference(scratchPath('src/reducers/format.js'))) ?? ''
+const scratchUndo = await Bun.file(
+  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/reducers/undo.js', import.meta.url),
+).text()
+const scratchHelper = await Bun.file(
+  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/helper/undo.js', import.meta.url),
+).text()
+const scratchPaperCanvas = await Bun.file(
+  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/containers/paper-canvas.jsx', import.meta.url),
+).text()
 const editorSource = await Bun.file(new URL('../src/Editor.svelte', import.meta.url)).text()
 const paintHistorySource = await Bun.file(new URL('../src/lib/paint-history.ts', import.meta.url)).text()
+const scratchBitmapHelper = await Bun.file(
+  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/helper/bitmap.js', import.meta.url),
+).text()
+const scratchFormatReducer = await Bun.file(
+  new URL('../../../.tmp/scratch-editor/packages/scratch-paint/src/reducers/format.js', import.meta.url),
+).text()
 
 function bodyOf(source: string, fn: string, length = 2500): string {
   let start = source.indexOf(fn)
@@ -107,7 +102,7 @@ function newTrim(undo: Entry[], redo: Entry[], maxEntries: number, maxBytes: num
 }
 
 describe('scratch-paint undo (参照, 100件) の要点', () => {
-  it.skipIf(!HAS_SCRATCH_REFERENCE)('上限100・pointer方式・redo切捨て・CLEARを持つ', () => {
+  it('上限100・pointer方式・redo切捨て・CLEARを持つ', () => {
     expect(scratchUndo).toContain('const MAX_STACK_SIZE = 100')
     expect(scratchUndo).toContain('pointer: -1')
     // 新規 SNAPSHOT は pointer 以降 (redo 側) を切り捨てる
@@ -130,7 +125,7 @@ describe('scratch-paint undo (参照, 100件) の要点', () => {
     expect(state.stack.at(-1)).toBe('s100')
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)('undo 復元は skipSnapshot で履歴を増やさず、形式は SKIP_CONVERT で戻す', () => {
+  it('undo 復元は skipSnapshot で履歴を増やさず、形式は SKIP_CONVERT で戻す', () => {
     // helper: _restore → onUpdateImage(true /* skipSnapshot */)
     expect(scratchHelper).toContain('onUpdateImage(true /* skipSnapshot */)')
     // undo/redo 後の format は VECTOR_SKIP_CONVERT / BITMAP_SKIP_CONVERT (変換なし)
@@ -143,7 +138,7 @@ describe('scratch-paint undo (参照, 100件) の要点', () => {
     expect(scratchHelper).toContain('paintEditorFormat')
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)('コスチューム選択・対象切替ではスタックを CLEAR する', () => {
+  it('コスチューム選択・対象切替ではスタックを CLEAR する', () => {
     // paper-canvas switchCostume: レイヤ掃除 → clearUndo (CLEAR dispatch)
     expect(scratchPaperCanvas).toContain('switchCostume (format, image, rotationCenterX')
     expect(scratchPaperCanvas).toContain('this.props.clearUndo()')
@@ -151,7 +146,7 @@ describe('scratch-paint undo (参照, 100件) の要点', () => {
     expect(scratchPaperCanvas).toContain('performSnapshot(this.props.undoSnapshot, Formats.VECTOR_SKIP_CONVERT)')
   })
 
-  it.skipIf(!HAS_SCRATCH_REFERENCE)('bitmap/vector 転換は変換後に snapshot を1件積む (redo は捨てる)', () => {
+  it('bitmap/vector 転換は変換後に snapshot を1件積む (redo は捨てる)', () => {
     // bitmap.js: convertToBitmap/convertToVector は onUpdateImage(false=履歴あり, 形式override)
     expect(scratchBitmapHelper).toContain('onUpdateImage(false /* skipSnapshot */, Formats.BITMAP')
     expect(scratchBitmapHelper).toContain('onUpdateImage(false /* skipSnapshot */, Formats.VECTOR')
@@ -408,7 +403,7 @@ describe('Editor 描画/音声の分離履歴 (上限100+予算, 新仕様)', ()
     expect(undo.at(-1)?.id).toBe('e100')
   })
 
-  it('redo は自側の新規編集でのみ無効化される (両実装共通の不変条件、製品側)', () => {
+  it('redo は自側の新規編集でのみ無効化される (両実装共通の不変条件)', () => {
     let undo: Entry[] = [{ kind: 'costume', id: 'a', bytes: new Uint8Array([1]) }]
     let redo: Entry[] = []
     // undo: 現行を redo へ (他側なし)。
@@ -420,9 +415,7 @@ describe('Editor 描画/音声の分離履歴 (上限100+予算, 新仕様)', ()
     // 自側の新規編集: redo 切捨て。
     ;({ undo, redo } = newTrim([...undo, { kind: 'costume', id: 'b', bytes: new Uint8Array([3]) }], [], 100, PAINT_HISTORY_MAX_BYTES))
     expect(redo).toEqual([])
-  })
-
-  it.skipIf(!HAS_SCRATCH_REFERENCE)('参照 reducer も SNAPSHOT で redo 側を切り捨てる (reference source oracle)', () => {
+    // 参照 reducer も SNAPSHOT で redo 側を切り捨てる。
     expect(scratchUndo).toContain('state.stack.slice(0, state.pointer + 1).concat(action.snapshot)')
   })
 

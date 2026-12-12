@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inflateSync } from 'node:zlib'
 import { createDefaultProject } from '@hikkaku/vm'
 import { strToU8, zipSync } from 'fflate'
 import { type Browser, type BrowserContext, type Page } from 'playwright-core'
@@ -10,8 +13,19 @@ import { launchBrowser } from './browser-launcher'
 const root = import.meta.dir.replace(/\/test$/, '')
 const appSource = readEditorSources(join(root, 'src'))
 const distRoot = join(root, 'dist')
-const artifactRoot = join(root, 'test-artifacts')
-const baseUrl = 'http://127.0.0.1:4173'
+// Stage canvas control is transferred to OffscreenCanvas for the worker renderer,
+// so any direct stage.getContext() readback throws InvalidStateError by design.
+// Keep every stage pixel assertion on the compositor path (element screenshot via
+// CDP Page.captureScreenshot) and never touch the stage canvas context.
+// Artifacts stay in an independent OS temp dir and are never written into the repo.
+const artifactRoot = mkdtempSync(join(tmpdir(), 'xyo-editor-conformance-'))
+// Never hardcode the preview port: 4173 is frequently occupied by a stale
+// `vite preview` from another run. Binding to it with --strictPort would make
+// our spawn fail while waitForServer still sees the foreign server and tests
+// its stale dist. Instead the OS assigns a free loopback port per run and every
+// navigation uses the matching baseUrl.
+let previewPort = 0
+let baseUrl = ''
 
 function readEditorSources(directory: string): string {
   return readdirSync(directory, { withFileTypes: true })
@@ -28,6 +42,12 @@ let browser: Browser | undefined
 let context: BrowserContext | undefined
 let page: Page | undefined
 const consoleErrors: string[] = []
+// Diagnostics for the preview child we actually spawned. waitForServer must
+// inspect these so an early bind failure can never silently fall through to a
+// foreign server (e.g. a stale preview still listening on 4173).
+let serverOutput = ''
+let serverExit: { code: number | null; signal: NodeJS.Signals | null } | null = null
+let serverSpawnError: Error | null = null
 
 const requiredSourceSignals = [
   ['project title input', 'aria-label="Project title"'],
@@ -36,13 +56,13 @@ const requiredSourceSignals = [
   ['export project control', 'aria-label="Export project"'],
   ['green flag control', 'aria-label="Green flag"'],
   ['stop-all control', 'aria-label="Stop all"'],
-  ['code tab', 'data-testid={`main-tab-${tab}`}'],
+  ['code tab', 'data-testid={`main-tab-${tab.id}`}'],
   ['costumes tab', "'costumes'"],
   ['sounds tab', "'sounds'"],
   ['Blockly host', 'data-testid="blockly-host"'],
   ['stage canvas', 'data-testid="stage-canvas"'],
-  ['sprite add control', 'aria-label="Add sprite"'],
-  ['sprite import control', 'aria-label="Import sprite"'],
+  ['sprite add control', 'aria-label="Choose sprite"'],
+  ['sprite import control', 'data-testid="sprite-file-input"'],
   ['sprite backpack control', 'aria-label="Backpack target"'],
   ['costume add control', 'aria-label="Add costume"'],
   ['sound add control', 'aria-label="Add sound"'],
@@ -55,9 +75,9 @@ const visualSourceSignals = [
   ['stage aspect ratio', 'aspect-[4/3]'],
   ['mobile grid fallback', 'grid-cols-1'],
   ['desktop work surface grid', 'lg:grid-cols'],
-  ['Blockly hidden instead of unmounted', "selectedTab === 'code' ? '' : 'hidden'"],
+  ['Blockly hidden instead of unmounted', "visible ? '' : 'hidden'"],
   ['paint color input', 'aria-label="Paint color"'],
-  ['vector object resize label', 'aria-label="Resize selected vector object"'],
+  ['vector object resize label', 'Resize selected vector object ${handle.id}'],
   ['sound selection handles', 'aria-label="Move selection start"'],
   ['costume checkerboard painted as CSS', 'conic-gradient(#e8eef7'],
 ]
@@ -65,15 +85,33 @@ const visualSourceSignals = [
 describe('editor browser conformance', () => {
   beforeAll(async () => {
     mkdirSync(artifactRoot, { recursive: true })
+    // Ask the OS for a free loopback port instead of assuming 4173 is ours.
+    previewPort = await getFreePort()
+    baseUrl = `http://127.0.0.1:${previewPort}`
+    serverOutput = ''
+    serverExit = null
+    serverSpawnError = null
     server = spawn(
       process.execPath,
-      ['x', 'vite', 'preview', '--host', '127.0.0.1', '--port', '4173', '--strictPort'],
+      ['x', 'vite', 'preview', '--host', '127.0.0.1', '--port', String(previewPort), '--strictPort'],
       {
         cwd: root,
         env: { ...process.env, NO_COLOR: '1' },
       },
     )
-    await waitForServer()
+    server.on('error', (error) => {
+      serverSpawnError = error
+    })
+    server.on('exit', (code, signal) => {
+      serverExit = { code, signal }
+    })
+    server.stdout?.on('data', (chunk) => {
+      serverOutput += chunk.toString()
+    })
+    server.stderr?.on('data', (chunk) => {
+      serverOutput += chunk.toString()
+    })
+    await waitForServer(server, baseUrl)
 
     browser = await launchBrowser({ args: ['--no-sandbox', '--disable-dev-shm-usage'] })
     context = await browser.newContext({
@@ -226,11 +264,13 @@ describe('editor browser conformance', () => {
         metrics.nonWhitePixels,
         `${viewport.name} stage pixel matrix should not be blank`,
       ).toBeGreaterThan(25)
-      const overflowCount = await currentPage.evaluate(() => {
-        const elements = [
-          ...document.querySelectorAll('button, input, [role="tab"], [role="button"]'),
-        ] as HTMLElement[]
-        return elements.filter((element) => {
+      const { overflowCount, offenders, fixtureDetected } = await currentPage.evaluate(() => {
+        // Text-based overflow detection: measure the rendered text itself (per-line
+        // Range rects) against the control's own box instead of relying on
+        // scrollWidth/scrollHeight, which also grow when an intentionally
+        // out-of-bounds decoration (e.g. the target card's absolute delete icon
+        // at -right-3 -top-3) sticks out while the label text itself fits.
+        function controlHasTextOverflow(element: HTMLElement): boolean {
           const style = getComputedStyle(element)
           const rect = element.getBoundingClientRect()
           if (
@@ -241,13 +281,104 @@ describe('editor browser conformance', () => {
           )
             return false
           if (element.classList.contains('truncate')) return false
-          return (
-            element.scrollWidth > element.clientWidth + 2 ||
-            element.scrollHeight > element.clientHeight + 2
-          )
-        }).length
+          // Inputs have no child decorations, so their scroll box still reflects
+          // the edited text itself. Keep the original intent for them.
+          if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+            return (
+              element.scrollWidth > element.clientWidth + 2 ||
+              element.scrollHeight > element.clientHeight + 2
+            )
+          }
+          const elementRect = element.getBoundingClientRect()
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
+            acceptNode(node) {
+              const value = node.nodeValue ?? ''
+              if (value.trim().length === 0) return NodeFilter.FILTER_REJECT
+              const parent = (node as Text).parentElement
+              if (!parent) return NodeFilter.FILTER_REJECT
+              const parentStyle = getComputedStyle(parent)
+              if (parentStyle.display === 'none' || parentStyle.visibility === 'hidden') {
+                return NodeFilter.FILTER_REJECT
+              }
+              // Intentional ellipsis clipping (Tailwind `truncate` or raw
+              // text-overflow:ellipsis) is not a mobile overflow failure.
+              const truncator = parent.closest('.truncate')
+              if (truncator && element.contains(truncator)) return NodeFilter.FILTER_REJECT
+              let cursor: HTMLElement | null = parent
+              while (cursor && cursor !== element.parentElement) {
+                const cursorStyle = getComputedStyle(cursor)
+                const clipsHorizontally =
+                  cursorStyle.overflowX === 'hidden' || cursorStyle.overflowX === 'clip'
+                const clipsBoth =
+                  cursorStyle.overflow === 'hidden' || cursorStyle.overflow === 'clip'
+                if (
+                  (clipsHorizontally || clipsBoth) &&
+                  cursorStyle.textOverflow === 'ellipsis' &&
+                  cursorStyle.whiteSpace === 'nowrap'
+                ) {
+                  return NodeFilter.FILTER_REJECT
+                }
+                if (cursor === element) break
+                cursor = cursor.parentElement
+              }
+              return NodeFilter.FILTER_ACCEPT
+            },
+          })
+          const range = document.createRange()
+          let textNode: Text | null
+          // biome-ignore lint/suspicious/noAssignInExpressions: TreeWalker iteration
+          while ((textNode = walker.nextNode() as Text | null)) {
+            range.selectNodeContents(textNode)
+            const lineRects = range.getClientRects()
+            for (const lineRect of lineRects) {
+              if (lineRect.width === 0 && lineRect.height === 0) continue
+              // Each Range rect is one actually rendered line; compare it with
+              // the control box (2px tolerance keeps the previous strictness).
+              if (
+                lineRect.right > elementRect.right + 2 ||
+                lineRect.left < elementRect.left - 2 ||
+                lineRect.bottom > elementRect.bottom + 2 ||
+                lineRect.top < elementRect.top - 2
+              ) {
+                return true
+              }
+            }
+          }
+          return false
+        }
+        const elements = [
+          ...document.querySelectorAll('button, input, [role="tab"], [role="button"]'),
+        ] as HTMLElement[]
+        const offenders = elements
+          .filter((element) => controlHasTextOverflow(element))
+          .map((element) => ({
+            tag: element.tagName.toLowerCase(),
+            role: element.getAttribute('role'),
+            label:
+              element.getAttribute('aria-label') ??
+              element.getAttribute('data-testid') ??
+              (element.textContent ?? '').trim().slice(0, 40),
+          }))
+        // Synthetic fixture: long untruncated text in a narrow control must be
+        // flagged by the same detector, proving the check is not relaxed.
+        const probe = document.createElement('button')
+        probe.textContent = `溢れ検出用フィクスチャ${'あいうえお'.repeat(20)}ABCDEFGHIJKLMNOPQRSTUVWXYZ`.repeat(2)
+        probe.style.cssText =
+          'position:fixed;left:8px;top:8px;width:48px;max-width:48px;height:24px;' +
+          'white-space:nowrap;overflow:hidden;padding:0;border:0;'
+        document.body.appendChild(probe)
+        const fixtureDetected = controlHasTextOverflow(probe)
+        probe.remove()
+        return { overflowCount: offenders.length, offenders, fixtureDetected }
       })
-      expect(overflowCount, `${viewport.name} viewport has overflowing control text`).toBe(0)
+      expect(
+        fixtureDetected,
+        'overflow detector must flag the synthetic long-text fixture',
+      ).toBe(true)
+      expect(
+        overflowCount,
+        `${viewport.name} viewport has overflowing control text: ${JSON.stringify(offenders)}`,
+      ).toBe(0)
     }
     writeFileSync(
       join(artifactRoot, 'approved-visual-diff-report.json'),
@@ -272,13 +403,13 @@ describe('editor browser conformance', () => {
       await currentPage.getByTestId('blockly-host').locator('.blocklySvg').count(),
     ).toBeGreaterThan(0)
 
-    await currentPage.getByTestId('asset-tab-sounds').click()
+    await currentPage.getByTestId('main-tab-sounds').click()
     expect(await selectedTab(currentPage)).toBe('sounds')
     expect(
       await currentPage.getByTestId('blockly-host').locator('.blocklySvg').count(),
     ).toBeGreaterThan(0)
 
-    await currentPage.getByTestId('asset-tab-code').click()
+    await currentPage.getByTestId('main-tab-code').click()
     expect(await selectedTab(currentPage)).toBe('code')
     expect(
       await currentPage.getByTestId('blockly-host').locator('.blocklySvg').count(),
@@ -363,29 +494,46 @@ describe('editor browser conformance', () => {
         touchPoints: [{ x: x + 35, y: y + 25 }],
       })
       const preview = surface.getByTestId('vector-brush-preview')
-      await preview.locator('polyline').waitFor({ state: 'attached' })
+      const path = preview.locator('path')
+      await path.waitFor({ state: 'attached', timeout: 10_000 })
+      const firstD = await path.getAttribute('d')
+      expect((firstD ?? '').trim().length).toBeGreaterThan(0)
+      expect((firstD ?? '').trim().endsWith('Z')).toBe(true)
+      // Closed-fill preview parity: solid fill, never a centerline stroke.
+      expect(await path.getAttribute('stroke')).toBe('none')
+      expect(((await path.getAttribute('fill')) ?? '').trim().length).toBeGreaterThan(0)
+      expect(firstD).toContain('L')
+      expect(firstD).toContain('A')
       await session.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
         touchPoints: [{ x: x + 70, y: y + 50 }],
       })
       await currentPage.waitForFunction(
-        () =>
-          (
+        (previous) => {
+          const d =
             document
-              .querySelector('[data-testid="vector-brush-preview"] polyline')
-              ?.getAttribute('points') ?? ''
-          )
-            .trim()
-            .split(/\s+/).length >= 3,
+              .querySelector('[data-testid="vector-brush-preview"] path')
+              ?.getAttribute('d') ?? ''
+          return d.trim().length > 0 && d.trim().endsWith('Z') && d !== previous
+        },
+        firstD,
+        { timeout: 10_000 },
       )
-      const points = await preview.locator('polyline').getAttribute('points')
-      expect((points ?? '').trim().split(/\s+/).length).toBeGreaterThanOrEqual(3)
+      const secondD = await path.getAttribute('d')
+      expect((secondD ?? '').trim().length).toBeGreaterThan(0)
+      expect((secondD ?? '').trim().endsWith('Z')).toBe(true)
+      expect(secondD).not.toBe(firstD)
+      expect(secondD).toContain('L')
+      expect(secondD).toContain('A')
       await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     } finally {
-      await session.send('Emulation.setTouchEmulationEnabled', { enabled: false })
-      await session.detach()
+      try {
+        await session.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+      } finally {
+        await session.detach()
+      }
     }
-  })
+  }, 30000)
 
   it('fullscreen stage control expands the stage pane instead of the code workspace', async () => {
     const currentPage = requirePage()
@@ -423,6 +571,23 @@ describe('editor browser conformance', () => {
     expect(layout.stagePosition).toBe('fixed')
     expect(layout.stageRect).toMatchObject({ x: 0, y: 0, width: 1280, height: 800 })
     expect(layout.visibleBlocklyToolboxCount).toBe(0)
+  })
+
+  it('centers toolbox category labels under their icons', async () => {
+    const currentPage = requirePage()
+    await currentPage.setViewportSize({ width: 1280, height: 800 })
+    await currentPage.goto(baseUrl, { waitUntil: 'networkidle' })
+    await currentPage.locator('.blocklyToolboxCategoryLabel').first().waitFor({ state: 'visible' })
+
+    const offsets = await currentPage.locator('.blocklyToolboxCategoryContainer').evaluateAll((categories) =>
+      categories.map((category) => {
+        const label = category.querySelector('.blocklyToolboxCategoryLabel')!.getBoundingClientRect()
+        const row = category.getBoundingClientRect()
+        return Math.abs(label.left + label.width / 2 - (row.left + row.width / 2))
+      }),
+    )
+    expect(offsets.length).toBeGreaterThan(0)
+    for (const offset of offsets) expect(offset).toBeLessThan(1)
   })
 
   it('keeps the flyout scrollbar at the palette edge after resizing the code area', async () => {
@@ -553,9 +718,37 @@ describe('editor browser conformance', () => {
       await currentPage.goto(baseUrl, { waitUntil: 'networkidle' })
       await currentPage.getByTestId('stage-canvas').waitFor({ state: 'visible' })
       await expectStageMatrix(currentPage)
-      await currentPage.getByRole('button', { name: 'Small' }).click()
-      await expectStageMatrix(currentPage)
-      await currentPage.getByRole('button', { name: 'Large' }).click()
+      // Current stage size control is the resizable stage pane handle
+      // (keyboard: ArrowLeft widens, ArrowRight narrows), not Small/Large buttons.
+      // The handle is display:none in the single-column mobile layout, so it is
+      // exercised only where the layout offers it; the matrix itself is asserted
+      // on every viewport.
+      const stageResizer = currentPage.getByRole('button', { name: 'Resize stage pane' })
+      if (await stageResizer.isVisible()) {
+        await stageResizer.focus()
+        const paneWidth = (): Promise<number> =>
+          currentPage
+            .getByTestId('stage-pane')
+            .evaluate((element) => element.getBoundingClientRect().width)
+        const paneWidthBefore = await paneWidth()
+        await stageResizer.press('ArrowLeft')
+        await currentPage.waitForFunction(
+          (before) =>
+            document
+              .querySelector('[data-testid="stage-pane"]')
+              ?.getBoundingClientRect().width !== before,
+          paneWidthBefore,
+        )
+        await expectStageMatrix(currentPage)
+        await stageResizer.press('ArrowRight')
+        await currentPage.waitForFunction(
+          (before) =>
+            document
+              .querySelector('[data-testid="stage-pane"]')
+              ?.getBoundingClientRect().width === before,
+          paneWidthBefore,
+        )
+      }
       await expectStageMatrix(currentPage)
     }
   }, 30000)
@@ -598,9 +791,10 @@ describe('editor browser conformance', () => {
     const initial = await snapshot(currentPage)
     expect(spriteNames(initial)).toEqual(['Sprite1'])
 
-    await currentPage.getByLabel('Add sprite').click()
+    await currentPage.getByLabel('Choose sprite').click()
+    await currentPage.getByTestId('library-item-Abby').click()
     let next = await snapshot(currentPage)
-    expect(spriteNames(next)).toContain('Sprite2')
+    expect(spriteNames(next)).toContain('Abby')
     expect(spriteNames(next)).toHaveLength(2)
 
     currentPage.once('dialog', (dialog) => dialog.accept('BrowserSprite'))
@@ -1436,10 +1630,11 @@ describe('editor browser conformance', () => {
     await currentPage.goto(baseUrl, { waitUntil: 'networkidle' })
     await currentPage.getByTestId('stage-canvas').waitFor({ state: 'visible' })
 
-    await currentPage.getByLabel('Add sprite').click()
-    await waitForSnapshot(currentPage, (state) => spriteNames(state).includes('Sprite2'))
-    await dragTestId(currentPage, 'target-card-Sprite2', 'target-card-Sprite1')
-    await waitForSnapshot(currentPage, (state) => spriteNames(state)[0] === 'Sprite2')
+    await currentPage.getByLabel('Choose sprite').click()
+    await currentPage.getByTestId('library-item-Abby').click()
+    await waitForSnapshot(currentPage, (state) => spriteNames(state).includes('Abby'))
+    await dragTestId(currentPage, 'target-card-Abby', 'target-card-Sprite1')
+    await waitForSnapshot(currentPage, (state) => spriteNames(state)[0] === 'Abby')
 
     await currentPage.getByTestId('target-card-Sprite1').click()
     await currentPage.getByTestId('main-tab-costumes').click()
@@ -1462,6 +1657,62 @@ describe('editor browser conformance', () => {
     )
   }, 30000)
 
+  it('draws shapes only after a drag in vector and bitmap modes', async () => {
+    const currentPage = requirePage()
+    await currentPage.setViewportSize({ width: 1280, height: 800 })
+    await currentPage.goto(baseUrl, { waitUntil: 'networkidle' })
+    await currentPage.getByTestId('main-tab-costumes').click()
+    const surface = currentPage.getByTestId('costume-paint-surface')
+    const box = await surface.boundingBox()
+    if (!box) throw new Error('Missing paint surface bounds')
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const costumeId = async () => selectedTarget(await snapshot(currentPage)).costumes[0]?.md5ext
+    const gesture = async (dx: number, dy: number) => {
+      await currentPage.mouse.move(x, y)
+      await currentPage.mouse.down()
+      if (dx || dy) await currentPage.mouse.move(x + dx, y + dy, { steps: 3 })
+      await currentPage.mouse.up()
+    }
+
+    for (const tool of ['rect', 'oval', 'line']) {
+      await currentPage.getByTestId(`vector-shape-${tool}`).last().click()
+      const before = await costumeId()
+      await gesture(0, 0)
+      await gesture(0.1, 0.1)
+      await currentPage.waitForTimeout(150)
+      expect(await costumeId()).toBe(before)
+      expect(await currentPage.getByTestId(`vector-shape-${tool}`).last().getAttribute('class')).toContain('bg-[#8d5de8]')
+      await gesture(50, 30)
+      await waitForSnapshot(currentPage, (state) => selectedTarget(state).costumes[0]?.md5ext !== before)
+      expect(await currentPage.getByTestId('vector-shape-select').last().getAttribute('class')).toContain('bg-[#8d5de8]')
+      await surface.getByLabel('Resize selected vector object se').waitFor({ state: 'visible' })
+    }
+
+    await currentPage.getByRole('button', { name: 'ビットマップに変換' }).click()
+    const canvas = currentPage.getByTestId('bitmap-editor-canvas')
+    await canvas.waitFor({ state: 'visible' })
+    await waitForSnapshot(currentPage, (state) => selectedTarget(state).costumes[0]?.dataFormat === 'png')
+    await currentPage.waitForTimeout(500)
+    const pixels = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL())
+    for (const tool of ['rect', 'oval', 'line']) {
+      await currentPage.waitForTimeout(500)
+      await currentPage.getByTestId(`bitmap-tool-${tool}`).click()
+      const before = await costumeId()
+      const beforePixels = await pixels()
+      await gesture(0, 0)
+      await gesture(0.1, 0.1)
+      await currentPage.waitForTimeout(150)
+      expect(await pixels()).toBe(beforePixels)
+      expect(await costumeId()).toBe(before)
+      expect(await currentPage.getByTestId(`bitmap-tool-${tool}`).getAttribute('class')).toContain('bg-[#8d5de8]')
+      await gesture(50, 30)
+      await waitForSnapshot(currentPage, (state) => selectedTarget(state).costumes[0]?.md5ext !== before)
+      expect(await currentPage.getByTestId('bitmap-tool-select').getAttribute('class')).toContain('bg-[#8d5de8]')
+      await currentPage.getByTestId('bitmap-selection').waitFor({ state: 'visible' })
+    }
+  }, 30000)
+
   it('exercises deep paint and sound operations in the browser', async () => {
     const currentPage = requirePage()
     await currentPage.setViewportSize({ width: 1280, height: 800 })
@@ -1469,7 +1720,7 @@ describe('editor browser conformance', () => {
     await currentPage.getByTestId('stage-canvas').waitFor({ state: 'visible' })
 
     await currentPage.getByTestId('main-tab-costumes').click()
-    await currentPage.getByTestId('vector-shape-rect').click()
+    await currentPage.getByTestId('vector-shape-rect').last().click()
     await currentPage.getByTestId('save-vector-costume').click()
     await waitForSnapshot(
       currentPage,
@@ -1478,6 +1729,7 @@ describe('editor browser conformance', () => {
     const vectorCostume = selectedTarget(await snapshot(currentPage)).costumes[0]
     expect(vectorCostume.md5ext?.endsWith('.svg')).toBe(true)
 
+    await currentPage.getByRole('button', { name: 'ビットマップに変換' }).click()
     await currentPage.getByTestId('bitmap-tool-brush').click()
     const canvas = currentPage.getByTestId('bitmap-editor-canvas')
     const box = await canvas.boundingBox()
@@ -1572,17 +1824,64 @@ const requirePage = (): Page => {
   return page
 }
 
-const waitForServer = async (): Promise<void> => {
+const getFreePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      probe.close((closeError) => {
+        if (closeError) reject(closeError)
+        else if (!port) reject(new Error('Failed to acquire a free loopback port from the OS'))
+        else resolve(port)
+      })
+    })
+  })
+
+const describeSpawnedServer = (): string => {
+  const exit = serverExit ? `exit code=${serverExit.code} signal=${serverExit.signal}` : 'no exit event'
+  const spawnError = serverSpawnError ? ` spawn error=${serverSpawnError.message}` : ''
+  const tail = serverOutput.trim().slice(-2000)
+  return `preview port=${previewPort} url=${baseUrl} ${exit}${spawnError}\nserver output:\n${tail}`
+}
+
+const waitForServer = async (
+  target: ChildProcessWithoutNullStreams,
+  url: string,
+): Promise<void> => {
   const started = Date.now()
   while (Date.now() - started < 15000) {
-    try {
-      const response = await fetch(baseUrl)
-      if (response.ok) return
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 100))
+    if (serverSpawnError) {
+      throw new Error(`Vite preview process failed to spawn. ${describeSpawnedServer()}`)
     }
+    if (target.exitCode !== null || serverExit !== null) {
+      throw new Error(
+        `Vite preview process exited before becoming ready (stale servers on other ports are left untouched). ${describeSpawnedServer()}`,
+      )
+    }
+    try {
+      const response = await fetch(url)
+      if (response.ok) {
+        if (target.exitCode !== null || serverExit !== null) {
+          throw new Error(
+            `Vite preview process exited right after responding. ${describeSpawnedServer()}`,
+          )
+        }
+        return
+      }
+    } catch {
+      if (serverSpawnError || target.exitCode !== null || serverExit !== null) {
+        throw new Error(
+          `Vite preview process is gone while waiting for ${url}. ${describeSpawnedServer()}`,
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      continue
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  throw new Error('Timed out waiting for Vite preview server')
+  throw new Error(`Timed out waiting for Vite preview server. ${describeSpawnedServer()}`)
 }
 
 const snapshot = async (targetPage: Page): Promise<EditorSnapshot> =>
@@ -1659,74 +1958,122 @@ const waitForNoDialogs = async (targetPage: Page): Promise<void> => {
 const pageDialogCount = (targetPage: Page): Promise<number> =>
   targetPage.getByRole('dialog').count()
 
-const nonWhiteStagePixelCount = async (targetPage: Page): Promise<number> =>
-  targetPage.getByTestId('stage-canvas').evaluate((canvas) => {
-    const stage = canvas as HTMLCanvasElement
-    const readWebglPixels = (contextId: 'webgl' | 'webgl2'): Uint8Array | undefined => {
-      const gl = stage.getContext(contextId, { preserveDrawingBuffer: true }) as
-        | WebGLRenderingContext
-        | WebGL2RenderingContext
-        | null
-      if (!gl) return undefined
-      const pixels = new Uint8Array(stage.width * stage.height * 4)
-      gl.readPixels(0, 0, stage.width, stage.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-      return pixels
-    }
-    const context = stage.getContext('2d')
-    const data =
-      context?.getImageData(0, 0, stage.width, stage.height).data ??
-      readWebglPixels('webgl2') ??
-      readWebglPixels('webgl')
-    if (!data) return 0
-    let count = 0
-    for (let index = 0; index < data.length; index += 4) {
-      const alpha = data[index + 3] ?? 0
-      const red = data[index] ?? 255
-      const green = data[index + 1] ?? 255
-      const blue = data[index + 2] ?? 255
-      if (alpha > 0 && (red < 245 || green < 245 || blue < 245)) count += 1
-    }
-    return count
-  })
+const nonWhiteStagePixelCount = async (targetPage: Page): Promise<number> => {
+  const { data } = await screenshotStagePixels(targetPage)
+  return countNonWhitePixels(data)
+}
 
-const stageCanvasMetrics = async (targetPage: Page): Promise<StageCanvasMetrics> =>
-  targetPage.getByTestId('stage-canvas').evaluate((canvas) => {
+const stageCanvasMetrics = async (targetPage: Page): Promise<StageCanvasMetrics> => {
+  const geometry = await targetPage.getByTestId('stage-canvas').evaluate((canvas) => {
     const stage = canvas as HTMLCanvasElement
     const rect = stage.getBoundingClientRect()
-    const readWebglPixels = (contextId: 'webgl' | 'webgl2'): Uint8Array | undefined => {
-      const gl = stage.getContext(contextId, { preserveDrawingBuffer: true }) as
-        | WebGLRenderingContext
-        | WebGL2RenderingContext
-        | null
-      if (!gl) return undefined
-      const pixels = new Uint8Array(stage.width * stage.height * 4)
-      gl.readPixels(0, 0, stage.width, stage.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-      return pixels
-    }
-    const context = stage.getContext('2d')
-    const data =
-      context?.getImageData(0, 0, stage.width, stage.height).data ??
-      readWebglPixels('webgl2') ??
-      readWebglPixels('webgl')
-    let nonWhitePixels = 0
-    if (data) {
-      for (let index = 0; index < data.length; index += 4) {
-        const alpha = data[index + 3] ?? 0
-        const red = data[index] ?? 255
-        const green = data[index + 1] ?? 255
-        const blue = data[index + 2] ?? 255
-        if (alpha > 0 && (red < 245 || green < 245 || blue < 245)) nonWhitePixels += 1
-      }
-    }
     return {
       backingWidth: stage.width,
       backingHeight: stage.height,
       clientWidth: rect.width,
       clientHeight: rect.height,
       aspect: rect.width / Math.max(1, rect.height),
-      nonWhitePixels,
     }
   })
+  const { data } = await screenshotStagePixels(targetPage)
+  return { ...geometry, nonWhitePixels: countNonWhitePixels(data) }
+}
+
+// Non-destructive readback: Playwright's element screenshot goes through the
+// compositor (CDP Page.captureScreenshot) and never calls stage.getContext(),
+// so it stays valid after transferControlToOffscreen().
+const screenshotStagePixels = async (
+  targetPage: Page,
+): Promise<{ width: number; height: number; data: Buffer }> => {
+  const png = await targetPage.getByTestId('stage-canvas').screenshot({ type: 'png' })
+  return decodePng(png)
+}
+
+const countNonWhitePixels = (data: Buffer | Uint8Array): number => {
+  let count = 0
+  for (let index = 0; index < data.length; index += 4) {
+    const alpha = data[index + 3] ?? 0
+    const red = data[index] ?? 255
+    const green = data[index + 1] ?? 255
+    const blue = data[index + 2] ?? 255
+    if (alpha > 0 && (red < 245 || green < 245 || blue < 245)) count += 1
+  }
+  return count
+}
+
+const decodePng = (png: Buffer | Uint8Array): { width: number; height: number; data: Buffer } => {
+  const bytes = Buffer.from(png)
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+  if (!bytes.subarray(0, 8).equals(signature)) throw new Error('Not a PNG screenshot')
+  let offset = 8
+  let width = 0
+  let height = 0
+  let bitDepth = 0
+  let colorType = 0
+  const idatParts: Buffer[] = []
+  while (offset + 8 <= bytes.length) {
+    const length = bytes.readUInt32BE(offset)
+    const type = bytes.subarray(offset + 4, offset + 8).toString('ascii')
+    const dataStart = offset + 8
+    const dataEnd = dataStart + length
+    if (dataEnd + 4 > bytes.length) throw new Error('Truncated PNG screenshot')
+    if (type === 'IHDR') {
+      width = bytes.readUInt32BE(dataStart)
+      height = bytes.readUInt32BE(dataStart + 4)
+      bitDepth = bytes[dataStart + 8] ?? 0
+      colorType = bytes[dataStart + 9] ?? 0
+    } else if (type === 'IDAT') {
+      idatParts.push(bytes.subarray(dataStart, dataEnd))
+    } else if (type === 'IEND') {
+      break
+    }
+    offset = dataEnd + 4
+  }
+  if (width === 0 || height === 0) throw new Error('Missing PNG image header')
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+    throw new Error(`Unsupported PNG screenshot format (depth=${bitDepth}, color=${colorType})`)
+  }
+  const channels = colorType === 6 ? 4 : 3
+  const raw = inflateSync(Buffer.concat(idatParts))
+  const stride = width * channels
+  const rgba = Buffer.alloc(width * height * 4)
+  let rawOffset = 0
+  let previous = Buffer.alloc(stride, 0)
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[rawOffset] ?? 0
+    rawOffset += 1
+    const current = Buffer.from(raw.subarray(rawOffset, rawOffset + stride))
+    if (current.length !== stride) throw new Error('Truncated PNG scanline')
+    rawOffset += stride
+    for (let x = 0; x < stride; x += 1) {
+      const a = x >= channels ? (current[x - channels] ?? 0) : 0
+      const b = previous[x] ?? 0
+      const c = x >= channels ? (previous[x - channels] ?? 0) : 0
+      const currentByte = current[x] ?? 0
+      if (filter === 1) current[x] = (currentByte + a) & 0xff
+      else if (filter === 2) current[x] = (currentByte + b) & 0xff
+      else if (filter === 3) current[x] = (currentByte + ((a + b) >> 1)) & 0xff
+      else if (filter === 4) {
+        const p = a + b - c
+        const pa = Math.abs(p - a)
+        const pb = Math.abs(p - b)
+        const pc = Math.abs(p - c)
+        const predictor = pa <= pb && pa <= pc ? a : pb <= pc ? b : c
+        current[x] = (currentByte + predictor) & 0xff
+      }
+    }
+    for (let x = 0; x < width; x += 1) {
+      const source = x * channels
+      const target = (y * width + x) * 4
+      rgba[target] = current[source] ?? 0
+      rgba[target + 1] = current[source + 1] ?? 0
+      rgba[target + 2] = current[source + 2] ?? 0
+      rgba[target + 3] = channels === 4 ? (current[source + 3] ?? 255) : 255
+    }
+    previous = current
+  }
+  return { width, height, data: rgba }
+}
 
 const rubikTransparencyMetrics = async (
   targetPage: Page,
@@ -1735,40 +2082,32 @@ const rubikTransparencyMetrics = async (
   greenPixels: number
   variedGreenRatio: number
   greenAverageDeviation: number
-}> =>
-  targetPage.getByTestId('stage-canvas').evaluate((canvas) => {
-    const stage = canvas as HTMLCanvasElement
-    const copy = document.createElement('canvas')
-    copy.width = stage.width
-    copy.height = stage.height
-    const copyContext = copy.getContext('2d')
-    if (!copyContext) throw new Error('Missing canvas readback context')
-    copyContext.drawImage(stage, 0, 0)
-    const data = copyContext.getImageData(0, 0, copy.width, copy.height).data
-    let nonWhitePixels = 0
-    let greenPixels = 0
-    let variedGreenPixels = 0
-    let greenDeviation = 0
-    for (let index = 0; index < data.length; index += 4) {
-      const red = data[index] ?? 255
-      const green = data[index + 1] ?? 255
-      const blue = data[index + 2] ?? 255
-      const alpha = data[index + 3] ?? 0
-      if (alpha > 0 && (red < 245 || green < 245 || blue < 245)) nonWhitePixels += 1
-      if (green > 120 && red < 120 && blue < 140) {
-        greenPixels += 1
-        const deviation = Math.abs(red - 34) + Math.abs(green - 197) + Math.abs(blue - 94)
-        greenDeviation += deviation
-        if (deviation > 45) variedGreenPixels += 1
-      }
+}> => {
+  const { data } = await screenshotStagePixels(targetPage)
+  let nonWhitePixels = 0
+  let greenPixels = 0
+  let variedGreenPixels = 0
+  let greenDeviation = 0
+  for (let index = 0; index < data.length; index += 4) {
+    const red = data[index] ?? 255
+    const green = data[index + 1] ?? 255
+    const blue = data[index + 2] ?? 255
+    const alpha = data[index + 3] ?? 0
+    if (alpha > 0 && (red < 245 || green < 245 || blue < 245)) nonWhitePixels += 1
+    if (green > 120 && red < 120 && blue < 140) {
+      greenPixels += 1
+      const deviation = Math.abs(red - 34) + Math.abs(green - 197) + Math.abs(blue - 94)
+      greenDeviation += deviation
+      if (deviation > 45) variedGreenPixels += 1
     }
-    return {
-      nonWhitePixels,
-      greenPixels,
-      variedGreenRatio: greenPixels > 0 ? variedGreenPixels / greenPixels : 0,
-      greenAverageDeviation: greenPixels > 0 ? greenDeviation / greenPixels : 0,
-    }
-  })
+  }
+  return {
+    nonWhitePixels,
+    greenPixels,
+    variedGreenRatio: greenPixels > 0 ? variedGreenPixels / greenPixels : 0,
+    greenAverageDeviation: greenPixels > 0 ? greenDeviation / greenPixels : 0,
+  }
+}
 
 const expectStageMatrix = async (targetPage: Page): Promise<void> => {
   const metrics = await stageCanvasMetrics(targetPage)

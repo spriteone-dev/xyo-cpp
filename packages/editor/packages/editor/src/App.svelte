@@ -73,12 +73,14 @@
   // plugins may add or remove runtimes while the editor is open.
   let runtimeOptions: { value: string; label: string; disabled?: boolean }[] = []
 
+  let switching = false
+
   function refreshRuntimeOptions() {
     const available = runtimeBackends.list()
     runtimeOptions = available.length > 1
       ? available.map(({ id, label }) => availability[id] === false
         ? { value: id, label: `${label}（このビルドでは利用不可）`, disabled: true }
-        : { value: id, label: `${label}（次回起動時）` })
+        : { value: id, label })
       : []
   }
 
@@ -89,26 +91,53 @@
     refreshRuntimeOptions()
   }
 
-  async function saveBackendPreference(id: string) {
+  async function switchRuntime(id: string) {
+    if (switching || id === activeId) return
     if (availability[id] === false) {
-      window.alert(`${labelOf(id)} はこのビルドでは利用できません。`)
-      // Force the controlled select back to the previously saved value.
+      setMessage(`${labelOf(id)} はこのビルドでは利用できません。`, { dismissible: true })
       const previous = selectedId
       selectedId = ''
       await tick()
       selectedId = previous
       return
     }
-    if (runtimeBackends.setSelectedId(id)) {
+    switching = true
+    const previousId = activeId
+    try {
+      const savedSb3 = context ? await context.vm.saveProjectSb3() : undefined
+      const backend = await runtimeBackends.create(id)
+      if (destroyed) {
+        backend.renderer.dispose()
+        await backend.dispose?.()
+        return
+      }
+      context = undefined
+      await tick()
+      if (destroyed) {
+        backend.renderer.dispose()
+        await backend.dispose?.()
+        return
+      }
+      activeId = id
       selectedId = id
-      window.alert('次回起動時に適用します。再読み込みする前にプロジェクトを保存してください。')
-    } else {
-      // Force the controlled select back to the previously saved value.
-      const previous = selectedId
+      runtimeBackends.setSelectedId(id)
+      const nextContext = createEditorContext({ backend, plugins })
+      context = nextContext
+      await tick()
+      if (!destroyed && savedSb3) {
+        await nextContext.vm.loadProject(savedSb3)
+      }
+      setMessage(`ランタイムを「${labelOf(id)}」に切り替えました。`, { dismissible: true, timeoutMs: 5000 })
+    } catch (cause) {
       selectedId = ''
       await tick()
-      selectedId = previous
-      window.alert('設定を保存できませんでした。')
+      selectedId = previousId
+      setMessage(
+        `「${labelOf(id)}」への切り替えに失敗しました: ${cause instanceof Error ? cause.message : String(cause)}`,
+        { dismissible: true },
+      )
+    } finally {
+      switching = false
     }
   }
 
@@ -168,7 +197,7 @@
   </div>
 {/if}
 {#if context}
-  <Editor {context} {runtimeOptions} selectedRuntime={selectedId} onRuntimeChange={saveBackendPreference} onInitializationError={handleInitializationError} />
+  <Editor {context} {runtimeOptions} selectedRuntime={selectedId} onRuntimeChange={switchRuntime} onInitializationError={handleInitializationError} />
 {:else if !message}
   <p role="status">実行環境を読み込んでいます…</p>
 {/if}
