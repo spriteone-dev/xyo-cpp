@@ -13,6 +13,7 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import type paperCore from 'paper/dist/paper-core'
   import * as Blockly from 'blockly/core'
+  import { scratchDragPlugins } from './lib/blockly-wrap'
   import 'blockly/blocks'
   import * as BlocklyEn from 'blockly/msg/en'
   import AppHeader from './components/AppHeader.svelte'
@@ -22367,6 +22368,7 @@
 
   function mountBlockly() {
     workspace = Blockly.inject(blocklyHost, {
+      plugins: scratchDragPlugins(),
       toolbox: makeToolbox(selectedTarget, project.extensions, stage, targets, project.monitors),
       renderer: 'zelos',
       theme: colorScheme === 'dark' ? darkBlocklyTheme : scratchBlocklyTheme,
