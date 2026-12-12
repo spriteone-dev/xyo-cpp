@@ -22295,6 +22295,14 @@
         })
         return
       }
+      if (
+        event.type === Blockly.Events.BLOCK_DRAG ||
+        event.type === Blockly.Events.BLOCK_MOVE ||
+        event.type === Blockly.Events.VIEWPORT_CHANGE ||
+        event.type === Blockly.Events.BLOCK_DELETE
+      ) {
+        Blockly.DropDownDiv.hideIfOwner(visualReportOwner)
+      }
       if (event.isUiEvent || event.type === Blockly.Events.FINISHED_LOADING) return
       if (event.type === Blockly.Events.MOVE && !event.group) return
       if (event.type === Blockly.Events.VIEWPORT_CHANGE) {
