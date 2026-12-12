@@ -3932,8 +3932,9 @@
         scope: 'global' | 'local'
       }
     | undefined
-  const toolboxPaletteScale = 0.9
-  const toolboxFlyoutWidth = 294
+  const workspaceStartScale = 0.675
+  const toolboxPaletteScale = 0.675
+  const toolboxFlyoutWidth = 250
 
   function preferredColorScheme() {
     if (typeof window === 'undefined') return 'light'
@@ -22229,7 +22230,7 @@
 
   function resetBlocklyZoom() {
     if (!workspace) return
-    const zoom = Math.log(0.86 / workspace.scale) / Math.log(1.1)
+    const zoom = Math.log(workspaceStartScale / workspace.scale) / Math.log(1.1)
     workspace.beginCanvasTransition()
     workspace.zoomCenter(zoom)
     workspace.scrollCenter()
@@ -22253,7 +22254,7 @@
       zoom: {
         controls: true,
         wheel: true,
-        startScale: 0.86,
+        startScale: workspaceStartScale,
         maxScale: 2,
         minScale: 0.35,
         scaleSpeed: 1.1,
