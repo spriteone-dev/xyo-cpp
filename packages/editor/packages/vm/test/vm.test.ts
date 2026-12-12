@@ -228,7 +228,7 @@ describe('ScratchVM clean-room core', () => {
     sprite.blocks = {}
     vm.loadProject(project)
 
-    const flyoutMoveBlocks = {
+    const flyoutMoveBlocks: Record<string, ScratchBlock> = {
       flyoutMove: { opcode: 'motion_movesteps', next: null, parent: null, topLevel: true, inputs: { STEPS: [1, [4, '25']] } },
     }
     const thread = vm.toggleScript('flyoutMove', 'Sprite1', flyoutMoveBlocks)
@@ -237,7 +237,7 @@ describe('ScratchVM clean-room core', () => {
     expect(vm.getTarget('Sprite1')?.x).toBe(25)
     expect(vm.getTarget('Sprite1')?.blocks).toEqual({})
 
-    const flyoutReporterBlocks = {
+    const flyoutReporterBlocks: Record<string, ScratchBlock> = {
       flyoutAdd: {
         opcode: 'operator_add',
         next: null,
