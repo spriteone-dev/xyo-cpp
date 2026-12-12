@@ -115,6 +115,33 @@
 
   let costumeAddMenuOpen = $state(false)
   let soundAddMenuOpen = $state(false)
+  let costumeAddMenuRoot = $state<HTMLDivElement | undefined>()
+  let soundAddMenuRoot = $state<HTMLDivElement | undefined>()
+
+  $effect(() => {
+    if (!costumeAddMenuOpen && !soundAddMenuOpen) return
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (costumeAddMenuOpen && !(target && costumeAddMenuRoot?.contains(target))) {
+        costumeAddMenuOpen = false
+      }
+      if (soundAddMenuOpen && !(target && soundAddMenuRoot?.contains(target))) {
+        soundAddMenuOpen = false
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        costumeAddMenuOpen = false
+        soundAddMenuOpen = false
+      }
+    }
+    window.addEventListener('pointerdown', handlePointerDown, true)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  })
 
   function chooseCostumeFromLibrary() {
     costumeAddMenuOpen = false
@@ -186,7 +213,7 @@
         {/each}
       </div>
       <div class="sticky bottom-3 mt-auto flex justify-center">
-        <div class="relative">
+        <div bind:this={costumeAddMenuRoot} class="relative">
           {#if costumeAddMenuOpen}
             <div class="asset-add-menu absolute bottom-14 left-1/2 z-20 w-44 -translate-x-1/2 overflow-hidden rounded-md border border-slate-200 bg-white py-1 text-left shadow-xl" transition:menuTransition role="menu" aria-label="Costume options">
               <button data-testid="choose-costume-library" class="asset-add-menu-item" type="button" role="menuitem" onclick={chooseCostumeFromLibrary}>
@@ -277,9 +304,9 @@
         {/each}
       </div>
       <div class="sticky bottom-3 mt-auto flex justify-center">
-        <div class="relative">
+        <div bind:this={soundAddMenuRoot} class="relative">
           {#if soundAddMenuOpen}
-            <div class="absolute bottom-14 left-1/2 z-20 w-44 -translate-x-1/2 overflow-hidden rounded-md border border-slate-200 bg-white py-1 text-left shadow-xl" transition:menuTransition role="menu" aria-label="Sound options">
+            <div class="asset-add-menu absolute bottom-14 left-1/2 z-20 w-44 -translate-x-1/2 overflow-hidden rounded-md border border-slate-200 bg-white py-1 text-left shadow-xl" transition:menuTransition role="menu" aria-label="Sound options">
               <button data-testid="choose-sound-library" class="asset-add-menu-item" type="button" role="menuitem" onclick={chooseSoundFromLibrary}>
                 <Search size={16} />
                 <span>Choose sound</span>

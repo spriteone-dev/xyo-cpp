@@ -153,19 +153,26 @@
     ;(event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId)
   }
 
-  function closeDirectionPickerOnOutside(event: MouseEvent) {
+  $effect(() => {
     if (!directionPickerOpen) return
-    const target = event.target as Node
-    if (directionPicker?.contains(target) || directionInput?.contains(target)) return
-    directionPickerOpen = false
-  }
-
-  function closeDirectionPickerOnEscape(event: KeyboardEvent) {
-    if (event.key === 'Escape') directionPickerOpen = false
-  }
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (target && (directionPicker?.contains(target) || directionInput?.contains(target))) return
+      directionPickerOpen = false
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') directionPickerOpen = false
+    }
+    window.addEventListener('pointerdown', handlePointerDown, true)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  })
 </script>
 
-<svelte:window onclick={closeDirectionPickerOnOutside} onkeydown={closeDirectionPickerOnEscape} onresize={updateDirectionPickerPosition} />
+<svelte:window onresize={updateDirectionPickerPosition} />
 
 <section class="min-h-0 flex-1 overflow-hidden px-4 pb-4">
   <div class="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_88px] gap-2">

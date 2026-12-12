@@ -37,6 +37,18 @@
     event.stopPropagation()
   }
 
+  $effect(() => {
+    if (!libraryPanel) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  })
+
   function extensionDescription(item: LibraryItem) {
     if (!('extensionId' in item)) return ''
     const descriptions: Record<string, string> = {

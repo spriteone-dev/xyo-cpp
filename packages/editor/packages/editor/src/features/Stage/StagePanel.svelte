@@ -70,6 +70,25 @@
     answerQuestion(value)
   }
   let monitorContextMenu = $state<{ monitorId: string; x: number; y: number } | undefined>()
+  let monitorContextMenuNode = $state<HTMLDivElement | undefined>()
+
+  $effect(() => {
+    if (!monitorContextMenu) return
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (target && monitorContextMenuNode?.contains(target)) return
+      closeMonitorContextMenu()
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeMonitorContextMenu()
+    }
+    window.addEventListener('pointerdown', handlePointerDown, true)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  })
 
   function monitorLabel(monitor: Monitor) {
     if (monitor.params.VARIABLE) return String(monitor.params.VARIABLE)
@@ -267,6 +286,7 @@
     {#if monitorContextMenu && contextMonitor()}
       {@const monitor = contextMonitor()!}
       <div
+        bind:this={monitorContextMenuNode}
         class="absolute z-30 w-44 overflow-hidden rounded border border-black/15 bg-white py-1 text-[12px] text-[#575e75] shadow-xl"
         style={`left:${monitorContextMenu.x}px;top:${monitorContextMenu.y}px`}
         transition:menuTransition

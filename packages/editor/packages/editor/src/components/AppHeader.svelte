@@ -46,11 +46,37 @@
   }>()
 
   let settingsOpen = $state(false)
+  let navElement = $state<HTMLElement | undefined>()
 
   const closeOpenMenu = (event: MouseEvent) => {
     const details = (event.currentTarget as HTMLElement).closest('details')
     details?.removeAttribute('open')
   }
+
+  const closeOtherMenus = (target: EventTarget | null) => {
+    if (!navElement) return
+    for (const details of navElement.querySelectorAll<HTMLDetailsElement>('details.menu[open]')) {
+      if (target instanceof Node && details.contains(target)) continue
+      details.open = false
+    }
+  }
+
+  $effect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      closeOtherMenus(event.target)
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeOtherMenus(null)
+      }
+    }
+    window.addEventListener('pointerdown', handlePointerDown, true)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  })
 
   function mountElement(node: HTMLElement, element: Element | undefined) {
     let mountedElement: Element | undefined
@@ -108,13 +134,13 @@
       {/if}
     </div>
 
-    <nav class="flex h-full items-center text-[13px] font-bold">
+    <nav bind:this={navElement} class="flex h-full items-center text-[13px] font-bold">
       <button class="menu-trigger" type="button" onclick={() => (settingsOpen = true)} aria-haspopup="dialog">
         <Settings size={20} strokeWidth={3} />
         <span>設定</span>
       </button>
 
-      <details class="menu">
+      <details class="menu" name="header-menu">
         <summary class="menu-trigger">
           <FileText size={20} strokeWidth={3} />
           <span>ファイル</span>
@@ -148,7 +174,7 @@
         </div>
       </details>
 
-      <details class="menu">
+      <details class="menu" name="header-menu">
         <summary class="menu-trigger">
           <Pencil size={19} strokeWidth={3} />
           <span>編集</span>
