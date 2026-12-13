@@ -274,3 +274,83 @@ test('skips idle RUNTIME_STEP snapshots and throttles active-frame snapshots dur
 
   await backend.dispose!()
 })
+test('defers block sync on workspace edits until greenFlag or block click', async () => {
+  setup()
+  const backend = createTurboWarpBackend(namespace)
+  const nextSynced = () =>
+    new Promise<void>((resolve) => {
+      const off = backend.vm.on('TURBOWARP_PROJECT_SYNCED', () => {
+        off()
+        resolve()
+      })
+    })
+  const initial = nextSynced()
+  backend.renderer.attachCanvas(canvas)
+  await initial
+
+  const stage = backend.vm.snapshot().project.targets.find((t) => t.isStage)!
+  const sprite = backend.vm.snapshot().project.targets.find((t) => !t.isStage)!
+  let deleted = 0
+  let created = 0
+  let toggled: string | undefined
+  const makeBlocks = () => {
+    const map: Record<string, unknown> = {}
+    return {
+      _blocks: map,
+      deleteAllBlocks() {
+        deleted += 1
+        for (const k of Object.keys(map)) delete map[k]
+      },
+      createBlock(b: Record<string, unknown>) {
+        created += 1
+        map[String(b.id)] = b
+      },
+      getBlock(id: string) {
+        return map[id]
+      },
+      resetCache() {},
+    }
+  }
+  const runtime = VM.latest.runtime as Record<string, unknown>
+  runtime.targets = [
+    { id: 'tw-stage', isOriginal: true, isStage: true, sprite: { name: stage.name, costumes: [], sounds: [] }, variables: {}, blocks: makeBlocks() },
+    { id: 'tw-sprite', isOriginal: true, isStage: false, sprite: { name: sprite.name, costumes: [], sounds: [] }, variables: {}, blocks: makeBlocks() },
+  ]
+  runtime.setEditingTarget = () => {}
+  runtime.on = () => {}
+  runtime.removeListener = () => {}
+  runtime.toggleScript = (id: string) => {
+    toggled = id
+  }
+
+  // Editing blocks should NOT sync to TurboWarp VM immediately.
+  backend.vm.applyWorkspaceChange(sprite.id ?? sprite.name, {
+    blocks: {
+      b1: { opcode: 'motion_movesteps', next: null, parent: null, inputs: {}, fields: {}, topLevel: true },
+    },
+  })
+  await Promise.resolve()
+  expect(deleted).toBe(0)
+  expect(created).toBe(0)
+  expect(calls.filter((x) => x === 'load')).toHaveLength(1)
+
+  // Clicking a block syncs dirty blocks in-place on demand before executing.
+  backend.vm.toggleScript('b1', sprite.id ?? sprite.name)
+  expect(deleted).toBe(2)
+  expect(created).toBe(1)
+  expect(toggled).toBe('b1')
+
+  // Editing again and pressing greenFlag syncs via loadProject.
+  backend.vm.applyWorkspaceChange(sprite.id ?? sprite.name, {
+    blocks: {
+      b2: { opcode: 'motion_movesteps', next: null, parent: null, inputs: {}, fields: {}, topLevel: true },
+    },
+  })
+  expect(deleted).toBe(2)
+  const flagSynced = nextSynced()
+  backend.vm.greenFlag()
+  await flagSynced
+  expect(calls.filter((x) => x === 'load')).toHaveLength(2)
+
+  await backend.dispose!()
+})

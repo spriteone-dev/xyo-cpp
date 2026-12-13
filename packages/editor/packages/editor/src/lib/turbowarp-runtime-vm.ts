@@ -176,20 +176,10 @@ export class TurboWarpRuntimeVM {
             self.workspaceOnlyEdit = allowInPlace
             try {
               const result = fn.apply(target, args)
-              if (allowInPlace && self.live && !self.loading) {
-                if (self.syncBlocksInPlace()) {
-                  self.blocksDirty = false
-                } else {
-                  self.blocksDirty = true
-                  self.workspaceOnlyEdit = false
-                  invalidate()
-                }
-              } else {
-                self.blocksDirty = true
-                if (!allowInPlace) {
-                  self.workspaceOnlyEdit = false
-                  invalidate()
-                }
+              self.blocksDirty = true
+              if (!allowInPlace) {
+                self.workspaceOnlyEdit = false
+                invalidate()
               }
               return result
             } finally {
@@ -432,6 +422,16 @@ export class TurboWarpRuntimeVM {
       return undefined
     }
     if (this.loading || !this.live) throw new Error('TurboWarp project is not synchronized')
+    if (this.blocksDirty) {
+      if (this.syncBlocksInPlace()) {
+        this.blocksDirty = false
+      } else {
+        void this.syncProject().then(() => {
+          if (!this.disposed && this.live) this.clickBlock(id, target, flyoutBlocks)
+        }).catch(() => {})
+        return undefined
+      }
+    }
     if (flyoutBlocks && typeof flyoutBlocks === 'object') {
       const flyoutContainer = (this.engine.runtime as {
         flyoutBlocks?: {
@@ -478,6 +478,9 @@ export class TurboWarpRuntimeVM {
   /** TW returns live threads (and undefined for unknown hats), not model snapshots. */
   private startHats(opcode: string, fields: Record<string, unknown> = {}, target?: ScratchTarget | string): RuntimeSnapshot['threads'] {
     this.requireSynchronized()
+    if (this.blocksDirty && this.syncBlocksInPlace()) {
+      this.blocksDirty = false
+    }
     this.cachedFrameSnapshot = undefined
     const runtime = this.engine.runtime as any
     if (typeof runtime.startHats !== 'function') throw new Error('TurboWarp runtime does not support startHats')
