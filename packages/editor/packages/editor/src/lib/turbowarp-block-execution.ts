@@ -6,6 +6,7 @@ export interface TurboWarpClickTarget {
 
 export interface TurboWarpClickRuntime {
   targets: unknown[]
+  flyoutBlocks?: { getBlock(id: string): unknown }
   toggleScript(blockId: string, options: { target: TurboWarpClickTarget; stackClick: true }): void
   setEditingTarget(target: TurboWarpClickTarget): void
   on(event: string, listener: (...args: unknown[]) => void): unknown
@@ -33,6 +34,7 @@ export function createTurboWarpBlockExecution(options: {
     if (typeof value.id !== 'string' || typeof value.value !== 'string') return
     options.report({ id: value.id, value: value.value })
   }
+  runtime.on('visualReport', listener)
   runtime.on('VISUAL_REPORT', listener)
 
   function click(blockId: string, modelTargetId: string): void {
@@ -45,7 +47,9 @@ export function createTurboWarpBlockExecution(options: {
       !!target && typeof target === 'object' && (target as { id?: unknown }).id === runtimeId)
     if (matches.length !== 1) throw new Error(`TurboWarp target is missing or ambiguous: ${runtimeId}`)
     const target = matches[0]
-    if (!target.blocks || typeof target.blocks.getBlock !== 'function' || !target.blocks.getBlock(blockId)) {
+    const hasTargetBlock = !!target.blocks && typeof target.blocks.getBlock === 'function' && !!target.blocks.getBlock(blockId)
+    const hasFlyoutBlock = !!runtime.flyoutBlocks && typeof runtime.flyoutBlocks.getBlock === 'function' && !!runtime.flyoutBlocks.getBlock(blockId)
+    if (!hasTargetBlock && !hasFlyoutBlock) {
       throw new Error(`TurboWarp block not found on target: ${blockId}`)
     }
     runtime.setEditingTarget(target)
@@ -58,6 +62,7 @@ export function createTurboWarpBlockExecution(options: {
     dispose() {
       if (disposed) return
       disposed = true
+      runtime.removeListener('visualReport', listener)
       runtime.removeListener('VISUAL_REPORT', listener)
     },
   }

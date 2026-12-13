@@ -111,6 +111,7 @@ export class TurboWarpRuntimeVM {
     const self = this
     const invalidate = (projectReplaced = false) => {
       if (self.committing || self.mirroringDrag || (!self.loading && !self.active && !self.live)) return
+      if (self.workspaceOnlyEdit && !projectReplaced && self.live && !self.loading) return
       const busy = self.loading || self.active
       self.stepper?.requestStop()
       // PROJECT_CHANGED is emitted after editing: merge against the captured base
@@ -166,15 +167,31 @@ export class TurboWarpRuntimeVM {
         if (key === 'removeListener') return (event: string, listener: EventListener) => { self.off(event, listener); return self.vm }
         if (key === 'greenFlag') return () => self.greenFlag()
         if (key === 'stopAll') return () => self.stopAll()
-        if (key === 'toggleScript' || key === 'reportBlockValue') return (id: string, target?: ScratchTarget | string) => self.clickBlock(id, target)
+        if (key === 'toggleScript' || key === 'reportBlockValue') return (id: string, target?: ScratchTarget | string, flyoutBlocks?: Record<string, unknown>) => self.clickBlock(id, target, flyoutBlocks)
         if (key === 'applyWorkspaceChange' || key === 'replaceWorkspace' || key === 'shareBlocksToTarget') {
           const fn = Reflect.get(target, key) as (...args: unknown[]) => unknown
+          const allowInPlace = key === 'applyWorkspaceChange' || key === 'replaceWorkspace'
           return (...args: unknown[]) => {
             const prev = self.workspaceOnlyEdit
-            self.workspaceOnlyEdit = true
-            self.blocksDirty = true
+            self.workspaceOnlyEdit = allowInPlace
             try {
-              return fn.apply(target, args)
+              const result = fn.apply(target, args)
+              if (allowInPlace && self.live && !self.loading) {
+                if (self.syncBlocksInPlace()) {
+                  self.blocksDirty = false
+                } else {
+                  self.blocksDirty = true
+                  self.workspaceOnlyEdit = false
+                  invalidate()
+                }
+              } else {
+                self.blocksDirty = true
+                if (!allowInPlace) {
+                  self.workspaceOnlyEdit = false
+                  invalidate()
+                }
+              }
+              return result
             } finally {
               self.workspaceOnlyEdit = prev
             }
@@ -263,16 +280,170 @@ export class TurboWarpRuntimeVM {
     this.blockExecution = undefined
   }
 
+  private populateBlocksContainer(
+    container: {
+      deleteAllBlocks?: () => void
+      createBlock?: (block: Record<string, unknown>) => void
+      updateTargetSpecificBlocks?: (isStage: boolean) => void
+      resetCache?: () => void
+    },
+    blocks: Record<string, unknown>,
+    isStage?: boolean,
+  ): void {
+    const primitiveSpecs: Record<number, { opcode: string; field: string; shadow: boolean }> = {
+      4: { opcode: 'math_number', field: 'NUM', shadow: true },
+      5: { opcode: 'math_positive_number', field: 'NUM', shadow: true },
+      6: { opcode: 'math_whole_number', field: 'NUM', shadow: true },
+      7: { opcode: 'math_integer', field: 'NUM', shadow: true },
+      8: { opcode: 'math_angle', field: 'NUM', shadow: true },
+      9: { opcode: 'colour_picker', field: 'COLOUR', shadow: true },
+      10: { opcode: 'text', field: 'TEXT', shadow: true },
+      11: { opcode: 'event_broadcast_menu', field: 'BROADCAST_OPTION', shadow: true },
+      12: { opcode: 'data_variable', field: 'VARIABLE', shadow: false },
+      13: { opcode: 'data_listcontents', field: 'LIST', shadow: false },
+    }
+
+    const generated: Array<Record<string, unknown>> = []
+    let genIndex = 0
+    const expandPrimitive = (raw: unknown, parentId: string): string | null => {
+      if (typeof raw === 'string') return raw
+      if (!Array.isArray(raw) || raw.length < 2) return null
+      const type = Number(raw[0])
+      const spec = primitiveSpecs[type]
+      if (!spec) return null
+      const id = `__tw_prim_${parentId}_${genIndex++}`
+      const field: Record<string, unknown> = { name: spec.field, value: raw[1] ?? '' }
+      if (raw[2] != null) field.id = String(raw[2])
+      generated.push({
+        id,
+        opcode: spec.opcode,
+        inputs: {},
+        fields: { [spec.field]: field },
+        next: null,
+        topLevel: false,
+        parent: parentId,
+        shadow: spec.shadow,
+      })
+      return id
+    }
+
+    const vmBlocks: Array<Record<string, unknown>> = []
+    for (const [id, rawBlock] of Object.entries(blocks)) {
+      if (!rawBlock || typeof rawBlock !== 'object' || Array.isArray(rawBlock)) continue
+      const block = rawBlock as Record<string, any>
+      const fields: Record<string, unknown> = {}
+      if (block.fields && typeof block.fields === 'object') {
+        for (const [name, rawField] of Object.entries(block.fields)) {
+          if (Array.isArray(rawField)) {
+            const entry: Record<string, unknown> = { name, value: rawField[0] ?? '' }
+            if (rawField[1] != null) entry.id = String(rawField[1])
+            fields[name] = entry
+          } else if (rawField && typeof rawField === 'object') {
+            fields[name] = { name, ...(rawField as Record<string, unknown>) }
+          }
+        }
+      }
+      const inputs: Record<string, unknown> = {}
+      if (block.inputs && typeof block.inputs === 'object') {
+        for (const [name, rawInput] of Object.entries(block.inputs)) {
+          if (Array.isArray(rawInput)) {
+            const shadowStatus = Number(rawInput[0])
+            const mainId = expandPrimitive(rawInput[1], id)
+            const shadowId = shadowStatus === 1
+              ? mainId
+              : shadowStatus === 3
+                ? expandPrimitive(rawInput[2], id)
+                : null
+            inputs[name] = { name, block: mainId, shadow: shadowId }
+          } else if (rawInput && typeof rawInput === 'object') {
+            inputs[name] = { name, ...(rawInput as Record<string, unknown>) }
+          }
+        }
+      }
+      vmBlocks.push({
+        id,
+        opcode: block.opcode,
+        inputs,
+        fields,
+        next: block.next ?? null,
+        topLevel: Boolean(block.topLevel),
+        parent: block.parent ?? null,
+        shadow: Boolean(block.shadow),
+        ...(block.x !== undefined ? { x: block.x } : {}),
+        ...(block.y !== undefined ? { y: block.y } : {}),
+        ...(block.mutation ? { mutation: structuredClone(block.mutation) } : {}),
+      })
+    }
+
+    container.deleteAllBlocks!()
+    for (const vmBlock of vmBlocks) container.createBlock!(vmBlock)
+    for (const genBlock of generated) container.createBlock!(genBlock)
+    if (isStage !== undefined) container.updateTargetSpecificBlocks?.(isStage)
+    container.resetCache?.()
+  }
+
+  private syncBlocksInPlace(): boolean {
+    if (this.disposed || this.loading || !this.live) return false
+    const runtimeTargets = this.engine.runtime?.targets
+    if (!Array.isArray(runtimeTargets)) return false
+
+    const snapshot = this.model.snapshot()
+    const pairs: Array<{
+      modelTarget: (typeof snapshot.project.targets)[number]
+      runtimeTarget: {
+        blocks?: {
+          deleteAllBlocks?: () => void
+          createBlock?: (block: Record<string, unknown>) => void
+          updateTargetSpecificBlocks?: (isStage: boolean) => void
+          resetCache?: () => void
+        }
+      }
+    }> = []
+
+    for (const modelTarget of snapshot.project.targets) {
+      if (modelTarget.isClone) continue
+      const targetKey = modelTarget.id ?? modelTarget.name
+      const runtimeId = this.runtimeTargetId(targetKey)
+      const runtimeTarget = runtimeTargets.find((candidate: any) => candidate.id === runtimeId)
+      if (!runtimeTarget?.blocks || typeof runtimeTarget.blocks.deleteAllBlocks !== 'function' || typeof runtimeTarget.blocks.createBlock !== 'function') {
+        return false
+      }
+      pairs.push({ modelTarget, runtimeTarget })
+    }
+
+    try {
+      for (const { modelTarget, runtimeTarget } of pairs) {
+        this.populateBlocksContainer(runtimeTarget.blocks!, modelTarget.blocks ?? {}, Boolean(modelTarget.isStage))
+      }
+      this.cachedFrameSnapshot = undefined
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /** TW reports asynchronously via VISUAL_REPORT; neither click returns a synchronous value or thread. */
-  private clickBlock(id: string, target?: ScratchTarget | string): undefined {
+  private clickBlock(id: string, target?: ScratchTarget | string, flyoutBlocks?: Record<string, unknown>): undefined {
     if (this.disposed) throw new Error('TurboWarp runtime is disposed')
     if (!this.loading && !this.live && this.blocksDirty) {
       void this.syncProject().then(() => {
-        if (!this.disposed && this.live) this.clickBlock(id, target)
+        if (!this.disposed && this.live) this.clickBlock(id, target, flyoutBlocks)
       }).catch(() => {})
       return undefined
     }
     if (this.loading || !this.live) throw new Error('TurboWarp project is not synchronized')
+    if (flyoutBlocks && typeof flyoutBlocks === 'object') {
+      const flyoutContainer = (this.engine.runtime as {
+        flyoutBlocks?: {
+          deleteAllBlocks?: () => void
+          createBlock?: (block: Record<string, unknown>) => void
+          resetCache?: () => void
+        }
+      }).flyoutBlocks
+      if (flyoutContainer && typeof flyoutContainer.deleteAllBlocks === 'function' && typeof flyoutContainer.createBlock === 'function') {
+        this.populateBlocksContainer(flyoutContainer, flyoutBlocks)
+      }
+    }
     if (!this.blockExecution) {
       const runtime = this.engine.runtime as Partial<TurboWarpClickRuntime>
       if (typeof runtime.toggleScript !== 'function' || typeof runtime.setEditingTarget !== 'function' || typeof runtime.on !== 'function' || typeof runtime.removeListener !== 'function') {

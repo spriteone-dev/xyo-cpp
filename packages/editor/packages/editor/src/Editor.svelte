@@ -3916,7 +3916,10 @@
   let toolboxFlyoutScrollAnimation: number | undefined
   let toolboxCategorySyncAnimation: number | undefined
   let highlightedRuntimeBlockIds = new Set<string>()
-  const visualReportOwner = {} as unknown as Blockly.Field<unknown>
+  let visualReportBlock: Blockly.BlockSvg | null = null
+  const visualReportOwner = {
+    getSourceBlock: () => visualReportBlock,
+  } as unknown as Blockly.Field<unknown>
   let dataDialogNameInput: HTMLInputElement | undefined
   let dataDialog:
     | {
@@ -22837,6 +22840,7 @@
     valueReportBox.textContent = value
     contentDiv.appendChild(valueReportBox)
     Blockly.DropDownDiv.setColour('var(--app-surface-raised, #ffffff)', 'var(--app-border, #aaaaaa)')
+    visualReportBlock = block
     Blockly.DropDownDiv.showPositionedByBlock(visualReportOwner, block)
   }
 
