@@ -5492,6 +5492,7 @@ export class ScratchVM {
         return block.fields?.EFFECT?.[0] ?? 'PITCH'
       case 'control_create_clone_of_menu':
         return block.fields?.CLONE_OPTION?.[0] ?? '_myself_'
+      case 'event_touchingobjectmenu':
       case 'sensing_touchingobjectmenu':
         return block.fields?.TOUCHINGOBJECTMENU?.[0] ?? '_mouse_'
       case 'sensing_distancetomenu':
@@ -8140,6 +8141,7 @@ function hydrateMenuFields(blocks: Record<string, ScratchBlock>): void {
     motion_glideto_menu: 'TO',
     motion_pointtowards_menu: 'TOWARDS',
     event_broadcast_menu: 'BROADCAST_OPTION',
+    event_touchingobjectmenu: 'TOUCHINGOBJECTMENU',
     sensing_touchingobjectmenu: 'TOUCHINGOBJECTMENU',
     sensing_distancetomenu: 'DISTANCETOMENU',
     sensing_keyoptions: 'KEY_OPTION',

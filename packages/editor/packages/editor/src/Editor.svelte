@@ -3952,20 +3952,36 @@
     applyColorScheme(next)
     window.localStorage.setItem('hikkaku-color-scheme', next)
   }
+  const scratchOfficialBlockStyles: Record<string, { colourPrimary: string; colourSecondary: string; colourTertiary: string }> = {
+    motion_blocks: { colourPrimary: '#4C97FF', colourSecondary: '#4280D7', colourTertiary: '#3373CC' },
+    looks_blocks: { colourPrimary: '#9966FF', colourSecondary: '#855CD6', colourTertiary: '#774DCB' },
+    sound_blocks: { colourPrimary: '#CF63CF', colourSecondary: '#C94FC9', colourTertiary: '#BD42BD' },
+    events_blocks: { colourPrimary: '#FFBF00', colourSecondary: '#E6AC00', colourTertiary: '#CC9900' },
+    control_blocks: { colourPrimary: '#FFAB19', colourSecondary: '#EC9C13', colourTertiary: '#CF8B17' },
+    sensing_blocks: { colourPrimary: '#5CB1D6', colourSecondary: '#47A8D1', colourTertiary: '#2E8EB8' },
+    operators_blocks: { colourPrimary: '#59C059', colourSecondary: '#46B946', colourTertiary: '#389438' },
+    variables_blocks: { colourPrimary: '#FF8C1A', colourSecondary: '#FF8000', colourTertiary: '#DB6E00' },
+    list_blocks: { colourPrimary: '#FF661A', colourSecondary: '#FF5500', colourTertiary: '#E64D00' },
+    'my blocks_blocks': { colourPrimary: '#FF6680', colourSecondary: '#FF4D6A', colourTertiary: '#FF3355' },
+    extensions_blocks: { colourPrimary: '#0FBD8C', colourSecondary: '#0DA57A', colourTertiary: '#0B8E69' },
+  }
   const scratchBlocklyTheme = Blockly.Theme.defineTheme('hikkaku-scratch', {
     name: 'hikkaku-scratch',
     base: Blockly.Themes.Classic,
-    blockStyles: Object.fromEntries(blockPalette.map((group) => [
-      `${group.category}_blocks`,
-      { colourPrimary: group.color, colourSecondary: shadeHex(group.color, -14), colourTertiary: shadeHex(group.color, -22) },
-    ])),
+    blockStyles: {
+      ...Object.fromEntries(blockPalette.map((group) => [
+        `${group.category}_blocks`,
+        { colourPrimary: group.color, colourSecondary: shadeHex(group.color, -14), colourTertiary: shadeHex(group.color, -22) },
+      ])),
+      ...scratchOfficialBlockStyles,
+    },
     categoryStyles: Object.fromEntries(blockPalette.map((group) => [
       `${group.category}_category`,
       { colour: group.color },
     ])),
     componentStyles: {
-      workspaceBackgroundColour: '#ffffff',
-      toolboxBackgroundColour: '#f9f9f9',
+      workspaceBackgroundColour: '#f9f9f9',
+      toolboxBackgroundColour: '#ffffff',
       toolboxForegroundColour: '#575e75',
       flyoutBackgroundColour: '#f9f9f9',
       flyoutForegroundColour: '#575e75',
@@ -3973,13 +3989,13 @@
       scrollbarColour: '#cecdce',
       scrollbarOpacity: 0.85,
       insertionMarkerColour: '#000000',
-      insertionMarkerOpacity: 0.18,
+      insertionMarkerOpacity: 0.2,
       markerColour: '#4c97ff',
       cursorColour: '#4c97ff',
     },
     fontStyle: {
-      family: 'Helvetica Neue, Helvetica, Arial, sans-serif',
-      weight: '600',
+      family: '"Helvetica Neue", Helvetica, sans-serif',
+      weight: '500',
       size: 12,
     },
     startHats: true,

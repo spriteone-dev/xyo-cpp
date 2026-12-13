@@ -259,12 +259,12 @@ body.is-resizing-stage-pane * {
 }
 
 .blocklyMainBackground {
-  fill: var(--app-surface);
+  fill: #f9f9f9;
   stroke: transparent;
 }
 
 .blocklySvg {
-  background: var(--app-surface);
+  background: #f9f9f9;
 }
 
 .blocklyToolbox,
@@ -322,10 +322,10 @@ body.is-resizing-stage-pane * {
   top: 8px;
   left: 50%;
   display: block;
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
   background-color: var(--hikkaku-category-color, currentColor) !important;
-  border: 1px solid rgb(0 0 0 / 0.14);
+  border: 1px solid var(--hikkaku-category-border, rgb(0 0 0 / 0.14));
   border-radius: 999px;
   pointer-events: none;
   transform: translateX(-50%);
@@ -337,51 +337,68 @@ body.is-resizing-stage-pane * {
 
 .blocklyToolboxCategoryContainer:nth-child(1) {
   --hikkaku-category-color: #4c97ff;
+  --hikkaku-category-border: #3373cc;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(2) {
   --hikkaku-category-color: #9966ff;
+  --hikkaku-category-border: #774dcb;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(3) {
   --hikkaku-category-color: #cf63cf;
+  --hikkaku-category-border: #bd42bd;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(4) {
   --hikkaku-category-color: #ffbf00;
+  --hikkaku-category-border: #cc9900;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(5) {
   --hikkaku-category-color: #ffab19;
+  --hikkaku-category-border: #cf8b17;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(6) {
   --hikkaku-category-color: #5cb1d6;
+  --hikkaku-category-border: #2e8eb8;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(7) {
   --hikkaku-category-color: #59c059;
+  --hikkaku-category-border: #389438;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(8) {
   --hikkaku-category-color: #ff8c1a;
+  --hikkaku-category-border: #db6e00;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(9) {
   --hikkaku-category-color: #ff6680;
+  --hikkaku-category-border: #ff3355;
 }
 
 .blocklyToolboxCategoryContainer:nth-child(n + 10) {
-  --hikkaku-category-color: #9966ff;
+  --hikkaku-category-color: #0fbd8c;
+  --hikkaku-category-border: #0b8e69;
 }
 
-.blocklyToolboxCategoryContainer:hover,
-.blocklyTreeSelected {
-  background-color: var(--app-hover) !important;
+.blocklyToolboxCategoryContainer:hover .blocklyToolboxCategoryLabel,
+.blocklyTreeRow:hover .blocklyTreeLabel {
+  color: #4c97ff !important;
 }
 
 .blocklyToolboxSelected,
-.blocklyToolboxCategoryContainer:has(.blocklyToolboxSelected) {
+.blocklyToolboxCategoryContainer:has(.blocklyToolboxSelected),
+.blocklyTreeSelected {
+  background-color: #e9eef2 !important;
+}
+
+:root[data-theme='dark'] .blocklyToolboxSelected,
+:root[data-theme='dark'] .blocklyToolboxCategoryContainer:has(.blocklyToolboxSelected),
+:root[data-theme='dark'] .blocklyTreeSelected {
   background-color: var(--app-hover) !important;
 }
 
@@ -389,9 +406,9 @@ body.is-resizing-stage-pane * {
 .blocklyTreeLabel {
   color: var(--app-text-muted) !important;
   display: block;
-  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
-  font-size: 12px;
-  font-weight: 700;
+  font-family: "Helvetica Neue", Helvetica, sans-serif;
+  font-size: 0.65rem;
+  font-weight: 500;
   line-height: 13px;
   max-height: 26px;
   max-width: 64px;
@@ -445,12 +462,12 @@ body.is-resizing-stage-pane * {
 .blocklyText,
 .blocklyHtmlInput,
 .blocklyTreeLabel {
-  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif !important;
+  font-family: "Helvetica Neue", Helvetica, sans-serif !important;
   letter-spacing: 0;
 }
 
 .blocklyText {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .blocklyPath {
@@ -458,9 +475,7 @@ body.is-resizing-stage-pane * {
 }
 
 .blocklyPathLight {
-  display: block;
-  opacity: 0.22;
-  stroke-width: 1;
+  display: none;
 }
 
 .blocklyBlockCanvas .blocklyDraggable {
@@ -504,13 +519,13 @@ body.is-resizing-stage-pane * {
 
 .blocklyEditableText > text {
   fill: #575e75 !important;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 .blocklyFieldDropdown > text,
 .blocklyDropdownField > text {
   fill: #ffffff !important;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 /* Blockly rewrites the inline transform when the flyout content changes. */
@@ -553,6 +568,10 @@ body.is-resizing-stage-pane * {
 
 :root[data-theme='dark'] .blocklyMainBackground {
   fill: #111827;
+}
+
+:root[data-theme='dark'] .blocklySvg {
+  background: #111827;
 }
 
 :root[data-theme='dark'] .blocklyWidgetDiv,

@@ -417,252 +417,257 @@ function insertMenuOption(options: Array<[string, string]>, value: string) {
   return [...withoutNew, [value, value] as [string, string], ...options.filter(([, optionValue]) => optionValue === '__new_broadcast__')]
 }
 
+const greenFlagIconDataUri = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16.63 17.5"><path d="M.75 2a6.44 6.44 0 0 1 7.69 0h0a6.44 6.44 0 0 0 7.69 0v10.4a6.44 6.44 0 0 1-7.69 0h0a6.44 6.44 0 0 0-7.69 0" fill="#4cbf56" stroke="#45993d" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/><line x1=".75" y1="16.75" x2=".75" y2=".75" fill="none" stroke="#45993d" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/></svg>')}`
+const rotateRightIconDataUri = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 5V2.21c0-.45.54-.67.85-.35l3.8 3.79c.2.2.2.51 0 .71l-3.79 3.79c-.32.31-.86.09-.86-.36V7c-3.73 0-6.68 3.42-5.86 7.29.47 2.27 2.31 4.1 4.57 4.57 3.57.75 6.75-1.7 7.23-5.01.07-.48.49-.85.98-.85.6 0 1.08.53 1 1.13-.62 4.39-4.8 7.64-9.53 6.72-3.12-.61-5.63-3.12-6.24-6.24C3.14 9.48 7.03 5 12 5z" fill="#ffffff"/></svg>')}`
+const rotateLeftIconDataUri = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 5V2.21c0-.45-.54-.67-.85-.35l-3.8 3.79c-.2.2-.2.51 0 .71l3.79 3.79c.32.31.86.09.86-.36V7c3.73 0 6.68 3.42 5.86 7.29-.47 2.27-2.31 4.1-4.57 4.57-3.57.75-6.75-1.7-7.23-5.01-.07-.48-.49-.85-.98-.85-.6 0-1.08.53-1 1.13.62 4.39 4.8 7.64 9.53 6.72 3.12-.61 5.63-3.12 6.24-6.24C20.86 9.48 16.97 5 12 5z" fill="#ffffff"/></svg>')}`
+
 const blockDefinitions = [
-  { type: 'colour_picker', message0: '%1', args0: [{ type: 'field_scratch_colour', name: 'COLOUR', value: '#000000' }], output: 'Colour', colour: '#5cb1d6' },
-  { type: 'event_whenflagclicked', message0: 'when green flag clicked', colour: '#ffbf00', nextStatement: null },
-  { type: 'event_whenkeypressed', message0: '%1 キーが押されたとき', args0: [{ type: 'field_scratch_menu_dropdown', name: 'KEY_OPTION', kind: 'key', value: 'space' }], colour: '#ffbf00', nextStatement: null },
-  { type: 'event_whenthisspriteclicked', message0: 'when this sprite clicked', colour: '#ffbf00', nextStatement: null },
-  { type: 'event_whentouchingobject', message0: 'when touching %1', args0: [{ type: 'input_value', name: 'TOUCHINGOBJECTMENU' }], colour: '#ffbf00', nextStatement: null },
-  { type: 'event_whenbackdropswitchesto', message0: 'when backdrop switches to %1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BACKDROP', kind: 'backdrop', value: 'backdrop1' }], colour: '#ffbf00', nextStatement: null },
-  { type: 'event_whengreaterthan', message0: 'when %1 > %2', args0: [{ type: 'field_dropdown', name: 'WHENGREATERTHANMENU', options: [['loudness', 'LOUDNESS'], ['timer', 'TIMER']] }, { type: 'field_number', name: 'VALUE', value: 10 }], colour: '#ffbf00', nextStatement: null },
-  { type: 'event_whenbroadcastreceived', message0: 'when I receive %1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BROADCAST_OPTION', kind: 'broadcast', value: 'message1' }], colour: '#ffbf00', nextStatement: null },
-  { type: 'event_broadcast', message0: 'broadcast %1', args0: [{ type: 'input_value', name: 'BROADCAST_INPUT' }], colour: '#ffbf00', previousStatement: null, nextStatement: null },
-  { type: 'event_broadcastandwait', message0: 'broadcast %1 and wait', args0: [{ type: 'input_value', name: 'BROADCAST_INPUT' }], colour: '#ffbf00', previousStatement: null, nextStatement: null },
-  { type: 'event_broadcast_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BROADCAST_OPTION', kind: 'broadcast', value: 'message1' }], output: 'String', colour: '#ffbf00' },
-  { type: 'motion_movesteps', message0: '%1 歩動かす', args0: [{ type: 'field_number', name: 'STEPS', value: 10 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_turnright', message0: '↻ %1 度回す', args0: [{ type: 'field_number', name: 'DEGREES', value: 15 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_turnleft', message0: '↺ %1 度回す', args0: [{ type: 'field_number', name: 'DEGREES', value: 15 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_pointindirection', message0: '%1 度に向ける', args0: [{ type: 'field_number', name: 'DIRECTION', value: 90 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_pointtowards', message0: '%1 へ向ける', args0: [{ type: 'input_value', name: 'TOWARDS' }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_pointtowards_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TOWARDS', kind: 'towards', value: '_mouse_' }], output: 'String', colour: '#4c97ff' },
-  { type: 'motion_goto', message0: '%1 へ行く', args0: [{ type: 'input_value', name: 'TO' }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_goto_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TO', kind: 'destination', value: '_random_' }], output: 'String', colour: '#4c97ff' },
-  { type: 'motion_glideto_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TO', kind: 'destination', value: '_random_' }], output: 'String', colour: '#4c97ff' },
-  { type: 'motion_gotoxy', message0: 'x座標を %1、y座標を %2 にする', args0: [{ type: 'field_number', name: 'X', value: 0 }, { type: 'field_number', name: 'Y', value: 0 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_glideto', message0: '%1 秒で %2 へ行く', args0: [{ type: 'field_number', name: 'SECS', value: 1, min: 0 }, { type: 'input_value', name: 'TO' }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_glidesecstoxy', message0: '%1 秒でx座標を %2 に、y座標を %3 に変える', args0: [{ type: 'field_number', name: 'SECS', value: 1, min: 0 }, { type: 'field_number', name: 'X', value: 0 }, { type: 'field_number', name: 'Y', value: 0 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_changexby', message0: 'x座標を %1 ずつ変える', args0: [{ type: 'field_number', name: 'DX', value: 10 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_changeyby', message0: 'y座標を %1 ずつ変える', args0: [{ type: 'field_number', name: 'DY', value: 10 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_setx', message0: 'x座標を %1 にする', args0: [{ type: 'field_number', name: 'X', value: 0 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_sety', message0: 'y座標を %1 にする', args0: [{ type: 'field_number', name: 'Y', value: 0 }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_ifonedgebounce', message0: 'もし端に着いたら、跳ね返る', colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_setrotationstyle', message0: '回転方法を %1 にする', args0: [{ type: 'field_dropdown', name: 'STYLE', options: [['左右のみ', 'left-right'], ['自由に回転', 'all around'], ['回転しない', "don't rotate"]] }], colour: '#4c97ff', previousStatement: null, nextStatement: null },
-  { type: 'motion_xposition', message0: 'x座標', output: 'Number', colour: '#4c97ff' },
-  { type: 'motion_yposition', message0: 'y座標', output: 'Number', colour: '#4c97ff' },
-  { type: 'motion_direction', message0: '向き', output: 'Number', colour: '#4c97ff' },
-  { type: 'looks_say', message0: 'say %1', args0: [{ type: 'field_input', name: 'MESSAGE', text: 'Hello!' }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_sayforsecs', message0: 'say %1 for %2 seconds', args0: [{ type: 'field_input', name: 'MESSAGE', text: 'Hello!' }, { type: 'field_number', name: 'SECS', value: 2, min: 0 }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_think', message0: 'think %1', args0: [{ type: 'field_input', name: 'MESSAGE', text: 'Hmm...' }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_thinkforsecs', message0: 'think %1 for %2 seconds', args0: [{ type: 'field_input', name: 'MESSAGE', text: 'Hmm...' }, { type: 'field_number', name: 'SECS', value: 2, min: 0 }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_show', message0: 'show', colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_hide', message0: 'hide', colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_nextcostume', message0: 'next costume', colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_switchcostumeto', message0: 'switch costume to %1', args0: [{ type: 'input_value', name: 'COSTUME' }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_switchbackdropto', message0: 'switch backdrop to %1', args0: [{ type: 'input_value', name: 'BACKDROP' }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_switchbackdroptoandwait', message0: 'switch backdrop to %1 and wait', args0: [{ type: 'input_value', name: 'BACKDROP' }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_nextbackdrop', message0: 'next backdrop', colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_changeeffectby', message0: 'change %1 effect by %2', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['color', 'color'], ['fisheye', 'fisheye'], ['whirl', 'whirl'], ['pixelate', 'pixelate'], ['mosaic', 'mosaic'], ['brightness', 'brightness'], ['ghost', 'ghost']] }, { type: 'field_number', name: 'CHANGE', value: 25 }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_seteffectto', message0: 'set %1 effect to %2', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['color', 'color'], ['fisheye', 'fisheye'], ['whirl', 'whirl'], ['pixelate', 'pixelate'], ['mosaic', 'mosaic'], ['brightness', 'brightness'], ['ghost', 'ghost']] }, { type: 'field_number', name: 'VALUE', value: 0 }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_cleargraphiceffects', message0: 'clear graphic effects', colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_changesizeby', message0: 'change size by %1', args0: [{ type: 'field_number', name: 'CHANGE', value: 10 }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_setsizeto', message0: 'set size to %1%', args0: [{ type: 'field_number', name: 'SIZE', value: 100 }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_size', message0: 'size', output: 'Number', colour: '#9966ff' },
-  { type: 'looks_costumenumbername', message0: 'costume %1', args0: [{ type: 'field_dropdown', name: 'NUMBER_NAME', options: [['number', 'number'], ['name', 'name']] }], output: null, colour: '#9966ff' },
-  { type: 'looks_backdropnumbername', message0: 'backdrop %1', args0: [{ type: 'field_dropdown', name: 'NUMBER_NAME', options: [['number', 'number'], ['name', 'name']] }], output: null, colour: '#9966ff' },
-  { type: 'looks_costume', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'COSTUME', kind: 'costumeChoice', value: 'costume1' }], output: 'String', colour: '#9966ff' },
-  { type: 'looks_backdrops', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BACKDROP', kind: 'backdropChoice', value: 'backdrop1' }], output: 'String', colour: '#9966ff' },
-  { type: 'looks_gotofrontback', message0: 'go to %1 layer', args0: [{ type: 'field_dropdown', name: 'FRONT_BACK', options: [['front', 'front'], ['back', 'back']] }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'looks_goforwardbackwardlayers', message0: 'go %1 %2 layers', args0: [{ type: 'field_dropdown', name: 'FORWARD_BACKWARD', options: [['forward', 'forward'], ['backward', 'backward']] }, { type: 'field_number', name: 'NUM', value: 1, min: 0 }], colour: '#9966ff', previousStatement: null, nextStatement: null },
-  { type: 'sound_play', message0: 'start sound %1', args0: [{ type: 'input_value', name: 'SOUND_MENU' }], colour: '#cf63cf', previousStatement: null, nextStatement: null },
-  { type: 'sound_playuntildone', message0: 'play sound %1 until done', args0: [{ type: 'input_value', name: 'SOUND_MENU' }], colour: '#cf63cf', previousStatement: null, nextStatement: null },
-  { type: 'sound_stopallsounds', message0: 'stop all sounds', colour: '#cf63cf', previousStatement: null, nextStatement: null },
-  { type: 'sound_changeeffectby', message0: 'change %1 effect by %2', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['pitch', 'PITCH'], ['pan left/right', 'PAN']] }, { type: 'field_number', name: 'VALUE', value: 10 }], colour: '#cf63cf', previousStatement: null, nextStatement: null },
-  { type: 'sound_seteffectto', message0: 'set %1 effect to %2', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['pitch', 'PITCH'], ['pan left/right', 'PAN']] }, { type: 'field_number', name: 'VALUE', value: 0 }], colour: '#cf63cf', previousStatement: null, nextStatement: null },
-  { type: 'sound_cleareffects', message0: 'clear sound effects', colour: '#cf63cf', previousStatement: null, nextStatement: null },
-  { type: 'sound_changevolumeby', message0: 'change volume by %1', args0: [{ type: 'field_number', name: 'VOLUME', value: -10 }], colour: '#cf63cf', previousStatement: null, nextStatement: null },
-  { type: 'sound_setvolumeto', message0: 'set volume to %1%', args0: [{ type: 'field_number', name: 'VOLUME', value: 100 }], colour: '#cf63cf', previousStatement: null, nextStatement: null },
-  { type: 'sound_volume', message0: 'volume', output: 'Number', colour: '#cf63cf' },
-  { type: 'sound_sounds_menu', message0: 'sound %1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'SOUND_MENU', kind: 'sound', value: 'pop' }], output: 'String', colour: '#cf63cf' },
-  { type: 'sound_beats_menu', message0: 'beats %1', args0: [{ type: 'field_number', name: 'BEATS', value: 1 }], output: 'Number', colour: '#cf63cf' },
-  { type: 'sound_effects_menu', message0: 'effect %1', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['pitch', 'PITCH'], ['pan left/right', 'PAN']] }], output: 'String', colour: '#cf63cf' },
-  { type: 'control_wait', message0: 'wait %1 seconds', args0: [{ type: 'field_number', name: 'DURATION', value: 1, min: 0 }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_wait_until', message0: 'wait until %1', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_repeat', message0: 'repeat %1 %2 %3', args0: [{ type: 'field_number', name: 'TIMES', value: 10, min: 0 }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_repeat_until', message0: 'repeat until %1 %2 %3', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_while', message0: 'while %1 %2 %3', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_for_each', message0: 'for %1 from 1 to %2 %3 %4', args0: [{ type: 'field_input', name: 'VARIABLE_NAME', text: 'i' }, { type: 'field_number', name: 'VALUE', value: 10, min: 0 }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_forever', message0: 'forever %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], colour: '#ffab19', previousStatement: null },
-  { type: 'control_if', message0: 'if %1 then %2 %3', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_if_else', message0: 'if %1 then %2 %3 else %4 %5', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK2' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_stop', message0: 'stop %1', args0: [{ type: 'field_dropdown', name: 'STOP_OPTION', options: [['all', 'all'], ['this script', 'this script'], ['other scripts in sprite', 'other scripts in sprite']] }], colour: '#ffab19', previousStatement: null },
-  { type: 'control_start_as_clone', message0: 'when I start as a clone', colour: '#ffab19', nextStatement: null },
-  { type: 'control_create_clone_of', message0: 'create clone of %1', args0: [{ type: 'input_value', name: 'CLONE_OPTION' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_create_clone_of_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'CLONE_OPTION', kind: 'cloneTarget', value: '_myself_' }], output: 'String', colour: '#ffab19' },
-  { type: 'control_delete_this_clone', message0: 'delete this clone', colour: '#ffab19', previousStatement: null },
-  { type: 'control_get_counter', message0: 'counter', output: 'Number', colour: '#ffab19' },
-  { type: 'control_incr_counter', message0: 'increment counter', colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_clear_counter', message0: 'clear counter', colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'control_all_at_once', message0: 'all at once %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], colour: '#ffab19', previousStatement: null, nextStatement: null },
-  { type: 'sensing_askandwait', message0: 'ask %1 and wait', args0: [{ type: 'field_input', name: 'QUESTION', text: 'What is your name?' }], colour: '#5cb1d6', previousStatement: null, nextStatement: null },
-  { type: 'sensing_touchingobject', message0: 'touching %1?', args0: [{ type: 'input_value', name: 'TOUCHINGOBJECTMENU' }], output: 'Boolean', colour: '#5cb1d6' },
-  { type: 'sensing_touchingobjectmenu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TOUCHINGOBJECTMENU', kind: 'touchingObject', value: '_mouse_' }], output: 'String', colour: '#5cb1d6' },
-  { type: 'sensing_touchingcolor', message0: '%1 色に触れた', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }], output: 'Boolean', colour: '#5cb1d6' },
-  { type: 'sensing_coloristouchingcolor', message0: '%1 色が %2 に触れた', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }, { type: 'input_value', name: 'COLOR2', check: 'Colour' }], output: 'Boolean', colour: '#5cb1d6' },
-  { type: 'sensing_distanceto', message0: 'distance to %1', args0: [{ type: 'input_value', name: 'DISTANCETOMENU' }], output: 'Number', colour: '#5cb1d6' },
-  { type: 'sensing_distancetomenu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'DISTANCETOMENU', kind: 'towards', value: '_mouse_' }], output: 'String', colour: '#5cb1d6' },
-  { type: 'sensing_keypressed', message0: 'key %1 pressed?', args0: [{ type: 'field_input', name: 'KEY_OPTION', text: 'space' }], output: 'Boolean', colour: '#5cb1d6' },
-  { type: 'sensing_keyoptions', message0: '%1', args0: [{ type: 'field_dropdown', name: 'KEY_OPTION', options: [['space', 'space'], ['up arrow', 'up arrow'], ['down arrow', 'down arrow'], ['right arrow', 'right arrow'], ['left arrow', 'left arrow'], ['any', 'any'], ['a', 'a'], ['b', 'b'], ['c', 'c']] }], output: 'String', colour: '#5cb1d6' },
-  { type: 'sensing_mousedown', message0: 'mouse down?', output: 'Boolean', colour: '#5cb1d6' },
-  { type: 'sensing_mousex', message0: 'mouse x', output: 'Number', colour: '#5cb1d6' },
-  { type: 'sensing_mousey', message0: 'mouse y', output: 'Number', colour: '#5cb1d6' },
-  { type: 'sensing_setdragmode', message0: 'set drag mode %1', args0: [{ type: 'field_dropdown', name: 'DRAG_MODE', options: [['draggable', 'draggable'], ['not draggable', 'not draggable']] }], colour: '#5cb1d6', previousStatement: null, nextStatement: null },
-  { type: 'sensing_loudness', message0: 'loudness', output: 'Number', colour: '#5cb1d6' },
-  { type: 'sensing_loud', message0: 'loud?', output: 'Boolean', colour: '#5cb1d6' },
-  { type: 'sensing_of', message0: '%1 of %2', args0: [{ type: 'field_dropdown', name: 'PROPERTY', options: [['x position', 'x position'], ['y position', 'y position'], ['direction', 'direction'], ['costume #', 'costume #'], ['costume name', 'costume name'], ['size', 'size'], ['volume', 'volume'], ['backdrop #', 'backdrop #'], ['backdrop name', 'backdrop name']] }, { type: 'field_scratch_menu_dropdown', name: 'OBJECT', kind: 'sensingObject', value: '_stage_' }], output: null, colour: '#5cb1d6' },
-  { type: 'sensing_answer', message0: 'answer', output: 'String', colour: '#5cb1d6' },
-  { type: 'sensing_timer', message0: 'timer', output: 'Number', colour: '#5cb1d6' },
-  { type: 'sensing_resettimer', message0: 'reset timer', colour: '#5cb1d6', previousStatement: null, nextStatement: null },
-  { type: 'sensing_current', message0: 'current %1', args0: [{ type: 'field_dropdown', name: 'CURRENTMENU', options: [['year', 'YEAR'], ['month', 'MONTH'], ['date', 'DATE'], ['day of week', 'DAYOFWEEK'], ['hour', 'HOUR'], ['minute', 'MINUTE'], ['second', 'SECOND']] }], output: 'Number', colour: '#5cb1d6' },
-  { type: 'sensing_dayssince2000', message0: 'days since 2000', output: 'Number', colour: '#5cb1d6' },
-  { type: 'sensing_online', message0: 'online?', output: 'Boolean', colour: '#5cb1d6' },
-  { type: 'sensing_username', message0: 'username', output: 'String', colour: '#5cb1d6' },
-  { type: 'operator_add', message0: '%1 + %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', colour: '#59c059', inputsInline: true },
-  { type: 'operator_subtract', message0: '%1 - %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', colour: '#59c059', inputsInline: true },
-  { type: 'operator_multiply', message0: '%1 * %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', colour: '#59c059', inputsInline: true },
-  { type: 'operator_divide', message0: '%1 / %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', colour: '#59c059', inputsInline: true },
-  { type: 'operator_random', message0: 'pick random %1 to %2', args0: [{ type: 'input_value', name: 'FROM' }, { type: 'input_value', name: 'TO' }], output: 'Number', colour: '#59c059', inputsInline: true },
-  { type: 'operator_equals', message0: '%1 = %2', args0: [{ type: 'input_value', name: 'OPERAND1' }, { type: 'input_value', name: 'OPERAND2' }], output: 'Boolean', colour: '#59c059', inputsInline: true },
-  { type: 'operator_gt', message0: '%1 > %2', args0: [{ type: 'input_value', name: 'OPERAND1' }, { type: 'input_value', name: 'OPERAND2' }], output: 'Boolean', colour: '#59c059', inputsInline: true },
-  { type: 'operator_lt', message0: '%1 < %2', args0: [{ type: 'input_value', name: 'OPERAND1' }, { type: 'input_value', name: 'OPERAND2' }], output: 'Boolean', colour: '#59c059', inputsInline: true },
-  { type: 'operator_and', message0: '%1 and %2', args0: [{ type: 'input_value', name: 'OPERAND1', check: 'Boolean' }, { type: 'input_value', name: 'OPERAND2', check: 'Boolean' }], output: 'Boolean', colour: '#59c059', inputsInline: true },
-  { type: 'operator_or', message0: '%1 or %2', args0: [{ type: 'input_value', name: 'OPERAND1', check: 'Boolean' }, { type: 'input_value', name: 'OPERAND2', check: 'Boolean' }], output: 'Boolean', colour: '#59c059', inputsInline: true },
-  { type: 'operator_not', message0: 'not %1', args0: [{ type: 'input_value', name: 'OPERAND', check: 'Boolean' }], output: 'Boolean', colour: '#59c059' },
-  { type: 'operator_join', message0: 'join %1 %2', args0: [{ type: 'input_value', name: 'STRING1' }, { type: 'input_value', name: 'STRING2' }], output: 'String', colour: '#59c059', inputsInline: true },
-  { type: 'operator_letter_of', message0: 'letter %1 of %2', args0: [{ type: 'input_value', name: 'LETTER' }, { type: 'input_value', name: 'STRING' }], output: 'String', colour: '#59c059', inputsInline: true },
-  { type: 'operator_length', message0: 'length of %1', args0: [{ type: 'input_value', name: 'STRING' }], output: 'Number', colour: '#59c059' },
-  { type: 'operator_contains', message0: '%1 contains %2?', args0: [{ type: 'input_value', name: 'STRING1' }, { type: 'input_value', name: 'STRING2' }], output: 'Boolean', colour: '#59c059', inputsInline: true },
-  { type: 'operator_mod', message0: '%1 mod %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', colour: '#59c059', inputsInline: true },
-  { type: 'operator_round', message0: 'round %1', args0: [{ type: 'input_value', name: 'NUM' }], output: 'Number', colour: '#59c059' },
-  { type: 'operator_mathop', message0: '%1 of %2', args0: [{ type: 'field_dropdown', name: 'OPERATOR', options: [['abs', 'abs'], ['floor', 'floor'], ['ceiling', 'ceiling'], ['sqrt', 'sqrt'], ['sin', 'sin'], ['cos', 'cos'], ['tan', 'tan'], ['ln', 'ln'], ['log', 'log']] }, { type: 'input_value', name: 'NUM' }], output: 'Number', colour: '#59c059' },
-  { type: 'data_variable', message0: '%1', args0: [{ type: 'field_label_serializable', name: 'VARIABLE_NAME', text: 'my variable' }], output: null, colour: dataVariableColour },
-  { type: 'data_setvariableto', message0: 'set %1 to %2', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', text: 'my variable' }, { type: 'input_value', name: 'VALUE' }], colour: dataVariableColour, previousStatement: null, nextStatement: null },
-  { type: 'data_changevariableby', message0: 'change %1 by %2', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', text: 'my variable' }, { type: 'input_value', name: 'VALUE', check: 'Number' }], colour: dataVariableColour, previousStatement: null, nextStatement: null },
-  { type: 'data_showvariable', message0: 'show variable %1', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', text: 'my variable' }], colour: dataVariableColour, previousStatement: null, nextStatement: null },
-  { type: 'data_hidevariable', message0: 'hide variable %1', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', text: 'my variable' }], colour: dataVariableColour, previousStatement: null, nextStatement: null },
-  { type: 'data_listcontents', message0: '%1', args0: [{ type: 'field_label_serializable', name: 'LIST_NAME', text: 'list' }], output: null, colour: dataListColour },
-  { type: 'data_addtolist', message0: 'add %1 to %2', args0: [{ type: 'field_input', name: 'ITEM', text: 'thing' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], colour: dataListColour, previousStatement: null, nextStatement: null },
-  { type: 'data_deleteoflist', message0: 'delete %1 of %2', args0: [{ type: 'field_input', name: 'INDEX', text: '1' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], colour: dataListColour, previousStatement: null, nextStatement: null },
-  { type: 'data_deletealloflist', message0: 'delete all of %1', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], colour: dataListColour, previousStatement: null, nextStatement: null },
-  { type: 'data_insertatlist', message0: 'insert %1 at %2 of %3', args0: [{ type: 'field_input', name: 'ITEM', text: 'thing' }, { type: 'field_input', name: 'INDEX', text: '1' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], colour: dataListColour, previousStatement: null, nextStatement: null },
-  { type: 'data_replaceitemoflist', message0: 'replace item %1 of %2 with %3', args0: [{ type: 'field_input', name: 'INDEX', text: '1' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }, { type: 'field_input', name: 'ITEM', text: 'thing' }], colour: dataListColour, previousStatement: null, nextStatement: null },
-  { type: 'data_itemoflist', message0: 'item %1 of %2', args0: [{ type: 'field_input', name: 'INDEX', text: '1' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], output: null, colour: dataListColour },
-  { type: 'data_itemnumoflist', message0: 'item # of %1 in %2', args0: [{ type: 'field_input', name: 'ITEM', text: 'thing' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], output: 'Number', colour: dataListColour },
-  { type: 'data_lengthoflist', message0: 'length of %1', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], output: 'Number', colour: dataListColour },
-  { type: 'data_listcontainsitem', message0: '%1 contains %2?', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }, { type: 'field_input', name: 'ITEM', text: 'thing' }], output: 'Boolean', colour: dataListColour },
-  { type: 'data_showlist', message0: 'show list %1', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], colour: dataListColour, previousStatement: null, nextStatement: null },
-  { type: 'data_hidelist', message0: 'hide list %1', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], colour: dataListColour, previousStatement: null, nextStatement: null },
-  { type: 'procedures_definition', message0: 'define %1', args0: [{ type: 'input_statement', name: 'custom_block' }], colour: '#ff6680', nextStatement: null },
-  { type: 'procedures_prototype', message0: '%1', args0: [{ type: 'field_input', name: 'PROC_LABEL', text: 'ブロック名' }], colour: '#ff6680', previousStatement: null },
-  { type: 'procedures_call', message0: '%1', args0: [{ type: 'field_input', name: 'PROC_LABEL', text: 'ブロック名' }], colour: '#ff6680', previousStatement: null, nextStatement: null },
-  { type: 'argument_reporter_string_number', message0: 'arg %1', args0: [{ type: 'field_input', name: 'VALUE', text: 'arg' }], output: null, colour: '#ff6680' },
-  { type: 'argument_reporter_boolean', message0: 'arg %1?', args0: [{ type: 'field_input', name: 'VALUE', text: 'arg' }], output: 'Boolean', colour: '#ff6680' },
-  { type: 'pen_clear', message0: 'erase all', colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_stamp', message0: 'stamp', colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_penDown', message0: 'pen down', colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_penUp', message0: 'pen up', colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_setPenColorToColor', message0: 'set pen color to %1', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_changePenColorParamBy', message0: 'change pen %1 by %2', args0: [{ type: 'input_value', name: 'COLOR_PARAM' }, { type: 'input_value', name: 'VALUE' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_setPenColorParamTo', message0: 'set pen %1 to %2', args0: [{ type: 'input_value', name: 'COLOR_PARAM' }, { type: 'input_value', name: 'VALUE' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_setPenHueToNumber', message0: 'set pen color to %1', args0: [{ type: 'input_value', name: 'HUE' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_changePenHueBy', message0: 'change pen color by %1', args0: [{ type: 'input_value', name: 'HUE' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_setPenShadeToNumber', message0: 'set pen shade to %1', args0: [{ type: 'input_value', name: 'SHADE' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_changePenShadeBy', message0: 'change pen shade by %1', args0: [{ type: 'input_value', name: 'SHADE' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_changePenSizeBy', message0: 'change pen size by %1', args0: [{ type: 'field_number', name: 'SIZE', value: 1 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'pen_setPenSizeTo', message0: 'set pen size to %1', args0: [{ type: 'field_number', name: 'SIZE', value: 1, min: 1 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'music_playDrumForBeats', message0: 'play drum %1 for %2 beats', args0: [{ type: 'field_number', name: 'DRUM', value: 1 }, { type: 'field_number', name: 'BEATS', value: 0.25, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'music_restForBeats', message0: 'rest for %1 beats', args0: [{ type: 'field_number', name: 'BEATS', value: 0.25, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'music_playNoteForBeats', message0: 'play note %1 for %2 beats', args0: [{ type: 'field_number', name: 'NOTE', value: 60 }, { type: 'field_number', name: 'BEATS', value: 0.5, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'music_setInstrument', message0: 'set instrument to %1', args0: [{ type: 'field_number', name: 'INSTRUMENT', value: 1, min: 1 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'music_setTempo', message0: 'set tempo to %1', args0: [{ type: 'field_number', name: 'TEMPO', value: 60, min: 20 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'music_changeTempo', message0: 'change tempo by %1', args0: [{ type: 'field_number', name: 'TEMPO', value: 20 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'music_getTempo', message0: 'tempo', output: 'Number', colour: '#0fbd8c' },
-  { type: 'videoSensing_videoOn', message0: 'video %1 on %2', args0: [{ type: 'field_dropdown', name: 'ATTRIBUTE', options: [['motion', 'motion'], ['direction', 'direction']] }, { type: 'field_input', name: 'SUBJECT', text: 'this sprite' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'videoSensing_videoToggle', message0: 'turn video %1', args0: [{ type: 'field_dropdown', name: 'VIDEO_STATE', options: [['on', 'on'], ['off', 'off'], ['on flipped', 'on flipped']] }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'videoSensing_setVideoTransparency', message0: 'set video transparency to %1', args0: [{ type: 'field_number', name: 'TRANSPARENCY', value: 50, min: 0, max: 100 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'translate_getTranslate', message0: 'translate %1 to %2', args0: [{ type: 'field_input', name: 'WORDS', text: 'hello' }, { type: 'field_input', name: 'LANGUAGE', text: 'en' }], output: 'String', colour: '#0fbd8c' },
-  { type: 'translate_getViewerLanguage', message0: 'language', output: 'String', colour: '#0fbd8c' },
-  { type: 'text2speech_speakAndWait', message0: 'speak %1', args0: [{ type: 'field_input', name: 'WORDS', text: 'hello' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'text2speech_setVoice', message0: 'set voice to %1', args0: [{ type: 'field_input', name: 'VOICE', text: 'alto' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'text2speech_setLanguage', message0: 'set language to %1', args0: [{ type: 'field_input', name: 'LANGUAGE', text: 'en' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'speech2text_listenAndWait', message0: 'listen and wait', colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'speech2text_whenIHearHat', message0: 'when I hear %1', args0: [{ type: 'field_input', name: 'PHRASE', text: 'hello' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'speech2text_getSpeech', message0: 'speech', output: 'String', colour: '#0fbd8c' },
-  { type: 'makeymakey_whenMakeyKeyPressed', message0: 'when %1 key pressed', args0: [{ type: 'field_input', name: 'KEY', text: 'space' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'makeymakey_whenCodePressed', message0: 'when %1 pressed in order', args0: [{ type: 'field_input', name: 'SEQUENCE', text: 'up up down down' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'microbit_whenButtonPressed', message0: 'when button %1 pressed', args0: [{ type: 'field_dropdown', name: 'BTN', options: [['A', 'A'], ['B', 'B'], ['any', 'any']] }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'microbit_isButtonPressed', message0: 'button %1 pressed?', args0: [{ type: 'field_dropdown', name: 'BTN', options: [['A', 'A'], ['B', 'B'], ['any', 'any']] }], output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'microbit_whenGesture', message0: 'when %1', args0: [{ type: 'field_input', name: 'GESTURE', text: 'moved' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'microbit_displaySymbol', message0: 'display symbol %1', args0: [{ type: 'field_input', name: 'MATRIX', text: '01010111110101001010' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'microbit_displayText', message0: 'display text %1', args0: [{ type: 'field_input', name: 'TEXT', text: 'hello' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'microbit_displayClear', message0: 'clear display', colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'microbit_whenTilted', message0: 'when tilted %1', args0: [{ type: 'field_input', name: 'DIRECTION', text: 'any' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'microbit_isTilted', message0: 'tilted %1?', args0: [{ type: 'field_input', name: 'DIRECTION', text: 'any' }], output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'microbit_getTiltAngle', message0: 'tilt angle %1', args0: [{ type: 'field_input', name: 'DIRECTION', text: 'front' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'microbit_whenPinConnected', message0: 'when pin %1 connected', args0: [{ type: 'field_input', name: 'PIN', text: '0' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'ev3_motorTurnClockwise', message0: 'motor %1 turn this way for %2 seconds', args0: [{ type: 'field_input', name: 'PORT', text: 'A' }, { type: 'field_number', name: 'TIME', value: 1, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'ev3_motorTurnCounterClockwise', message0: 'motor %1 turn that way for %2 seconds', args0: [{ type: 'field_input', name: 'PORT', text: 'A' }, { type: 'field_number', name: 'TIME', value: 1, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'ev3_motorSetPower', message0: 'set motor %1 power to %2', args0: [{ type: 'field_input', name: 'PORT', text: 'A' }, { type: 'field_number', name: 'POWER', value: 50 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'ev3_getMotorPosition', message0: 'motor %1 position', args0: [{ type: 'field_input', name: 'PORT', text: 'A' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'ev3_whenButtonPressed', message0: 'when button %1 pressed', args0: [{ type: 'field_input', name: 'BUTTON', text: 'up' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'ev3_whenDistanceLessThan', message0: 'when distance < %1', args0: [{ type: 'field_number', name: 'DISTANCE', value: 10 }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'ev3_whenBrightnessLessThan', message0: 'when brightness < %1', args0: [{ type: 'field_number', name: 'DISTANCE', value: 50 }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'ev3_buttonPressed', message0: 'button %1 pressed?', args0: [{ type: 'field_input', name: 'BUTTON', text: 'up' }], output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'ev3_getDistance', message0: 'distance', output: 'Number', colour: '#0fbd8c' },
-  { type: 'ev3_getBrightness', message0: 'brightness', output: 'Number', colour: '#0fbd8c' },
-  { type: 'ev3_beep', message0: 'beep note %1 for %2 seconds', args0: [{ type: 'field_number', name: 'NOTE', value: 60 }, { type: 'field_number', name: 'TIME', value: 0.5, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'wedo2_motorOnFor', message0: 'turn motor %1 on for %2 seconds', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }, { type: 'field_number', name: 'DURATION', value: 1, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'wedo2_motorOn', message0: 'turn motor %1 on', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'wedo2_motorOff', message0: 'turn motor %1 off', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'wedo2_startMotorPower', message0: 'set motor %1 power to %2', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }, { type: 'field_number', name: 'POWER', value: 50 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'wedo2_setMotorDirection', message0: 'set motor %1 direction %2', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }, { type: 'field_input', name: 'MOTOR_DIRECTION', text: 'this way' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'wedo2_setLightHue', message0: 'set light color to %1', args0: [{ type: 'field_number', name: 'HUE', value: 50 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'wedo2_playNoteFor', message0: 'play note %1 for %2 seconds', args0: [{ type: 'field_number', name: 'NOTE', value: 60 }, { type: 'field_number', name: 'DURATION', value: 0.5, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'wedo2_whenDistance', message0: 'when distance %1', args0: [{ type: 'field_input', name: 'OP', text: '< 10' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'wedo2_whenTilted', message0: 'when tilted %1', args0: [{ type: 'field_input', name: 'TILT_DIRECTION_ANY', text: 'any' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'wedo2_getDistance', message0: 'distance', output: 'Number', colour: '#0fbd8c' },
-  { type: 'wedo2_isTilted', message0: 'tilted %1?', args0: [{ type: 'field_input', name: 'TILT_DIRECTION_ANY', text: 'any' }], output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'wedo2_getTiltAngle', message0: 'tilt angle %1', args0: [{ type: 'field_input', name: 'TILT_DIRECTION', text: 'up' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'boost_motorOnFor', message0: 'turn motor %1 on for %2 seconds', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }, { type: 'field_number', name: 'DURATION', value: 1, min: 0 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'boost_motorOnForRotation', message0: 'turn motor %1 for %2 rotations', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }, { type: 'field_number', name: 'ROTATION', value: 1 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'boost_motorOn', message0: 'turn motor %1 on', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'boost_motorOff', message0: 'turn motor %1 off', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'boost_setMotorPower', message0: 'set motor %1 power to %2', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }, { type: 'field_number', name: 'POWER', value: 50 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'boost_setMotorDirection', message0: 'set motor %1 direction %2', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }, { type: 'field_input', name: 'MOTOR_DIRECTION', text: 'this way' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'boost_getMotorPosition', message0: 'motor %1 position', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'boost_whenTilted', message0: 'when tilted %1', args0: [{ type: 'field_input', name: 'TILT_DIRECTION_ANY', text: 'any' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'boost_isTilted', message0: 'tilted %1?', args0: [{ type: 'field_input', name: 'TILT_DIRECTION_ANY', text: 'any' }], output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'boost_getTiltAngle', message0: 'tilt angle %1', args0: [{ type: 'field_input', name: 'TILT_DIRECTION', text: 'up' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'boost_whenColor', message0: 'when seeing color %1', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'boost_seeingColor', message0: 'seeing color %1?', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }], output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'boost_setLightHue', message0: 'set light color to %1', args0: [{ type: 'field_number', name: 'HUE', value: 50 }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'gdxfor_whenForcePushedOrPulled', message0: 'when force sensor %1', args0: [{ type: 'field_input', name: 'PUSH_PULL', text: 'pushed' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'gdxfor_getForce', message0: 'force', output: 'Number', colour: '#0fbd8c' },
-  { type: 'gdxfor_whenGesture', message0: 'when gesture %1', args0: [{ type: 'field_input', name: 'GESTURE', text: 'shaken' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'gdxfor_whenTilted', message0: 'when tilted %1', args0: [{ type: 'field_input', name: 'TILT', text: 'any' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'gdxfor_isTilted', message0: 'tilted %1?', args0: [{ type: 'field_input', name: 'TILT', text: 'any' }], output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'gdxfor_getTilt', message0: 'tilt %1', args0: [{ type: 'field_input', name: 'TILT', text: 'up' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'gdxfor_getSpinSpeed', message0: 'spin speed %1', args0: [{ type: 'field_input', name: 'AXIS', text: 'x' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'gdxfor_getAcceleration', message0: 'acceleration %1', args0: [{ type: 'field_input', name: 'AXIS', text: 'x' }], output: 'Number', colour: '#0fbd8c' },
-  { type: 'gdxfor_isFreeFalling', message0: 'falling?', output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'faceSensing_whenFaceDetected', message0: 'when face detected', colour: '#0fbd8c', nextStatement: null },
-  { type: 'faceSensing_faceIsDetected', message0: 'face detected?', output: 'Boolean', colour: '#0fbd8c' },
-  { type: 'faceSensing_faceSize', message0: 'face size', output: 'Number', colour: '#0fbd8c' },
-  { type: 'faceSensing_setSizeToFaceSize', message0: 'set size to face size', colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'faceSensing_faceTilt', message0: 'face tilt', output: 'Number', colour: '#0fbd8c' },
-  { type: 'faceSensing_whenTilted', message0: 'when face tilted %1', args0: [{ type: 'field_input', name: 'TILT_DIRECTION', text: 'left' }], colour: '#0fbd8c', nextStatement: null },
-  { type: 'faceSensing_pointInFaceTiltDirection', message0: 'point in face tilt direction', colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'faceSensing_goToPart', message0: 'go to face part %1', args0: [{ type: 'field_input', name: 'FACE_PART', text: 'nose' }], colour: '#0fbd8c', previousStatement: null, nextStatement: null },
-  { type: 'faceSensing_whenSpriteTouchesPart', message0: 'when sprite touches face part %1', args0: [{ type: 'field_input', name: 'FACE_PART', text: 'nose' }], colour: '#0fbd8c', nextStatement: null },
+  { type: 'colour_picker', message0: '%1', args0: [{ type: 'field_scratch_colour', name: 'COLOUR', value: '#000000' }], output: 'Colour', style: 'sensing_blocks' },
+  { type: 'event_whenflagclicked', message0: '%1 が押されたとき', args0: [{ type: 'field_image', src: greenFlagIconDataUri, width: 20, height: 20, alt: '緑の旗' }], style: 'events_blocks', nextStatement: null },
+  { type: 'event_whenkeypressed', message0: '%1 キーが押されたとき', args0: [{ type: 'field_scratch_menu_dropdown', name: 'KEY_OPTION', kind: 'key', value: 'space' }], style: 'events_blocks', nextStatement: null },
+  { type: 'event_whenthisspriteclicked', message0: 'このスプライトが押されたとき', style: 'events_blocks', nextStatement: null },
+  { type: 'event_whentouchingobject', message0: '%1 に触れたとき', args0: [{ type: 'input_value', name: 'TOUCHINGOBJECTMENU' }], style: 'events_blocks', nextStatement: null },
+  { type: 'event_touchingobjectmenu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TOUCHINGOBJECTMENU', kind: 'touchingObject', value: '_mouse_' }], output: 'String', style: 'events_blocks' },
+  { type: 'event_whenbackdropswitchesto', message0: '背景が %1 になったとき', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BACKDROP', kind: 'backdrop', value: 'backdrop1' }], style: 'events_blocks', nextStatement: null },
+  { type: 'event_whengreaterthan', message0: '%1 > %2 のとき', args0: [{ type: 'field_dropdown', name: 'WHENGREATERTHANMENU', options: [['音量', 'LOUDNESS'], ['タイマー', 'TIMER']] }, { type: 'field_number', name: 'VALUE', value: 10 }], style: 'events_blocks', nextStatement: null },
+  { type: 'event_whenbroadcastreceived', message0: '%1 を受け取ったとき', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BROADCAST_OPTION', kind: 'broadcast', value: 'message1' }], style: 'events_blocks', nextStatement: null },
+  { type: 'event_broadcast', message0: '%1 を送る', args0: [{ type: 'input_value', name: 'BROADCAST_INPUT' }], style: 'events_blocks', previousStatement: null, nextStatement: null },
+  { type: 'event_broadcastandwait', message0: '%1 を送って待つ', args0: [{ type: 'input_value', name: 'BROADCAST_INPUT' }], style: 'events_blocks', previousStatement: null, nextStatement: null },
+  { type: 'event_broadcast_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BROADCAST_OPTION', kind: 'broadcast', value: 'message1' }], output: 'String', style: 'events_blocks' },
+  { type: 'motion_movesteps', message0: '%1 歩動かす', args0: [{ type: 'field_number', name: 'STEPS', value: 10 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_turnright', message0: '%1 %2 度回す', args0: [{ type: 'field_image', src: rotateRightIconDataUri, width: 20, height: 20, alt: '右に回す' }, { type: 'field_number', name: 'DEGREES', value: 15 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_turnleft', message0: '%1 %2 度回す', args0: [{ type: 'field_image', src: rotateLeftIconDataUri, width: 20, height: 20, alt: '左に回す' }, { type: 'field_number', name: 'DEGREES', value: 15 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_pointindirection', message0: '%1 度に向ける', args0: [{ type: 'field_number', name: 'DIRECTION', value: 90 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_pointtowards', message0: '%1 へ向ける', args0: [{ type: 'input_value', name: 'TOWARDS' }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_pointtowards_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TOWARDS', kind: 'towards', value: '_mouse_' }], output: 'String', style: 'motion_blocks' },
+  { type: 'motion_goto', message0: '%1 へ行く', args0: [{ type: 'input_value', name: 'TO' }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_goto_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TO', kind: 'destination', value: '_random_' }], output: 'String', style: 'motion_blocks' },
+  { type: 'motion_glideto_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TO', kind: 'destination', value: '_random_' }], output: 'String', style: 'motion_blocks' },
+  { type: 'motion_gotoxy', message0: 'x座標を %1、y座標を %2 にする', args0: [{ type: 'field_number', name: 'X', value: 0 }, { type: 'field_number', name: 'Y', value: 0 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_glideto', message0: '%1 秒で %2 へ行く', args0: [{ type: 'field_number', name: 'SECS', value: 1, min: 0 }, { type: 'input_value', name: 'TO' }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_glidesecstoxy', message0: '%1 秒でx座標を %2 に、y座標を %3 に変える', args0: [{ type: 'field_number', name: 'SECS', value: 1, min: 0 }, { type: 'field_number', name: 'X', value: 0 }, { type: 'field_number', name: 'Y', value: 0 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_changexby', message0: 'x座標を %1 ずつ変える', args0: [{ type: 'field_number', name: 'DX', value: 10 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_changeyby', message0: 'y座標を %1 ずつ変える', args0: [{ type: 'field_number', name: 'DY', value: 10 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_setx', message0: 'x座標を %1 にする', args0: [{ type: 'field_number', name: 'X', value: 0 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_sety', message0: 'y座標を %1 にする', args0: [{ type: 'field_number', name: 'Y', value: 0 }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_ifonedgebounce', message0: 'もし端に着いたら、跳ね返る', style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_setrotationstyle', message0: '回転方法を %1 にする', args0: [{ type: 'field_dropdown', name: 'STYLE', options: [['左右のみ', 'left-right'], ['回転しない', "don't rotate"], ['自由に回転', 'all around']] }], style: 'motion_blocks', previousStatement: null, nextStatement: null },
+  { type: 'motion_xposition', message0: 'x座標', output: 'Number', style: 'motion_blocks' },
+  { type: 'motion_yposition', message0: 'y座標', output: 'Number', style: 'motion_blocks' },
+  { type: 'motion_direction', message0: '向き', output: 'Number', style: 'motion_blocks' },
+  { type: 'looks_say', message0: '%1 と言う', args0: [{ type: 'field_input', name: 'MESSAGE', text: 'こんにちは！' }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_sayforsecs', message0: '%1 と %2 秒言う', args0: [{ type: 'field_input', name: 'MESSAGE', text: 'こんにちは！' }, { type: 'field_number', name: 'SECS', value: 2, min: 0 }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_think', message0: '%1 と考える', args0: [{ type: 'field_input', name: 'MESSAGE', text: 'うーん...' }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_thinkforsecs', message0: '%1 と %2 秒考える', args0: [{ type: 'field_input', name: 'MESSAGE', text: 'うーん...' }, { type: 'field_number', name: 'SECS', value: 2, min: 0 }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_show', message0: '表示する', style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_hide', message0: '隠す', style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_nextcostume', message0: '次のコスチュームにする', style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_switchcostumeto', message0: 'コスチュームを %1 にする', args0: [{ type: 'input_value', name: 'COSTUME' }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_switchbackdropto', message0: '背景を %1 にする', args0: [{ type: 'input_value', name: 'BACKDROP' }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_switchbackdroptoandwait', message0: '背景を %1 にして待つ', args0: [{ type: 'input_value', name: 'BACKDROP' }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_nextbackdrop', message0: '次の背景にする', style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_changeeffectby', message0: '%1 の効果を %2 ずつ変える', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['色', 'color'], ['魚眼レンズ', 'fisheye'], ['渦巻き', 'whirl'], ['ピクセル化', 'pixelate'], ['モザイク', 'mosaic'], ['明るさ', 'brightness'], ['幽霊', 'ghost']] }, { type: 'field_number', name: 'CHANGE', value: 25 }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_seteffectto', message0: '%1 の効果を %2 にする', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['色', 'color'], ['魚眼レンズ', 'fisheye'], ['渦巻き', 'whirl'], ['ピクセル化', 'pixelate'], ['モザイク', 'mosaic'], ['明るさ', 'brightness'], ['幽霊', 'ghost']] }, { type: 'field_number', name: 'VALUE', value: 0 }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_cleargraphiceffects', message0: '画像効果をなくす', style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_changesizeby', message0: '大きさを %1 ずつ変える', args0: [{ type: 'field_number', name: 'CHANGE', value: 10 }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_setsizeto', message0: '大きさを %1 %にする', args0: [{ type: 'field_number', name: 'SIZE', value: 100 }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_size', message0: '大きさ', output: 'Number', style: 'looks_blocks' },
+  { type: 'looks_costumenumbername', message0: 'コスチュームの %1', args0: [{ type: 'field_dropdown', name: 'NUMBER_NAME', options: [['番号', 'number'], ['名前', 'name']] }], output: null, style: 'looks_blocks' },
+  { type: 'looks_backdropnumbername', message0: '背景の %1', args0: [{ type: 'field_dropdown', name: 'NUMBER_NAME', options: [['番号', 'number'], ['名前', 'name']] }], output: null, style: 'looks_blocks' },
+  { type: 'looks_costume', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'COSTUME', kind: 'costumeChoice', value: 'costume1' }], output: 'String', style: 'looks_blocks' },
+  { type: 'looks_backdrops', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'BACKDROP', kind: 'backdropChoice', value: 'backdrop1' }], output: 'String', style: 'looks_blocks' },
+  { type: 'looks_gotofrontback', message0: '%1 へ移動する', args0: [{ type: 'field_dropdown', name: 'FRONT_BACK', options: [['最前面', 'front'], ['最背面', 'back']] }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'looks_goforwardbackwardlayers', message0: '%1 へ %2 層移動する', args0: [{ type: 'field_dropdown', name: 'FORWARD_BACKWARD', options: [['手前', 'forward'], ['奥', 'backward']] }, { type: 'field_number', name: 'NUM', value: 1, min: 0 }], style: 'looks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_play', message0: '%1 の音を鳴らす', args0: [{ type: 'input_value', name: 'SOUND_MENU' }], style: 'sound_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_playuntildone', message0: '終わるまで %1 の音を鳴らす', args0: [{ type: 'input_value', name: 'SOUND_MENU' }], style: 'sound_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_stopallsounds', message0: 'すべての音を止める', style: 'sound_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_changeeffectby', message0: '%1 の効果を %2 ずつ変える', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['ピッチ', 'PITCH'], ['左右にパン', 'PAN']] }, { type: 'field_number', name: 'VALUE', value: 10 }], style: 'sound_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_seteffectto', message0: '%1 の効果を %2 にする', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['ピッチ', 'PITCH'], ['左右にパン', 'PAN']] }, { type: 'field_number', name: 'VALUE', value: 0 }], style: 'sound_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_cleareffects', message0: '音の効果をなくす', style: 'sound_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_changevolumeby', message0: '音量を %1 ずつ変える', args0: [{ type: 'field_number', name: 'VOLUME', value: -10 }], style: 'sound_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_setvolumeto', message0: '音量を %1 %にする', args0: [{ type: 'field_number', name: 'VOLUME', value: 100 }], style: 'sound_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sound_volume', message0: '音量', output: 'Number', style: 'sound_blocks' },
+  { type: 'sound_sounds_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'SOUND_MENU', kind: 'sound', value: 'pop' }], output: 'String', style: 'sound_blocks' },
+  { type: 'sound_beats_menu', message0: '%1 拍', args0: [{ type: 'field_number', name: 'BEATS', value: 1 }], output: 'Number', style: 'sound_blocks' },
+  { type: 'sound_effects_menu', message0: '%1', args0: [{ type: 'field_dropdown', name: 'EFFECT', options: [['ピッチ', 'PITCH'], ['左右にパン', 'PAN']] }], output: 'String', style: 'sound_blocks' },
+  { type: 'control_wait', message0: '%1 秒待つ', args0: [{ type: 'field_number', name: 'DURATION', value: 1, min: 0 }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_wait_until', message0: '%1 まで待つ', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_repeat', message0: '%1 回繰り返す %2 %3', args0: [{ type: 'field_number', name: 'TIMES', value: 10, min: 0 }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_repeat_until', message0: '%1 まで繰り返す %2 %3', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_while', message0: '%1 の間繰り返す %2 %3', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_for_each', message0: '%1 を %2 回繰り返す %3 %4', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', value: 'my variable' }, { type: 'field_number', name: 'VALUE', value: 10, min: 0 }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_forever', message0: 'ずっと %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], style: 'control_blocks', previousStatement: null },
+  { type: 'control_if', message0: 'もし %1 なら %2 %3', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_if_else', message0: 'もし %1 なら %2 %3 でなければ %4 %5', args0: [{ type: 'input_value', name: 'CONDITION', check: 'Boolean' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK2' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_stop', message0: '%1 を止める', args0: [{ type: 'field_dropdown', name: 'STOP_OPTION', options: [['すべて', 'all'], ['このスクリプト', 'this script'], ['スプライトの他のスクリプト', 'other scripts in sprite']] }], style: 'control_blocks', previousStatement: null },
+  { type: 'control_start_as_clone', message0: 'クローンされたとき', style: 'control_blocks', nextStatement: null },
+  { type: 'control_create_clone_of', message0: '%1 のクローンを作る', args0: [{ type: 'input_value', name: 'CLONE_OPTION' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_create_clone_of_menu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'CLONE_OPTION', kind: 'cloneTarget', value: '_myself_' }], output: 'String', style: 'control_blocks' },
+  { type: 'control_delete_this_clone', message0: 'このクローンを削除する', style: 'control_blocks', previousStatement: null },
+  { type: 'control_get_counter', message0: 'カウンター', output: 'Number', style: 'control_blocks' },
+  { type: 'control_incr_counter', message0: 'カウンターを1増やす', style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_clear_counter', message0: 'カウンターをクリア', style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'control_all_at_once', message0: '一度に実行 %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'SUBSTACK' }], style: 'control_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sensing_askandwait', message0: '%1 と聞いて待つ', args0: [{ type: 'field_input', name: 'QUESTION', text: 'あなたの名前は何ですか？' }], style: 'sensing_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sensing_touchingobject', message0: '%1 に触れた', args0: [{ type: 'input_value', name: 'TOUCHINGOBJECTMENU' }], output: 'Boolean', style: 'sensing_blocks' },
+  { type: 'sensing_touchingobjectmenu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'TOUCHINGOBJECTMENU', kind: 'touchingObject', value: '_mouse_' }], output: 'String', style: 'sensing_blocks' },
+  { type: 'sensing_touchingcolor', message0: '%1 色に触れた', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }], output: 'Boolean', style: 'sensing_blocks' },
+  { type: 'sensing_coloristouchingcolor', message0: '%1 色が %2 に触れた', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }, { type: 'input_value', name: 'COLOR2', check: 'Colour' }], output: 'Boolean', style: 'sensing_blocks' },
+  { type: 'sensing_distanceto', message0: '%1 までの距離', args0: [{ type: 'input_value', name: 'DISTANCETOMENU' }], output: 'Number', style: 'sensing_blocks' },
+  { type: 'sensing_distancetomenu', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'DISTANCETOMENU', kind: 'towards', value: '_mouse_' }], output: 'String', style: 'sensing_blocks' },
+  { type: 'sensing_keypressed', message0: '%1 キーが押された', args0: [{ type: 'field_input', name: 'KEY_OPTION', text: 'space' }], output: 'Boolean', style: 'sensing_blocks' },
+  { type: 'sensing_keyoptions', message0: '%1', args0: [{ type: 'field_scratch_menu_dropdown', name: 'KEY_OPTION', kind: 'key', value: 'space' }], output: 'String', style: 'sensing_blocks' },
+  { type: 'sensing_mousedown', message0: 'マウスが押された', output: 'Boolean', style: 'sensing_blocks' },
+  { type: 'sensing_mousex', message0: 'マウスのx座標', output: 'Number', style: 'sensing_blocks' },
+  { type: 'sensing_mousey', message0: 'マウスのy座標', output: 'Number', style: 'sensing_blocks' },
+  { type: 'sensing_setdragmode', message0: 'ドラッグ %1 にする', args0: [{ type: 'field_dropdown', name: 'DRAG_MODE', options: [['できる', 'draggable'], ['できない', 'not draggable']] }], style: 'sensing_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sensing_loudness', message0: '音量', output: 'Number', style: 'sensing_blocks' },
+  { type: 'sensing_loud', message0: '音が大きい', output: 'Boolean', style: 'sensing_blocks' },
+  { type: 'sensing_of', message0: '%2 の %1', args0: [{ type: 'field_dropdown', name: 'PROPERTY', options: [['x座標', 'x position'], ['y座標', 'y position'], ['向き', 'direction'], ['コスチューム番号', 'costume #'], ['コスチューム名', 'costume name'], ['大きさ', 'size'], ['音量', 'volume'], ['背景番号', 'backdrop #'], ['背景の名前', 'backdrop name']] }, { type: 'field_scratch_menu_dropdown', name: 'OBJECT', kind: 'sensingObject', value: '_stage_' }], output: null, style: 'sensing_blocks' },
+  { type: 'sensing_answer', message0: '答え', output: 'String', style: 'sensing_blocks' },
+  { type: 'sensing_timer', message0: 'タイマー', output: 'Number', style: 'sensing_blocks' },
+  { type: 'sensing_resettimer', message0: 'タイマーをリセット', style: 'sensing_blocks', previousStatement: null, nextStatement: null },
+  { type: 'sensing_current', message0: '現在の %1', args0: [{ type: 'field_dropdown', name: 'CURRENTMENU', options: [['年', 'YEAR'], ['月', 'MONTH'], ['日', 'DATE'], ['曜日', 'DAYOFWEEK'], ['時', 'HOUR'], ['分', 'MINUTE'], ['秒', 'SECOND']] }], output: 'Number', style: 'sensing_blocks' },
+  { type: 'sensing_dayssince2000', message0: '2000年からの日数', output: 'Number', style: 'sensing_blocks' },
+  { type: 'sensing_online', message0: 'オンライン', output: 'Boolean', style: 'sensing_blocks' },
+  { type: 'sensing_username', message0: 'ユーザー名', output: 'String', style: 'sensing_blocks' },
+  { type: 'operator_add', message0: '%1 + %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_subtract', message0: '%1 - %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_multiply', message0: '%1 * %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_divide', message0: '%1 / %2', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_random', message0: '%1 から %2 までの乱数', args0: [{ type: 'input_value', name: 'FROM' }, { type: 'input_value', name: 'TO' }], output: 'Number', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_equals', message0: '%1 = %2', args0: [{ type: 'input_value', name: 'OPERAND1' }, { type: 'input_value', name: 'OPERAND2' }], output: 'Boolean', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_gt', message0: '%1 > %2', args0: [{ type: 'input_value', name: 'OPERAND1' }, { type: 'input_value', name: 'OPERAND2' }], output: 'Boolean', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_lt', message0: '%1 < %2', args0: [{ type: 'input_value', name: 'OPERAND1' }, { type: 'input_value', name: 'OPERAND2' }], output: 'Boolean', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_and', message0: '%1 かつ %2', args0: [{ type: 'input_value', name: 'OPERAND1', check: 'Boolean' }, { type: 'input_value', name: 'OPERAND2', check: 'Boolean' }], output: 'Boolean', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_or', message0: '%1 または %2', args0: [{ type: 'input_value', name: 'OPERAND1', check: 'Boolean' }, { type: 'input_value', name: 'OPERAND2', check: 'Boolean' }], output: 'Boolean', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_not', message0: '%1 ではない', args0: [{ type: 'input_value', name: 'OPERAND', check: 'Boolean' }], output: 'Boolean', style: 'operators_blocks' },
+  { type: 'operator_join', message0: '%1 と %2', args0: [{ type: 'input_value', name: 'STRING1' }, { type: 'input_value', name: 'STRING2' }], output: 'String', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_letter_of', message0: '%2 の %1 番目の文字', args0: [{ type: 'input_value', name: 'LETTER' }, { type: 'input_value', name: 'STRING' }], output: 'String', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_length', message0: '%1 の長さ', args0: [{ type: 'input_value', name: 'STRING' }], output: 'Number', style: 'operators_blocks' },
+  { type: 'operator_contains', message0: '%1 に %2 が含まれる', args0: [{ type: 'input_value', name: 'STRING1' }, { type: 'input_value', name: 'STRING2' }], output: 'Boolean', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_mod', message0: '%1 を %2 で割った余り', args0: [{ type: 'input_value', name: 'NUM1' }, { type: 'input_value', name: 'NUM2' }], output: 'Number', style: 'operators_blocks', inputsInline: true },
+  { type: 'operator_round', message0: '%1 を四捨五入', args0: [{ type: 'input_value', name: 'NUM' }], output: 'Number', style: 'operators_blocks' },
+  { type: 'operator_mathop', message0: '%2 の %1', args0: [{ type: 'field_dropdown', name: 'OPERATOR', options: [['絶対値', 'abs'], ['切り下げ', 'floor'], ['切り上げ', 'ceiling'], ['平方根', 'sqrt'], ['sin', 'sin'], ['cos', 'cos'], ['tan', 'tan'], ['asin', 'asin'], ['acos', 'acos'], ['atan', 'atan'], ['ln', 'ln'], ['log', 'log'], ['e ^', 'e ^'], ['10 ^', '10 ^']] }, { type: 'input_value', name: 'NUM' }], output: 'Number', style: 'operators_blocks', inputsInline: true },
+  { type: 'data_variable', message0: '%1', args0: [{ type: 'field_label_serializable', name: 'VARIABLE_NAME', text: 'my variable' }], output: null, style: 'variables_blocks' },
+  { type: 'data_setvariableto', message0: '%1 を %2 にする', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', text: 'my variable' }, { type: 'input_value', name: 'VALUE' }], style: 'variables_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_changevariableby', message0: '%1 を %2 ずつ変える', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', text: 'my variable' }, { type: 'input_value', name: 'VALUE', check: 'Number' }], style: 'variables_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_showvariable', message0: '変数 %1 を表示する', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', text: 'my variable' }], style: 'variables_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_hidevariable', message0: '変数 %1 を隠す', args0: [{ type: 'field_scratch_data_dropdown', name: 'VARIABLE_NAME', kind: 'variable', text: 'my variable' }], style: 'variables_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_listcontents', message0: '%1', args0: [{ type: 'field_label_serializable', name: 'LIST_NAME', text: 'list' }], output: null, style: 'list_blocks' },
+  { type: 'data_addtolist', message0: '%1 を %2 に追加する', args0: [{ type: 'field_input', name: 'ITEM', text: 'なにか' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], style: 'list_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_deleteoflist', message0: '%1 番目を %2 から削除する', args0: [{ type: 'field_input', name: 'INDEX', text: '1' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], style: 'list_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_deletealloflist', message0: '%1 のすべてを削除する', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], style: 'list_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_insertatlist', message0: '%3 の %2 番目に %1 を挿入する', args0: [{ type: 'field_input', name: 'ITEM', text: 'なにか' }, { type: 'field_input', name: 'INDEX', text: '1' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], style: 'list_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_replaceitemoflist', message0: '%2 の %1 番目を %3 で置き換える', args0: [{ type: 'field_input', name: 'INDEX', text: '1' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }, { type: 'field_input', name: 'ITEM', text: 'なにか' }], style: 'list_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_itemoflist', message0: '%2 の %1 番目', args0: [{ type: 'field_input', name: 'INDEX', text: '1' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], output: null, style: 'list_blocks' },
+  { type: 'data_itemnumoflist', message0: '%2 の中の %1 の場所', args0: [{ type: 'field_input', name: 'ITEM', text: 'なにか' }, { type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], output: 'Number', style: 'list_blocks' },
+  { type: 'data_lengthoflist', message0: '%1 の長さ', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], output: 'Number', style: 'list_blocks' },
+  { type: 'data_listcontainsitem', message0: '%1 に %2 が含まれる', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }, { type: 'field_input', name: 'ITEM', text: 'なにか' }], output: 'Boolean', style: 'list_blocks' },
+  { type: 'data_showlist', message0: 'リスト %1 を表示する', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], style: 'list_blocks', previousStatement: null, nextStatement: null },
+  { type: 'data_hidelist', message0: 'リスト %1 を隠す', args0: [{ type: 'field_scratch_data_dropdown', name: 'LIST_NAME', kind: 'list', text: 'list' }], style: 'list_blocks', previousStatement: null, nextStatement: null },
+  { type: 'procedures_definition', message0: '定義 %1', args0: [{ type: 'input_statement', name: 'custom_block' }], style: 'my blocks_blocks', nextStatement: null },
+  { type: 'procedures_prototype', message0: '%1', args0: [{ type: 'field_input', name: 'PROC_LABEL', text: 'ブロック名' }], style: 'my blocks_blocks', previousStatement: null },
+  { type: 'procedures_call', message0: '%1', args0: [{ type: 'field_input', name: 'PROC_LABEL', text: 'ブロック名' }], style: 'my blocks_blocks', previousStatement: null, nextStatement: null },
+  { type: 'argument_reporter_string_number', message0: '%1', args0: [{ type: 'field_input', name: 'VALUE', text: '引数' }], output: null, style: 'my blocks_blocks' },
+  { type: 'argument_reporter_boolean', message0: '%1', args0: [{ type: 'field_input', name: 'VALUE', text: '引数' }], output: 'Boolean', style: 'my blocks_blocks' },
+  { type: 'pen_clear', message0: '全部消す', style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_stamp', message0: 'スタンプ', style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_penDown', message0: 'ペンを下ろす', style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_penUp', message0: 'ペンを上げる', style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_setPenColorToColor', message0: 'ペンの色を %1 にする', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_changePenColorParamBy', message0: 'ペンの %1 を %2 ずつ変える', args0: [{ type: 'input_value', name: 'COLOR_PARAM' }, { type: 'input_value', name: 'VALUE' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_setPenColorParamTo', message0: 'ペンの %1 を %2 にする', args0: [{ type: 'input_value', name: 'COLOR_PARAM' }, { type: 'input_value', name: 'VALUE' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_setPenHueToNumber', message0: 'ペンの色を %1 にする', args0: [{ type: 'input_value', name: 'HUE' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_changePenHueBy', message0: 'ペンの色を %1 ずつ変える', args0: [{ type: 'input_value', name: 'HUE' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_setPenShadeToNumber', message0: 'ペンの濃さを %1 にする', args0: [{ type: 'input_value', name: 'SHADE' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_changePenShadeBy', message0: 'ペンの濃さを %1 ずつ変える', args0: [{ type: 'input_value', name: 'SHADE' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_changePenSizeBy', message0: 'ペンの太さを %1 ずつ変える', args0: [{ type: 'field_number', name: 'SIZE', value: 1 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'pen_setPenSizeTo', message0: 'ペンの太さを %1 にする', args0: [{ type: 'field_number', name: 'SIZE', value: 1, min: 1 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'music_playDrumForBeats', message0: '%1 のドラムを %2 拍鳴らす', args0: [{ type: 'field_number', name: 'DRUM', value: 1 }, { type: 'field_number', name: 'BEATS', value: 0.25, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'music_restForBeats', message0: '%1 拍休む', args0: [{ type: 'field_number', name: 'BEATS', value: 0.25, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'music_playNoteForBeats', message0: '%1 の音符を %2 拍鳴らす', args0: [{ type: 'field_number', name: 'NOTE', value: 60 }, { type: 'field_number', name: 'BEATS', value: 0.5, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'music_setInstrument', message0: '楽器を %1 にする', args0: [{ type: 'field_number', name: 'INSTRUMENT', value: 1, min: 1 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'music_setTempo', message0: 'テンポを %1 にする', args0: [{ type: 'field_number', name: 'TEMPO', value: 60, min: 20 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'music_changeTempo', message0: 'テンポを %1 ずつ変える', args0: [{ type: 'field_number', name: 'TEMPO', value: 20 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'music_getTempo', message0: 'テンポ', output: 'Number', style: 'extensions_blocks' },
+  { type: 'videoSensing_videoOn', message0: 'ビデオの %1 （ %2 ）', args0: [{ type: 'field_dropdown', name: 'ATTRIBUTE', options: [['モーション', 'motion'], ['向き', 'direction']] }, { type: 'field_input', name: 'SUBJECT', text: 'スプライト' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'videoSensing_videoToggle', message0: 'ビデオを %1 にする', args0: [{ type: 'field_dropdown', name: 'VIDEO_STATE', options: [['入', 'on'], ['切', 'off'], ['左右反転', 'on flipped']] }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'videoSensing_setVideoTransparency', message0: 'ビデオの透明度を %1 にする', args0: [{ type: 'field_number', name: 'TRANSPARENCY', value: 50, min: 0, max: 100 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'translate_getTranslate', message0: '%1 を %2 に翻訳する', args0: [{ type: 'field_input', name: 'WORDS', text: 'こんにちは' }, { type: 'field_input', name: 'LANGUAGE', text: 'en' }], output: 'String', style: 'extensions_blocks' },
+  { type: 'translate_getViewerLanguage', message0: '言語', output: 'String', style: 'extensions_blocks' },
+  { type: 'text2speech_speakAndWait', message0: '%1 としゃべる', args0: [{ type: 'field_input', name: 'WORDS', text: 'こんにちは' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'text2speech_setVoice', message0: '声を %1 にする', args0: [{ type: 'field_input', name: 'VOICE', text: 'alto' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'text2speech_setLanguage', message0: '言語を %1 にする', args0: [{ type: 'field_input', name: 'LANGUAGE', text: 'ja' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'speech2text_listenAndWait', message0: '聞いて待つ', style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'speech2text_whenIHearHat', message0: '%1 と聞いたとき', args0: [{ type: 'field_input', name: 'PHRASE', text: 'こんにちは' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'speech2text_getSpeech', message0: '音声', output: 'String', style: 'extensions_blocks' },
+  { type: 'makeymakey_whenMakeyKeyPressed', message0: '%1 キーが押されたとき', args0: [{ type: 'field_input', name: 'KEY', text: 'space' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'makeymakey_whenCodePressed', message0: '%1 が順番に押されたとき', args0: [{ type: 'field_input', name: 'SEQUENCE', text: 'up up down down' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'microbit_whenButtonPressed', message0: '%1 ボタンが押されたとき', args0: [{ type: 'field_dropdown', name: 'BTN', options: [['A', 'A'], ['B', 'B'], ['どれかの', 'any']] }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'microbit_isButtonPressed', message0: '%1 ボタンが押された', args0: [{ type: 'field_dropdown', name: 'BTN', options: [['A', 'A'], ['B', 'B'], ['どれかの', 'any']] }], output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'microbit_whenGesture', message0: '%1 とき', args0: [{ type: 'field_input', name: 'GESTURE', text: '揺られた' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'microbit_displaySymbol', message0: '%1 を表示する', args0: [{ type: 'field_input', name: 'MATRIX', text: '01010111110101001010' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'microbit_displayText', message0: '%1 を表示する', args0: [{ type: 'field_input', name: 'TEXT', text: 'hello' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'microbit_displayClear', message0: '画面を消す', style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'microbit_whenTilted', message0: '%1 に傾いたとき', args0: [{ type: 'field_input', name: 'DIRECTION', text: 'any' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'microbit_isTilted', message0: '%1 に傾いた', args0: [{ type: 'field_input', name: 'DIRECTION', text: 'any' }], output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'microbit_getTiltAngle', message0: '%1 への傾き', args0: [{ type: 'field_input', name: 'DIRECTION', text: 'front' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'microbit_whenPinConnected', message0: 'ピン %1 がつながったとき', args0: [{ type: 'field_input', name: 'PIN', text: '0' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'ev3_motorTurnClockwise', message0: 'モーター %1 をこちらに %2 秒回す', args0: [{ type: 'field_input', name: 'PORT', text: 'A' }, { type: 'field_number', name: 'TIME', value: 1, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'ev3_motorTurnCounterClockwise', message0: 'モーター %1 をあちらに %2 秒回す', args0: [{ type: 'field_input', name: 'PORT', text: 'A' }, { type: 'field_number', name: 'TIME', value: 1, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'ev3_motorSetPower', message0: 'モーター %1 のパワーを %2 %にする', args0: [{ type: 'field_input', name: 'PORT', text: 'A' }, { type: 'field_number', name: 'POWER', value: 50 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'ev3_getMotorPosition', message0: 'モーター %1 の位置', args0: [{ type: 'field_input', name: 'PORT', text: 'A' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'ev3_whenButtonPressed', message0: 'ボタン %1 が押されたとき', args0: [{ type: 'field_input', name: 'BUTTON', text: 'up' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'ev3_whenDistanceLessThan', message0: '距離 < %1 のとき', args0: [{ type: 'field_number', name: 'DISTANCE', value: 10 }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'ev3_whenBrightnessLessThan', message0: '明るさ < %1 のとき', args0: [{ type: 'field_number', name: 'DISTANCE', value: 50 }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'ev3_buttonPressed', message0: 'ボタン %1 が押された', args0: [{ type: 'field_input', name: 'BUTTON', text: 'up' }], output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'ev3_getDistance', message0: '距離', output: 'Number', style: 'extensions_blocks' },
+  { type: 'ev3_getBrightness', message0: '明るさ', output: 'Number', style: 'extensions_blocks' },
+  { type: 'ev3_beep', message0: '音符 %1 を %2 秒鳴らす', args0: [{ type: 'field_number', name: 'NOTE', value: 60 }, { type: 'field_number', name: 'TIME', value: 0.5, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'wedo2_motorOnFor', message0: '%1 を %2 秒オンにする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }, { type: 'field_number', name: 'DURATION', value: 1, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'wedo2_motorOn', message0: '%1 をオンにする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'wedo2_motorOff', message0: '%1 をオフにする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'wedo2_startMotorPower', message0: '%1 のパワーを %2 にする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }, { type: 'field_number', name: 'POWER', value: 50 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'wedo2_setMotorDirection', message0: '%1 の回転方向を %2 にする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'motor' }, { type: 'field_input', name: 'MOTOR_DIRECTION', text: 'こちら' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'wedo2_setLightHue', message0: 'ライトの色を %1 にする', args0: [{ type: 'field_number', name: 'HUE', value: 50 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'wedo2_playNoteFor', message0: '音符 %1 を %2 秒鳴らす', args0: [{ type: 'field_number', name: 'NOTE', value: 60 }, { type: 'field_number', name: 'DURATION', value: 0.5, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'wedo2_whenDistance', message0: '距離 %1 のとき', args0: [{ type: 'field_input', name: 'OP', text: '< 10' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'wedo2_whenTilted', message0: '%1 に傾いたとき', args0: [{ type: 'field_input', name: 'TILT_DIRECTION_ANY', text: 'any' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'wedo2_getDistance', message0: '距離', output: 'Number', style: 'extensions_blocks' },
+  { type: 'wedo2_isTilted', message0: '%1 に傾いた', args0: [{ type: 'field_input', name: 'TILT_DIRECTION_ANY', text: 'any' }], output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'wedo2_getTiltAngle', message0: '%1 への傾き', args0: [{ type: 'field_input', name: 'TILT_DIRECTION', text: 'up' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'boost_motorOnFor', message0: 'モーター %1 を %2 秒オンにする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }, { type: 'field_number', name: 'DURATION', value: 1, min: 0 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'boost_motorOnForRotation', message0: 'モーター %1 を %2 回転させる', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }, { type: 'field_number', name: 'ROTATION', value: 1 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'boost_motorOn', message0: 'モーター %1 をオンにする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'boost_motorOff', message0: 'モーター %1 をオフにする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'boost_setMotorPower', message0: 'モーター %1 の速さを %2 %にする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }, { type: 'field_number', name: 'POWER', value: 50 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'boost_setMotorDirection', message0: 'モーター %1 の回転方向を %2 にする', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }, { type: 'field_input', name: 'MOTOR_DIRECTION', text: 'こちら' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'boost_getMotorPosition', message0: 'モーター %1 の位置', args0: [{ type: 'field_input', name: 'MOTOR_ID', text: 'A' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'boost_whenTilted', message0: '%1 に傾いたとき', args0: [{ type: 'field_input', name: 'TILT_DIRECTION_ANY', text: 'any' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'boost_isTilted', message0: '%1 に傾いた', args0: [{ type: 'field_input', name: 'TILT_DIRECTION_ANY', text: 'any' }], output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'boost_getTiltAngle', message0: '%1 への傾き', args0: [{ type: 'field_input', name: 'TILT_DIRECTION', text: 'up' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'boost_whenColor', message0: '%1 色を見たとき', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'boost_seeingColor', message0: '%1 色を見た', args0: [{ type: 'input_value', name: 'COLOR', check: 'Colour' }], output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'boost_setLightHue', message0: 'ライトの色を %1 にする', args0: [{ type: 'field_number', name: 'HUE', value: 50 }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'gdxfor_whenForcePushedOrPulled', message0: '力センサーが %1 とき', args0: [{ type: 'field_input', name: 'PUSH_PULL', text: '押された' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'gdxfor_getForce', message0: '力', output: 'Number', style: 'extensions_blocks' },
+  { type: 'gdxfor_whenGesture', message0: '%1 とき', args0: [{ type: 'field_input', name: 'GESTURE', text: '揺られた' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'gdxfor_whenTilted', message0: '%1 に傾いたとき', args0: [{ type: 'field_input', name: 'TILT', text: 'any' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'gdxfor_isTilted', message0: '%1 に傾いた', args0: [{ type: 'field_input', name: 'TILT', text: 'any' }], output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'gdxfor_getTilt', message0: '%1 への傾き', args0: [{ type: 'field_input', name: 'TILT', text: 'up' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'gdxfor_getSpinSpeed', message0: '回転速度 %1', args0: [{ type: 'field_input', name: 'AXIS', text: 'x' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'gdxfor_getAcceleration', message0: '加速度 %1', args0: [{ type: 'field_input', name: 'AXIS', text: 'x' }], output: 'Number', style: 'extensions_blocks' },
+  { type: 'gdxfor_isFreeFalling', message0: '落下している', output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'faceSensing_whenFaceDetected', message0: '顔が検出されたとき', style: 'extensions_blocks', nextStatement: null },
+  { type: 'faceSensing_faceIsDetected', message0: '顔が検出された', output: 'Boolean', style: 'extensions_blocks' },
+  { type: 'faceSensing_faceSize', message0: '顔の大きさ', output: 'Number', style: 'extensions_blocks' },
+  { type: 'faceSensing_setSizeToFaceSize', message0: '大きさを顔の大きさに合わせる', style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'faceSensing_faceTilt', message0: '顔の傾き', output: 'Number', style: 'extensions_blocks' },
+  { type: 'faceSensing_whenTilted', message0: '顔が %1 に傾いたとき', args0: [{ type: 'field_input', name: 'TILT_DIRECTION', text: 'left' }], style: 'extensions_blocks', nextStatement: null },
+  { type: 'faceSensing_pointInFaceTiltDirection', message0: '顔の傾きに向ける', style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'faceSensing_goToPart', message0: '顔の %1 へ行く', args0: [{ type: 'field_input', name: 'FACE_PART', text: 'nose' }], style: 'extensions_blocks', previousStatement: null, nextStatement: null },
+  { type: 'faceSensing_whenSpriteTouchesPart', message0: '顔の %1 に触れたとき', args0: [{ type: 'field_input', name: 'FACE_PART', text: 'nose' }], style: 'extensions_blocks', nextStatement: null },
 ]
 
 export function registerScratchBlocklyBlocks() {
@@ -705,15 +710,15 @@ function registerScratchProcedureBlocks() {
   BlocklyModule.Blocks.procedures_definition = {
     init() {
       const block = this as BlocklyModule.Block
-      block.appendValueInput('custom_block').appendField('define')
-      block.setColour('#ff6680')
+      block.appendValueInput('custom_block').appendField('定義')
+      block.setStyle('my blocks_blocks')
       block.setNextStatement(true)
     },
   }
   BlocklyModule.Blocks.procedures_prototype = {
     init() {
       const block = this as BlocklyModule.Block
-      block.setColour('#ff6680')
+      block.setStyle('my blocks_blocks')
       block.setOutput(true)
       applyProcedureShape(block, { proccode: 'ブロック名', argumentids: '[]', argumentnames: '[]', argumentdefaults: '[]', warp: 'false' })
     },
@@ -728,7 +733,7 @@ function registerScratchProcedureBlocks() {
   BlocklyModule.Blocks.procedures_call = {
     init() {
       const block = this as BlocklyModule.Block
-      block.setColour('#ff6680')
+      block.setStyle('my blocks_blocks')
       block.setPreviousStatement(true)
       block.setNextStatement(true)
       applyProcedureShape(block, { proccode: 'ブロック名', argumentids: '[]', argumentnames: '[]', argumentdefaults: '[]' })
@@ -830,7 +835,7 @@ function scratchCompatibleBlockDefinitions() {
   return blockDefinitions.map((definition) => {
     const args0 = Array.isArray(definition.args0)
       ? definition.args0.map((arg) => {
-          if (!isObjectRecord(arg) || typeof arg.name !== 'string') return arg
+          if (!isObjectRecord(arg) || !('name' in arg) || typeof arg.name !== 'string') return arg
           const spec = blockInputSpec(String(definition.type), arg.name)
           if (!spec || (spec.kind !== 'value' && spec.kind !== 'boolean')) return arg
           return {
@@ -847,82 +852,103 @@ function scratchCompatibleBlockDefinitions() {
 function registerScratchDataBlocks() {
   const variableField = () => new ScratchDataDropdown('variable', variableMenuOptions[0]?.[1] ?? 'my variable') as unknown as BlocklyModule.Field
   const listField = () => new ScratchDataDropdown('list', listMenuOptions[0]?.[1] ?? 'list') as unknown as BlocklyModule.Field
-  const variableStatement = (type: string, label: string, valueInput?: string) => {
+  const variableStatement = (type: string, build: (block: BlocklyModule.Block) => void) => {
     BlocklyModule.Blocks[type] = {
       init() {
         const block = this as BlocklyModule.Block
-        const input = valueInput ? block.appendValueInput(valueInput) : block.appendDummyInput()
-        input
-          .appendField(label)
-          .appendField(variableField(), 'VARIABLE_NAME')
-        if (type === 'data_setvariableto') input.appendField('to')
-        block.setColour(dataVariableColour)
+        block.setInputsInline(true)
+        build(block)
+        block.setStyle('variables_blocks')
         block.setPreviousStatement(true)
         block.setNextStatement(true)
       },
     }
   }
-  variableStatement('data_setvariableto', 'set', 'VALUE')
-  variableStatement('data_changevariableby', 'change', 'VALUE')
-  variableStatement('data_showvariable', 'show variable')
-  variableStatement('data_hidevariable', 'hide variable')
+  variableStatement('data_setvariableto', (block) => {
+    block.appendValueInput('VALUE').appendField(variableField(), 'VARIABLE_NAME').appendField('を')
+    block.appendDummyInput().appendField('にする')
+  })
+  variableStatement('data_changevariableby', (block) => {
+    block.appendValueInput('VALUE').appendField(variableField(), 'VARIABLE_NAME').appendField('を')
+    block.appendDummyInput().appendField('ずつ変える')
+  })
+  variableStatement('data_showvariable', (block) => {
+    block.appendDummyInput().appendField('変数').appendField(variableField(), 'VARIABLE_NAME').appendField('を表示する')
+  })
+  variableStatement('data_hidevariable', (block) => {
+    block.appendDummyInput().appendField('変数').appendField(variableField(), 'VARIABLE_NAME').appendField('を隠す')
+  })
 
   const listStatement = (type: string, build: (block: BlocklyModule.Block) => void) => {
     BlocklyModule.Blocks[type] = {
       init() {
         const block = this as BlocklyModule.Block
+        block.setInputsInline(true)
         build(block)
-        block.setColour(dataListColour)
+        block.setStyle('list_blocks')
         block.setPreviousStatement(true)
         block.setNextStatement(true)
       },
     }
   }
   listStatement('data_addtolist', (block) => {
-    block.appendValueInput('ITEM').appendField('add')
-    block.appendDummyInput().appendField('to').appendField(listField(), 'LIST_NAME')
+    block.appendValueInput('ITEM')
+    block.appendDummyInput().appendField('を').appendField(listField(), 'LIST_NAME').appendField('に追加する')
   })
   listStatement('data_deleteoflist', (block) => {
-    block.appendValueInput('INDEX').appendField('delete')
-    block.appendDummyInput().appendField('of').appendField(listField(), 'LIST_NAME')
+    block.appendValueInput('INDEX')
+    block.appendDummyInput().appendField('番目を').appendField(listField(), 'LIST_NAME').appendField('から削除する')
   })
-  listStatement('data_deletealloflist', (block) => block.appendDummyInput().appendField('delete all of').appendField(listField(), 'LIST_NAME'))
+  listStatement('data_deletealloflist', (block) => {
+    block.appendDummyInput().appendField(listField(), 'LIST_NAME').appendField('のすべてを削除する')
+  })
   listStatement('data_insertatlist', (block) => {
-    block.appendValueInput('ITEM').appendField('insert')
-    block.appendValueInput('INDEX').appendField('at')
-    block.appendDummyInput().appendField('of').appendField(listField(), 'LIST_NAME')
+    block.appendDummyInput().appendField(listField(), 'LIST_NAME').appendField('の')
+    block.appendValueInput('INDEX')
+    block.appendValueInput('ITEM').appendField('番目に')
+    block.appendDummyInput().appendField('を挿入する')
   })
   listStatement('data_replaceitemoflist', (block) => {
-    block.appendValueInput('INDEX').appendField('replace item')
-    block.appendDummyInput().appendField('of').appendField(listField(), 'LIST_NAME').appendField('with')
-    block.appendValueInput('ITEM')
+    block.appendDummyInput().appendField(listField(), 'LIST_NAME').appendField('の')
+    block.appendValueInput('INDEX')
+    block.appendValueInput('ITEM').appendField('番目を')
+    block.appendDummyInput().appendField('で置き換える')
   })
-  listStatement('data_showlist', (block) => block.appendDummyInput().appendField('show list').appendField(listField(), 'LIST_NAME'))
-  listStatement('data_hidelist', (block) => block.appendDummyInput().appendField('hide list').appendField(listField(), 'LIST_NAME'))
+  listStatement('data_showlist', (block) => {
+    block.appendDummyInput().appendField('リスト').appendField(listField(), 'LIST_NAME').appendField('を表示する')
+  })
+  listStatement('data_hidelist', (block) => {
+    block.appendDummyInput().appendField('リスト').appendField(listField(), 'LIST_NAME').appendField('を隠す')
+  })
 
-  const listReporter = (type: string, build: (block: BlocklyModule.Block) => void) => {
+  const listReporter = (type: string, build: (block: BlocklyModule.Block) => void, check?: string) => {
     BlocklyModule.Blocks[type] = {
       init() {
         const block = this as BlocklyModule.Block
+        block.setInputsInline(true)
         build(block)
-        block.setColour(dataListColour)
-        block.setOutput(true)
+        block.setStyle('list_blocks')
+        block.setOutput(true, check ?? null)
       },
     }
   }
   listReporter('data_itemoflist', (block) => {
-    block.appendValueInput('INDEX').appendField('item')
-    block.appendDummyInput().appendField('of').appendField(listField(), 'LIST_NAME')
+    block.appendDummyInput().appendField(listField(), 'LIST_NAME').appendField('の')
+    block.appendValueInput('INDEX')
+    block.appendDummyInput().appendField('番目')
   })
   listReporter('data_itemnumoflist', (block) => {
-    block.appendValueInput('ITEM').appendField('item # of')
-    block.appendDummyInput().appendField('in').appendField(listField(), 'LIST_NAME')
-  })
-  listReporter('data_lengthoflist', (block) => block.appendDummyInput().appendField('length of').appendField(listField(), 'LIST_NAME'))
+    block.appendDummyInput().appendField(listField(), 'LIST_NAME').appendField('の中の')
+    block.appendValueInput('ITEM')
+    block.appendDummyInput().appendField('の場所')
+  }, 'Number')
+  listReporter('data_lengthoflist', (block) => {
+    block.appendDummyInput().appendField(listField(), 'LIST_NAME').appendField('の長さ')
+  }, 'Number')
   listReporter('data_listcontainsitem', (block) => {
-    block.appendValueInput('ITEM').appendField(listField(), 'LIST_NAME').appendField('contains')
-    block.appendDummyInput().appendField('?')
-  })
+    block.appendValueInput('ITEM').appendField(listField(), 'LIST_NAME').appendField('に')
+    block.appendDummyInput().appendField('が含まれる')
+  }, 'Boolean')
 }
 
 function fallbackBlockDefinition(opcode: string) {
@@ -931,7 +957,7 @@ function fallbackBlockDefinition(opcode: string) {
   return {
     type: opcode,
     message0: opcode.replace(/_/g, ' '),
-    colour: '#0fbd8c',
+    style: 'extensions_blocks',
     ...(isHat ? { nextStatement: null } : isReporter ? { output: null } : { previousStatement: null, nextStatement: null }),
   }
 }
