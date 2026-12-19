@@ -98,7 +98,12 @@ function emitNewCap(capLocal: number, newCapLocal: number): number[] {
  * Copy `lenLocal` `i64` elements from `dataLocal` to `newPtrLocal` using
  * `kLocal` as the loop cursor. Stack-neutral.
  */
-function emitCopyI64(dataLocal: number, newPtrLocal: number, lenLocal: number, kLocal: number): number[] {
+function emitCopyI64(
+  dataLocal: number,
+  newPtrLocal: number,
+  lenLocal: number,
+  kLocal: number,
+): number[] {
   return [
     ...E.i32Const(0),
     ...E.localSet(kLocal),
@@ -1025,6 +1030,12 @@ export function emitRuntimeLists(
     out[key] = builder.addFunction(names[key], def.params, def.results, def.locals, def.body)
   }
   const containsDef = emitListContains(out.listIndexOf)
-  out.listContains = builder.addFunction('$listContains', containsDef.params, containsDef.results, containsDef.locals, containsDef.body)
+  out.listContains = builder.addFunction(
+    '$listContains',
+    containsDef.params,
+    containsDef.results,
+    containsDef.locals,
+    containsDef.body,
+  )
   return out as RuntimeListsRefs
 }

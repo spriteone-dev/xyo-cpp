@@ -2,12 +2,12 @@
 
 `ext.wasm` を wasm3 でロードし、3 つの reporter を実行するサンプルです。
 
-| opcode | 動作 |
-|---|---|
-| `wasmdemo_double` | 引数を 2 倍した数値を返す |
-| `wasmdemo_add` | 2 引数の和を返す |
-| `wasmdemo_hello` | `"hello from wasm"` を返す |
-| `wasmdemo_echo` | 文字列引数をそのまま返す |
+| opcode              | 動作                                     |
+| ------------------- | ---------------------------------------- |
+| `wasmdemo_double`   | 引数を 2 倍した数値を返す                |
+| `wasmdemo_add`      | 2 引数の和を返す                         |
+| `wasmdemo_hello`    | `"hello from wasm"` を返す               |
+| `wasmdemo_echo`     | 文字列引数をそのまま返す                 |
 | `wasmdemo_sumcount` | 引数 0 の数値 + `xyo_arg_count()` を返す |
 
 ## 試す

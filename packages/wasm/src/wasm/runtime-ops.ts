@@ -267,12 +267,7 @@ function emitStrFlatten(core: RuntimeCoreRefs): FuncDef {
     ...E.return_(),
     ...E.end(),
   ])
-  push(body, [
-    ...E.localGet(2),
-    ...E.i32Const(WSTR_FLAG_LATIN1),
-    ...E.i32And(),
-    ...E.localSet(3),
-  ])
+  push(body, [...E.localGet(2), ...E.i32Const(WSTR_FLAG_LATIN1), ...E.i32And(), ...E.localSet(3)])
   // dst = alloc(16 + (isLatin ? len : len*2))
   push(body, [
     ...E.localGet(3),
@@ -293,7 +288,13 @@ function emitStrFlatten(core: RuntimeCoreRefs): FuncDef {
   push(body, [...E.localGet(5), ...E.f64Const(0), ...E.f64Store(8)])
   // stack: cap=64, base=alloc(256), sp=0, push root
   push(body, [...E.i32Const(64), ...E.localSet(9)])
-  push(body, [...E.localGet(9), ...E.i32Const(2), ...E.i32Shl(), ...E.call(core.alloc), ...E.localSet(7)])
+  push(body, [
+    ...E.localGet(9),
+    ...E.i32Const(2),
+    ...E.i32Shl(),
+    ...E.call(core.alloc),
+    ...E.localSet(7),
+  ])
   push(body, [...E.i32Const(0), ...E.localSet(8)])
   push(body, [...E.localGet(7), ...E.localGet(0), ...E.i32Store(0)])
   push(body, [...E.i32Const(1), ...E.localSet(8)])
@@ -509,8 +510,27 @@ function emitStrFlatten(core: RuntimeCoreRefs): FuncDef {
     params: [I32],
     results: [I32],
     locals: [
-      I32, I32, I32, I32, I32, I32, I32, I32, I32, I32,
-      I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
     ],
     body,
   }
@@ -540,9 +560,21 @@ function emitStrConcat(core: RuntimeCoreRefs, flattenIdx: number): FuncDef {
     ...E.return_(),
     ...E.end(),
   ])
-  push(body, [...E.localGet(2), ...E.i32WrapI64(), ...E.localTee(4), ...E.i32Load(0), ...E.localSet(6)])
+  push(body, [
+    ...E.localGet(2),
+    ...E.i32WrapI64(),
+    ...E.localTee(4),
+    ...E.i32Load(0),
+    ...E.localSet(6),
+  ])
   push(body, [...E.localGet(4), ...E.i32Load(4), ...E.localSet(8)])
-  push(body, [...E.localGet(3), ...E.i32WrapI64(), ...E.localTee(5), ...E.i32Load(0), ...E.localSet(7)])
+  push(body, [
+    ...E.localGet(3),
+    ...E.i32WrapI64(),
+    ...E.localTee(5),
+    ...E.i32Load(0),
+    ...E.localSet(7),
+  ])
   push(body, [...E.localGet(5), ...E.i32Load(4), ...E.localSet(9)])
   // outLatin = (flagsa & LATIN1) & (flagsb & LATIN1): Latin-1 only if both are.
   push(body, [
@@ -656,7 +688,11 @@ function emitStrLength(core: RuntimeCoreRefs): FuncDef {
   return { params: [I64], results: [F64], locals: [I64], body }
 }
 
-function emitStrLetterOf(core: RuntimeCoreRefs, opts: RuntimeOpsOptions, flattenIdx: number): FuncDef {
+function emitStrLetterOf(
+  core: RuntimeCoreRefs,
+  opts: RuntimeOpsOptions,
+  flattenIdx: number,
+): FuncDef {
   // params: idx=0, str=1. locals: n=2 (f64), s=3 (i64),
   // ptr=4, len=5, flags=6, code=7.
   const body: Body = []
@@ -741,7 +777,13 @@ function emitStrLetterOf(core: RuntimeCoreRefs, opts: RuntimeOpsOptions, flatten
     ...E.end(),
   ])
   // code = unit[idx - 1]; idx0 = t - 1 is in [0, len - 1] here.
-  push(body, [...E.localGet(2), ...E.f64Const(1), ...E.f64Sub(), ...E.i32TruncF64S(), ...E.localSet(7)])
+  push(body, [
+    ...E.localGet(2),
+    ...E.f64Const(1),
+    ...E.f64Sub(),
+    ...E.i32TruncF64S(),
+    ...E.localSet(7),
+  ])
   push(body, [...emitLoadUnit(4, 6, 7), ...E.localSet(7)])
   if (opts.asciiTableBase !== undefined) {
     const base = opts.asciiTableBase
@@ -778,7 +820,13 @@ function emitStrLetterOf(core: RuntimeCoreRefs, opts: RuntimeOpsOptions, flatten
     ...E.localSet(4),
   ])
   push(body, [...E.localGet(4), ...E.i32Const(1), ...E.i32Store(0)])
-  push(body, [...E.localGet(4), ...E.localGet(6), ...E.i32Const(WSTR_FLAG_LATIN1), ...E.i32And(), ...E.i32Store(4)])
+  push(body, [
+    ...E.localGet(4),
+    ...E.localGet(6),
+    ...E.i32Const(WSTR_FLAG_LATIN1),
+    ...E.i32And(),
+    ...E.i32Store(4),
+  ])
   push(body, [...E.localGet(4), ...E.f64Const(0), ...E.f64Store(8)])
   push(body, [
     ...E.localGet(6),
@@ -914,10 +962,22 @@ function emitStrContains(core: RuntimeCoreRefs, flattenIdx: number): FuncDef {
     ...E.end(),
   ])
   push(body, [...E.localGet(2), ...E.i32WrapI64(), ...E.localSet(4)])
-  push(body, [...E.localGet(4), ...E.call(flattenIdx), ...E.localTee(4), ...E.i32Load(0), ...E.localSet(6)])
+  push(body, [
+    ...E.localGet(4),
+    ...E.call(flattenIdx),
+    ...E.localTee(4),
+    ...E.i32Load(0),
+    ...E.localSet(6),
+  ])
   push(body, [...E.localGet(4), ...E.i32Load(4), ...E.localSet(8)])
   push(body, [...E.localGet(3), ...E.i32WrapI64(), ...E.localSet(5)])
-  push(body, [...E.localGet(5), ...E.call(flattenIdx), ...E.localTee(5), ...E.i32Load(0), ...E.localSet(7)])
+  push(body, [
+    ...E.localGet(5),
+    ...E.call(flattenIdx),
+    ...E.localTee(5),
+    ...E.i32Load(0),
+    ...E.localSet(7),
+  ])
   push(body, [...E.localGet(5), ...E.i32Load(4), ...E.localSet(9)])
   // Needle longer than haystack -> 0.
   push(body, [
@@ -1192,7 +1252,26 @@ function emitStrContains(core: RuntimeCoreRefs, flattenIdx: number): FuncDef {
   return {
     params: [I64, I64],
     results: [I32],
-    locals: [I64, I64, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32, I32],
+    locals: [
+      I64,
+      I64,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+      I32,
+    ],
     body,
   }
 }
@@ -1719,7 +1798,13 @@ function emitValCompare(core: RuntimeCoreRefs, flattenIdx: number): FuncDef {
 function emitScratchMod(): FuncDef {
   // params: a=0, b=1 (f64). a - floor(a / b) * b, NaN when b == 0 or
   // either operand is NaN.
-  const nan = (inner: number[]): number[] => [...E.if_(F64), ...E.f64Const(Number.NaN), ...E.else_(), ...inner, ...E.end()]
+  const nan = (inner: number[]): number[] => [
+    ...E.if_(F64),
+    ...E.f64Const(Number.NaN),
+    ...E.else_(),
+    ...inner,
+    ...E.end(),
+  ]
   const body: Body = [
     ...E.localGet(1),
     ...E.f64Const(0),
@@ -1826,7 +1911,13 @@ export function emitRuntimeOps(
 ): RuntimeOpsRefs {
   void WSTR_FLAG_CONS
   const flattenDef = emitStrFlatten(core)
-  const flattenIdx = builder.addFunction('$strFlatten', flattenDef.params, flattenDef.results, flattenDef.locals, flattenDef.body)
+  const flattenIdx = builder.addFunction(
+    '$strFlatten',
+    flattenDef.params,
+    flattenDef.results,
+    flattenDef.locals,
+    flattenDef.body,
+  )
   const defs = {
     strConcat: emitStrConcat(core, flattenIdx),
     strLength: emitStrLength(core),

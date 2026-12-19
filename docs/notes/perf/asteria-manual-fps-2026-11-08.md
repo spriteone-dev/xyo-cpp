@@ -8,14 +8,14 @@ To reproduce a subset of the MANUAL path from the title screen
 (without navigating the entire game UI), use the test-only
 XYO_INJECT direct broadcast extension:
 
-~~~sh
+```sh
 SDL_VIDEODRIVER=offscreen SDL_RENDER_DRIVER=opengl \
 SDL_AUDIODRIVER=dummy XYO_EXIT_FRAMES=100 \
 XYO_INJECT='20:bc:STAGE' \
 XYO_PLAY_PROFILE=debug/asteria-manual.csv \
 build/xyo play 'debug/projects/【3D】ASTERIA(Ver.1.1).sb3' \
   --jit=hotspot --fps 30
-~~~
+```
 
 This diagnostic is not a complete reproduction of the interactive
 MANUAL screen.
@@ -41,19 +41,19 @@ MANUAL screen.
 100-frame direct-STAGE test, excluding the first 25 frames and with
 JIT off to isolate stamping (Mesa llvmpipe OpenGL):
 
-| Metric | CPU stamps | GPU stamps |
-|---|---:|---:|
-| Mean VM time | 9.01 ms | 1.11 ms |
-| Mean draw time | 2.73 ms | 4.34 ms |
-| Mean step time | 11.74 ms | 5.46 ms |
-| 80 stamp calls cumulative | 731.2 ms | 92.3 ms |
+| Metric                    | CPU stamps | GPU stamps |
+| ------------------------- | ---------: | ---------: |
+| Mean VM time              |    9.01 ms |    1.11 ms |
+| Mean draw time            |    2.73 ms |    4.34 ms |
+| Mean step time            |   11.74 ms |    5.46 ms |
+| 80 stamp calls cumulative |   731.2 ms |    92.3 ms |
 
 When using HotSpot JIT and GPU stamps:
 
-| Frame | Synchronous JIT | Automatic async JIT |
-|---|---:|---:|
-| Frame 20 | 858.1 ms | 198.4 ms |
-| Frame 21 | 399.3 ms | 67.2 ms |
+| Frame    | Synchronous JIT | Automatic async JIT |
+| -------- | --------------: | ------------------: |
+| Frame 20 |        858.1 ms |            198.4 ms |
+| Frame 21 |        399.3 ms |             67.2 ms |
 
 An early initialization spike (~200 ms) remains, and the real
 MANUAL transition needs a user-controlled capture. These tests
@@ -61,7 +61,7 @@ cannot establish actual battle FPS.
 
 ## Regression
 
-~~~sh
+```sh
 python3 tests/differential/gl_stamp.py build/xyo
 python3 tests/differential/gl_effects.py build/xyo
 
@@ -70,7 +70,7 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy XYO_JIT_MODE=eager \
 SDL_VIDEODRIVER=offscreen SDL_RENDER_DRIVER=opengl \
 SDL_AUDIODRIVER=dummy XYO_JIT_MODE=eager XYO_PEN_CPU=1 \
   build/tests/xyo-render-tests
-~~~
+```
 
 All 1118 renderer checks passed in both of the latter environments.
 The four-stamp GPU/CPU output comparison differed at 632 pixels
@@ -80,14 +80,14 @@ have 125 mismatches even when GPU effects are disabled.
 
 ## Usage
 
-~~~sh
+```sh
 SDL_RENDER_DRIVER=opengl build/xyo play \
   'debug/projects/【3D】ASTERIA(Ver.1.1).sb3' --jit=hotspot --fps 30
 
 SDL_RENDER_DRIVER=opengl XYO_PLAY_PROFILE=debug/real-manual.csv \
 XYO_PENPROF=1 build/xyo play \
   'debug/projects/【3D】ASTERIA(Ver.1.1).sb3' --jit=hotspot --fps 30
-~~~
+```
 
 The opt-in XYO_TOPPROF=1 reports expensive Scratch hat IDs at
 process exit. Pen profiling includes stamps, gpuStamps and stampMs.
@@ -96,10 +96,10 @@ process exit. Pen profiling includes stamps, gpuStamps and stampMs.
 
 Trace mode found the actual main-thread causes:
 
-| Sound | Synchronous decode | Decoded PCM |
-|---|---:|---:|
-| PerituneMaterial_PV_Emotional | 103.2 ms | 42.7 MB |
-| nc29206 | 187.4 ms | 86.3 MB |
+| Sound                         | Synchronous decode | Decoded PCM |
+| ----------------------------- | -----------------: | ----------: |
+| PerituneMaterial_PV_Emotional |           103.2 ms |     42.7 MB |
+| nc29206                       |           187.4 ms |     86.3 MB |
 
 SdlAudioBank previously decoded the entire MP3 on the render thread
 at the moment a sound block requested playback. It now has a single
@@ -116,11 +116,11 @@ XYO_AUDIOPROF=1 logs decoding cost.
 
 90-frame STAGE direct-broadcast run (HotSpot + async JIT + GPU pen):
 
-| Metric | Sync audio | Async audio |
-|---|---:|---:|
-| Frame 0 (title initialization) | 332.4 ms | 246.0 ms |
-| Frame 20 (STAGE start) | 204.0 ms | 33.2 ms |
-| Frame 21 | 70.0 ms | 66.9 ms |
+| Metric                         | Sync audio | Async audio |
+| ------------------------------ | ---------: | ----------: |
+| Frame 0 (title initialization) |   332.4 ms |    246.0 ms |
+| Frame 20 (STAGE start)         |   204.0 ms |     33.2 ms |
+| Frame 21                       |    70.0 ms |     66.9 ms |
 
 Frame 21's cost was due primarily to the "wirefloor" SVG
 rasterization, which was independently measured at 55.5–63.9 ms on
@@ -142,11 +142,11 @@ with oldest files removed after inserts.
 
 Comparison on 35-frame ASTERIA direct-STAGE run:
 
-| Metric | Cold cache | Warm cache |
-|---|---:|---:|
-| wirefloor costume | 63.94 ms | 8.76 ms |
-| Frame 21 total | 77.07 ms | 18.53 ms |
-| Frame 0 total | 246.31 ms | 101.02 ms |
+| Metric            | Cold cache | Warm cache |
+| ----------------- | ---------: | ---------: |
+| wirefloor costume |   63.94 ms |    8.76 ms |
+| Frame 21 total    |   77.07 ms |   18.53 ms |
+| Frame 0 total     |  246.31 ms |  101.02 ms |
 
 Frame 20 varied between cold/warm runs because other initialization
 and background work overlapped. This was not a controlled real-time
@@ -156,12 +156,12 @@ exactness across fresh, cached and deliberately corrupted cache runs.
 
 Regression commands:
 
-~~~sh
+```sh
 python3 tests/differential/audio_async.py build/xyo
 python3 tests/differential/skin_cache.py build/xyo
 python3 tests/differential/gl_stamp.py build/xyo
 python3 tests/differential/gl_effects.py build/xyo
-~~~
+```
 
 All four passed, as did the 1118 SDL dummy renderer checks and
 1118 OpenGL checks with XYO_PEN_CPU=1. GPU pen line parity on
@@ -172,7 +172,7 @@ llvmpipe still has previously observed independent mismatches.
 The **real** New Game path (rather than direct `STAGE` injection) can
 be followed by pulsing the `Z` key through the text boxes:
 
-~~~sh
+```sh
 INJECT=$(python3 - <<'PY'
 a = ['30:key:z', '31:ku:z']
 for n in range(95, 450, 8):
@@ -185,7 +185,7 @@ SDL_AUDIODRIVER=dummy XYO_INJECT="$INJECT" XYO_EXIT_FRAMES=235 \\
 XYO_PLAY_PROFILE=debug/asteria-real-manual.csv \\
 build/xyo play 'debug/projects/【3D】ASTERIA(Ver.1.1).sb3' \\
   --jit=hotspot --fps 30
-~~~
+```
 
 At frame ~182 the actual gameplay begins. The first run spent
 ~67.5ms on frame 182 and ~67.9ms on frame 183. Warming the SVG cache
@@ -209,11 +209,11 @@ When another runnable script exists, its normal scheduler order is
 preserved. `XYO_IDLE_SOUND_POLL=0` disables this optimization.
 
 | Actual New Game range | Baseline avg | Optimized avg |
-|---|---:|---:|
-| Frames 70–79 | 24.27ms | 1.65ms |
-| Frames 162–180 | 26.67ms | 1.73ms |
-| Frames 195–234 | 3.42ms | 3.38ms |
-| Frame 182 | 70.34ms | 74.17ms |
+| --------------------- | -----------: | ------------: |
+| Frames 70–79          |      24.27ms |        1.65ms |
+| Frames 162–180        |      26.67ms |        1.73ms |
+| Frames 195–234        |       3.42ms |        3.38ms |
+| Frame 182             |      70.34ms |       74.17ms |
 
 The last frame (235) screenshot was pixel-identical with this
 optimization enabled vs disabled. Short waiting scripts now use
@@ -226,20 +226,19 @@ report slow frame components and individual slow Scratch scripts.
 
 Tests:
 
-~~~sh
+```sh
 python3 tests/differential/idle_sound_poll.py build/xyo
 python3 tests/differential/jit_async_compile.py build/xyo
 python3 tests/differential/audio_async.py build/xyo
 python3 tests/differential/skin_cache.py build/xyo
 python3 tests/differential/gl_stamp.py build/xyo
 python3 tests/differential/gl_effects.py build/xyo
-~~~
+```
 
 All six passed, including the idle audio watcher's response to
 another script changing the watched variable in both interpreter and
 HotSpot modes. Further work is needed on the ~70ms **first entry**
 into battle (the preceding idle loops are no longer the cause).
-
 
 ## 2026-11-08: Missile firing SIGSEGV (SDL audio callback)
 
@@ -254,6 +253,7 @@ both a data race on the effect map and a use-after-free hazard when a missile or
 other sound-playing clone was disposed.
 
 Fix:
+
 - Each Voice now carries precomputed resampling step and L/R gains.
 - Voice properties are snapshotted on the main thread, under the SDL audio
   device lock when published or refreshed; `mix()` accesses only Sample
@@ -263,6 +263,7 @@ Fix:
 - `peak_` decay was moved under the audio device lock as well.
 
 Verification:
+
 - Two 160-frame modes of `tests/differential/audio_clone_safety.py`:
   interpreter/synchronous short WAV, and HotSpot/forced asynchronous WAV.
   Both generated and destroyed 120 sound-playing clones without SIGSEGV.
@@ -272,6 +273,7 @@ Verification:
   real-device controls and timing.
 
 Regression:
+
 ```bash
 python3 tests/differential/audio_clone_safety.py build/xyo
 ```

@@ -46,7 +46,18 @@ async function setup(heapStart = 1024) {
   const { instance } = await WebAssembly.instantiate(bytes)
   const e = instance.exports as unknown as RtExports
   // sanity
-  for (const k of ['$alloc', '$numCanonical', '$parseStrToNum', '$valToNumber', '$valToBool', '$intToStr', '$valToString', 'memory', '$heapPtr', '$curTargetVarBase']) {
+  for (const k of [
+    '$alloc',
+    '$numCanonical',
+    '$parseStrToNum',
+    '$valToNumber',
+    '$valToBool',
+    '$intToStr',
+    '$valToString',
+    'memory',
+    '$heapPtr',
+    '$curTargetVarBase',
+  ]) {
     expect((e as Record<string, unknown>)[k]).toBeDefined()
   }
   return { instance, e }
@@ -120,7 +131,10 @@ function makeLatin1Str(e: RtExports, s: string): { ptr: number; boxed: bigint } 
   for (let i = 0; i < bytes.length; i++) u8[ptr + 16 + i] = bytes[i]!
   return { ptr, boxed: boxString(ptr) }
 }
-function readStr(e: RtExports, ptr: number): { len: number; flags: number; cache: number; text: string } {
+function readStr(
+  e: RtExports,
+  ptr: number,
+): { len: number; flags: number; cache: number; text: string } {
   const dv = memDV(e)
   const u8 = memU8(e)
   const len = dv.getUint32(ptr, true)
@@ -173,7 +187,7 @@ describe('unified value-abi tags', () => {
     expect(WebAssembly.validate(bytes)).toBe(true)
     const { instance } = await WebAssembly.instantiate(bytes)
     const e = instance.exports as unknown as RtExports
-    expect((e.$heapPtr.value as number)).toBe(2048)
+    expect(e.$heapPtr.value as number).toBe(2048)
     const p = e.$alloc(8)
     expect(p % 8).toBe(0)
   })
@@ -182,8 +196,8 @@ describe('unified value-abi tags', () => {
 describe('runtime-core alloc + globals', () => {
   test('heap globals exist and heapPtr starts', async () => {
     const { e } = await setup(1024)
-    expect((e.$heapPtr.value as number)).toBe(1024)
-    expect((e.$curTargetVarBase.value as number)).toBe(0)
+    expect(e.$heapPtr.value as number).toBe(1024)
+    expect(e.$curTargetVarBase.value as number).toBe(0)
   })
   test('alloc aligns to 8 and bumps heapPtr', async () => {
     const { e } = await setup(1024)
@@ -196,7 +210,7 @@ describe('runtime-core alloc + globals', () => {
     const p3 = e.$alloc(9)
     expect(p3 - p2).toBe(8)
     expect(p3 % 8).toBe(0)
-    expect((e.$heapPtr.value as number)).toBe(p3 + 16)
+    expect(e.$heapPtr.value as number).toBe(p3 + 16)
   })
   test('alloc grows memory for large requests', async () => {
     const { e } = await setup(1024)
@@ -250,10 +264,20 @@ describe('parseStrToNum + valToNumber', () => {
   test('parses decimal / whitespace / sign', async () => {
     const { e } = await setup()
     const cases: [string, number][] = [
-      ['0', 0], ['123', 123], ['-456', -456], ['+7', 7],
-      ['  12.5  ', 12.5], ['.5', 0.5], ['5.', 5], ['-.5', -0.5],
-      ['1e3', 1000], ['1E-2', 0.01], ['-2.5e2', -250], ['5.e3', 5000],
-      ['0.1', 0.1], ['  -0  ', -0],
+      ['0', 0],
+      ['123', 123],
+      ['-456', -456],
+      ['+7', 7],
+      ['  12.5  ', 12.5],
+      ['.5', 0.5],
+      ['5.', 5],
+      ['-.5', -0.5],
+      ['1e3', 1000],
+      ['1E-2', 0.01],
+      ['-2.5e2', -250],
+      ['5.e3', 5000],
+      ['0.1', 0.1],
+      ['  -0  ', -0],
     ]
     for (const [s, want] of cases) {
       const { boxed } = makeLatin1Str(e, s)
@@ -314,13 +338,17 @@ describe('parseStrToNum + valToNumber', () => {
     expect(st.flags & 2).toBe(2)
     // mutate underlying chars to "999"
     const u8 = memU8(e)
-    u8[ptr + 16] = 57; u8[ptr + 17] = 57; u8[ptr + 18] = 57
+    u8[ptr + 16] = 57
+    u8[ptr + 17] = 57
+    u8[ptr + 18] = 57
     expect(e.$valToNumber(boxed)).toBe(123)
     // NaN caching: invalid sticks as NaN->0 even after fix
     const bad = makeLatin1Str(e, 'abc')
     expect(e.$valToNumber(bad.boxed)).toBe(0)
     const u8b = memU8(e)
-    u8b[bad.ptr + 16] = 49; u8b[bad.ptr + 17] = 50; u8b[bad.ptr + 18] = 51
+    u8b[bad.ptr + 16] = 49
+    u8b[bad.ptr + 17] = 50
+    u8b[bad.ptr + 18] = 51
     expect(e.$valToNumber(bad.boxed)).toBe(0)
     st = readStr(e, bad.ptr)
     expect(Number.isNaN(st.cache)).toBe(true)
@@ -360,9 +388,16 @@ describe('intToStr', () => {
   test('formats integers incl. edges', async () => {
     const { e } = await setup()
     const cases: [number, string][] = [
-      [0, '0'], [123, '123'], [-456, '-456'], [1, '1'], [-1, '-1'],
-      [10, '-10'.slice(1)], [-10, '-10'], [1000000, '1000000'],
-      [2147483647, '2147483647'], [-2147483648, '-2147483648'],
+      [0, '0'],
+      [123, '123'],
+      [-456, '-456'],
+      [1, '1'],
+      [-1, '-1'],
+      [10, '-10'.slice(1)],
+      [-10, '-10'],
+      [1000000, '1000000'],
+      [2147483647, '2147483647'],
+      [-2147483648, '-2147483648'],
     ]
     for (const [n, want] of cases) {
       const v = e.$intToStr(n)
@@ -396,9 +431,9 @@ describe('intToStr', () => {
     const { instance } = await WebAssembly.instantiate(bytes)
     const e = instance.exports as unknown as RtExports
     for (const n of [SMALL_INT_MIN, 0, 42, SMALL_INT_MAX]) {
-      const heapBefore = (e.$heapPtr.value as number)
+      const heapBefore = e.$heapPtr.value as number
       const v = e.$intToStr(n)
-      const heapAfter = (e.$heapPtr.value as number)
+      const heapAfter = e.$heapPtr.value as number
       expect(heapAfter).toBe(heapBefore)
       expect(v >> 48n).toBe(0x7ff9n)
       const ptr = Number(v & 0xffffffffn)
@@ -412,9 +447,9 @@ describe('intToStr', () => {
       expect(e.$valToNumber(v)).toBe(n)
     }
     for (const n of [SMALL_INT_MIN - 1, SMALL_INT_MAX + 1]) {
-      const heapBefore = (e.$heapPtr.value as number)
+      const heapBefore = e.$heapPtr.value as number
       const v = e.$intToStr(n)
-      const heapAfter = (e.$heapPtr.value as number)
+      const heapAfter = e.$heapPtr.value as number
       expect(heapAfter).toBeGreaterThan(heapBefore)
       expect(v >> 48n).toBe(0x7ff9n)
       const ptr = Number(v & 0xffffffffn)
@@ -502,7 +537,11 @@ describe('valToString', () => {
     // all handled in WASM: host never called
     expect(formatCalls.length).toBe(0)
     // 5-decimal value falls through to host
-    const { e: e2, formatCalls: fc2, sentinelValue: sv2 } = await setupValToString({ withFormat: true })
+    const {
+      e: e2,
+      formatCalls: fc2,
+      sentinelValue: sv2,
+    } = await setupValToString({ withFormat: true })
     expect(strOf(e2, e2.$valToString(numVal(0.5)))).toBe('0.5')
     expect(fc2.length).toBe(0)
     const out = e2.$valToString(numVal(0.12345))

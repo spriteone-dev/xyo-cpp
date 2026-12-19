@@ -13,13 +13,13 @@
 
 ## コンパイル時の観測（主にステージ上の手続き）
 
-| 分類 | 主な適用先 |
-| --- | --- |
-| ループ内数値影 | `loops_until/while/foreach/ifelse`、`vars_setchange/many`、`math_arith/round/trig/nbody/mandel/collatz`、`algo_sort/sieve/matmul/primes`、`app_life/raycast/projection` |
-| 今回の型予測も併用 | 上記各手続きの、主にタイマ `b_t0`・予算 `b_budget`・一部の外側変数 |
-| 型予測を使うが数値影が少ない | `algo_fib/ack`、`list_append/insdel/search`、`sched_*` |
-| 文字列Boxed昇格 | `str_join` の `k_s`、`str_contains` の `k_s`、`str_cast` の `k_t`、`app_brainfuck` の `bf_c` |
-| 数値影とBoxed昇格の混在 | `app_brainfuck`（例：`bf_dp` は数値影、`bf_c` はBoxed） |
+| 分類                         | 主な適用先                                                                                                                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ループ内数値影               | `loops_until/while/foreach/ifelse`、`vars_setchange/many`、`math_arith/round/trig/nbody/mandel/collatz`、`algo_sort/sieve/matmul/primes`、`app_life/raycast/projection` |
+| 今回の型予測も併用           | 上記各手続きの、主にタイマ `b_t0`・予算 `b_budget`・一部の外側変数                                                                                                      |
+| 型予測を使うが数値影が少ない | `algo_fib/ack`、`list_append/insdel/search`、`sched_*`                                                                                                                  |
+| 文字列Boxed昇格              | `str_join` の `k_s`、`str_contains` の `k_s`、`str_cast` の `k_t`、`app_brainfuck` の `bf_c`                                                                            |
+| 数値影とBoxed昇格の混在      | `app_brainfuck`（例：`bf_dp` は数値影、`bf_c` はBoxed）                                                                                                                 |
 
 `k_*` の各手続き内で選択された型予測は、SB3初期値（数値0など）に基づく場合もある。HotSpotはループを持つスクリプトを初回起動時からJITするため、十分なインタプリタ実行を経た型プロファイルとは限らない。
 
@@ -27,16 +27,16 @@
 
 列は `profile.number / profile.other / 比較の数値判定成功 / 比較の汎用判定` の順。**各ベンチを単独に切り出した計測の実測値であり、全体スイートでの累計ではない**。
 
-| カーネル | 数値変換fast | 変換fallback | 数値比較fast | 比較fallback |
-| --- | ---: | ---: | ---: | ---: |
-| `math_arith` | 23,611 | 7 | 11,809 | 0 |
-| `algo_primes` | 113,292 | 7 | 56,653 | 0 |
-| `app_raycast` | 228,741 | 70 | 60,610 | 504 |
-| `str_join` | 2,652 | 7 | 1,333 | 0 |
-| `sched_threads` | 49,063 | 0 | 49,068 | 5 |
-| `sched_waituntil` | 77,830 | 5 | 38,925 | 5 |
-| `list_search` | 2,642,400 | 17,630 | 8,815 | 0 |
-| `app_brainfuck` | 899,458 | 14,284 | 14,284 | 0 |
+| カーネル          | 数値変換fast | 変換fallback | 数値比較fast | 比較fallback |
+| ----------------- | -----------: | -----------: | -----------: | -----------: |
+| `math_arith`      |       23,611 |            7 |       11,809 |            0 |
+| `algo_primes`     |      113,292 |            7 |       56,653 |            0 |
+| `app_raycast`     |      228,741 |           70 |       60,610 |          504 |
+| `str_join`        |        2,652 |            7 |        1,333 |            0 |
+| `sched_threads`   |       49,063 |            0 |       49,068 |            5 |
+| `sched_waituntil` |       77,830 |            5 |       38,925 |            5 |
+| `list_search`     |    2,642,400 |       17,630 |        8,815 |            0 |
+| `app_brainfuck`   |      899,458 |       14,284 |       14,284 |            0 |
 
 ここでの `str_join` のfast回数は、主に外周の計時・ループ制御に関する数値であり、`k_s = k_s ++ "ab"` の2万回反復が数値特化されたという意味ではない。
 

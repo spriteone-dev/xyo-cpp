@@ -15,17 +15,13 @@
       "opcode": "clock_wait",
       "label": "wait %1 seconds",
       "shape": "stack",
-      "args": [
-        {"name": "SECS", "type": "number", "default": "1"}
-      ]
+      "args": [{ "name": "SECS", "type": "number", "default": "1" }]
     },
     {
       "opcode": "clock_mode",
       "label": "mode %1",
       "shape": "reporter",
-      "args": [
-        {"name": "MODE", "type": "dropdown", "options": ["fast", "slow"]}
-      ]
+      "args": [{ "name": "MODE", "type": "dropdown", "options": ["fast", "slow"] }]
     },
     {
       "opcode": "clock_ready",

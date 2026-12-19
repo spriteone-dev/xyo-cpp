@@ -21,16 +21,16 @@ use the same Binaryen optimization entry point as `wasm::Program`.
 
 ## Selection semantics
 
-| XYO_WASM_HOT_EMITTER | C API | Host optimizer | Selection |
-| --- | --- | --- | --- |
-| builtin | any | any | built-in WASM, no optimization |
-| auto | yes | any | Binaryen C API |
-| auto | no | yes | host Binaryen |
-| auto | no | no | built-in WASM |
-| binaryen | yes | any | Binaryen C API |
-| binaryen | no | yes | host Binaryen |
-| binaryen | no | no | reject JIT, interpret |
-| other | any | any | reject JIT, interpret |
+| XYO_WASM_HOT_EMITTER | C API | Host optimizer | Selection                      |
+| -------------------- | ----- | -------------- | ------------------------------ |
+| builtin              | any   | any            | built-in WASM, no optimization |
+| auto                 | yes   | any            | Binaryen C API                 |
+| auto                 | no    | yes            | host Binaryen                  |
+| auto                 | no    | no             | built-in WASM                  |
+| binaryen             | yes   | any            | Binaryen C API                 |
+| binaryen             | no    | yes            | host Binaryen                  |
+| binaryen             | no    | no             | reject JIT, interpret          |
+| other                | any   | any            | reject JIT, interpret          |
 
 Host optimization is applied at instantiation in `host_bridge.cpp`; the C API
 optimizes the bytes before instantiation. A failed optimization must never
@@ -39,6 +39,7 @@ pretend to be a successful JIT compilation.
 ## Verification
 
 Native and Emscripten build:
+
 ```sh
 cmake --build build-list-epoch --target xyo-cli -j4
 cmake --build build-wasm-hotspot-parity --target xyo-cli -j4
@@ -58,6 +59,7 @@ The remaining failures are present in the headless interpreter and cannot
 be attributed to Binaryen alone.
 
 Logs:
+
 - `board/be001-native-build.log`, `board/be001-wasm-build.log`
 - `board/be001-cfg-parity.log`, `board/be001-procedure-parity.log`
 - `board/be001-native-binaryen.log`, `board/be001-ctest.log`

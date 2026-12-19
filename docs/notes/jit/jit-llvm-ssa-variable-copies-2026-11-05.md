@@ -63,15 +63,15 @@ binary with specialization enabled and disabled, 4 alternating runs, medians,
 all checksums identical. Units are **operations per millisecond**, with higher
 being faster.
 
-| ScratchBench | Disabled | Enabled | Ratio |
-|---|---:|---:|---:|
-| `vars_setchange` | 2,003,041 | 12,399,675 | **6.19×** |
-| `vars_many` | 80,833 | 80,697 | 0.998× |
-| `loops_repeat` | 19,037,515 | 19,059,390 | 1.001× |
-| `loops_foreach` | 14,427,286 | 14,436,127 | 1.001× |
-| `loops_ifelse` | 383,032 | 386,994 | 1.010× |
-| `app_ast` | 37,174 | 36,855 | 0.991× |
-| `app_brainfuck` | 133,830 | 134,202 | 1.003× |
+| ScratchBench     |   Disabled |    Enabled |     Ratio |
+| ---------------- | ---------: | ---------: | --------: |
+| `vars_setchange` |  2,003,041 | 12,399,675 | **6.19×** |
+| `vars_many`      |     80,833 |     80,697 |    0.998× |
+| `loops_repeat`   | 19,037,515 | 19,059,390 |    1.001× |
+| `loops_foreach`  | 14,427,286 | 14,436,127 |    1.001× |
+| `loops_ifelse`   |    383,032 |    386,994 |    1.010× |
+| `app_ast`        |     37,174 |     36,855 |    0.991× |
+| `app_brainfuck`  |    133,830 |    134,202 |    1.003× |
 
 The more difficult `vars_many` includes **eight modulo operations per logical
 iteration** (`k_x = k_x % 1000003`), so its much lower rate is not evidence

@@ -1,6 +1,7 @@
 ---
 title: ビルドとインストール
 ---
+
 ## 配布バイナリを利用
 
 最新の配布物は [GitHub Releases](https://github.com/pnsk-lab/xyo-cpp/releases) を参照してください。Linux の完全静的版はヘッドレス専用です。画面表示には SDL2 対応ビルドが必要です。

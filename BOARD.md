@@ -7,14 +7,14 @@
 
     bun tools/board.ts list
 
-| ID | 優先度 | タスク | 初期状態 |
-|---|---|---|---|
-| [IR-001](board/tasks/IR-001.md) | P0 | 共通 CallFrame / Return PC | open / unassigned |
-| [RT-001](board/tasks/RT-001.md) | P0 | yield / deopt 継続状態の統合 | open / unassigned |
-| [IR-002](board/tasks/IR-002.md) | P0 | 共通Effect / ランタイム関数ABI | open / unassigned |
-| [VER-001](board/tasks/VER-001.md) | P0 | LLVM / WASM / Binaryen パリティハーネス | open / unassigned |
-| [IR-003](board/tasks/IR-003.md) | P1 | Scratch命令の共通CFG lowering拡張 | open / unassigned |
-| [PERF-001](board/tasks/PERF-001.md) | P1 | 共通IRの性能・メモリ評価 | open / unassigned |
+| ID                                  | 優先度 | タスク                                  | 初期状態          |
+| ----------------------------------- | ------ | --------------------------------------- | ----------------- |
+| [IR-001](board/tasks/IR-001.md)     | P0     | 共通 CallFrame / Return PC              | open / unassigned |
+| [RT-001](board/tasks/RT-001.md)     | P0     | yield / deopt 継続状態の統合            | open / unassigned |
+| [IR-002](board/tasks/IR-002.md)     | P0     | 共通Effect / ランタイム関数ABI          | open / unassigned |
+| [VER-001](board/tasks/VER-001.md)   | P0     | LLVM / WASM / Binaryen パリティハーネス | open / unassigned |
+| [IR-003](board/tasks/IR-003.md)     | P1     | Scratch命令の共通CFG lowering拡張       | open / unassigned |
+| [PERF-001](board/tasks/PERF-001.md) | P1     | 共通IRの性能・メモリ評価                | open / unassigned |
 
 ## エージェントへの開始指示
 

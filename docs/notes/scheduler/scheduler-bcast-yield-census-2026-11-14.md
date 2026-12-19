@@ -43,36 +43,37 @@ scheduler-only SB3、30fps、XYO_PAR=0、XYO_YIELD_QMODE=off。
 それぞれ単独実行。時間制限付きのベンチなので呼び出し数は
 実行時間とCPU負荷によって変わる。
 
-| 指標 | sched_pingpong | sched_fanwait | sched_restart |
-| --- | ---: | ---: | ---: |
-| native broadcast-and-wait calls | 441,747 | 6,971 | 6 |
-| single receiver join | 441,746 | 0 | 5 |
-| multi receiver join | 1 | 6,971 | 1 |
-| join checks | 883,494 | 13,942 | 62 |
-| sender yields | 441,747 | 6,971 | 56 |
-| STATUS_YIELD (active) | 441,747 | 6,971 | 56 |
-| STATUS_YIELD_TICK | 0 | 0 | 0 |
-| completed_1 | 441,747 | 6,971 | 1 |
-| completed_many | 0 | 0 | 5 |
-| maximum yield per join | 1 | 1 | 11 |
+| 指標                            | sched_pingpong | sched_fanwait | sched_restart |
+| ------------------------------- | -------------: | ------------: | ------------: |
+| native broadcast-and-wait calls |        441,747 |         6,971 |             6 |
+| single receiver join            |        441,746 |             0 |             5 |
+| multi receiver join             |              1 |         6,971 |             1 |
+| join checks                     |        883,494 |        13,942 |            62 |
+| sender yields                   |        441,747 |         6,971 |            56 |
+| STATUS_YIELD (active)           |        441,747 |         6,971 |            56 |
+| STATUS_YIELD_TICK               |              0 |             0 |             0 |
+| completed_1                     |        441,747 |         6,971 |             1 |
+| completed_many                  |              0 |             0 |             5 |
+| maximum yield per join          |              1 |             1 |            11 |
 
 ※ sched_restartでは多数の再中断も正しく計数されており、
 「1回」と決めつけるカウンタではないことを確認した。
 
 ## HotSpot JIT（同一プロファイル用Release）
 
-| 指標 | sched_pingpong | sched_fanwait |
-| --- | ---: | ---: |
-| native calls | 503,485 | 9,045 |
-| join checks | 1,006,970 | 18,090 |
-| sender yields | 503,485 | 9,045 |
-| completed_1 | 503,485 | 9,045 |
-| completed_many | 0 | 0 |
-| max_yields | 1 | 1 |
+| 指標           | sched_pingpong | sched_fanwait |
+| -------------- | -------------: | ------------: |
+| native calls   |        503,485 |         9,045 |
+| join checks    |      1,006,970 |        18,090 |
+| sender yields  |        503,485 |         9,045 |
+| completed_1    |        503,485 |         9,045 |
+| completed_many |              0 |             0 |
+| max_yields     |              1 |             1 |
 
 EagerとHotSpotの両方で「1 native join -> 1 sender yield」を確認。
 
 ログは以下のとおり。
+
 - build-scheduler-rewrite-20261111/bcast-census-20261114/sched_pingpong.err
 - build-scheduler-rewrite-20261111/bcast-census-20261114/sched_fanwait.err
 - build-scheduler-rewrite-20261111/bcast-census-20261114/sched_restart.err

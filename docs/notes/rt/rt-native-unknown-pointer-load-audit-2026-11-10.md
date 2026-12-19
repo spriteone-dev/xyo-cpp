@@ -10,18 +10,22 @@
 ## 実装
 
 `src/jit/rt_ssa_extra_capture.hpp`:
+
 - `UnknownPointerCause`を追加。ロード元の`PointerRegion`が`NativeStack`/`HostContext`/`StaticGlobal`/`Unknown`の4種類、`CallReturn`、`IntOrAddressCast`、`ForeignArgument`、`PhiSelect`、`Other`の合計9種類である。GEP/BitCastで派生したUnknownも最大深さ64まで根をたどり、循環を保守的に`Other`として扱う。PHI/SELECTは同一分類に見えても保守的に別分類してルート証明と誤認しない。
 - `ExtraLiveSsaReport`にコンパイル専用`unknownPointerCauses`と`unknownPointerDetails`（元LLVM命令ID、原因enumのみ）を追加。総数が`pointerRegions[Unknown]`と一致しなければ`valid=false`。ネイティブSSAキャプチャABIや`Gc`/CallFrameオブジェクトは不変。実行時のポインタビットやアドレスは収集・保存・表示しない。
 
 `src/jit/codegen.cpp`:
+
 - 元IRのlivenessを取得する地点で`[rt001-ssa-pointer-unknown]`の原因別カウントと`gc_safe=0`を表示。
 - `[rt001-ssa-pointer-unknown-id]`でコンパイラ命令IDと原因のみを出力する。GC回収許可・復帰可否・生存SSA root handleに接続していない。
 
 `tests/platform/rt_pointer_region_smoke.cpp`:
+
 - 実LLVM23 IRBuilderから、スタック/HostContext/静的global/未証明アドレスからのロード、ロード結果の派生GEP、関数戻り値、非定数IntToPtr、未証明引数、混合PHI/SELECTを作り、原因を個別に照合。全Unknown原因件数と元のUnknown領域数の整合も検査。さらにロード元領域がどれであっても戻り値を`PointerRegion::Unknown`と判定することを確認。
 - 実行結果：`PASS RT-001 pointer region: stack=3 host=4 static=1 unknown=12 total=20; loaded/mixed/invalid/cycle/deep refused`。
 
 `tests/differential/native_simple_resume.py`:
+
 - 既存の実Scratch `ssa_budget_cross_fiber_two_hats` のコンパイラ元SSAポインタ数、4領域の総数、新しい9原因の総数、命令ID別原因の集計を照合し、GC保留のfail-closedを継続検証する。追加の単体試行ではなく既存の「コンパイラ起源監査」実行を強化。
 
 ## 実Scratchの発見
@@ -29,9 +33,9 @@
 `ssa_budget_cross_fiber_two_hats` では各スクリプトが同じ2種類のLLVMチェックポイントを持ち、次の結果が得られた。
 
 | チェックポイント | 全生存ポインタ | 非証明pointer値 | 未証明アドレスからのロード | HostContextアドレスからのロード |
-| --- | ---: | ---: | ---: | ---: |
-| #1 | 21 | 6 | 6 | 0 |
-| #2 | 25 | 7 | 6 | 1 |
+| ---------------- | -------------: | --------------: | -------------------------: | ------------------------------: |
+| #1               |             21 |               6 |                          6 |                               0 |
+| #2               |             25 |               7 |                          6 |                               1 |
 
 それぞれ`[rt001-ssa-pointer-regions]`ではNativeStack=14/16、HostContext=1/2、StaticGlobal=0、Unknown=6/7である。
 

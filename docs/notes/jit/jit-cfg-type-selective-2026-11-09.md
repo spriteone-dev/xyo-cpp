@@ -49,11 +49,11 @@ Fixed, newly built headless Release LLVM binary:
 On board/prof-007/fixtures/math_mandel.sb3 with guard telemetry and verbose
 JIT logging enabled:
 
-| Mode | Additional shadow promoted | typed.ssa.convert sites | Checksum |
-| --- | --- | ---: | --- |
-| OFF | none | 1, with approximately 29 million entries | 1957 |
-| Full CFG | k_x | 0 | 1957 |
-| Selective CFG | k_x | 0 | 1957 |
+| Mode          | Additional shadow promoted |                  typed.ssa.convert sites | Checksum |
+| ------------- | -------------------------- | ---------------------------------------: | -------- |
+| OFF           | none                       | 1, with approximately 29 million entries | 1957     |
+| Full CFG      | k_x                        |                                        0 | 1957     |
+| Selective CFG | k_x                        |                                        0 | 1957     |
 
 All three runs exit 0 and produce DONE. Runtime guard counters perturb
 throughput; do not use those runs to infer performance improvements.
@@ -67,14 +67,14 @@ incorrectly specialized.
 
 Six cases, four runs per mode, balanced/reversed ordering:
 
-| Original case | Full CFG / OFF | Selective / OFF |
-| --- | ---: | ---: |
-| math_mandel | 1.0313 | 1.0341 |
-| loops_repeat | 1.0001 | 1.0001 |
-| app_ast | 0.9936 | 1.0009 |
-| algo_ack | 0.9827 | 1.0041 |
-| algo_fib | 1.0018 | 1.0073 |
-| sched_clonechurn | 1.0338 | 1.0626 |
+| Original case    | Full CFG / OFF | Selective / OFF |
+| ---------------- | -------------: | --------------: |
+| math_mandel      |         1.0313 |          1.0341 |
+| loops_repeat     |         1.0001 |          1.0001 |
+| app_ast          |         0.9936 |          1.0009 |
+| algo_ack         |         0.9827 |          1.0041 |
+| algo_fib         |         1.0018 |          1.0073 |
+| sched_clonechurn |         1.0338 |          1.0626 |
 
 Raw: board/prof-007/isolated-ab/results.json
 
@@ -84,12 +84,12 @@ inappropriate to assert that its observed change is causal.
 
 Four supplementary isolated cases, four runs per mode:
 
-| Case | Full CFG / OFF | Selective / OFF |
-| --- | ---: | ---: |
-| str_cast | 0.9607 | 1.0181 |
-| math_strcompare | 1.0048 | 1.0002 |
-| algo_matmul | 1.0010 | 1.0058 |
-| list_replace | 1.0146 | 1.0077 |
+| Case            | Full CFG / OFF | Selective / OFF |
+| --------------- | -------------: | --------------: |
+| str_cast        |         0.9607 |          1.0181 |
+| math_strcompare |         1.0048 |          1.0002 |
+| algo_matmul     |         1.0010 |          1.0058 |
+| list_replace    |         1.0146 |          1.0077 |
 
 All four checksums remained identical. Raw:
 board/prof-007/validation-ab/results.json
@@ -101,14 +101,14 @@ Most effects besides Mandelbrot are small and not independently significant.
 Original built project: scratch-bench/.cache/build/performance.sb3
 Order: OFF, full, selective, selective, full, OFF (CPU14).
 
-| Run | Mode | Process wall time (ms) | Benchmark rows |
-| --- | --- | ---: | ---: |
-| 0 | OFF | 34,192 | 47 |
-| 1 | Full | 34,279 | 47 |
-| 2 | Selective | 34,137 | 47 |
-| 3 | Selective | 34,115 | 47 |
-| 4 | Full | 34,551 | 47 |
-| 5 | OFF | 34,376 | 47 |
+| Run | Mode      | Process wall time (ms) | Benchmark rows |
+| --- | --------- | ---------------------: | -------------: |
+| 0   | OFF       |                 34,192 |             47 |
+| 1   | Full      |                 34,279 |             47 |
+| 2   | Selective |                 34,137 |             47 |
+| 3   | Selective |                 34,115 |             47 |
+| 4   | Full      |                 34,551 |             47 |
+| 5   | OFF       |                 34,376 |             47 |
 
 All six runs exited 0 and printed DONE. All 39 deterministic benchmark
 checksums matched; eight scheduler checksums are time-dependent.

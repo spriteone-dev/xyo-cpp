@@ -66,11 +66,11 @@ compiles; the OFF mode asserts no compiler attempts.
 The capture cases validate 16 durable PPM output images and
 three aged orphan file recoveries per process.
 
-| Test | JIT off | HotSpot | Eager | Total |
-|---|---:|---:|---:|---:|
-| Headless GL without capture | 6/6 | 6/6 | 6/6 | 18/18 |
-| GL + async durable PBO and recovery | 6/6 | 6/6 | 6/6 | 18/18 |
-| **Total clean exits** | **12/12** | **12/12** | **12/12** | **36/36** |
+| Test                                |   JIT off |   HotSpot |     Eager |     Total |
+| ----------------------------------- | --------: | --------: | --------: | --------: |
+| Headless GL without capture         |       6/6 |       6/6 |       6/6 |     18/18 |
+| GL + async durable PBO and recovery |       6/6 |       6/6 |       6/6 |     18/18 |
+| **Total clean exits**               | **12/12** | **12/12** | **12/12** | **36/36** |
 
 **No ASan/UBSan error reports** in these 36 successful
 subprocess runs. A separate attempt at a larger repetition

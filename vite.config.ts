@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite-plus';
+import { defineConfig } from 'vite-plus'
 
 export default defineConfig({
   fmt: {
@@ -9,4 +9,4 @@ export default defineConfig({
   lint: {
     ignorePatterns: ['packages/xyo-cpp/third_party/**', 'packages/xyo-cpp/tests/**'],
   },
-});
+})

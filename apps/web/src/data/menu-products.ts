@@ -4,12 +4,12 @@
 // To add or enable a product, add an entry / give it an href (an internal
 // path starting with "/" or an absolute URL). No href means disabled.
 export interface MenuProduct {
-  id: string;
-  label: string;
-  logo: string;
-  href?: string;
+  id: string
+  label: string
+  logo: string
+  href?: string
   /** Render the logo monochrome (white on dark headers). */
-  mono?: boolean;
+  mono?: boolean
 }
 
 export const menuProducts: MenuProduct[] = [
@@ -18,4 +18,4 @@ export const menuProducts: MenuProduct[] = [
   { id: 'cpp', label: 'cpp', logo: 'vm', href: '/vm' },
   { id: 'lint', label: 'lint', logo: 'lint' },
   { id: 'fmt', label: 'fmt', logo: 'xyo-fmt' },
-];
+]

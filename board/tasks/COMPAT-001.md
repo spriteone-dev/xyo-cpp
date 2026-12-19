@@ -73,4 +73,3 @@ Re-verified after the change: `wasm_warp_procedure.py` 8/8,
 `wasm_compat_fuzz.py --cases 128`, full 2123-check parity
 (interpreter/builtin/Binaryen 1899/2123 byte-identical, 94 compiled), and the
 18-suite compatibility sweep.
-

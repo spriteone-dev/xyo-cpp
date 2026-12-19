@@ -72,8 +72,8 @@ bound every first chunk regardless.
 ## Safety case (what widening preserves)
 
 - **Stop/kill**: cooperative today (observed at the next yield return).
-  LAYQ *adds* a per-poll stop-epoch check on top of the existing deadline
-  check, so stop latency is bounded by one quantum *regardless* of whether
+  LAYQ _adds_ a per-poll stop-epoch check on top of the existing deadline
+  check, so stop latency is bounded by one quantum _regardless_ of whether
   the deadline is due — strictly more responsive than baseline, which only
   observes stops on taken handoffs. Measured: stop of a 5.6 s warp loop at
   t=0.5 s terminates at 0.55 s (median) in all modes, max 0.574 s over 20
@@ -127,7 +127,7 @@ considered and declined: the deadline check itself is already minimal
 the stop bound, and OSR/deopt checkpoints + spills are handoff-gated
 already (they cost nothing when no handoff occurs). Splitting would save
 ~2 ops per poll at the price of a second cadence to reason about, with no
-measured need — the per-poll cost problem was the adaptive *computation*,
+measured need — the per-poll cost problem was the adaptive _computation_,
 which v2 moved out of generated code entirely.
 
 ## IR evidence (`XYO_JIT_DUMP2`, isolated scratch-bench kernels)
@@ -151,26 +151,27 @@ which v2 moved out of generated code entirely.
   is `test reg, imm`, chunk math is constant — zero extra live values.
 
 ## Measurements (i7-12700, taskset-pinned, eager, alternating A/B, n=5;
+
 final binary, explicit env both sides; compute checksums identical)
 
-| kernel | off ops/ms | adaptive (v2 push) | speedup |
-|---|---|---|---|
-| loops_repeat | 12,399,070 | 666,948,540 | **53.79x** |
-| vars_setchange | 10,408,859 | 35,550,517 | **3.42x** |
-| algo_sort | 317,046 | 420,586 | **1.33x** |
-| list_read | 498,378 | 531,838 | 1.07x |
-| math_arith | 231,435 | 244,328 | 1.06x |
-| list_append | 525,381 | 554,007 | 1.05x |
-| math_strcompare | 34,793 | 36,352 | 1.04x |
-| algo_sieve | 166,667 | 169,487 | 1.02x |
-| str_join | 3,495,091 | 3,544,173 | 1.01x |
-| app_brainfuck | 106,380 | 106,581 | 1.00x |
-| app_raycast | 25,997 | 26,638 | 1.02x |
-| str_cast | 20,314 | 19,893 | 0.98x |
-| sched_looptick | 7,236 | 7,012 | 0.97x |
-| sched_threads | 29,458 | 29,495 | 1.00x |
-| sched_fanwait | 1,089 | 1,088 | 1.00x |
-| sched_clonechurn | 723 | 720 | 1.00x |
+| kernel           | off ops/ms | adaptive (v2 push) | speedup    |
+| ---------------- | ---------- | ------------------ | ---------- |
+| loops_repeat     | 12,399,070 | 666,948,540        | **53.79x** |
+| vars_setchange   | 10,408,859 | 35,550,517         | **3.42x**  |
+| algo_sort        | 317,046    | 420,586            | **1.33x**  |
+| list_read        | 498,378    | 531,838            | 1.07x      |
+| math_arith       | 231,435    | 244,328            | 1.06x      |
+| list_append      | 525,381    | 554,007            | 1.05x      |
+| math_strcompare  | 34,793     | 36,352             | 1.04x      |
+| algo_sieve       | 166,667    | 169,487            | 1.02x      |
+| str_join         | 3,495,091  | 3,544,173          | 1.01x      |
+| app_brainfuck    | 106,380    | 106,581            | 1.00x      |
+| app_raycast      | 25,997     | 26,638             | 1.02x      |
+| str_cast         | 20,314     | 19,893             | 0.98x      |
+| sched_looptick   | 7,236      | 7,012              | 0.97x      |
+| sched_threads    | 29,458     | 29,495             | 1.00x      |
+| sched_fanwait    | 1,089      | 1,088              | 1.00x      |
+| sched_clonechurn | 723        | 720                | 1.00x      |
 
 (sched_* checksums vary run to run by design — they count throughput, not
 output. Earlier campaigns: fixed256/fixed16384 match adaptive on pure
@@ -188,7 +189,7 @@ Key reads:
   block itself matters — see next point.
 - **Per-poll adaptation work cost ~15% on validation-heavy loops (v1).**
   `fixed64` (same LAYQ shape, no R-read/target math) ≡ off (0.98–0.99x on
-  sieve/sort), while v1 `pin64`/`adaptive` (identical shape *plus* the
+  sieve/sort), while v1 `pin64`/`adaptive` (identical shape _plus_ the
   per-poll R atomic load + target select + danger select) = 0.83–0.87x.
   ~6 extra ops per poll cannot cost 15% by op count; QSTATS-counter
   perturbation of the poll block moves results by <3%, ruling out generic
@@ -229,7 +230,7 @@ Key reads:
 
 1. **Entry init placed inside the chunk dispatch** (it runs per chunk, not
    once): storing the entry value there clobbered the adapted quantum every
-   chunk. Fixed by making entry a *re-sync* (reload from ctx, mirroring the
+   chunk. Fixed by making entry a _re-sync_ (reload from ctx, mirroring the
    yieldCheckN discipline) instead of a store. This also removed the
    per-entry R read that cost ~6% on tiny-trip nested loops (sieve).
 2. **Stale .inc objects**: `numeric_region_ssa.inc` et al. converted to

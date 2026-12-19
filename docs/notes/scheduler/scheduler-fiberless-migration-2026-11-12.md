@@ -28,7 +28,7 @@ correct per-frame variables and GC-root ownership.
 - Existing `NumericThreadSession` common-CFG slices and WASM stackless
   execution are preserved.
 - Native scripts that may suspend are executed by the existing
-  *stateful Scratch interpreter* instead of attempting to attach a
+  _stateful Scratch interpreter_ instead of attempting to attach a
   machine-stack Fiber. This is a conservative fall-back, not fast JIT.
 - The runtime's delayed JIT adoption/OSR path skips these functions,
   so a script already partly interpreted cannot restart its native
@@ -58,16 +58,16 @@ ON/OFF pairs, untouched ScratchBench scheduler kernels.
 Only `XYO_JIT_FIBERLESS` toggled.
 Results: `build-scheduler-rewrite-20261111/fiberless-migration-ab-20261112/results.json`
 
-| Kernel | Baseline median ops/ms | Fiber-free median | Paired ON/OFF |
-| --- | ---: | ---: | ---: |
-| sched_looptick | 3516.7 | 1027.7 | 0.2948x |
-| sched_pingpong | 432.2 | 274.7 | 0.6485x |
-| sched_restart | 1093.8 | 259.1 | 0.2379x |
-| sched_clonechurn | 411.9 | 314.4 | 0.7722x |
-| sched_threads | 10342.1 | 1500.7 | 0.1457x |
-| sched_fanout | 733.1 | 707.8 | 0.9664x |
-| sched_fanwait | 726.1 | 698.7 | 0.9641x |
-| sched_waituntil | 3679.4 | 33.4 | 0.0091x |
+| Kernel           | Baseline median ops/ms | Fiber-free median | Paired ON/OFF |
+| ---------------- | ---------------------: | ----------------: | ------------: |
+| sched_looptick   |                 3516.7 |            1027.7 |       0.2948x |
+| sched_pingpong   |                  432.2 |             274.7 |       0.6485x |
+| sched_restart    |                 1093.8 |             259.1 |       0.2379x |
+| sched_clonechurn |                  411.9 |             314.4 |       0.7722x |
+| sched_threads    |                10342.1 |            1500.7 |       0.1457x |
+| sched_fanout     |                  733.1 |             707.8 |       0.9664x |
+| sched_fanwait    |                  726.1 |             698.7 |       0.9641x |
+| sched_waituntil  |                 3679.4 |              33.4 |       0.0091x |
 
 These regressions are expected when actual LLVM continuation is missing.
 **Do not enable this mode for performance.** It exists to provide a

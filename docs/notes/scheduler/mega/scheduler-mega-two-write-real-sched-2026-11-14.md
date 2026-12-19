@@ -43,11 +43,11 @@ OFF/ON順を入れ替えて交互実行。`XYO_PAR=0`、通常のScratch work-ti
 
 ### 原因の切り分け
 
-| 改善段階 | 試行組数 | sched_restart OFF中央値 | ON中央値 | 対応ペア幾何平均速度比 | 実際のMulti Burst |
-|---|---:|---:|---:|---:|---:|
-| 初期 | 4組 | 721.35 | 532.12 | 0.7401倍 | 0 |
-| コンパイル時sourceゲート追加 | 5組 | 726.23 | 520.86 | 0.7182倍 | 0 |
-| **stepThreads入口のcompiled-entryゲート追加** | **6組** | **721.80** | **715.13** | **1.0038倍** | **0** |
+| 改善段階                                      | 試行組数 | sched_restart OFF中央値 |   ON中央値 | 対応ペア幾何平均速度比 | 実際のMulti Burst |
+| --------------------------------------------- | -------: | ----------------------: | ---------: | ---------------------: | ----------------: |
+| 初期                                          |      4組 |                  721.35 |     532.12 |               0.7401倍 |                 0 |
+| コンパイル時sourceゲート追加                  |      5組 |                  726.23 |     520.86 |               0.7182倍 |                 0 |
+| **stepThreads入口のcompiled-entryゲート追加** |  **6組** |              **721.80** | **715.13** |           **1.0038倍** |             **0** |
 
 単位：ScratchBench `ops/ms`（大きいほど高速）。
 
@@ -58,6 +58,7 @@ OFF/ON順を入れ替えて交互実行。`XYO_PAR=0`、通常のScratch work-ti
 最初のコンパイル時ゲートだけでは回帰が残り、入口ゲートで解消した。
 
 最終6組の他項目の対応ペア速度比：
+
 - sched_looptick: 0.9978倍（ノイズ範囲）
 - sched_pingpong: 0.9922倍
 - sched_restart: 1.0038倍
@@ -72,6 +73,7 @@ ON/OFFいずれも8項目で **Multi Burst実行0回**。
 上の小さなスコア差をMulti Burstの高速化とは主張しない。
 
 生データ：
+
 - `build-scheduler-rewrite-20261111/mega-multi-pc/real-sched-multiburst-20261114/results.json`
 - `.../real-sched-multiburst-gated-20261114/results.json`
 - `.../real-sched-multiburst-prefilter-20261114/results.json`
@@ -116,10 +118,10 @@ renderer、待機通知registry、イベント駆動、並列待ちqueue等の
 CPU16、Release/Eager JIT、`--fps 0`、起動・JITコンパイル込みの
 同一バイナリ交互A/B、各12組。
 
-| パターン | OFF中央値 | ON中央値 | 対応ペア幾何平均速度比 | ON勝利 |
-|---|---:|---:|---:|---:|
-| 4つの独立変数に2回ずつ順序付き書込み | 199.412 ms | 114.516 ms | **1.75394倍** | 12/12 |
-| 同一変数への2回書込み×2Thread | 144.837 ms | 63.728 ms | **2.28967倍** | 12/12 |
+| パターン                             |  OFF中央値 |   ON中央値 | 対応ペア幾何平均速度比 | ON勝利 |
+| ------------------------------------ | ---------: | ---------: | ---------------------: | -----: |
+| 4つの独立変数に2回ずつ順序付き書込み | 199.412 ms | 114.516 ms |          **1.75394倍** |  12/12 |
+| 同一変数への2回書込み×2Thread        | 144.837 ms |  63.728 ms |          **2.28967倍** |  12/12 |
 
 両パターンでLLVM呼び出しは100,001→393回。
 Threadの論理ターンは双方200,002で一致。
@@ -128,6 +130,7 @@ Threadの論理ターンは双方200,002で一致。
 `8aed26203355afe6decf1166a93eaa5aa1dcbded711b36e491a022cb49071bdb`。
 
 生データ：
+
 - `build-scheduler-rewrite-20261111/mega-multi-pc/bench-two-write-independent-100k/results.json`
 - `build-scheduler-rewrite-20261111/mega-multi-pc/bench-two-write-alias-100k/results.json`
 
@@ -176,6 +179,7 @@ broadcast fanout、clone生成/廃棄、wait依存管理といった
 同一機能をOFFにした場合に実行されない分が32件。
 
 最終の全体回帰ログ：
+
 - `build-scheduler-rewrite-20261111/mega-multi-pc/two-write-final-full-on.out`
 - `build-scheduler-rewrite-20261111/mega-multi-pc/two-write-final-full-off.out`
 

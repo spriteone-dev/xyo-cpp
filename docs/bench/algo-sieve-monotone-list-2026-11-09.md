@@ -2,7 +2,7 @@
 
 ## Goal and workload
 
-Continue PERF-001 (beat the best of MistWarp, TurboWarp, NitroBolt, Scratch Everywhere! and Scratch on all 47 original ScratchBench cases). Original `algo_sieve` initializes a numeric `l_flags` list of 5,000 slots, repeatedly tests `l_flags[k_i] != k_g`, then writes `l_flags[k_j] = k_g` while incrementing `k_j` by `k_i`. All official measurements use the *unchanged* source-derived `sieve.sb3` / unchanged 47-case source hash `e8bd5be3e7345088`.
+Continue PERF-001 (beat the best of MistWarp, TurboWarp, NitroBolt, Scratch Everywhere! and Scratch on all 47 original ScratchBench cases). Original `algo_sieve` initializes a numeric `l_flags` list of 5,000 slots, repeatedly tests `l_flags[k_i] != k_g`, then writes `l_flags[k_j] = k_g` while incrementing `k_j` by `k_i`. All official measurements use the _unchanged_ source-derived `sieve.sb3` / unchanged 47-case source hash `e8bd5be3e7345088`.
 
 An isolated probe was added as `sieve` to `tests/bench/algos/scratchbench_probe.py`, without rewriting any benchmark operations.
 
@@ -12,16 +12,16 @@ Source-level list comparisons and numeric-list speculative hints were not the ma
 
 A CPU8-pinned 11-flag x6 rotation on the identical frozen binary (`build/perf-sieve-baseline-frozen-xyo`) found:
 
-| Probe setting | Median ops/ms |
-|---|---:|
-| Default | 197,734 |
-| `XYO_LIST_READ_NULL_CHECK=1` | 204,420 |
-| `XYO_JIT_REPLACE_NO_NULL=0` | 191,263 |
-| `XYO_JIT_NUMERIC_LIST=1` | 197,641 |
-| `XYO_LIST_READ_MEMO=0` | 197,740 |
-| `XYO_LIST_STORAGE=adaptive` | 197,572 |
-| `XYO_JIT_EQ_STRING_CACHE=0` | 197,792 |
-| `XYO_JIT_INDUCTION_RANGES=0` | 198,303 |
+| Probe setting                | Median ops/ms |
+| ---------------------------- | ------------: |
+| Default                      |       197,734 |
+| `XYO_LIST_READ_NULL_CHECK=1` |       204,420 |
+| `XYO_JIT_REPLACE_NO_NULL=0`  |       191,263 |
+| `XYO_JIT_NUMERIC_LIST=1`     |       197,641 |
+| `XYO_LIST_READ_MEMO=0`       |       197,740 |
+| `XYO_LIST_STORAGE=adaptive`  |       197,572 |
+| `XYO_JIT_EQ_STRING_CACHE=0`  |       197,792 |
+| `XYO_JIT_INDUCTION_RANGES=0` |       198,303 |
 
 All 66 observations returned checksum **669**. However, **the null-check benefit did not reproduce** in a strict 16-pair A/B: OFF 204,519.47, ON 204,341.91 ops/ms, ON only 7/16 wins. Retained the previous null-check default.
 
@@ -45,11 +45,11 @@ Only `src/jit/codegen.cpp`'s metadata invalidation helper was changed; other age
 
 Frozen native Release executable `build/perf-sieve-flag-frozen-xyo`, SHA256 `88a355ed6018a924358d4a1de7cad5686b3fe51f5e948ddfd8faf2def4f45ba4`. Twelve alternating ON/OFF pairs per workload, HotSpot JIT:
 
-| Unmodified workload | OFF median ops/ms | ON median ops/ms | Relative | ON wins |
-|---|---:|---:|---:|---:|
-| `algo_sieve` | 197,953.71 | **207,336.40** | **+4.74%** | **12/12** |
-| `app_life` (probe counts differently from full suite) | 26.8725 | 26.8580 | −0.05% | 5/12 |
-| `list_append` | 639,461.98 | 643,637.25 | +0.65% | 6/12 |
+| Unmodified workload                                   | OFF median ops/ms | ON median ops/ms |   Relative |   ON wins |
+| ----------------------------------------------------- | ----------------: | ---------------: | ---------: | --------: |
+| `algo_sieve`                                          |        197,953.71 |   **207,336.40** | **+4.74%** | **12/12** |
+| `app_life` (probe counts differently from full suite) |           26.8725 |          26.8580 |     −0.05% |      5/12 |
+| `list_append`                                         |        639,461.98 |       643,637.25 |     +0.65% |      6/12 |
 
 For `algo_sieve` every checksum is **669**, for `app_life` **53**, and for `list_append` **11000**; all processes exited successfully. Raw `build/perf-sieve-monotone-ab.{json,log}`. The isolated `app_life` rates reflect a diagnostic fixture's unit of work, and must not be compared numerically to the standard 47-case suite's rates.
 
@@ -74,11 +74,11 @@ SHA256 `d4575ee4fce827f30ea7a10cf9bb5881cce28177ddd67550828966725f1c99ad`.
 CPU8 pinned 12 alternating ON/OFF pairs, same binary and unchanged
 source-derived projects:
 
-| Workload | OFF median | ON median | Change | Paired ON wins |
-|---|---:|---:|---:|---:|
-| `algo_sieve` | 198,119.24 | **207,164.15** | **+4.57%** | **12/12** |
-| `app_life` diagnostic unit | 27.4390 | 27.3865 | -0.19% | 3/12 |
-| `list_append` | 723,471.59 | 724,221.92 | +0.10% | 5/12 |
+| Workload                   | OFF median |      ON median |     Change | Paired ON wins |
+| -------------------------- | ---------: | -------------: | ---------: | -------------: |
+| `algo_sieve`               | 198,119.24 | **207,164.15** | **+4.57%** |      **12/12** |
+| `app_life` diagnostic unit |    27.4390 |        27.3865 |     -0.19% |           3/12 |
+| `list_append`              | 723,471.59 |     724,221.92 |     +0.10% |           5/12 |
 
 All checksums preserved (669, 53 and 11000) and exit status 0.
 Raw results: `build/perf-sieve-replaceonly-ab.{json,log}`.

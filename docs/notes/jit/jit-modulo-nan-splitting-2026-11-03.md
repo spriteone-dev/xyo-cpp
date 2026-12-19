@@ -12,12 +12,12 @@ ScratchBenchの `math_arith` は正の整数に対する固定除数での剰余
 
 同じ `math_arith.sb3` のORC JIT実オブジェクトから、`xyo_script_0_p2` の静的逆アセンブルを比較した。比較は同一Release実行ファイル内のON/OFF（`XYO_JIT_DUMP_OBJECT` と `XYO_JIT_DUMP2`）。
 
-| 指標 | OFF | ON |
-|---|---:|---:|
-| IR行数 | 857 | 865 |
+| 指標               |     OFF |      ON |
+| ------------------ | ------: | ------: |
+| IR行数             |     857 |     865 |
 | x86-64機械語命令数 | **869** | **833** |
-| `movsd` 命令 | 28 | 28 |
-| `callq` 命令 | 24 | 24 |
+| `movsd` 命令       |      28 |      28 |
+| `callq` 命令       |      24 |      24 |
 
 IR行数はPHIの追加で少し増えるが、機械語では整数fast pathに不要なNaN判定と関連処理が減る。これは静的な計数であり動的命令数ではない。生ファイルは `build/mod-nan-asm-{on,off}.ll` と `build/mod-nan-asm-{on,off}.asm`。
 
@@ -25,18 +25,18 @@ IR行数はPHIの追加で少し増えるが、機械語では整数fast pathに
 
 i7-12700上の同一Releaseバイナリ（`build/probe-mod-nan-xyo`）、CPU 12固定、ScratchBenchの原文を複製した単独SB3、各8ペア。ベンチ内ウォームアップ・計測を維持し、各ペアでON/OFFの順を交替、ペアごとのops/ms比の中央値。起動・コンパイル時間は対象外。全ケースのchecksumが一致。
 
-| ケース | ON/OFF速度比 |
-|---|---:|
-| `math_arith` | **1.171倍** |
-| `list_read` | **1.170倍** |
-| `math_expsqrt` | 1.026倍 |
-| `algo_primes` | 1.010倍 |
-| `app_brainfuck` | 1.007倍 |
-| `math_round` | 1.000倍 |
-| `math_nbody` | 1.002倍 |
-| `str_join` | 1.006倍 |
-| `app_raycast` | 0.981倍 |
-| `algo_sort` | 0.977倍 |
+| ケース          | ON/OFF速度比 |
+| --------------- | -----------: |
+| `math_arith`    |  **1.171倍** |
+| `list_read`     |  **1.170倍** |
+| `math_expsqrt`  |      1.026倍 |
+| `algo_primes`   |      1.010倍 |
+| `app_brainfuck` |      1.007倍 |
+| `math_round`    |      1.000倍 |
+| `math_nbody`    |      1.002倍 |
+| `str_join`      |      1.006倍 |
+| `app_raycast`   |      0.981倍 |
+| `algo_sort`     |      0.977倍 |
 
 `app_raycast` の一部ペアは実行環境負荷で大きく乱れている。小差は断定しない。ソース変更はJITの型表現であり、ScratchBenchのブロック書換えを伴わない。
 

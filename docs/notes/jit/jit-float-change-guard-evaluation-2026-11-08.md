@@ -21,6 +21,7 @@ Scratch-bench parity はMATH-015変更後も、HotSpot/Eager/Interpreter/AOTの4
 ## LLVM IR と交互速度測定
 
 丸めと三角関数のScratch-bench独立プロジェクトを `XYO_JIT_DUMP2=1` で比較。
+
 - Rounding: `rep.float.head` の `fcmp ord` 数は旧/新どちらも **2個**。
 - Trigonometry: 旧/新いずれも **3個**。
 - Exponential & sqrt: 旧/新IRは完全一致。
@@ -28,6 +29,7 @@ Scratch-bench parity はMATH-015変更後も、HotSpot/Eager/Interpreter/AOTの4
 
 LLVM はチェックと演算を別の形式に最適化しており、実効的なチェック数削減は確認できなかった。
 同一バイナリ・CPU12固定・8組のABBA交互測定（すべて安定条件8%以下）では:
+
 - Rounding: 最適化ON/OFFの速度比中央値 **0.9796278倍**（約2.04%遅い）
 - Trigonometry: **0.9905311倍**（約0.95%遅い）
 

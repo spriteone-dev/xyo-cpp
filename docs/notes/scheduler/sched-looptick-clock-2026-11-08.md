@@ -6,9 +6,10 @@
 
 There is an existing opt-in `XYO_JIT_DAYS_SHARED_CLOCK=1` that samples wall-clock milliseconds from the sequencer's 1ms watchdog. It is **not** enabled by default: a 1ms asynchronous sample may lag the exact wall-clock value, which can be observed in a sufficiently sensitive Scratch project. The old synchronous reporter remains the reference behavior.
 
-This batch adds an **optional second tier**, `XYO_JIT_DAYS_BOXED_CLOCK=1` when shared clock is already on. The watchdog converts sampled milliseconds into exactly the same IEEE-754 / NaN-boxed Scratch `Value` bits *once per sample*. Native JIT reads an atomic `uint64_t` instead of doing integer-to-double conversion, subtracting the Unix-to-2000 epoch constant, dividing and canonicalizing on **every** reporter evaluation.
+This batch adds an **optional second tier**, `XYO_JIT_DAYS_BOXED_CLOCK=1` when shared clock is already on. The watchdog converts sampled milliseconds into exactly the same IEEE-754 / NaN-boxed Scratch `Value` bits _once per sample_. Native JIT reads an atomic `uint64_t` instead of doing integer-to-double conversion, subtracting the Unix-to-2000 epoch constant, dividing and canonicalizing on **every** reporter evaluation.
 
 Modified code:
+
 - `src/engine/warp_clock.hpp/.cpp`: `sampledUnixDaysBits` atomic, recomputed after each shared wall-clock sample using `Value::num((double(ms) - 946684800000.0) / 86400000.0).bits`. Computation uses the exact ordering of `rt::daysSince2000`.
 - `src/jit/jit.hpp`: pointer appended to `JitCtx`, preserving prior member offsets.
 - `src/engine/sequencer.hpp/.cpp`: attach the boxed atomic only while the wall-clock sampling watchdog is active, including resumed parallel fibers.
@@ -21,6 +22,7 @@ This additional tier is an **experiment only**, default OFF. It does not affect 
 ## Paired A/B (i7-12700; CPU8 pinned)
 
 The first frozen binary measured the **existing shared-clock flag**, with 12 alternating pairs:
+
 - Synchronous reporter median **7597.576 ops/ms**.
 - Existing 1ms shared clock median **9234.965 ops/ms**.
 - Shared is **+21.55%**, faster in **12/12** paired trials.
@@ -28,6 +30,7 @@ The first frozen binary measured the **existing shared-clock flag**, with 12 alt
 Raw `build/perf-looptick-shared-ab.{json,log}`.
 
 Second binary added preboxing, still 12 alternated three-mode groups, same i7-12700 pinned to CPU8:
+
 - Synchronous reporter median **6735.808 ops/ms**.
 - Existing shared clock median **7841.668 ops/ms**.
 - **Shared + boxed** median **8157.469 ops/ms** (+4.03% vs shared, only **8/12** pair wins).
@@ -40,12 +43,12 @@ An attempt to inline the synchronous reporter's C++ helper reduced one cross-tra
 
 Final executable `build/perf-looptick-frozen-xyo` (SHA256 `810c2c9c431d70ace30b235902cd8f8350d4f067724fae5da4543cd791c9d294`), suite hash `e8bd5be3e7345088`. Both runs used `XYO_JIT_DAYS_SHARED_CLOCK=1`; only `XYO_JIT_DAYS_BOXED_CLOCK` differed.
 
-| Metric | Shared (old) | Shared + boxed |
-|---|---:|---:|
-| `sched_looptick` | 9063.001 ops/ms | 8964.108 ops/ms |
-| Whole-suite overall score | **102,755** | 101,032 |
-| Whole-suite all-47 geometric mean relative | 1× | 0.9853× |
-| Peak RSS | 227.3 MB | 226.9 MB |
+| Metric                                     |    Shared (old) |  Shared + boxed |
+| ------------------------------------------ | --------------: | --------------: |
+| `sched_looptick`                           | 9063.001 ops/ms | 8964.108 ops/ms |
+| Whole-suite overall score                  |     **102,755** |         101,032 |
+| Whole-suite all-47 geometric mean relative |              1× |         0.9853× |
+| Peak RSS                                   |        227.3 MB |        226.9 MB |
 
 Reports: `scratch-bench/results/perf-looptick-{shared,boxed}-20261108/performance-xyo-cpp.json`; five-rival comparison on boxed run `scratch-bench/results/perf-looptick-boxed-rivals-20261108.{md,json}` recorded **28 wins / 19 losses** against older rival data. Do not attribute broad unrelated case movements to this clock-only change; these are single full-suite runs subject to system load and other agents' concurrent changes.
 

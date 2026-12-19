@@ -106,10 +106,10 @@ XYO_JIT_OSR_TIMING=1 \
 同一20,000,000回の引数依存 `change variable by`、同一Releaseバイナリ、
 各2回の中央値。JIT最適化・初期化を含む壁時計時間：
 
-| 実行経路 | 2回中央値 |
-|---|---:|
-| Interpreter | 5.085秒 |
-| LLVM OSR + `xyo_rt_reporter` | 2.879秒 |
+| 実行経路                               |   2回中央値 |
+| -------------------------------------- | ----------: |
+| Interpreter                            |     5.085秒 |
+| LLVM OSR + `xyo_rt_reporter`           |     2.879秒 |
 | LLVM OSR + `xyo_rt_nested_osr_arg_get` | **0.812秒** |
 
 このプロジェクトでは直接読み出しがInterpreter比約6.3倍、

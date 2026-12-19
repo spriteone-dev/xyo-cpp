@@ -28,7 +28,7 @@ variable. Each contained branch still goes through the ordinary dominance,
 branch-local and merge-local SSA facts; none of the generated Scratch
 arithmetic or condition semantics are changed.
 
-The compiler only forwards *already established*, immutable, canonical
+The compiler only forwards _already established_, immutable, canonical
 numeric SSA values with exact signed-i32 ranges into safe branches. LLVM
 owns subsequent `InstCombine`, `SimplifyCFG` and integer index lowering.
 No source-level loop unrolling, speculative profiling, or custom arithmetic
@@ -49,16 +49,16 @@ feature OFF/ON/default. All project outputs match the Interpreter in Eager
 and HotSpot. Call count refers to actual optimized LLVM IR, not the
 unoptimized builder IR.
 
-| Fixture | OFF calls to `cvttsd2si64` | ON/default |
-|---|---:|---:|
-| A nested `if` reading `list[temp]` | 1 | **0** |
-| A nested `if else` reading in both arms | 2 | **0** |
-| Three levels of `if` | 1 | **0** |
-| Nested read after another variable write | 1 | **0** |
-| Mutates `temp` inside nested IF (reject) | 1 | 1 |
-| Nested `repeat` (reject) | 2 | 2 |
-| Mixed string/numeric PHI (reject) | 2 | 2 |
-| No relevant read (reject) | 0 | 0 |
+| Fixture                                  | OFF calls to `cvttsd2si64` | ON/default |
+| ---------------------------------------- | -------------------------: | ---------: |
+| A nested `if` reading `list[temp]`       |                          1 |      **0** |
+| A nested `if else` reading in both arms  |                          2 |      **0** |
+| Three levels of `if`                     |                          1 |      **0** |
+| Nested read after another variable write |                          1 |      **0** |
+| Mutates `temp` inside nested IF (reject) |                          1 |          1 |
+| Nested `repeat` (reject)                 |                          2 |          2 |
+| Mixed string/numeric PHI (reject)        |                          2 |          2 |
+| No relevant read (reject)                |                          0 |          0 |
 
 The compiler's exact bounded proof is the condition for replacing the
 general f64-to-i64 conversion with integer SSA; no assumption is made about
@@ -74,15 +74,15 @@ identical project and checksum for each comparison. Speed ratios are the
 **geometric mean of paired median-duration ratios**. The Scratch clock has
 approximately 1 ms resolution.
 
-| Case | ON/OFF speed ratio | Faster pairs | OFF median | ON median |
-|---|---:|---:|---:|---:|
-| Nested `if` | **1.2862×** | 10/10 | 28 ms | 22 ms |
-| Nested `if else` | **1.2164×** | 10/10 | 36 ms | 30 ms |
-| Three-level nested `if` | **1.3333×** | 10/10 | 36 ms | 27 ms |
-| Nested unrelated scalar write | **1.2451×** | 10/10 | 33 ms | 27 ms |
-| Protected scalar write (ineligible) | 0.9887× | 1/10 | 34 ms | 34 ms |
-| Nested repeat (ineligible) | 1.0027× | 1/10 | 36 ms | 36 ms |
-| Mixed string and numeric (ineligible) | 1.0015× | 2/10 | 64.5 ms | 64.5 ms |
+| Case                                  | ON/OFF speed ratio | Faster pairs | OFF median | ON median |
+| ------------------------------------- | -----------------: | -----------: | ---------: | --------: |
+| Nested `if`                           |        **1.2862×** |        10/10 |      28 ms |     22 ms |
+| Nested `if else`                      |        **1.2164×** |        10/10 |      36 ms |     30 ms |
+| Three-level nested `if`               |        **1.3333×** |        10/10 |      36 ms |     27 ms |
+| Nested unrelated scalar write         |        **1.2451×** |        10/10 |      33 ms |     27 ms |
+| Protected scalar write (ineligible)   |            0.9887× |         1/10 |      34 ms |     34 ms |
+| Nested repeat (ineligible)            |            1.0027× |         1/10 |      36 ms |     36 ms |
+| Mixed string and numeric (ineligible) |            1.0015× |         2/10 |    64.5 ms |   64.5 ms |
 
 The small ratios for ineligible fixtures are measurement noise rather than
 an effect of changed list-index lowering. Raw benchmark samples:
@@ -90,14 +90,14 @@ an effect of changed list-index lowering. Raw benchmark samples:
 
 Six unchanged ScratchBench-derived diagnostics, 6 alternating pairs:
 
-| Workload | ON/OFF paired geometric mean |
-|---|---:|
-| `app_life` | 0.9985× |
-| `app_raycast` | 1.0006× |
-| `algo_primes` | 0.9994× |
-| `algo_sieve` | 0.9975× |
-| `list_append` | 0.9944× |
-| `math_mandel` | 0.9971× |
+| Workload      | ON/OFF paired geometric mean |
+| ------------- | ---------------------------: |
+| `app_life`    |                      0.9985× |
+| `app_raycast` |                      1.0006× |
+| `algo_primes` |                      0.9994× |
+| `algo_sieve`  |                      0.9975× |
+| `list_append` |                      0.9944× |
+| `math_mandel` |                      0.9971× |
 
 All final checksums matched. This is not evidence of a general performance
 improvement outside the eligible nested controls, nor evidence of a

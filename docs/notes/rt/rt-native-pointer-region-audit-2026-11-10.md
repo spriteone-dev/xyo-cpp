@@ -26,9 +26,9 @@ RT-001の実験用GCソフト予算（`XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1`、`
 同一の2-green-flag hatプロジェクト `ssa_budget_cross_fiber_two_hats` で、各Script内に2種類のLLVM source checkpointを確認した。各Scriptで同じ分類が繰り返された。
 
 | 生存ポインタ | NativeStack | HostContext | StaticGlobal | Unknown | 合計 |
-|---|---:|---:|---:|---:|---:|
-| checkpoint 1 | 14 | 1 | 0 | 6 | 21 |
-| checkpoint 2 | 16 | 2 | 0 | 7 | 25 |
+| ------------ | ----------: | ----------: | -----------: | ------: | ---: |
+| checkpoint 1 |          14 |           1 |            0 |       6 |   21 |
+| checkpoint 2 |          16 |           2 |            0 |       7 |   25 |
 
 元のGC安全性挙動は維持: 最初のLLVM→Interpreter移行時は他方のFiberが生存しているためGCを保留（`collected=0 pending=1 active_fibers=1`）、2本目のFiber解放後に回収（`collected=1 pending=0 active_fibers=0`）。実行結果の `y=48005` はInterpreterと一致。
 

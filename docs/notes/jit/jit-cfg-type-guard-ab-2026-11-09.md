@@ -8,14 +8,14 @@
 
 ## PROF-004 の Guard 分類による再現
 
-| 実行設定 | typed.ssa.convert hits | checksum |
-| --- | ---: | ---: |
-| default | 23,660,717 | 1957 |
-| XYO_JIT_TYPE_FLOW=0 | 0（BB 未生成） | 1957 |
-| XYO_JIT_CFG_TYPE_HINTS=1 | 0（BB 未生成） | 1957 |
-| XYO_JIT_LAZY_TYPED_SSA=1 | 25,392,844 | 1957 |
-| XYO_JIT_LOCAL_READ_FORWARD=1 | 25,547,271 | 1957 |
-| XYO_JIT_DUPLICATE_SCALAR_NUM=1 | 25,602,411 | 1957 |
+| 実行設定                       | typed.ssa.convert hits | checksum |
+| ------------------------------ | ---------------------: | -------: |
+| default                        |             23,660,717 |     1957 |
+| XYO_JIT_TYPE_FLOW=0            |         0（BB 未生成） |     1957 |
+| XYO_JIT_CFG_TYPE_HINTS=1       |         0（BB 未生成） |     1957 |
+| XYO_JIT_LAZY_TYPED_SSA=1       |             25,392,844 |     1957 |
+| XYO_JIT_LOCAL_READ_FORWARD=1   |             25,547,271 |     1957 |
+| XYO_JIT_DUPLICATE_SCALAR_NUM=1 |             25,602,411 |     1957 |
 
 時間制限付き実行なので hits は処理量によって変化する。キャッシュヒット率や Deopt の回数ではなく、名前付き LLVM BB へのネイティブ実行到達数を示す。raw: `board/prof-006/flags.json`、CFG の型昇格ログ: `board/prof-006/mandel-cfg-verbose.stderr.log`。
 
@@ -31,11 +31,11 @@
 同一 `.sb3` (`scratch-bench/.cache/build/performance.sb3`) を OFF ON ON OFF で逐次実行。各回 47/47行、DONE、exit 0。確定的な39項目は checksum 一致。残りの scheduler 8項目は実行時間依存。公式の Scratch パリティスイート実施を意味しない。
 
 | 設定・順序 | wall（ms） |
-| --- | ---: |
-| OFF #1 | 34,706 |
-| ON #1 | 35,016 |
-| ON #2 | 35,172 |
-| OFF #2 | 34,702 |
+| ---------- | ---------: |
+| OFF #1     |     34,706 |
+| ON #1      |     35,016 |
+| ON #2      |     35,172 |
+| OFF #2     |     34,702 |
 
 一部の中央値 ON/OFF: math_mandel 1.0379、loops_repeat 0.7643、app_ast 0.8264、sched_clonechurn 0.4146。47項目の単純・非加重幾何平均は 0.9172、11項目で増加・36項目で減少。**公式 ScratchBench の重み付き overall スコアとは異なる**。raw: `board/prof-006/full-ab/results.json`。
 

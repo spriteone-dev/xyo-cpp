@@ -10,22 +10,22 @@ LLVM23のORC Eager JITが実際に生成した`.llvm_stackmaps`にある**i64単
 
 実Scratch fixture `ssa_budget_cross_fiber_two_hats`、LLVM O2/O3。実際に中断中のFiber 2本を対象に、各手続き2箇所、全4箇所の診断StackMapを調査した。
 
-| 指標 | 結果 |
-| --- | ---: |
-| StackMapの位置 | 4箇所 |
-| i64値のLLVM liveness候補 | 148（1手続き当たり34＋40、2手続き） |
-| 呼び出し引数ポインタ | 4 |
-| StackMap locationの合計 | 152 |
-| RBP相対スタックスロット | 138 |
-| Callee-saved機械レジスタ | 12 |
-| 実中断地点から復元不能なcaller-savedレジスタ | **2** |
-| 中断中JITフレームの有効な正規DWARF FDE | 2/2 |
-| RBPのstack topからの距離 | 96バイト（2本とも） |
-| Fiber保存RSPのstack topからの距離 | 1,488バイト（2本とも） |
-| Fiberの予約スタック容量 | 1,048,576バイト |
-| RBP+オフセットで得た138のスタックアドレス | すべて保存RSPより上／有効なFiberスタック内 |
-| すべてのGC管理値を復元できるという証明 | **なし** |
-| GC許可 | **なし** |
+| 指標                                         |                                       結果 |
+| -------------------------------------------- | -----------------------------------------: |
+| StackMapの位置                               |                                      4箇所 |
+| i64値のLLVM liveness候補                     |        148（1手続き当たり34＋40、2手続き） |
+| 呼び出し引数ポインタ                         |                                          4 |
+| StackMap locationの合計                      |                                        152 |
+| RBP相対スタックスロット                      |                                        138 |
+| Callee-saved機械レジスタ                     |                                         12 |
+| 実中断地点から復元不能なcaller-savedレジスタ |                                      **2** |
+| 中断中JITフレームの有効な正規DWARF FDE       |                                        2/2 |
+| RBPのstack topからの距離                     |                        96バイト（2本とも） |
+| Fiber保存RSPのstack topからの距離            |                     1,488バイト（2本とも） |
+| Fiberの予約スタック容量                      |                            1,048,576バイト |
+| RBP+オフセットで得た138のスタックアドレス    | すべて保存RSPより上／有効なFiberスタック内 |
+| すべてのGC管理値を復元できるという証明       |                                   **なし** |
+| GC許可                                       |                                   **なし** |
 
 **重要な不足の例**：最初の直接yieldのStackMapの10番目の機械locationは`Register R#0`、つまり`RAX`。x86-64 SysVで`RAX`はcaller-savedなので、`xyo_yield`の内部で中断している状態から、そのレジスタにあった値を復元できることは**保証されない**。2本のJIT Fiberで発生した計2箇所を`volatile_unrecoverable`として分類した。
 

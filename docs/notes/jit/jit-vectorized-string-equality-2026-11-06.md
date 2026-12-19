@@ -51,12 +51,12 @@ Fixed compiled binary and five alternated switch ON/OFF pairs. ScratchBench
 median rates in **operations/ms** (higher is faster); every checksum matched.
 Raw results: `build/comparison-simd-20261106/dynamic-ab.json`.
 
-| Case | OFF | ON | ON/OFF |
-|---|---:|---:|---:|
-| `math_strcompare` | 31,748 | 41,358 | **1.303×** |
-| `app_life` | 13,773 | 13,730 | 0.997× |
-| `app_brainfuck` | 134,382 | 134,704 | 1.002× |
-| `algo_sort` | 356,925 | 356,605 | 0.999× |
+| Case              |     OFF |      ON |     ON/OFF |
+| ----------------- | ------: | ------: | ---------: |
+| `math_strcompare` |  31,748 |  41,358 | **1.303×** |
+| `app_life`        |  13,773 |  13,730 |     0.997× |
+| `app_brainfuck`   | 134,382 | 134,704 |     1.002× |
+| `algo_sort`       | 356,925 | 356,605 |     0.999× |
 
 In a separate `XYO_PROF=1` instrumented run, the total number of `xyo_eq`
 calls was 19,424,000 without this optimization and 17,384,001 with it,

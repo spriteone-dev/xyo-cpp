@@ -11,6 +11,7 @@
 ## LLVM IR
 
 評価用バイナリ: build/math018-iter-xyo。
+
 - Arithmetic: phi i64 → phi i32、比較i64→i32。ネイティブhead IR 1298文字→1298文字。
 - vars_many: phi i64 → phi i32、比較i64→i32。ネイティブhead IR 4057文字→4088文字。
 - チェックサムはArithmetic 620203352、vars_many 1588830、ON/OFF一致。

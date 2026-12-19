@@ -6,7 +6,7 @@ prints `say`/`think` results on the Wii text console.
 
 **Not implemented:** Scratch stage drawing (sprites, PNG/SVG costumes,
 pen), sound, editing, LLVM JIT, AOT, and WASM JIT. Therefore graphical
-projects will *execute logic* without displaying their stage.
+projects will _execute logic_ without displaying their stage.
 
 ## Toolchain and build
 

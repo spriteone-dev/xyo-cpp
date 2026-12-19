@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite-plus';
+import { defineConfig } from 'vite-plus'
 
 export default defineConfig({
   base: './',
@@ -8,10 +8,13 @@ export default defineConfig({
       input: { main: 'index.html', playground: 'playground.html' },
     },
   },
-  server: { host: '127.0.0.1', headers: {
-    'Cross-Origin-Opener-Policy': 'same-origin',
-    'Cross-Origin-Embedder-Policy': 'require-corp',
-  } },
+  server: {
+    host: '127.0.0.1',
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+    },
+  },
   pack: {
     entry: {
       index: 'src/lib.ts',
@@ -26,4 +29,4 @@ export default defineConfig({
     noExternal: ['fflate'],
     platform: 'browser',
   },
-});
+})

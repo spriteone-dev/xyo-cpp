@@ -9,7 +9,7 @@ The existing JIT forwards proven exact-integer intervals into a numeric
 previously cleared local SSA facts, and an inner list access had to convert
 the boxed value back to a 64-bit integer.
 
-`src/jit/codegen.cpp` now forwards the *same immutable numeric SSA producer*
+`src/jit/codegen.cpp` now forwards the _same immutable numeric SSA producer_
 into the true successor of a second IF, but only under strict proof:
 
 - Local variable forwarding must already be alias-safe and within a promoted
@@ -41,14 +41,14 @@ a mixed-type numeric PHI; this task does not turn on lazy typed SSA globally.
 projects. Each matches Interpreter in Eager and HotSpot under flag
 0/1/unset.
 
-| Subsequent branch | cvttsd2si64 OFF | ON/default |
-|---|---:|---:|
-| Safe read `list[temp]` | 1 | **0** |
-| Write to unrelated `sum`, then read `list[temp]` | 1 | **0** |
-| Write to protected `temp` | 1 | 1 |
-| Nested repeat | 1 | 1 |
-| Prior mixed numeric/string values | 1 | 1 |
-| Generic IF-ELSE (not supported) | 1 | 1 |
+| Subsequent branch                                | cvttsd2si64 OFF | ON/default |
+| ------------------------------------------------ | --------------: | ---------: |
+| Safe read `list[temp]`                           |               1 |      **0** |
+| Write to unrelated `sum`, then read `list[temp]` |               1 |      **0** |
+| Write to protected `temp`                        |               1 |          1 |
+| Nested repeat                                    |               1 |          1 |
+| Prior mixed numeric/string values                |               1 |          1 |
+| Generic IF-ELSE (not supported)                  |               1 |          1 |
 
 Actual post-O3 IR and test logs are in
 `build/multi-bench-20261110/phi-branch-forward/`.
@@ -60,12 +60,12 @@ Same release test executable, CPU8 fixed, Eager JIT, Scratch projects with
 per run, 10 interleaved pairs. The Scratch timer has approximately 1ms
 resolution; the figures below are paired geometric mean speed ratios.
 
-| Case | ON/OFF | ON faster | OFF median | ON median |
-|---|---:|---:|---:|---:|
-| Safe second-IF list read | **1.066215×** | 10/10 | 22 ms | 21 ms |
-| Other-variable write + read | **1.200124×** | 10/10 | 23 ms | 20 ms |
-| Protected-variable write (ineligible) | 0.929904× | 3/10 | 21.5 ms | 22 ms |
-| Mixed-type PHI (ineligible) | 1.062186× | 4/10 | 48 ms | 48 ms |
+| Case                                  |        ON/OFF | ON faster | OFF median | ON median |
+| ------------------------------------- | ------------: | --------: | ---------: | --------: |
+| Safe second-IF list read              | **1.066215×** |     10/10 |      22 ms |     21 ms |
+| Other-variable write + read           | **1.200124×** |     10/10 |      23 ms |     20 ms |
+| Protected-variable write (ineligible) |     0.929904× |      3/10 |    21.5 ms |     22 ms |
+| Mixed-type PHI (ineligible)           |     1.062186× |      4/10 |      48 ms |     48 ms |
 
 The ineligible cases retain the old conversion path; fluctuating timings
 must not be attributed to changed numerical lowering.
@@ -103,6 +103,7 @@ This did not overwrite the shared `libxyo.a` or `xyo` executable.
 A clean standard rebuild remains required after the unrelated changes are fixed.
 
 Files:
+
 - `src/jit/codegen.cpp`
 - `tests/differential/jit_phi_branch_forward.py`
 - `tests/bench/algos/bench_jit_phi_branch_forward.py`

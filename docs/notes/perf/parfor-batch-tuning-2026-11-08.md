@@ -20,11 +20,11 @@ The user-visible effect is unchanged: append order, resulting list values and th
 
 Same `build-perf-all/xyo` binary and workload, 8 alternating trials, HotSpot, 30 fps. All checksums = `11000`. Numbers are medians of `ops_per_ms`.
 
-| Mode | Ops/ms | Relative to old |
-|---|---:|---:|
-| Old worker dispatch (min=512, chunk=256, parallel-min=1) | 193,390 | 1.000 |
-| No fused batch (min=2048) | 297,699 | 1.539 |
-| **New default fused serial batch (min=512, chunk=512, parallel-min=2048)** | **338,284** | **1.749** |
+| Mode                                                                       |      Ops/ms | Relative to old |
+| -------------------------------------------------------------------------- | ----------: | --------------: |
+| Old worker dispatch (min=512, chunk=256, parallel-min=1)                   |     193,390 |           1.000 |
+| No fused batch (min=2048)                                                  |     297,699 |           1.539 |
+| **New default fused serial batch (min=512, chunk=512, parallel-min=2048)** | **338,284** |       **1.749** |
 
 Logs: `build/perf-append/final-ab.json`, `build/perf-append/final-ab.py`.
 
@@ -33,12 +33,14 @@ Additional 2-pair full-47 comparison using the same binary and switching the abo
 ## Whole-suite result and compatibility
 
 Latest final modified-binary ScratchBench 47-workload pass:
+
 - `scratch-bench/results/perf-append-final-20261108/performance-xyo-cpp.json`
 - weighted overall score **86,984**; 22/47 workloads ahead of the stored fastest results from MistWarp, TurboWarp, NitroBolt, Scratch Everywhere!, and Scratch; 25/47 still below.
 - `scratch-bench/results/perf-append-final-rivals.{json,md}` is the itemized five-rival comparison.
 - The competitors' reports come from earlier days, and this final full suite has only one run. **Do not interpret 22 vs the previously observed 16 wins as an isolated causal gain from par-for changes**; other agents' changes and CPU-load drift are confounders.
 
 Validation:
+
 - Native Release/LLVM build: `cmake --build build-perf-all --target xyo xyo-tests -j4` PASS. Build log `build/perf-append/batch-build.log`.
 - `ctest --test-dir build-perf-all -R '^xyo-tests$' --output-on-failure`: **1/1 PASS**, 43.69s, `build/perf-append/ctest.log`.
 - ScratchBench parity: **2121/2123**, 99.9%, with only `Looks: Size bounds per costume` tests 8/9 failing. `XYO_PARFOR=0` produces precisely the same failing groups. Logs: `build/perf-append/{final-parity,parity-noparfor}.log`. Parity suite hash: `aeaa86a89eca6afe`.

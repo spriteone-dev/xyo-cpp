@@ -26,24 +26,23 @@
 
 最終ソースの全体テスト（全テスト群とも終了コード0、失敗なし）：
 
-| 条件 | Scheduler | 結果 |
-|---|---:|---|
-| XYO_JIT_MEGA_BRANCH_PAIR=1 | 593/593 | PASS |
-| XYO_JIT_MEGA_BRANCH_PAIR=0 | 562/562 | PASS |
-| XYO_WAIT_WAKE_REGISTRY=1、branch pair要求ON | 509/509 | PASS |
+| 条件                                        | Scheduler | 結果 |
+| ------------------------------------------- | --------: | ---- |
+| XYO_JIT_MEGA_BRANCH_PAIR=1                  |   593/593 | PASS |
+| XYO_JIT_MEGA_BRANCH_PAIR=0                  |   562/562 | PASS |
+| XYO_WAIT_WAKE_REGISTRY=1、branch pair要求ON |   509/509 | PASS |
 
 原データ: build-scheduler-rewrite-20261111/mega-ifelse/branch-pair-final-{on,off,wait}.out。
-
 
 ## 合成SB3ベンチマーク
 
 CPU16固定、同一バイナリ、ON/OFF交互測定。8本の緑旗スクリプト、各40,000回repeat。分岐に2つの変数更新があり、16変数の最終値を毎回検証。時間は起動・コンパイルを含む壁時計時間で小さいほど高速。
 
-| 条件 | OFF中央値 | ON中央値 | 対応ペア速度比 | ON勝利 |
-|---|---:|---:|---:|---:|
-| 導入直後・キャッシュなし (8組) | 565.12 ms | 579.92 ms | 0.9823倍 | 1/8 |
-| 世代付きキャッシュあり if/else (10組) | 586.16 ms | 476.33 ms | 1.1999倍 | 9/10 |
-| 世代付きキャッシュあり ifのみ (8組) | 591.49 ms | 477.48 ms | 1.2426倍 | 8/8 |
+| 条件                                  | OFF中央値 |  ON中央値 | 対応ペア速度比 | ON勝利 |
+| ------------------------------------- | --------: | --------: | -------------: | -----: |
+| 導入直後・キャッシュなし (8組)        | 565.12 ms | 579.92 ms |       0.9823倍 |    1/8 |
+| 世代付きキャッシュあり if/else (10組) | 586.16 ms | 476.33 ms |       1.1999倍 |   9/10 |
+| 世代付きキャッシュあり ifのみ (8組)   | 591.49 ms | 477.48 ms |       1.2426倍 |    8/8 |
 
 再現用生成器: tests/bench/algos/build_mega_ifelse_fixture.py (--two-writes, --no-else, --reverse)。
 交互ベンチマーク: tests/bench/algos/bench_mega_branch_pair.py。
@@ -59,12 +58,13 @@ bench_scheduler_flags.pyを使い、同じバイナリ、CPU16固定、eager、
 他のMegaフラグ固定の条件でbranch pairフラグだけON/OFFにし、
 8組の交互測定を行った。スループットは大きいほどよい。
 
-| 選択したカーネル | OFF中央値 | ON中央値 | 対応ペアON/OFF | ON勝利 |
-|---|---:|---:|---:|---:|
-| sched_fanwait単独 | 515.73 | 472.19 | 0.9646倍 | 3/8 |
-| sched_pingpong単独 | 172.87 | 179.33 | 1.0589倍 | 6/8 |
+| 選択したカーネル   | OFF中央値 | ON中央値 | 対応ペアON/OFF | ON勝利 |
+| ------------------ | --------: | -------: | -------------: | -----: |
+| sched_fanwait単独  |    515.73 |   472.19 |       0.9646倍 |    3/8 |
+| sched_pingpong単独 |    172.87 |   179.33 |       1.0589倍 |    6/8 |
 
 元データ:
+
 - build-scheduler-rewrite-20261111/mega-ifelse/scratchbench-fanwait-branch-pair-isolated/results.json
 - build-scheduler-rewrite-20261111/mega-ifelse/scratchbench-pingpong-branch-pair-isolated/results.json
 

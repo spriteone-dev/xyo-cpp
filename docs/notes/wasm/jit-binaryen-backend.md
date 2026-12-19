@@ -10,7 +10,7 @@ When the C library is absent, the former wasm-opt command-line implementation is
 
 ## Build on Arch Linux
 
-~~~sh
+```sh
 sudo pacman -S binaryen
 
 cmake -S . -B build-no-llvm \
@@ -20,18 +20,19 @@ cmake -S . -B build-no-llvm \
   -DXYO_BINARYEN_C_API=ON
 
 cmake --build build-no-llvm --target xyo-cli -j8
-~~~
+```
 
 CMake switch XYO_BINARYEN_C_API: AUTO (default, enable C API if available), ON (require the header and the library), OFF (disable library). This option is independent of XYO_JIT_BACKEND; linking Binaryen never requires LLVM.
 
 Engine selection through environment variable XYO_BINARYEN_ENGINE:
+
 - auto (default): prefer available in-process Binaryen C API, otherwise wasm-opt external.
 - library: require in-process Binaryen; do not spawn wasm-opt.
 - external: require wasm-opt from PATH or XYO_WASM_OPT and spawn it as a subprocess. 30-second timeout.
 
 ## Compile an eligible Scratch script
 
-~~~sh
+```sh
 XYO_BINARYEN_ENGINE=library build-no-llvm/xyo wasm project.sb3 \
   --script TOP_BLOCK_ID \
   -o script.wasm \
@@ -40,7 +41,7 @@ XYO_BINARYEN_ENGINE=library build-no-llvm/xyo wasm project.sb3 \
 
 build-no-llvm/xyo wasm project.sb3 --script TOP_BLOCK_ID \
   -o builtin.wasm --backend builtin
-~~~
+```
 
 The result is a standard WASM binary plus a script.wasm.json manifest with selected script, target index, variable slot order, backend and ABI.
 
@@ -56,13 +57,13 @@ Generated code must not be applied directly to live Scratch variable storage wit
 
 ## Validation
 
-~~~sh
+```sh
 XYO_TEST_BINARYEN_NATIVE=1 \
 python3 tests/differential/wasm_binaryen_backend.py \
   build-no-llvm/xyo --out build-no-llvm
 
 ctest --test-dir build-no-llvm --output-on-failure -R xyo-wasm-binaryen-backend
-~~~
+```
 
 This differential test runs generated code in Node.js, checking output from the builtin, C API and external Binaryen engines where available. It also verifies script-selection errors, input validation, and external-compiler failure behavior.
 
@@ -74,11 +75,11 @@ For a true in-browser JIT, package the Binaryen C library for Emscripten or port
 
 Run `python3 tools/benchmark_binaryen.py build/xyo --runs 7 --iterations 20000 --output build/binaryen-benchmark-20261106.json`. The benchmark generates an identical SB3 script (a 1000-iteration numeric loop) and checks the resulting variable values in Node.js. It times a fresh xyo CLI process including WASM emission, Node WebAssembly.Module compilation/instantiation, and repeated execution. It is **not** a ScratchBench score or a native LLVM JIT comparison.
 
-| Backend | WASM bytes | xyo subprocess+compile median (ms) | Node execute median (ns/call) |
-|---|---:|---:|---:|
-| builtin | 553 | 16.34 | 3369.55 |
-| Binaryen C API, O2 | 414 | 20.71 | 3607.26 |
-| wasm-opt subprocess, O2 | 414 | 26.57 | 3515.32 |
+| Backend                 | WASM bytes | xyo subprocess+compile median (ms) | Node execute median (ns/call) |
+| ----------------------- | ---------: | ---------------------------------: | ----------------------------: |
+| builtin                 |        553 |                              16.34 |                       3369.55 |
+| Binaryen C API, O2      |        414 |                              20.71 |                       3607.26 |
+| wasm-opt subprocess, O2 |        414 |                              26.57 |                       3515.32 |
 
 These single-host figures include process startup in the xyo compile column, and Node runtime JIT tiering and system variability in the execute column. The Binaryen binary is 25.1% smaller, but neither optimized variant was faster for this particular workload. Do not enable Binaryen solely on the basis of WASM binary size; repeat this test on several scripts, distinguish process startup from compiler-only time, and compare end-to-end lifetime for HotSpot promotion.
 

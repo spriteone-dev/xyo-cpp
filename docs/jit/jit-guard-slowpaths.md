@@ -26,7 +26,7 @@ The report is printed at process shutdown, for example:
 
 Here `sites` is the number of named pre-optimization LLVM basic blocks
 instrumented during this process. LLVM may later remove unreachable code;
-`sites` is therefore *not* necessarily the number of machine-code call sites.
+`sites` is therefore _not_ necessarily the number of machine-code call sites.
 `hits` is the number of times generated native execution entered these
 blocks and called the counter. It is NOT the number of Deopts: all the
 selected branches remain within generated machine code.
@@ -43,15 +43,15 @@ different Scratch programs without normalization.
 
 ## Categories
 
-| Label | Exact named LLVM block | Interpretation |
-| --- | --- | --- |
-| `numeric_profile` | `profile.other` | Speculative numeric value required Scratch coercion |
-| `truthy_profile` | `truthy.profile.other` | Profiled boolean fast path fell back |
-| `numeric_list` | `list.numeric.fallback` | Numeric-list guard failed; use generic conversion |
-| `numeric_equality` | `eq.numeric.slow` | Numeric equality fast path rejected an operand |
-| `plain_comparison` | `cmp.plain.scratch` | Direct comparison deferred to Scratch comparison |
-| `induction` | `induction.fallback` | Warp-induction fast path not applicable |
-| `typed_ssa_cache_miss` | `typed.ssa.convert` | Typed SSA numeric cache miss (not necessarily a Guard failure) |
+| Label                  | Exact named LLVM block  | Interpretation                                                 |
+| ---------------------- | ----------------------- | -------------------------------------------------------------- |
+| `numeric_profile`      | `profile.other`         | Speculative numeric value required Scratch coercion            |
+| `truthy_profile`       | `truthy.profile.other`  | Profiled boolean fast path fell back                           |
+| `numeric_list`         | `list.numeric.fallback` | Numeric-list guard failed; use generic conversion              |
+| `numeric_equality`     | `eq.numeric.slow`       | Numeric equality fast path rejected an operand                 |
+| `plain_comparison`     | `cmp.plain.scratch`     | Direct comparison deferred to Scratch comparison               |
+| `induction`            | `induction.fallback`    | Warp-induction fast path not applicable                        |
+| `typed_ssa_cache_miss` | `typed.ssa.convert`     | Typed SSA numeric cache miss (not necessarily a Guard failure) |
 
 A name with a numeric LLVM suffix (e.g. `profile.other.1`) is also
 recognized, but arbitrary prefix lookalikes are excluded.
@@ -59,7 +59,7 @@ recognized, but arbitrary prefix lookalikes are excluded.
 ## Design
 
 - `src/jit/guard_fallback_instrument.hpp` visits the generated LLVM
-  module *after codegen and before the LLVM optimization pipeline*.
+  module _after codegen and before the LLVM optimization pipeline_.
 - `src/jit/guard_fallback_telemetry.hpp` keeps atomic per-category
   counters with no allocation or printing in the measured native path.
 - `src/jit/backend_llvm.cpp` registers the C symbol

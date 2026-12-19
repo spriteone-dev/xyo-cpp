@@ -3,6 +3,7 @@
 Scratch 3 / TurboWarp 完全互換・LLVM JIT 搭載のネイティブランタイム。
 
 参照資料:
+
 - `refs/scratch-vm/` — TurboWarp/scratch-vm（コンパイラ + エンジン + 全ブロック実装の正本）
 - `refs/scratch-editor/packages/scratch-render/` — 公式 scratch-render（レンダラ契約の正本）
 
@@ -13,12 +14,14 @@ Scratch 3 / TurboWarp 完全互換・LLVM JIT 搭載のネイティブランタ�
 ## 1. 目的と非目的
 
 ### 目的
+
 - **完全互換**: TurboWarp/scratch-vm と bit 単位で一致する実行意味論（キャスト・比較・スケジューリング・描画順・乱数まわりの仕様まで）
 - **LLVM JIT**: スクリプトをネイティブコードへ JIT コンパイル。計算系スクリプトで TurboWarp コンパイル済み JS を大幅に上回る速度を目指す
 - **インタプリタ層との併用**: 全ブロックをカバーするインタプリタ（正確性の基盤）+ JIT（速度の基盤）の 2 層構造。互換レイヤーブロック・拡張・編集中の動的変更はインタプリタ経由
 - **埋め込み可能**: GUI/エディタなしの CLI シェル + C API で外部ツールから駆動可能。将来的には scratch-gui 相当のフロントエンドも差し込める構造
 
 ### 非目的（初期スコープ外）
+
 - エディタ（blockly 相当のブロック編集 UI）
 - sb2 ローダ（旧フォーマット。構造は把握済み、後回し）
 - BLE/USB ペリフェラル拡張（wedo2/ev3/boost/microbit/makeymakey 等）
@@ -60,6 +63,7 @@ project.sb3 (zip)
 ```
 
 **2 層実行の使い分け**（TurboWarp と同じ方針）:
+
 - 起動時にまずインタプリタで走る実装も可能だが、TW と同じく「初回スレッド開始時にコンパイル」が基本
 - コンパイル失敗・未対応 opcode・`tw nocompile` コメント → そのスクリプトだけインタプリタへフォールバック（スクリプト単位の混合実行）
 - compat ブロック（JIT 未対応の一部 opcode）は JIT コード中からインタプリタ呼び出し —— TW の `executeInCompatibilityLayer` と同じ構造
@@ -69,6 +73,7 @@ project.sb3 (zip)
 ## 3. 最重要決定: スレッド実装 = スタックフル・ファイバ
 
 ### 3.1 問題設定
+
 Scratch のスレッドは「イールド」を持つ軽量スレッド。TW ではコンパイル済みスクリプトは JS ジェネレータ関数(`function*`)になり、`yield` でシーケンサへ制御を返す。イールド点:
 
 - 非ワープスクリプトのループ反復ごと（`yieldLoop`）
@@ -79,16 +84,17 @@ Scratch のスレッドは「イールド」を持つ軽量スレッド。TW で
 
 ### 3.2 選択肢と結論
 
-| 方式 | 判定 |
-|---|---|
-| OS スレッド + ミューテックス | ✗ 数百スレッドで破綻、起動/切替が重い |
-| LLVM コルーチン（stackless） | ✗ **suspend はコルーチン関数自身の中でしか書けない**。compat 層の `util.yield()` は通常の C++ 呼び出しの深いところで起きるため原理的に不可 |
-| 手動状態機械化（CPS 分割） | △ IR が木構造なので可能だが、compat 層・手続き越しのイールドで同じ壁に当たる |
-| **スタックフル・ファイバ** | ◎ **任意の呼び出し深さからイールド可能**。生成コードは直線 LLVM IR、ローカルはレジスタ常駐、手続きは普通の call。compat 層の任意プリミティブもそのままイールドできる |
+| 方式                         | 判定                                                                                                                                                                 |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OS スレッド + ミューテックス | ✗ 数百スレッドで破綻、起動/切替が重い                                                                                                                                |
+| LLVM コルーチン（stackless） | ✗ **suspend はコルーチン関数自身の中でしか書けない**。compat 層の `util.yield()` は通常の C++ 呼び出しの深いところで起きるため原理的に不可                           |
+| 手動状態機械化（CPS 分割）   | △ IR が木構造なので可能だが、compat 層・手続き越しのイールドで同じ壁に当たる                                                                                         |
+| **スタックフル・ファイバ**   | ◎ **任意の呼び出し深さからイールド可能**。生成コードは直線 LLVM IR、ローカルはレジスタ常駐、手続きは普通の call。compat 層の任意プリミティブもそのままイールドできる |
 
 → **ファイバ採用**。これにより「イールド可能なのは文の位置だけ」という TW ジェネレータの制約を越えて、**compat プリミティブを全てネイティブ実装しその内部から直接イールド**できる（TW で compat 化が必要だった `motion_glidesecstoxy`, `sensing_askandwait`, `looks_sayforsecs` 等もネイティブ関数として実装可能）。
 
 ### 3.3 ファイバ実装
+
 - コンテキスト = callee-saved レジスタ + SP + 戻り先（x86-64 SysV: `rbx rbp r12-r15 rsp rip`。aarch64 / Win64 も後で追加可能な構造）
 - 切り替え: `xyo_fiber_switch(Fiber* from, Fiber* to)`、約 60 行のアセンブリ。コスト ~20-50 cycle
 - スタック: `mmap` で仮想 1MiB 予約 + guard page、コミットはタッチ時（実効 メモリ = 使用量のみ）。再帰の深いプロジェクト（quicksort 等）対策として 1MiB
@@ -103,6 +109,7 @@ Scratch のスレッドは「イールド」を持つ軽量スレッド。TW で
 `refs/scratch-vm/src/engine/sequencer.js`, `runtime.js` の `_step()` を忠実に移植。
 
 ### 4.1 スレッド状態（数値は ABI — JIT コードが直接参照）
+
 ```
 STATUS_RUNNING      = 0
 STATUS_PROMISE_WAIT = 1   // 非同期待ち（C++ では futures/コールバックで resume）
@@ -112,6 +119,7 @@ STATUS_DONE         = 4
 ```
 
 ### 4.2 フレームループ
+
 - `FrameLoop`: 既定 30fps、`setFramerate(0)=requestAnimationFrame 相当(vsync)`、最大 250fps クランプ。補間 (`interpolationEnabled`) 時は step とは別に描画パスを走らせる
 - `_step()` の順序（runtime.js:2515〜 を厳密に再現）:
   1. `isKilled` スレッド除去・`threadMap` 再構築
@@ -129,6 +137,7 @@ STATUS_DONE         = 4
   - **danger でできる最適化の実測**: interp の `warpBudgetExhausted` は danger で時計を読まずに false を返す（1M `change` の warp ループで 204→199ms、約 2%）。JIT 側は**yield 点を IR から落とす変種を試したが採用しなかった**: warp 定義内ループの `xyo_loop_yield` を消す（`mayYield=false` で fiber なし同期 entry まで含む）と、200M `change` の warp ループで 696–711ms（yield あり）↔ 743–755ms（除去）とむしろ悪化し、50M 算術ループはほぼ同等だった。呼出しは 64 反復に 1 回で、不透明呼出しの最適化阻害よりコード配置の差が勝つ。codegen の特殊化と専用キャッシュは撤回し、danger は予算判定を外すだけに保つ
 
 ### 4.3 startHats / イベント
+
 - `runtime.startHats(opcode, matchFields, optTarget)`:
   - matchFields は `toUpperCase` で正規化してから比較（hatFields 側はキャッシュ時に事前大文字化 — `blocks-runtime-cache.js`）
   - `hatMeta.restartExistingThreads` → 同 (target, topBlock) の既存スレッドを `_restartThread`。実装は**新 Thread を生成して threads 配列の同じ位置に差し替え**る（実行順序を維持するための Scratch 2 互換動作 — runtime.js:2045-2066）
@@ -140,13 +149,16 @@ STATUS_DONE         = 4
 - ブロードキャスト: `event_broadcast` は `startHats` するだけ（即応答しない）。`broadcast and wait` は開始したスレッド群を capture して `waitThreads` で全終了を待つ（待つ間 `allWaiting` なら STATUS_YIELD_TICK 化）。**収集は実行前に確定** —— 「途中参加した受信者を待たない」意味論を維持
 
 ### 4.4 Thread
+
 `thread.js` の移植:
+
 - `topBlock`, `stack[]`(blockId スタック), `stackFrames[]`(isLoop/warpMode/justReported/params/waitingReporter/executionContext/op), `status`, `isKilled`, `target`, `warpTimer`
 - JIT 追加フィールド: `fiber`（スタック+レジスタ）, `jitCtx`（§7.1）, `compiledEntry`, `procedures`（variant→関数テーブル）, `executableHat`, `timer`
 - `stopThisScript()`: `waitingReporter` または `procedures_call` のフレームまでポップしてから再開位置を設定（TW の gh-201 修正を含む意味論 —— コマンド形の呼び出しは `goToNextBlock` 済みにする）
 - `isRecursiveCall`: 直近 5 フレームを遡って同じ proccode の `procedures_call` があるか検査（非 warp 再帰呼び出し時の yield 判定に使用）
 
 ### 4.5 インタプリタ層（execute.js 移植）
+
 - `BlockCached`: ブロックごとのキャッシュ（opcode/fields/inputs/mutation/branch 構造）
 - プリミティブシグネチャ: `Value prim(Runtime&, Target&, ArgsView, BlockUtility&)`
 - Promise 戻り → 我々の場合は `Async` マーカ: `std::variant`/`Result` で「非同期継続待ち」を表し `STATUS_PROMISE_WAIT` に遷移、完了コールバックで `handleReport` 相当 → `STATUS_RUNNING`
@@ -214,6 +226,7 @@ asPtr(v)     = v & 0x0000'FFFF'FFFF'FFFF
 - `toString(kNaN)` → `"NaN"`、`toString(±Inf)` → `"Infinity"`/`"-Infinity"`
 
 ### 5.2 文字列 — UTF-16
+
 - JS の文字列セマンティクスを保つため **UTF-16 (`char16_t`)** 内部表現。`letter of`, `length`, `contains` の添字・部分一致が UTF-16 コードユニット基準でそのまま一致する
 - `SStr { u32 rc_or_mark; u32 len; u32 hash_cache; char16_t data[]; }`、GC 管理
 - 小文字列（≤3 char16）は将来インライン NaN-box 化の余地あり
@@ -221,26 +234,28 @@ asPtr(v)     = v & 0x0000'FFFF'FFFF'FFFF
 - JS `Number→String` / `String→Number` の厳密な相互変換: **double-conversion ライブラリ**（V8 の Grisu/Ryu 相当）を vendored 依存に入れる。`String(1e21)`→`"1e+21"`, `String(-0)`→`"0"`, 最短往復表現, `Number("0x10")=16`, `Number("")=0`, `Number(" ")=0`, `Number("Infinity")=Inf`, `Number("1e-324")=0` 等の ES 準拠をこれに委譲。`Number()` の前置/後置空白・`0b`/`0o`/`0x` 接頭辞パーサも移植
 
 ### 5.3 キャスト・比較 — `cast.js`/`jsexecute` 互換の核心
+
 `xyo_rt` として C++ で以下を**bit-for-bit**移植（`refs/scratch-vm/src/util/cast.js`, `jsexecute.js` runtimeFunctions）:
 
-| 関数 | 意味論の要点 |
-|---|---|
-| `toNumber` | NaN→0, 文字列 `Number()` 準拠（空白のみ→0、hex/bin/oct 接頭辞、Infinity、小数）、bool→0/1 |
-| `toNumberOrNaN` | NaN 保持 |
-| `toBoolean` | `''`,`'0'`,`'false'`(大小無視)→false。他文字列→true。数値→JS 流 |
-| `toString` | JS `String()` 準拠（§5.2） |
-| `toListIndex` | 1-based。`'all'`→LIST_ALL（acceptAll 時）、`'last'`→末尾、`'random'/'any'`→乱択、範囲外→INVALID |
-| `compare` | `Number()` 双方 NaN なら小文字化文字列比較。`n===0 && isNotActuallyZero(v)` の特例（数字/タブを含まない `""` や空白のみは数値 0 扱いしない）。∞==∞→0 |
-| `isInt` | 文字列は `'.'` を含まなければ整数扱い |
-| `compareEqual/Lt/Gt` | `jsexecute` の fast/slow 2 段構成を移植（型確定時はインライン化） |
-| `mod` | 床型剰余 `n % m` が負なら `+m` |
-| `tan` | 度数法、`±90/270` でちょうど `±Infinity` |
-| `randomInt/randomFloat` | TW の定義を踏襲（内部 RNG は PCG 系。シード同一性は求めないが分布は一致させる） |
-| `listIndex/listGet/listInsert/listReplace/listDelete/listContains/listIndexOf/listContents` | インデックス解釈と「`item` が 1 文字なら join('')、そうでなければ join(' ')」ルールまで一致 |
-| `limitPrecision` | `|v-round(v)| < 1e-9` なら丸める（`x position` 等が整数表示を保つため） |
-| `colorToList` | `toRgbColorList`（`#hex` 文字列 / 10 進色値） |
+| 関数                                                                                        | 意味論の要点                                                                                                                                         |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `toNumber`                                                                                  | NaN→0, 文字列 `Number()` 準拠（空白のみ→0、hex/bin/oct 接頭辞、Infinity、小数）、bool→0/1                                                            |
+| `toNumberOrNaN`                                                                             | NaN 保持                                                                                                                                             |
+| `toBoolean`                                                                                 | `''`,`'0'`,`'false'`(大小無視)→false。他文字列→true。数値→JS 流                                                                                      |
+| `toString`                                                                                  | JS `String()` 準拠（§5.2）                                                                                                                           |
+| `toListIndex`                                                                               | 1-based。`'all'`→LIST_ALL（acceptAll 時）、`'last'`→末尾、`'random'/'any'`→乱択、範囲外→INVALID                                                      |
+| `compare`                                                                                   | `Number()` 双方 NaN なら小文字化文字列比較。`n===0 && isNotActuallyZero(v)` の特例（数字/タブを含まない `""` や空白のみは数値 0 扱いしない）。∞==∞→0 |
+| `isInt`                                                                                     | 文字列は `'.'` を含まなければ整数扱い                                                                                                                |
+| `compareEqual/Lt/Gt`                                                                        | `jsexecute` の fast/slow 2 段構成を移植（型確定時はインライン化）                                                                                    |
+| `mod`                                                                                       | 床型剰余 `n % m` が負なら `+m`                                                                                                                       |
+| `tan`                                                                                       | 度数法、`±90/270` でちょうど `±Infinity`                                                                                                             |
+| `randomInt/randomFloat`                                                                     | TW の定義を踏襲（内部 RNG は PCG 系。シード同一性は求めないが分布は一致させる）                                                                      |
+| `listIndex/listGet/listInsert/listReplace/listDelete/listContains/listIndexOf/listContents` | インデックス解釈と「`item` が 1 文字なら join('')、そうでなければ join(' ')」ルールまで一致                                                          |
+| `limitPrecision`                                                                            | `                                                                                                                                                    | v-round(v) | < 1e-9` なら丸める（`x position` 等が整数表示を保つため） |
+| `colorToList`                                                                               | `toRgbColorList`（`#hex` 文字列 / 10 進色値）                                                                                                        |
 
 ### 5.4 メモリ管理 — 自前 mark-sweep GC（小規模）
+
 - 対象オブジェクト: `SStr`（文字列）、`SList`（リスト実体: `capacity,len,Value[]`）。スキン・音声データ等は別経路
 - **GC が保守的に走査する根**: 各 `Target::variables`、モニタ値、`runtime._answer` 等、**そして全 live ファイバのスタック領域 + 保存済みレジスタ領域**
   - 走査はワード単位、`(w>>48)==0x7FF9` → `asPtr` をヒープ所属に照合して mark。タグ付きポインタも生ポインタも捕捉できる（自前 GC だから実現できる点）
@@ -254,6 +269,7 @@ asPtr(v)     = v & 0x0000'FFFF'FFFF'FFFF
 - **ファイバ kill 後の後片付けは GC が自動処理**: fiber を捨てるだけで、そのスタックにだけあった一時値は次回 GC で回収される（イールド中の一貫した参照を壊さない）
 
 ### 5.5 変数・リスト
+
 - `Variable { id, name, type, isCloud, value(Value|SList*) }`。`create()` の JS 版「変数ごとに別 hidden class」は我々には不要 —— JIT で `Variable*` 直接埋め込み
 - **クローンでの変数解決**: コンパイル済みコードはスレッド単位で `varSlots` に `Variable*` を束縛（`irgen.js` の `descendVariable` → スレッド開始時に `target.variables[id]` / `stage.variables[id]` を決め打ち。クローンは同じコード・別 ctx で各 clone の変数を指す → TW の「ファクトリ関数内で `evaluateOnce` により各スレッドの変数を閉じ込める」のと同等の実装）
 - `LIST_TYPE` の値 = `SList*`。`_monitorUpToDate` 相当の dirty フラグを保持（モニタ用）
@@ -265,7 +281,9 @@ asPtr(v)     = v & 0x0000'FFFF'FFFF'FFFF
 `refs/scratch-vm/src/compiler/enums.js` / `intermediate.js` を C++ に移植。
 
 ### 6.1 型（InputType ビットマスク）
+
 `enums.js:21-92` の lattice をそのまま `enum class Type : u16` で移植:
+
 - `NUMBER_POS_INF/POS_INT/POS_FRACT/ZERO/NEG_ZERO/NEG_INT/NEG_FRACT/NEG_INF/NAN`（下位 9bit）
 - `STRING_NUM/STRING_NAN/STRING_BOOLEAN`（中位 3bit）
 - `BOOLEAN`（0x1000）
@@ -275,16 +293,19 @@ asPtr(v)     = v & 0x0000'FFFF'FFFF'FFFF
 この lattice は「その値が実行時に取りうる型の集合」。`isAlwaysType`/`isSometimesType` で条件分岐・キャスト除去を導く。
 
 ### 6.2 ノード
+
 - `IntermediateStackBlock { StackOpcode opcode; inputs; bool yields; TypeState *entryState,*exitState; }`
 - `IntermediateInput { InputOpcode opcode; Type type; inputs; bool yields; }` + `toType`（定数なら畳み込み、非定数なら `CAST_*` ノード挿入）
 - `IntermediateStack/Script/Representation` — `stack`, `isProcedure`, `procedureVariant`, `arguments`, `isWarp`, `yields`, `warpTimer`, `dependedProcedures`, `executableHat`, `topBlockId`
 
 ### 6.3 IRGen（irgen.js の移植）
+
 - `ScriptTreeGenerator::descendInput` / `descendStackedBlock` / `walkStack` / `walkHat` / `descendSubstack` / `descendVariable` / `descendCompatLayerInput`/`descendCompatLayerStack` / `getProcedureInfo` / `analyzeLoop` / `readTopBlockComment` を C++ 化
 - ハット処理: `edgeActivated` → `HAT_EDGE`、predicate → `HAT_PREDICATE`、`stackClick` → compat 層へ
 - 手続き variant: `"W"+code`（warp）`"Z"+code`（非warp）。`dependedProcedures` 推移閉包を `IRGenerator::generate` で処理、`yields` 固定点反復（`analyzeScript`）
 
 ### 6.4 IROptimizer（iroptimizer.js の移植）
+
 - `TypeState { varId → InputType }` の前方向解析。`clear/clone/mutate/or/after/overwrite/setVariableType/getVariableType` を移植
 - 全 `OP_*` の結果型規則（`getInputType`）と、スタックブロック後の state 伝播（`optimize` エントリ側）を移植
 - `entryState/exitState` を各 `IntermediateStackBlock` に保存 —— JIT 側で「その入力が実行時に取りうる型」を参照
@@ -314,27 +335,31 @@ using ScriptFn = void (*)(JitCtx*);
 - reporter 手続き（`procedures_return`）は `Value` を返す関数にして呼び出し側で利用
 
 ### 7.2 `yield` の lowering
+
 ```
 xyo_yield(ctx):
     ctx->stuckCounter = 0
     fiber_switch(ctx->thread->fiber, scheduler_fiber)
 ```
+
 - JIT からは extern "C" 関数 `xyo_yield` を呼ぶだけ（引数は ctx のみ、常に `attributes(noinline)` で LLVM に最適化させない）
 - `yieldNotWarp` → `if (!isWarp) xyo_yield(ctx)`、IR の `isWarp` はコンパイル時定数なので warp 関数では命令自体を出さない
 - `yieldStuckOrNotWarp` → `if (isStuck(ctx)) xyo_yield(ctx)`。`isStuck` はインライン: `++stuckCounter==100` で `sequencer.timer > 500ms` を見る（jsexecute と同一ロジック）
 
 ### 7.3 型別 lowering の指針（最重要の性能領域）
+
 `descendInput` で IR `InputType` を見て LLVM 型を選択:
 
-| InputType が含むもの | 生成する LLVM 値 |
-|---|---|
-| `NUMBER` 確定（`isAlwaysType(NUMBER)`） | `double`（生の f64、ボックス化しない） |
-| `BOOLEAN` 確定 | `i1` |
-| `STRING` 確定 | `SStr*`（`ptr`、GC 管理） |
-| `COLOR` 確定 | `[3 x double]` or タグ化カラー（最終は `u64` boxed） |
-| 混合/不明 | `u64` NaN-boxed `Value` |
+| InputType が含むもの                    | 生成する LLVM 値                                     |
+| --------------------------------------- | ---------------------------------------------------- |
+| `NUMBER` 確定（`isAlwaysType(NUMBER)`） | `double`（生の f64、ボックス化しない）               |
+| `BOOLEAN` 確定                          | `i1`                                                 |
+| `STRING` 確定                           | `SStr*`（`ptr`、GC 管理）                            |
+| `COLOR` 確定                            | `[3 x double]` or タグ化カラー（最終は `u64` boxed） |
+| 混合/不明                               | `u64` NaN-boxed `Value`                              |
 
 `toType` で必要になった `CAST_*` も同じく:
+
 - `CAST_NUMBER` on NUMBER → no-op
 - `CAST_NUMBER` on BOOLEAN → `select`
 - `CAST_NUMBER` on STRING/ANY → `xyo_rt_to_number` 呼び出し（中に fast-path インライン化可）
@@ -344,6 +369,7 @@ xyo_yield(ctx):
 - 定数なら irgen の `toType` がコンパイル時に畳み込み済み
 
 演算:
+
 - `OP_ADD/SUBTRACT/MULTIPLY/DIVIDE` on NUMBER → `fadd`/`fsub`/`fmul`/`fdiv`。結果型は `iroptimizer` の規則で `NUMBER`/`NUMBER_OR_NAN` を推論し、NaN 生成可能性があるときのみ `xyo_canonicalize` 挿入
 - `OP_MOD` → `fmod`+`fadd` 条件分岐（Scratch は floored）
 - `OP_ABS/FLOOR/.../POW_10` → `fabs`, `floor`, `ceil`, `sqrt`, `sin`, `cos`, `tan`（`xyo_rt_tan` で ±90/270 の ∞ 処理）, `asin`, `acos`, `atan`, `log`, `log10`, `exp`, `pow(10,x)` の libm 呼び出し（`llvm.*` intrinsic または `xyo_rt_*`）
@@ -360,6 +386,7 @@ xyo_yield(ctx):
 - `OP_RANDOM` → int/float 版に分岐（`useInts`/`useFloats` ヒントをそのまま使う）
 
 ### 7.4 スタックブロック lowering（jsgen の対応表）
+
 - `CONTROL_IF_ELSE` → `br` + 各 substack を `descendStack`、マージ点は PHI
 - `CONTROL_REPEAT`/`CONTROL_FOR`/`CONTROL_WHILE`/`forever` → ループ `br`。非 warp で末尾 `yield`（`yieldLoop`）、warpTimer フラグなら `yieldStuckOrNotWarp`
 - `CONTROL_WAIT` → `thread->timer = timer();` → `runtime.requestRedraw()` → `while (elapsed < ms) yield*;`
@@ -380,7 +407,9 @@ xyo_yield(ctx):
 - `DEBUGGER` → no-op or trap
 
 ### 7.5 変数/リスト参照の lowering
+
 `descendVariable` が返した `{scope, id, name, isCloud}` に基づき:
+
 - `scope == 'target'` → `ctx->varSlots[i]` 経由で `Variable*` をロード（スレッド作成時に `target->variables[id]` を解決済み）
 - `scope == 'stage'` → `ctx->stage->variables[id]` を同様にスレッド作成時に解決してスロットへ
 - 変数が存在しない場合（TW はここで**新規生成**して target/clones にも作る —— `_descendVariable` の末尾ロジックを移植）
@@ -388,6 +417,7 @@ xyo_yield(ctx):
 `VAR_GET` → `varSlots[i]->value` ロード、`VAR_SET` → `varSlots[i]->value = v` + cloud/dirty フラグ。
 
 ### 7.6 ORC JIT 基盤
+
 - `LLJIT`（`llvm::orc::LLJITBuilder`）+ `IRCompileLayer` + `ObjectLinkingLayer`（`RTDyldObjectLinkingLayer`）
 - モジュール: 1 スレッドの全スクリプト+手続きを 1 `LLVMModule` にまとめ、`ThreadLocalStorage`的に共有コンテキスト構造体でアクセス
 - シンボル解決: `DynamicLibrarySearchGenerator::GetForCurrentProcess` + `absoluteSymbols` で `xyo_rt_*` を公開。あるいは `LLJIT::getExecutionSession().intern()` で明示的に登録
@@ -397,6 +427,7 @@ xyo_yield(ctx):
 - **コンパイル失敗のフォールバック**: `tryCompile` で例外 → そのスクリプトは永続的に interpreter へ（`cachedCompileError` と同等の機構）
 
 ### 7.7 エッジハットと「直ちに一度実行」
+
 `startHats` が作ったスレッドはコンパイル済みなら `compilerExecute(thread)` をその場で一度呼ぶ（runtime.js:2263-2275）。これは `HAT_EDGE`/`HAT_PREDICATE` の評価まで進めて旧値を更新するためで、fiber resume 1 回で再現できる（fiber は初回 resume で entry から hat 部分を実行して `yield` で止まる）。
 
 ---
@@ -411,6 +442,7 @@ JIT で直接コンパイルしないブロック（= compat 層対象）を含�
 4. `tw nocompile` 指定スクリプト
 
 構造:
+
 - `engine/execute.cpp`（TW の `execute.js` 相当）: `BlockCached` キャッシュ + `handleReport` + promise/非同期待ち
 - **`BlockCached._ops` のフラット化を採用**（execute.js:289-387）: 各ブロックについて、子 reporter を前置順に展開した平坦なオペ列を事前構築しておき、実行時は配列を回すだけ。引数は `argValues` テーブル（field は構築時に焼き込み、reporter の結果は `_parentKey`/`_parentValues` リンク経由で書き戻す）。Promise 中断時は `currentStackFrame.reported`（実行済み op の値一覧）と `reporting`（中断した op id）を保存し、resume 時に argValues へ thaw + op インデックス復帰する
 - `BROADCAST_INPUT` は `{id, name}` 構造を持つ特殊ケース（reporter 挿入時は name に toString して id=null）
@@ -440,7 +472,9 @@ compat-blocks.js の一覧は「JIT が直接 lowering しない opcode」リス
 ## 10. レンダラ境界
 
 ### 10.1 インターフェース（VM が呼ぶもののみ）
+
 `IRenderer` 抽象クラス。呼ばれるメソッド（§レポート参照、主なもの）:
+
 - ライフサイクル: `createDrawable/destroyDrawable`, `setLayerGroupOrdering`, `setStageSize`, `draw`, `resize`
 - 変形・見た目: `updateDrawable{Position,DirectionScale,Visible,SkinId,Effect}`, `setDrawableOrder/getDrawableOrder`, `updateDrawableSkinId`
 - スキン: `createBitmapSkin/createSVGSkin/createPenSkin/createTextBubbleSkin`, `update{Bitmap,SVG}Skin`, `getSkinSize/getCurrentSkinSize`, `getSkinRotationCenter`, `getSkinMightBeMissing/updateSkinMightBeMissing`, `setPrivateSkinAccess`
@@ -450,12 +484,14 @@ compat-blocks.js の一覧は「JIT が直接 lowering しない opcode」リス
 - `offscreenTouching`, `useHighQualityPen`, `snapshot`
 
 ### 10.2 実装方針
+
 - `NullRenderer`: ヘッドレス・テスト用。CPU でシルエット/タッチングを完全に実装（GPU 不要）。ピクセルはスキン生成時に CPU 側にも保持
 - `GL33Renderer`: scratch-render の構造を OpenGL 3.3 core に移植。GLSL ES → GLSL 330 変換（`texture2D`→`texture` 等）、premultiplied alpha、EFFECT_INFO の uniform 対応、MIP スキンキャッシュ、pen FBO、text-bubble スキン
 - **シルエット/タッチングは CPU で統一実装**し、Null/GL で共有（正確な互換性には GPU readback より CPU ウォークのほうが簡単で移植性が高い）
 - SVG スキン: 自前ラスタライズ or `lunasvg` + `scratch-svg-renderer` の quirk 修正を C++ に移植
 
 ### 10.3 座標系
+
 Scratch 座標 x ∈ [-240,240], y ∈ [-180,180]（480×360 ステージ）。`Runtime.STAGE_WIDTH/HEIGHT` 480/360。`bitmapResolution`（スキン実解像度倍率）はコスチューム毎に保持。
 
 ### 10.4 実装済み: SDL2 レンダラ（`src/render/`）
@@ -523,15 +559,15 @@ SDL2 が無い環境では `XYO_HAVE_SDL2` 未定義でヘッドレスのみビ�
 
 `runtime.ioDevices` テーブルを C++ 実装:
 
-| device | メソッド | 実装ノート |
-|---|---|---|
-| `clock` | `projectTimer`, `resetProjectTimer`, `pause/resume` | ステップ毎に `currentMSecs` から算出 |
-| `keyboard` | `postData`, `getKeyIsDown`, `getLastKeyPressed` | キー正規化（数字→ASCII、`KEY_NAME` マッピング、TW 拡張キー）を移植 |
-| `mouse` | `postData`, `getClientX/Y`, `getScratchX/Y`, `getIsDown`, `getButtonIsDown` | `miscLimits` で int 丸め。クリックで hat 起動 |
-| `mouseWheel` | `postData` | `event_whenkeypressed` に `up/down arrow` を送る |
-| `userData` | `postData`, `getUsername` | 簡易 string |
-| `video` | `postData`, `enableVideo`, `getFrame`, `setPreviewGhost`, `mirror` | 初期はスタブ（videoSensing 拡張対応時に実装） |
-| `cloud` | `setProvider`, `postData`, `request{Create,Update,Rename,Delete}Variable`, `clear` | 外部プロバイダへのコールバック IF のみ |
+| device       | メソッド                                                                           | 実装ノート                                                         |
+| ------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `clock`      | `projectTimer`, `resetProjectTimer`, `pause/resume`                                | ステップ毎に `currentMSecs` から算出                               |
+| `keyboard`   | `postData`, `getKeyIsDown`, `getLastKeyPressed`                                    | キー正規化（数字→ASCII、`KEY_NAME` マッピング、TW 拡張キー）を移植 |
+| `mouse`      | `postData`, `getClientX/Y`, `getScratchX/Y`, `getIsDown`, `getButtonIsDown`        | `miscLimits` で int 丸め。クリックで hat 起動                      |
+| `mouseWheel` | `postData`                                                                         | `event_whenkeypressed` に `up/down arrow` を送る                   |
+| `userData`   | `postData`, `getUsername`                                                          | 簡易 string                                                        |
+| `video`      | `postData`, `enableVideo`, `getFrame`, `setPreviewGhost`, `mirror`                 | 初期はスタブ（videoSensing 拡張対応時に実装）                      |
+| `cloud`      | `setProvider`, `postData`, `request{Create,Update,Rename,Delete}Variable`, `clear` | 外部プロバイダへのコールバック IF のみ                             |
 
 `postIOData(device, json)` で外部から入力を注入（GUI シェル・テストハーネス用）。
 
@@ -554,6 +590,7 @@ SDL2 が無い環境では `XYO_HAVE_SDL2` 未定義でヘッドレスのみビ�
 - `meta.platform` 不一致 → `PLATFORM_MISMATCH` イベント（ログのみ）
 
 ### アセットパイプライン
+
 - `loadCostume`: `dataFormat` `svg` → `createSVGSkin`、`png/jpg/bmp/gif` → `createBitmapSkin`。`bitmapResolution`（既定 2）、`rotationCenter` を適用。失敗時はデフォルトコスチューム
 - `loadSound`: `mp3|wav` → オーディオエンジンで decode → `soundBank` へ。失敗時はデフォルト音
 
@@ -677,17 +714,17 @@ xyo-cpp/
 
 ## 17. ロードマップ
 
-| Phase | 内容 | 完了条件 |
-|---|---|---|
-| M0 | ビルド骨組み + Value/SStr/SList + GC | 全 unit test 通過 |
-| M1 | cast/jsnum（double-conversion 統合）+ 比較行列 | `tw-comparison-matrix` 的 fixture を自前で全パス |
-| M2 | sb3 ローダ + BlockModel + インタプリタ（全コアブロック） | `test/fixtures/execute` の interpreter run で一致 |
-| M3 | sequencer/thread/fiber + ハット/イベント/クローン/warp 意味論 | 同上 + スケジューリング fixture 一致 |
-| M4 | NullRenderer（CPU シルエット/タッチング/pen CPU）| ヘッドレスで touching が動く |
-| M5 | IRGen + IROptimizer 移植 | スナップショット fixture で IR 一致 |
-| M6 | LLVMGen + LLJIT + rt ABI | コンパイル済みスクリプトがインタプリタと一致 |
-| M7 | GL33Renderer + audio + SDL shell | 実プロジェクトが動く |
-| M8 | 差分ハーネス整備・ファズ・ベンチ | ベンチで TW 比 2x+ |
+| Phase | 内容                                                          | 完了条件                                          |
+| ----- | ------------------------------------------------------------- | ------------------------------------------------- |
+| M0    | ビルド骨組み + Value/SStr/SList + GC                          | 全 unit test 通過                                 |
+| M1    | cast/jsnum（double-conversion 統合）+ 比較行列                | `tw-comparison-matrix` 的 fixture を自前で全パス  |
+| M2    | sb3 ローダ + BlockModel + インタプリタ（全コアブロック）      | `test/fixtures/execute` の interpreter run で一致 |
+| M3    | sequencer/thread/fiber + ハット/イベント/クローン/warp 意味論 | 同上 + スケジューリング fixture 一致              |
+| M4    | NullRenderer（CPU シルエット/タッチング/pen CPU）             | ヘッドレスで touching が動く                      |
+| M5    | IRGen + IROptimizer 移植                                      | スナップショット fixture で IR 一致               |
+| M6    | LLVMGen + LLJIT + rt ABI                                      | コンパイル済みスクリプトがインタプリタと一致      |
+| M7    | GL33Renderer + audio + SDL shell                              | 実プロジェクトが動く                              |
+| M8    | 差分ハーネス整備・ファズ・ベンチ                              | ベンチで TW 比 2x+                                |
 
 ---
 

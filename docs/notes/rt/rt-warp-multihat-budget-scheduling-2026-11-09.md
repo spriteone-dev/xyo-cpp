@@ -6,10 +6,10 @@ RT-001 の 1 MiB GC ソフト予算では、LLVM Fiber を `AfterLoopBody` で�
 
 2 本の緑の旗スクリプトを実際に実行して検出した。1 本目は declared-warp 手続き内で 17,000 回の Unicode 文字列結合と `x += 1` を繰り返す。2 本目は共有変数 `x` を `y` に記録し、別ケースではさらに `x=777` と書き込む。
 
-| ケース | Interpreter / budgetなし Eager | 修正前 budget=1MiB | 修正後 budget=1MiB |
-| --- | --- | --- | --- |
-| 読み取りのみ | x=17000, y=17000 | x=17000, y=14208 | x=17000, y=17000 |
-| 読み取り後に書き込み | x=777, y=17000 | x=3569, y=14208 | x=777, y=17000 |
+| ケース               | Interpreter / budgetなし Eager | 修正前 budget=1MiB | 修正後 budget=1MiB |
+| -------------------- | ------------------------------ | ------------------ | ------------------ |
+| 読み取りのみ         | x=17000, y=17000               | x=17000, y=14208   | x=17000, y=17000   |
+| 読み取り後に書き込み | x=777, y=17000                 | x=3569, y=14208    | x=777, y=17000     |
 
 修正前のデオプトでは `adopted=1`、GC回収も正常だったため、単一スクリプトの最終状態だけでは検出できなかった。
 
@@ -20,7 +20,7 @@ RT-001 の 1 MiB GC ソフト予算では、LLVM Fiber を `AfterLoopBody` で�
 `src/engine/sequencer.cpp` の `Sequencer::stepThread` に限定。
 
 1. **移行成功時**：`budgetRequest && adopted && restored warpMode` の場合、Fiber の解放とGC後に `stepThreadBound(thread, 0)` を同じ scheduler pass で呼ぶ。リスタートの際に新たな 500 ms を付与せず、同一 steady clock の場合は `thread.warpTimer` の開始時刻を `sequencer.timer.startTime()` に揃える。warp期限を過ぎれば Interpreter 側の通常のループラッチが yield する。
-2. **移行失敗時**：`budgetRequest && JitCtx::isWarp` を復帰証明とは独立に中断直後に記録する。証明が失敗したなら、元の *live native Fiber* を1回だけ `jitStepThread(thread)` で同じ scheduler pass 内に続行する。native 内の通常warp期限・明示的 yield はそのまま残る。既存の `nativeGcSoftBudgetAttempted` one-shot フラグにより、同じGC予算を繰り返し要求しない。
+2. **移行失敗時**：`budgetRequest && JitCtx::isWarp` を復帰証明とは独立に中断直後に記録する。証明が失敗したなら、元の _live native Fiber_ を1回だけ `jitStepThread(thread)` で同じ scheduler pass 内に続行する。native 内の通常warp期限・明示的 yield はそのまま残る。既存の `nativeGcSoftBudgetAttempted` one-shot フラグにより、同じGC予算を繰り返し要求しない。
 3. **非warpへの影響を避ける**：両方ともメモリ予算による割り込みで、かつ現在実行中のwarp状態のときに限る。テスト用のNth-deopt、非warpループの通常yield、正当なwaitやwarp期限でのyieldは変更しない。
 
 SSA/GCの証明は緩和していない。SSA/Source が不正な場合は常にデオプトを拒否し、native Fiber が終了するまでGCを行わない。

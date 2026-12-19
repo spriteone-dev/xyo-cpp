@@ -8,7 +8,7 @@ Pipeline: Interpreter -> HotSpot decision -> shared ScratchCompilationUnit -> (w
 
 ## Build
 
-~~~sh
+```sh
 source "$HOME/.emsdk/emsdk_env.sh"
 emcmake cmake -S . -B build-wasm-hotspot -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
@@ -20,7 +20,7 @@ cmake --build build-wasm-hotspot --target xyo-cli -j4
 XYO_HOT_INVOCATIONS=1 XYO_JIT_VERBOSE=1 \
   node web/xyo-node.mjs build-wasm-hotspot/xyo.js \
   run project.sb3 --jit hotspot --frames 20
-~~~
+```
 
 The SDK linker must have a writable Emscripten cache (EM_CACHE). The WASM bridge is enabled automatically for the wasm JIT backend.
 
@@ -52,13 +52,13 @@ XYO_WASM_HOT_EMITTER=auto prefers Binaryen when available and otherwise emits va
 
 ## Regression
 
-~~~sh
+```sh
 python3 tests/differential/wasm_hotspot_integration.py \
   build-wasm-hotspot/xyo.js --out build-wasm-hotspot --llvm build/xyo
 python3 tests/differential/wasm_compat_fuzz.py \
   build-wasm-hotspot/xyo.js --out build-wasm-hotspot --llvm build/xyo --cases 128
 node web/xyo-node.mjs build-wasm-hotspot/xyo.js wasm-selftest
-~~~
+```
 
 The integration tests compare WASM HotSpot, Interpreter and optionally the native LLVM JIT on mathop operations (including NaN/infinity, unknown menu values and loop-body combinations) and numerical scripts, if/else, all four single-loop forms, broadcast and broadcast-and-wait event dispatch, string/NaN guard fallback, inter-thread type changes, and exact mid-loop/suffix interpreter continuation. Typed string joins and lexical comparisons are now compiled. Unsupported general procedures and waits are handled by hybrid interpreter regions, retaining exact scheduler behavior. Numeric list operations, string length and nonrecursive warp calls have separate regression tests. The deterministic seed-based test also exercises nested arithmetic, sequential loops and modulo, including NaN-to-number conversion and floating-point remainder precision. During fuzzing, a bug was found in loop-module construction: moving slotIds prematurely made the modulo host scratch area alias a Scratch variable. Segment compilation now retains its slot metadata until all loop modules have been emitted.
 
@@ -168,12 +168,11 @@ headless scratch-bench parity output matched all 2123 checks in interpreter,
 builtin WASM and Binaryen modes; the 224 graphical checks that cannot pass
 headlessly do not establish full graphical compatibility.
 
-
 ## Typed list and procedure arguments (continued November 7)
 
 The WASM transaction journal for list variables now preserves full Scratch
 Value tags. Reading an item returns its original string, boolean, number
-or color; only numeric *consumers* perform Scratch ToNumber conversion.
+or color; only numeric _consumers_ perform Scratch ToNumber conversion.
 Append, insert, replace, delete and clear retain speculative order and
 roll back atomically. Contains and indexOf call Scratch's runtime equality
 logic, including the intentional difference between SameValueZero
@@ -213,7 +212,6 @@ outputs matched. Graphics tests require an actual renderer. This does not
 establish complete LLVM JIT parity; arbitrary recursion, general
 suspension, arbitrary reporter side effects and rendering/sound are
 outside the direct WASM coverage.
-
 
 ## Interpreter-owned nested WASM continuation (experimental)
 

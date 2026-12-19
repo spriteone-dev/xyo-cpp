@@ -24,6 +24,7 @@ LLVM 23 ORC `LLJIT` の **実際の `ResourceTracker`** と `libunwind` の動�
 この単体テストは**意図的に10バイト前後の小さなleaf関数**を生成し、実験的な登録の探索区間を最大256バイトに制限することで、別のコード割当領域と重なるのを防ぐ。これは本番JITで任意の手続きに適用できるFDE区間の取得ロジックではない。
 
 追加CTest：
+
 - `xyo-rt001-orc-fde-resource-tracker-smoke`
 - `xyo-rt001-orc-fde-resource-tracker-less-smoke`
 - `xyo-rt001-orc-fde-resource-tracker-none-smoke`
@@ -38,6 +39,7 @@ LLVM 23 ORC `LLJIT` の **実際の `ResourceTracker`** と `libunwind` の動�
 このディレクトリでCMake configure・新CTest対象のビルド・実際のCTest実行に成功。対象3件がすべてPASSし、所要時間は全体で0.05秒だった。
 
 ログ：
+
 - `build/rt001-orc-resource-tracker/cmake-config.log`
 - `build/rt001-orc-resource-tracker/cmake-build.log`
 - `build/rt001-orc-resource-tracker/ctest.log`

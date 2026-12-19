@@ -9,17 +9,17 @@ Manim Community 0.22.1、1280×720、30fps、H.264で作成。
 
 ## 内容
 
-| 時間の目安 | テーマ |
-|---|---|
-| 0:00–0:05 | xyo-cppの紹介 |
-| 0:05–0:12 | SB3 → Source IR → Runtime |
-| 0:12–0:19 | Interpreter / Eager / HotSpot |
-| 0:19–0:26 | LLVM IR → O3 → ORC JIT |
-| 0:26–0:33 | Sequencer / Fiber / yield |
-| 0:33–0:40 | 型ガードとScratch互換の処理へのフォールバック |
-| 0:40–0:46 | 非同期コンパイルと限定的OSR（試験機能） |
-| 0:46–0:53 | LLVM JIT・WASM・AOTの違い |
-| 0:53–0:58 | まとめ |
+| 時間の目安 | テーマ                                        |
+| ---------- | --------------------------------------------- |
+| 0:00–0:05  | xyo-cppの紹介                                 |
+| 0:05–0:12  | SB3 → Source IR → Runtime                     |
+| 0:12–0:19  | Interpreter / Eager / HotSpot                 |
+| 0:19–0:26  | LLVM IR → O3 → ORC JIT                        |
+| 0:26–0:33  | Sequencer / Fiber / yield                     |
+| 0:33–0:40  | 型ガードとScratch互換の処理へのフォールバック |
+| 0:40–0:46  | 非同期コンパイルと限定的OSR（試験機能）       |
+| 0:46–0:53  | LLVM JIT・WASM・AOTの違い                     |
+| 0:53–0:58  | まとめ                                        |
 
 ## 再レンダリング
 

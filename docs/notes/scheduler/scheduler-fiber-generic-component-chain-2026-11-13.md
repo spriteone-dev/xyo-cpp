@@ -29,11 +29,11 @@ Stage x/y/zからなる3本のスクリプト（各40,000回、最後に値をli
 JIT=eager、CPU16固定、元のReleaseバイナリ、20組ON/OFF交互測定。
 最終リスト出力 `22857` は全40回の試行で完全一致。
 
-| 指標 | OFF | ON |
-|---|---:|---:|
-| 中央値 | 135.626ms | 131.712ms |
-| 対応ペア速度比 | — | **1.0291倍** |
-| 改善組数 | — | **17/20** |
+| 指標           |       OFF |           ON |
+| -------------- | --------: | -----------: |
+| 中央値         | 135.626ms |    131.712ms |
+| 対応ペア速度比 |         — | **1.0291倍** |
+| 改善組数       |         — |    **17/20** |
 
 ベンチスクリプト:
 `build-scheduler-rewrite-20261111/fiber-20261113/bench-generic-chain-20pairs.py`。
@@ -52,16 +52,16 @@ SB3ジェネレータ: `build-scheduler-rewrite-20261111/fiber-20261113/bench-ge
 Scratchブロック本体は変更しない。CPU16固定・Eager・同一バイナリ・
 12組OFF/ON交互測定。スコアは大きいほど良い。
 
-| カーネル | 対応ペア速度比ON/OFF | ON勝利 |
-|---|---:|---:|
-| sched_looptick | 0.99624倍 | 5/12 |
-| sched_pingpong | 0.98912倍 | 4/12 |
-| sched_restart | 0.98730倍 | 2/12 |
-| sched_clonechurn | 0.99089倍 | 5/12 |
-| sched_threads | 1.00627倍 | 7/12 |
-| sched_fanout | 1.00235倍 | 5/12 |
-| sched_fanwait | 0.99947倍 | 6/12 |
-| sched_waituntil | 0.98336倍 | 6/12 |
+| カーネル         | 対応ペア速度比ON/OFF | ON勝利 |
+| ---------------- | -------------------: | -----: |
+| sched_looptick   |            0.99624倍 |   5/12 |
+| sched_pingpong   |            0.98912倍 |   4/12 |
+| sched_restart    |            0.98730倍 |   2/12 |
+| sched_clonechurn |            0.99089倍 |   5/12 |
+| sched_threads    |            1.00627倍 |   7/12 |
+| sched_fanout     |            1.00235倍 |   5/12 |
+| sched_fanwait    |            0.99947倍 |   6/12 |
+| sched_waituntil  |            0.98336倍 |   6/12 |
 
 原データ:
 build-scheduler-rewrite-20261111/fiber-20261113/bench-generic-chain-scratchbench/results.json
@@ -72,10 +72,10 @@ genericComponentCandidates はグラフ構築後の単一グループ数、
 genericComponentChained はすべての実行時検証を通過して実際に
 resumeChain できた回数、genericComponentThreads はその総Thread数。
 
-| 対象 | 候補 | chain成立 | chain Thread |
-|---|---:|---:|---:|
-| 循環依存SB3（3 scripts, 40,000 repeat） | 40,003 | 40,002 | 120,004 |
-| ScratchBench scheduler suite全8項目 | 0 | 0 | 0 |
+| 対象                                    |   候補 | chain成立 | chain Thread |
+| --------------------------------------- | -----: | --------: | -----------: |
+| 循環依存SB3（3 scripts, 40,000 repeat） | 40,003 |    40,002 |      120,004 |
+| ScratchBench scheduler suite全8項目     |      0 |         0 |            0 |
 
 したがって実ScratchBenchでは今回の新しい分岐に一度も入っておらず、
 0.98〜1.01倍の差は外部負荷・測定誤差等の範囲と考えるべき。

@@ -37,7 +37,7 @@ high clone-churn workloads with many concurrent Threads.
 - `Runtime::startFreshCloneHats(Target*)` reuses the existing
   cached `Blocks::getRuntimeScripts("control_start_as_clone")`,
   creates the same Threads in the same script order, and initializes
-  interpreter hats only after *all* Threads have been spawned.
+  interpreter hats only after _all_ Threads have been spawned.
 - A single-hat hot path directly starts the Thread and avoids
   allocating a transient vector of Thread pointers.
 - `Target::makeClone()` uses the specialized route only when
@@ -81,20 +81,20 @@ First implementation (generic multiple-hat vector path):
 After the single-hat no-allocation specialization:
 `build-scheduler-rewrite-20261111/sched-clone-hats-fast-single-20261112/results.json`
 
-| Case | OFF median ops/ms | ON median ops/ms | Paired ON/OFF | ON wins |
-| --- | ---: | ---: | ---: | ---: |
-| sched_looptick | 3535.95 | 3542.11 | 0.9990x | 2/6 |
-| sched_pingpong | 429.47 | 431.95 | 0.9969x | 4/6 |
-| sched_restart | 1126.18 | 1128.91 | 1.0018x | 4/6 |
-| **sched_clonechurn** | **380.22** | **419.75** | **1.0928x** | **6/6** |
-| sched_threads | 10497.60 | 10455.01 | 0.9901x | 2/6 |
-| sched_fanout | 769.86 | 778.60 | 1.0117x | 5/6 |
-| sched_fanwait | 763.83 | 766.67 | 1.0050x | 5/6 |
-| sched_waituntil | 3696.13 | 3714.13 | 1.0063x | 5/6 |
+| Case                 | OFF median ops/ms | ON median ops/ms | Paired ON/OFF | ON wins |
+| -------------------- | ----------------: | ---------------: | ------------: | ------: |
+| sched_looptick       |           3535.95 |          3542.11 |       0.9990x |     2/6 |
+| sched_pingpong       |            429.47 |           431.95 |       0.9969x |     4/6 |
+| sched_restart        |           1126.18 |          1128.91 |       1.0018x |     4/6 |
+| **sched_clonechurn** |        **380.22** |       **419.75** |   **1.0928x** | **6/6** |
+| sched_threads        |          10497.60 |         10455.01 |       0.9901x |     2/6 |
+| sched_fanout         |            769.86 |           778.60 |       1.0117x |     5/6 |
+| sched_fanwait        |            763.83 |           766.67 |       1.0050x |     5/6 |
+| sched_waituntil      |           3696.13 |          3714.13 |       1.0063x |     5/6 |
 
 The 9.28% improvement is repeatable on clonechurn.
 Other non-clone kernel changes are small and include measurement
-noise. A broad 9% speedup is *not* claimed.
+noise. A broad 9% speedup is _not_ claimed.
 
 ## Correctness
 
@@ -124,7 +124,7 @@ files.
   replacement and thread identity/compiled-script reuse.
 - `sched_clonechurn`: further cost is actual Target allocation
   and copy, status/Thread bookkeeping, clone dispatch and disposal.
-  Profiling the *remainder* after removing generic start-hat scans
+  Profiling the _remainder_ after removing generic start-hat scans
   is needed before modifying it.
 - `sched_looptick` measures native time/reporting and JIT loop
   throughput, not necessarily scheduler ready-queue overhead.

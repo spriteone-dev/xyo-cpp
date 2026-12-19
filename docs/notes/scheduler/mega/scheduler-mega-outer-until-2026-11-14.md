@@ -109,11 +109,11 @@ Its score is the number of receptions divided by total process wall-time
 (including startup and LLVM compilation). Use it for exploratory
 path comparisons, **not** for a definitive fixed-work throughput speedup.
 
-| Metric | Old native Fiber | New outer Mega |
-| --- | ---: | ---: |
-| Median receptions/process-ms | 353.859 | 327.923 |
-| Paired geomean score ratio | — | **0.92195×** |
-| Mega score wins | — | **0/16** |
+| Metric                       | Old native Fiber | New outer Mega |
+| ---------------------------- | ---------------: | -------------: |
+| Median receptions/process-ms |          353.859 |        327.923 |
+| Paired geomean score ratio   |                — |   **0.92195×** |
+| Mega score wins              |                — |       **0/16** |
 
 This demonstrates no case for default enablement.
 Recorded results:
@@ -145,15 +145,14 @@ binding validation at each externally visible side effect.
 
 No commit, reset, stash, or push of other agents' changes.
 
-
 ## Final regression and genuine ScratchBench fallback
 
 Same final Release binary with the existing Mega β flags identical
 in both runs, toggling ONLY `XYO_JIT_MEGA_UNTIL_OUTER`:
 
-| Configuration | Scheduler | E2E | Exit |
-| --- | ---: | ---: | ---: |
-| Outer-until ON | **803/803 PASS** | **99/99 PASS** | **0** |
+| Configuration   |        Scheduler |            E2E |  Exit |
+| --------------- | ---------------: | -------------: | ----: |
+| Outer-until ON  | **803/803 PASS** | **99/99 PASS** | **0** |
 | Outer-until OFF | **783/783 PASS** | **99/99 PASS** | **0** |
 
 Source-proven focused native test: **109/109 PASS**.

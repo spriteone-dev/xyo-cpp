@@ -22,11 +22,11 @@ This optimization applies generically to eligible Scratch list writes, not to th
 
 Machine: i7-12700, same native Release build, 30fps, HotSpot, no source changes to benchmark. Rates are ops/ms. The isolated Fractch diagnostic writes a deterministic checksum **53** in every trial.
 
-| Measurement | Old checked path | New guarded fast path | Improvement |
-|---|---:|---:|---:|
-| Initial isolated sample, 5 runs each | 23.68 | 25.64 | +8.3% |
-| Final exact-source A/B, 12 alternating pairs | 23.6455 | 25.6985 | **+8.68%** |
-| Whole original 47-case suite, 1 run each | 12,890.385 | 14,573.564 | **+13.06%** |
+| Measurement                                  | Old checked path | New guarded fast path | Improvement |
+| -------------------------------------------- | ---------------: | --------------------: | ----------: |
+| Initial isolated sample, 5 runs each         |            23.68 |                 25.64 |       +8.3% |
+| Final exact-source A/B, 12 alternating pairs |          23.6455 |               25.6985 |  **+8.68%** |
+| Whole original 47-case suite, 1 run each     |       12,890.385 |            14,573.564 | **+13.06%** |
 
 Raw isolated tuning: `build/perf-life-flags.{json,log}`; 11 flag/storage options were compared, with no other consistent wins. Final same-binary paired A/B: `build/perf-life-default-ab.{json,log}`. The full-suite ON/OFF comparison used the old explicit `XYO_JIT_REPLACE_NO_NULL=1` and `=0` forms (prior to narrowing the safety condition); the original `app_life` lists are statically known and satisfy the new guard, so they take the same fast path.
 
@@ -39,7 +39,7 @@ Saved five-rival comparison of the ON run: `scratch-bench/results/perf-life-null
 
 - Native `cmake --build build-clone-perf --target xyo xyo-tests -j4`: **PASS**. Isolated build dir avoids races with other agents.
 - Default `ctest --test-dir build-clone-perf --output-on-failure -R '^xyo-tests$'`: **1/1 PASS, 82.33s** (system has other active agents).
-- ScratchBench GUI parity, default JIT: **2123/2123 = 100.0%** with source hash `aeaa86a89eca6afe`, log `build/perf-life-default-parity.log` and result `scratch-bench/results/perf-life-default-parity-20261108`. The parity result reflects *all* changes in the concurrently modified shared checkout, not solely this patch.
+- ScratchBench GUI parity, default JIT: **2123/2123 = 100.0%** with source hash `aeaa86a89eca6afe`, log `build/perf-life-default-parity.log` and result `scratch-bench/results/perf-life-default-parity-20261108`. The parity result reflects _all_ changes in the concurrently modified shared checkout, not solely this patch.
 - Historical-path test `XYO_JIT_REPLACE_NO_NULL=0` CTest: PASS 1/1 (48.61s), log `build/perf-life-optout-ctest.log`.
 - `git diff --check` passed for `src/jit/codegen.cpp`, `tests/unit/test_list_codegen_bounds.cpp`, and `tests/bench/algos/scratchbench_probe.py`.
 

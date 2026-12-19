@@ -33,17 +33,18 @@ agents' main codegen edits remain intact.
 
 Both features are enabled by default on eligible JIT float SSA loops.
 Rollback is available:
+
 - XYO_JIT_LOG_TABLE=0
 - XYO_JIT_EXP_TABLE=0
 - The existing XYO_JIT_POW10_TABLE=0 controls the prior MATH-007 table.
 
 ## Paired measurements (same binary, CPU12, ABBA groups)
 
-| Additional feature | Median ratio | Stable groups | Checksum |
-| --- | ---: | ---: | ---: |
-| ln integer table | 1.3348x | 8/8 | 718102 |
-| exp tenths table | 1.3387x | 4/8 | 718102 |
-| both together vs both disabled | 2.1189x | 2/8 | 718102 |
+| Additional feature             | Median ratio | Stable groups | Checksum |
+| ------------------------------ | -----------: | ------------: | -------: |
+| ln integer table               |      1.3348x |           8/8 |   718102 |
+| exp tenths table               |      1.3387x |           4/8 |   718102 |
+| both together vs both disabled |      2.1189x |           2/8 |   718102 |
 
 Only 2 combined groups satisfied the <=8% drift criterion, so the
 combined ratio cannot be treated as a precise causal estimate.
@@ -93,7 +94,7 @@ then deallocation of JitEngine::ScriptEntry unordered_map, followed
 by JitEngine destructor. The trace is in
 build/math008-crash-trace.err.
 
-The evidence isolates the crash from *enabling* the math table, but
+The evidence isolates the crash from _enabling_ the math table, but
 does not conclusively identify the underlying shared-tree bug.
 The reports were posted to RT-001 and IR-001 on tools/board.ts.
 Do not change those agents' in-flight code. Current HEAD is

@@ -89,11 +89,11 @@ Fiberの汎用置換、複数のScratch処理を同じPCで実行する方式、
 計測はCPU16固定、同一バイナリ・SB3、交互A/B、8組。
 スループット（大きいほど良い）。診断トレースはOFF。
 
-| 比較 | OFF中央値 | ON中央値 | ON/OFF対応ペア幾何平均 | ON勝利 |
-|---|---:|---:|---:|---:|
-| Mega直接更新に対しLLVM一括を追加 | 815.278 | 912.0075 | **1.1047x** | 7/8 |
-| 一括ORC生成をopt-in限定した最終ビルド | 867.8465 | 964.808 | **1.1021x** | 8/8 |
-| 通常JITに対しMega直接更新＋一括 | 664.8435 | 968.5445 | **1.4490x** | 8/8 |
+| 比較                                  | OFF中央値 | ON中央値 | ON/OFF対応ペア幾何平均 | ON勝利 |
+| ------------------------------------- | --------: | -------: | ---------------------: | -----: |
+| Mega直接更新に対しLLVM一括を追加      |   815.278 | 912.0075 |            **1.1047x** |    7/8 |
+| 一括ORC生成をopt-in限定した最終ビルド |  867.8465 |  964.808 |            **1.1021x** |    8/8 |
+| 通常JITに対しMega直接更新＋一括       |  664.8435 | 968.5445 |            **1.4490x** |    8/8 |
 
 2行目は`sched_pingpong`も同じプロジェクトで実行したペア。
 `sched_pingpong`はON/OFF=**1.0009x**、ほぼ不変（8組中4組勝利）。
@@ -105,6 +105,7 @@ Fiberの汎用置換、複数のScratch処理を同じPCで実行する方式、
 これは全受信Threadが最適化対象という意味ではなく、非適格なThreadは通常経路に残る。
 
 測定元データ:
+
 - `build-scheduler-rewrite-20261111/mega-bulk/sched-fanwait-bulk-ab/results.json`
 - `build-scheduler-rewrite-20261111/mega-bulk/sched-fanwait-bulk-final/results.json`
 - `build-scheduler-rewrite-20261111/mega-bulk/sched-normal-vs-bulk-ab/results.json`

@@ -17,6 +17,7 @@ XYO_STRING_STORAGE=rope XYO_STRING_LEAF=latin1 ./build/xyo run project.sb3
 ```
 
 Two independent options are supported:
+
 - `XYO_STRING_STORAGE=rope|flat|append-log` (existing policy)
 - `XYO_STRING_LEAF=utf16|latin1` (new policy, default utf16)
 
@@ -38,13 +39,13 @@ bytes; longer ASCII needle searches use BMH to avoid quadratic scanning.
 48-code-unit ASCII strings per mode, then reads a code unit and creates
 the first contiguous view. Both configurations returned the same checksum.
 
-| Metric | UTF-16 | Latin-1 | Difference |
-|---|---:|---:|---:|
-| GC payload bytes | 15,400,000 | 10,500,000 | -31.8% |
-| GC accounted allocated bytes | 17,000,000 | 12,099,274 | -28.8% |
-| Construction (2-run samples) | 8.5 ms | 5.6-5.7 ms | Faster |
-| `unitAt` 100k calls | 0.9-1.0 ms | 0.7-1.1 ms | Similar |
-| First `view` 100k calls | 0.9-1.0 ms | 3.9-4.0 ms | Slower |
+| Metric                       |     UTF-16 |    Latin-1 | Difference |
+| ---------------------------- | ---------: | ---------: | ---------: |
+| GC payload bytes             | 15,400,000 | 10,500,000 |     -31.8% |
+| GC accounted allocated bytes | 17,000,000 | 12,099,274 |     -28.8% |
+| Construction (2-run samples) |     8.5 ms | 5.6-5.7 ms |     Faster |
+| `unitAt` 100k calls          | 0.9-1.0 ms | 0.7-1.1 ms |    Similar |
+| First `view` 100k calls      | 0.9-1.0 ms | 3.9-4.0 ms |     Slower |
 
 The GC allocated bytes figure **does not include malloc-backed widened
 buffers** created on first `view`, so it is not a measurement of ultimate
@@ -60,19 +61,20 @@ independent processes per mode; timing excludes project load/JIT compile.
 Work multiplier 8. All projects checked their expected result. Samples
 are milliseconds rounded to a millisecond by Scratch timing.
 
-| Scratch workload | Rope UTF16 | Rope Latin1 | Flat UTF16 | Flat Latin1 | Append-log UTF16 | Append-log Latin1 |
-|---|---:|---:|---:|---:|---:|---:|
-| Self append | 3 | 3 | 34 | 23 | 10 | 10 |
-| Append + first letter | 9 | 9 | 34 | 24 | 13 | 13 |
-| Append + last letter | 4 | 5 | 33 | 24 | 13 | 13 |
-| Append + contains | 12 | 12 | 12 | 11 | 15 | 16 |
-| Fork/retain old string | 5 | 6 | 56 | 42 | 276 | 283 |
-| Random read after join | 7 | 8 | 6 | 7 | 7 | 8 |
-| Numeric suffix append | 3 | 3 | 33 | 23 | 10 | 10 |
-| Short dynamic join | 16 | 16 | 17 | 15 | 17 | 15 |
-| List contents | 4 | 5 | 4 | 5 | 4 | 5 |
+| Scratch workload       | Rope UTF16 | Rope Latin1 | Flat UTF16 | Flat Latin1 | Append-log UTF16 | Append-log Latin1 |
+| ---------------------- | ---------: | ----------: | ---------: | ----------: | ---------------: | ----------------: |
+| Self append            |          3 |           3 |         34 |          23 |               10 |                10 |
+| Append + first letter  |          9 |           9 |         34 |          24 |               13 |                13 |
+| Append + last letter   |          4 |           5 |         33 |          24 |               13 |                13 |
+| Append + contains      |         12 |          12 |         12 |          11 |               15 |                16 |
+| Fork/retain old string |          5 |           6 |         56 |          42 |              276 |               283 |
+| Random read after join |          7 |           8 |          6 |           7 |                7 |                 8 |
+| Numeric suffix append  |          3 |           3 |         33 |          23 |               10 |                10 |
+| Short dynamic join     |         16 |          16 |         17 |          15 |               17 |                15 |
+| List contents          |          4 |           5 |          4 |           5 |                4 |                 5 |
 
 Takeaways:
+
 - Rope is consistently strong for immutable, shared concatenation.
   Latin-1 has little effect on the Rope workload timings here.
 - The direct compact concatenation path cuts Flat append from 34 to 23ms

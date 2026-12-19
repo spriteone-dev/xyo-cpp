@@ -71,6 +71,7 @@ build/math010-final-log-parity.log (295 outputs per mode),
 build/math010-final-exp-parity.log (241 outputs per mode).
 
 ScratchBench parity, four execution configurations:
+
 - HotSpot JIT 2123/2123
 - Eager JIT 2123/2123
 - Interpreter 2123/2123
@@ -103,5 +104,5 @@ Log: build/math010-ctest.log.
 
 One caveat: external IR optimization already merges the old
 per-reporter globals before final machine-code emission; this task
-therefore mainly reduces *compiler IR construction and optimization
-work*, not the speed of executing a compiled Scratch loop.
+therefore mainly reduces _compiler IR construction and optimization
+work_, not the speed of executing a compiled Scratch loop.

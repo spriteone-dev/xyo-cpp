@@ -1,7 +1,7 @@
 {
   "name": "xyo-web",
-  "private": true,
   "version": "0.0.1",
+  "private": true,
   "type": "module",
   "scripts": {
     "dev": "node scripts/sync-docs.mjs && astro dev",

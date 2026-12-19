@@ -153,17 +153,17 @@ hybrid
 
 ### 4.1 コンポーネント一覧
 
-| コンポーネント | 役割 |
-|---|---|
-| Scratch Frontend | SB3 の JSON を解析し、Scratch AST/HIR に変換する |
-| Language Frontend | TypeScript などを HIR に変換する |
-| HIR | 構造化された高水準中間表現 |
-| MIR | 制御フロー・変数・スレッドを明示した中間表現 |
-| Optimizer | MIR 上で解析・最適化を行う |
-| Scratch Backend | MIR から Scratch ブロックまたは VM 命令列を生成する |
+| コンポーネント    | 役割                                                  |
+| ----------------- | ----------------------------------------------------- |
+| Scratch Frontend  | SB3 の JSON を解析し、Scratch AST/HIR に変換する      |
+| Language Frontend | TypeScript などを HIR に変換する                      |
+| HIR               | 構造化された高水準中間表現                            |
+| MIR               | 制御フロー・変数・スレッドを明示した中間表現          |
+| Optimizer         | MIR 上で解析・最適化を行う                            |
+| Scratch Backend   | MIR から Scratch ブロックまたは VM 命令列を生成する   |
 | Runtime Generator | Scratch 上に必要な VM・補助ブロック・リストを生成する |
-| Source Map | 変換前後の対応関係を保持する |
-| CLI | コンパイル、逆コンパイル、最適化、検証を実行する |
+| Source Map        | 変換前後の対応関係を保持する                          |
+| CLI               | コンパイル、逆コンパイル、最適化、検証を実行する      |
 
 ---
 
@@ -304,20 +304,20 @@ module ScratchProject {
 
 ### 7.2 MIR の主要要素
 
-| 要素 | 説明 |
-|---|---|
-| Module | プロジェクト全体 |
-| Target | ステージまたはスプライト |
-| Function | 関数またはカスタムブロック |
+| 要素         | 説明                                    |
+| ------------ | --------------------------------------- |
+| Module       | プロジェクト全体                        |
+| Target       | ステージまたはスプライト                |
+| Function     | 関数またはカスタムブロック              |
 | EventHandler | green flag、broadcast、clone start など |
-| BasicBlock | 制御フロー上の基本ブロック |
-| Instruction | MIR 命令 |
-| Value | 即値、変数、式の結果 |
-| Local | スレッド内ローカル変数 |
-| Global | Scratch グローバル変数 |
-| SpriteLocal | スプライトごとの変数 |
-| List | Scratch リスト |
-| RuntimeSlot | VM 上で管理する値の格納場所 |
+| BasicBlock   | 制御フロー上の基本ブロック              |
+| Instruction  | MIR 命令                                |
+| Value        | 即値、変数、式の結果                    |
+| Local        | スレッド内ローカル変数                  |
+| Global       | Scratch グローバル変数                  |
+| SpriteLocal  | スプライトごとの変数                    |
+| List         | Scratch リスト                          |
+| RuntimeSlot  | VM 上で管理する値の格納場所             |
 
 ### 7.3 MIR の例
 
@@ -417,18 +417,18 @@ stop_all
 
 ### 9.2 Scratch の制御構文との対応
 
-| Scratch | MIR |
-|---|---|
-| repeat n | loop + counter |
-| forever | infinite loop + yield point |
-| if | br_if |
-| if else | br_if |
-| wait until | loop + condition + yield |
-| repeat until | loop + condition |
-| stop this script | stop_thread |
-| stop all | stop_all |
-| broadcast | runtime.broadcast |
-| broadcast and wait | runtime.broadcast_wait |
+| Scratch            | MIR                         |
+| ------------------ | --------------------------- |
+| repeat n           | loop + counter              |
+| forever            | infinite loop + yield point |
+| if                 | br_if                       |
+| if else            | br_if                       |
+| wait until         | loop + condition + yield    |
+| repeat until       | loop + condition            |
+| stop this script   | stop_thread                 |
+| stop all           | stop_all                    |
+| broadcast          | runtime.broadcast           |
+| broadcast and wait | runtime.broadcast_wait      |
 
 ### 9.3 yield point
 
@@ -764,16 +764,16 @@ source {
 初期対応する TypeScript subset は次の通り。
 
 ```ts
-let x = 0;
-const y = 1;
+let x = 0
+const y = 1
 function add(a: number, b: number): number {
-  return a + b;
+  return a + b
 }
 while (x < 10) {
-  x += 1;
+  x += 1
 }
 if (x > 5) {
-  move(10);
+  move(10)
 }
 ```
 
@@ -796,10 +796,10 @@ fn add(a: f64, b: f64) -> f64 {
 ```ts
 moveSteps(10)
 turnRight(15)
-say("hello", 2)
+say('hello', 2)
 setX(100)
 setY(50)
-broadcast("event")
+broadcast('event')
 whenGreenFlag(async () => {
   forever(() => {
     moveSteps(10)
@@ -1613,19 +1613,19 @@ pub fn compile(input: SourceInput, options: CompileOptions) -> Result<CompileOut
 ## 31. TypeScript API 案
 
 ```ts
-type ScratchMode = "native" | "vm" | "hybrid";
+type ScratchMode = 'native' | 'vm' | 'hybrid'
 
 type CompileOptions = {
-  target: "scratch" | "typescript" | "mir";
-  scratchMode?: ScratchMode;
-  optLevel?: "O0" | "O1" | "O2" | "O3" | "Os";
-  sourceMap?: boolean;
-};
+  target: 'scratch' | 'typescript' | 'mir'
+  scratchMode?: ScratchMode
+  optLevel?: 'O0' | 'O1' | 'O2' | 'O3' | 'Os'
+  sourceMap?: boolean
+}
 
 export async function compile(
   input: Uint8Array | string,
   options: CompileOptions,
-): Promise<CompileOutput>;
+): Promise<CompileOutput>
 ```
 
 ---

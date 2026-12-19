@@ -133,6 +133,7 @@ vector is unchanged. The saved numeric loop counters remain authoritative.
 
 This shared helper is called for three already-proven sources of
 LoopLatch:
+
 - root-only AfterCallee;
 - direct completed callee inside a non-root procedure;
 - ProcedureExit chain unwinding to an ancestor's LoopLatch.
@@ -185,7 +186,7 @@ reconstructs the entire root lexical control stack, including saved
 counted-loop slots in Interpreter latch units, active conditional frames,
 and the exact target loop. The final control must be that exact loop,
 or adoption fails without modifying the live native Fiber. Because
-this source-authenticated checkpoint is *after* the loop body, an
+this source-authenticated checkpoint is _after_ the loop body, an
 earlier completed nonwarp procedures_call in the root prefix can be
 skipped without executing it again; other unrecognized prefix effects
 remain rejected. No arbitrary native SSA/effect state is reconstructed.
@@ -211,7 +212,7 @@ attempts are refused without changing the final results.
 **Shared-tree build caveat**: the regular CMake/Ninja xyo target
 failed in the concurrently edited, RT-unrelated SDL renderer:
 src/render/sdl_renderer.cpp references undeclared realDlssEnabled_
-at line 4904. RT did not modify this file. To test the *new*
+at line 4904. RT did not modify this file. To test the _new_
 sequencer.cpp.o safely, the updated RT-owned object was placed into a
 **copy** of an earlier, working libxyo.a, and the CLI was
 relinked with existing CLI/SDL objects. This is a mixed-generation
@@ -258,6 +259,7 @@ digest, and actual cache reset with GC. The 7 real cases contribute
 28 test runs; the 5 fault-injection refusals contribute 5 more.
 
 Final integrated evidence:
+
 - Native LLVM real resume/fail-closed suite: **630/630 PASS** (597+33).
 - GUI Scratch parity: off/hotspot/eager **2123/2123** each.
 - LLVM native CallFrame mirror: **25/25**.
@@ -292,6 +294,7 @@ failure of the unmodified source reconstruction algorithm.
 Sequencer::adoptSimpleNativeSourceHandoff now independently decodes
 the native source continuation immediately before modifying Thread.
 When the native leaf checkpoint phase is AfterLoopBody, it requires:
+
 - a saved source loop and exact native resumePc = innermost loop PC;
 - no contradictory ScriptExit or post-call NextBlock;
 - an Interpreter restore-plan terminal control that is a live loop;
@@ -307,6 +310,7 @@ adoption marker is present.
 
 Nine new genuine positive root AfterLoopBody fixture families expand
 the 11 previous fixtures:
+
 - dynamically calculated repeat TIMES deliberately decremented
   during the loop; it must NOT be evaluated again on handoff;
 - nested outer repeat with mutated inner TIMES;
@@ -376,6 +380,7 @@ digest, lexical root stack and exact saved latch checks still apply;
 the Fiber is never discarded without a verified interpreter plan.
 
 Added five no-procedure-call projects under root_nocall_*:
+
 - Simple counted repeat and a following statement.
 - Dynamic TIMES whose source variable changes on every iteration;
   the original saved counter is used, never recalculated.
@@ -466,6 +471,7 @@ source diagnostic words with its independent source-authenticated
 CallFrame validation, without touching the IR-owned shared ABI.
 
 Opt-in execution settings:
+
 - XYO_JIT_CALLFRAME=1 (existing native source frame capture)
 - XYO_JIT_CALLFRAME_LOOP_SSA_DIAGNOSTIC=1 (IR diagnostic producer)
 - XYO_RT_REQUIRE_LOOP_SSA_DIAGNOSTIC=1 (new independent RT check)
@@ -473,7 +479,7 @@ Opt-in execution settings:
 - XYO_RT_ROOT_ONLY_DEOPT=1 for no-procedure-call root scripts
 
 At a decoded native AfterLoopBody leaf, the RT adopter builds a fresh
-SourceSsaManifest using the *frozen compiler source dictionary*:
+SourceSsaManifest using the _frozen compiler source dictionary_:
 the original source revision/digest, exact owner procedure ID, exact
 source loop-latch PC, and the active counted lexical slots in
 ascending compiler slot order. The expected words come from the
@@ -485,18 +491,19 @@ or extraneous slots. No native Fiber/GC roots/Thread stack are
 mutated until ALL checks succeed.
 
 Regression:
+
 - Root-only counted repeat with no procedures_call.
 - Root-only nested repeat, including two active numeric counters.
 - Completed root-loop latch after an earlier native procedure call,
   within an enclosing source IF.
 - Nonroot nested repeat with a native procedure CallFrame.
-Each of these performs a real native->Interpreter transfer with a
-valid diagnostic sidecar and forced post-transfer full GC.
-For each, four deliberately damaged states are independently rejected:
-a flipped counter word, a changed slot ID, sidecar explicitly
-dropped, and diagnostic producer disabled (sidecar absent).
-Every rejection leaves the original LLVM Fiber running and the final
-Scratch variables matching the interpreter.
+  Each of these performs a real native->Interpreter transfer with a
+  valid diagnostic sidecar and forced post-transfer full GC.
+  For each, four deliberately damaged states are independently rejected:
+  a flipped counter word, a changed slot ID, sidecar explicitly
+  dropped, and diagnostic producer disabled (sidecar absent).
+  Every rejection leaves the original LLVM Fiber running and the final
+  Scratch variables matching the interpreter.
 
 A fifth special case covers a repeat-until with no numeric loop
 counter: a valid, explicitly captured EMPTY manifest must be
@@ -545,6 +552,7 @@ CallFrame ABI, any existing JIT field offset, or the default fast path.
 Only with the existing opt-in XYO_RT_ROOT_ONLY_DEOPT=1 and native
 deopt enabled, the serial scheduler increments the per-Thread count
 ONCE per actual post-Fiber host suspension when:
+
 - the native Fiber is still present and Thread is STATUS_RUNNING;
 - its source session remains enabled, identical and valid;
 - frame depth is exactly one and nonroot yields() is zero;
@@ -564,6 +572,7 @@ marker [native-root-yield] with script, observed count, and target.
 
 Regression evidence: the no-callee project fixtures now test native
 deopt at:
+
 - root_nocall_simple: N=2,17,233,2199;
 - root_nocall_dynamic: N=17,233, including mutated original TIMES;
 - root_nocall_nested: N=2,17,233,6599, across inner and outer repeats;
@@ -601,7 +610,7 @@ in_progress.
 
 ## RT-001: detached live LLVM integer SSA diagnostic snapshots (2026-11-09 ~14:57 JST)
 
-IR-001 added a conservative *compiler-side* LLVM SSA liveness analyzer
+IR-001 added a conservative _compiler-side_ LLVM SSA liveness analyzer
 and a pre-checkpoint volatile alloca spill of representable integer
 instruction results. On concrete Scratch projects, a single LLVM
 checkpoint can require dozens of integer words but also have dozens
@@ -612,8 +621,9 @@ does not prove GC/effect continuity.
 
 This milestone introduces the FIRST scheduler-independent copy of
 actual LLVM-emitted, pre-optimization integer SSA values:
+
 - XYO_JIT_SSA_LIVENESS=1 enables the existing IR-001 analysis.
-- XYO_RT_CAPTURE_LLVM_SSA=1 enables new *opt-in* codegen
+- XYO_RT_CAPTURE_LLVM_SSA=1 enables new _opt-in_ codegen
   instrumentation next to IR-001's numeric spill: after the genuine
   source checkpoint marker and before the pending native Fiber yield,
   call xyo_rt_capture_llvm_ssa with the native numeric alloca pointer,
@@ -645,12 +655,13 @@ actual LLVM-emitted, pre-optimization integer SSA values:
   contain dozens of unsupported live values and thus reject in this
   mode; this is the intended fail-closed behavior.
 - XYO_RT_TRACE_LLVM_SSA_CAPTURE=1 emits metadata-only source
-  checkpoint and post-Fiber-release proof logs, with *no* raw machine
+  checkpoint and post-Fiber-release proof logs, with _no_ raw machine
   values or addresses. Test-only XYO_RT_TEST_CORRUPT_LLVM_SSA=value
   or =source changes the detached copy without touching LLVM's
   actual registers or native activation to verify rejection.
 
 Observed examples, real LLVM native Fiber -> Interpreter:
+
 - Root-only simple repeat: site 3 / source PC 5,
   41 numeric words and 37 unsupported live SSA values, resumed
   with a post-release verified detached copy and forced full GC.
@@ -713,6 +724,7 @@ New RT-owned src/jit/rt_ssa_extra_capture.hpp performs an independent,
 conservative SSA reachability+dominance walk alongside the IR-001
 numeric liveness report. At a real checkpoint it classifies the
 previously unsupported candidates as:
+
 - float32/64 instruction values: copied as bitcast + zero extension;
 - i1/i32/i64 and float/double function args: copied as opaque bits
   with a separate, disjoint high-bit argument ID namespace;
@@ -751,6 +763,7 @@ Fiber destruction.
 
 Real Scratch LLVM -> Interpreter examples with correct final
 Interpreter parity, full GC and verified copy after Fiber release:
+
 - root_nocall_simple: 52 raw words, including 11 live double values;
   28 unresolved pointer values, other=0.
 - root_nocall_nested: 61 raw words, including 12 floating results;
@@ -777,7 +790,8 @@ typed-ssa-liveness-smoke.cpp additionally verifies live float32,
 live double, numeric i64 argument, both floating arguments, and a
 pointer result: numeric=0, previously unsupported=6; classified
 2 floating instructions + 1 integer argument + 2 floating arguments
-+ 1 pointer, classification conservation PASS.
+
+- 1 pointer, classification conservation PASS.
 
 GUI Scratch parity off/hotspot/eager **2123/2123 each**,
 Native CallFrame mirror **25/25**, GC-rooted handoff **5/5**,
@@ -795,7 +809,7 @@ a copy of the previously verified static archive, so the
 completed 775/775 + GUI parity tests validate an isolated,
 mixed-generation executable, NOT a fresh whole-project build.
 
-An initial negative test on the *partially* relinked executable
+An initial negative test on the _partially_ relinked executable
 crashed at program teardown because the old thread.cpp.o in that
 archive knew the previous NativeRtSsaCapture member layout;
 replacing the matching thread.cpp.o resolved the allocator
@@ -805,7 +819,7 @@ isolated binary. Frozen verified executable:
 build/async-jit/rt001-typed-extra-ssa-frozen-xyo
 SHA256 eeb86ad449de9de2e86ea9842b4628ca310c604e7a4faf02951a90dc2fa20073
 
-Remaining: precise GC/root typing for *all* live values,
+Remaining: precise GC/root typing for _all_ live values,
 effect/side-effect scheduling and replay proof, a typed machine
 SSA to Scratch interpreter-frame mapping, actual executable
 general SSA deoptimization. The new capture is default-OFF and
@@ -820,9 +834,9 @@ originated. This milestone adds an **origin histogram**, not any
 claim that a pointer is a safely rooted object.
 
 Within the RT-owned src/jit/rt_ssa_extra_capture.hpp SSA walk,
-each *previously unsupported* live pointer is classified into
-exactly one of seven groups:
-0. function pointer argument;
+each _previously unsupported_ live pointer is classified into
+exactly one of seven groups: 0. function pointer argument;
+
 1. stack AllocaInst;
 2. derived pointer GetElementPtrInst / BitCastInst / AddrSpaceCastInst;
 3. pointer-returning CallBase;
@@ -847,6 +861,7 @@ fingerprint, checked again by the source-verified RT adopter,
 including after the native Fiber release.
 
 Opt-in RT fault injections:
+
 - XYO_RT_TEST_CORRUPT_LLVM_SSA=origin changes a bucket and its total,
   proving that the sum check refuses the candidate;
 - =origin-swap moves one count between buckets, preserving the
@@ -854,6 +869,7 @@ Opt-in RT fault injections:
 
 Real observed LLVM AfterLoopBody source checkpoints, in bucket order
 [arg, alloca, derived, call, load, phi/select, other]:
+
 - root_nocall_simple: [1,20,5,0,2,0,0] = 28 unresolved pointers;
 - root_nocall_nested: [1,26,9,0,2,0,0] = 38;
 - root_nocall_two_hats: two independent [1,20,5,0,2,0,0];
@@ -942,6 +958,7 @@ revalidates these relationships and the fingerprint before native
 Fiber destruction. Neither count authorizes generic deopt.
 
 Real Scratch LLVM live checkpoints yielded:
+
 - root_nocall_simple: 28 unresolved ptr, 22 frame-local pointer
   SSA values, 20 distinct native alloca roots.
 - root_nocall_nested: 38 unresolved, 30 frame-local, 26 roots.
@@ -1003,13 +1020,14 @@ diagnostic-only and is disabled by default**.
 
 Enable in addition to the previous native source frame and LLVM
 liveness flags:
+
 - XYO_JIT_SSA_LIVENESS=1
 - XYO_RT_CAPTURE_LLVM_SSA=1
 - XYO_RT_REQUIRE_TYPED_SSA_MANIFEST=1
 - XYO_RT_TRACE_LLVM_SSA_CAPTURE=1 for the optional proof trace
 
 At the emitted LLVM checkpoint, the RT runtime now independently
-copies the *compile-time read-only LLVM descriptors* into a
+copies the _compile-time read-only LLVM descriptors_ into a
 SourceTypedSsaManifest with compiled revision and 128-bit digest,
 the live independently source-certified procedure/resumePc, and
 compiler checkpoint siteId. This is a SEPARATE vector of original
@@ -1037,6 +1055,7 @@ Fiber and before clearing the inert diagnostic copy.
 For explicit proof of the NEW compiler manifest check (rather
 than only checking its FNV), test-only
 XYO_RT_TEST_CORRUPT_LLVM_SSA supports:
+
 - site-rehash: change the runtime site ID and RECOMPUTE its local
   integrity hash; the separate original compiler site still rejects;
 - kind-rehash: change a syntactically valid slot family, then
@@ -1139,6 +1158,7 @@ previously unverified gap rather than merely collecting tests.
 
 Real source-handoff results, all exact Interpreter parity with forced
 GC after native Fiber release:
+
 - nested_repeat: 1 live native arg matched, 0 heap strings, 23
   other still-unverified native instruction SSA words;
 - heap_string: 1 native arg matched to 1 GC-rooted SStr,
@@ -1186,7 +1206,7 @@ Feature default OFF. No commit/push, RT-001 in_progress.
 
 ## RT-001: proven bit-identical LLVM SSA PHI/SELECT aliases of rooted Scratch arguments (2026-11-09 ~17:42 JST)
 
-The existing rooted-source check covered live native *function arguments*,
+The existing rooted-source check covered live native _function arguments_,
 not LLVM **instruction results**. RT-001 now provides a narrow static
 provenance proof for an i64 LLVM instruction SSA value that must equal one
 of those original GC-rooted Scratch argument values for every defined
@@ -1194,6 +1214,7 @@ execution of the corresponding LLVM instruction.
 
 In RT-owned src/jit/rt_ssa_extra_capture.hpp,
 sameBoxedArgumentRoot() recursively examines only i64 SSA sources:
+
 - LLVM Argument 1..N (JitCtx* is Arg0 and never a Scratch Value):
   returns the argument's original LLVM index.
 - An i64 PHI whose EVERY incoming operand traces to the EXACT SAME
@@ -1227,12 +1248,13 @@ No raw heap pointer is emitted into this mapping.
 
 The runtime copies the per-slot mapping twice into the detached,
 Thread-owned NativeRtSsaCapture:
+
 - compilerAliasArguments, the original compile-time readonly mapping;
 - aliasArguments, the runtime diagnostic copy, hashed into the FNV.
-The copied mappings are required to agree exactly, and each nonzero
-index is checked against the source procedure's actual argument count
-and SSA slot family/width. A mapping of a root script's native
-context pointer to a Scratch argument is never allowed.
+  The copied mappings are required to agree exactly, and each nonzero
+  index is checked against the source procedure's actual argument count
+  and SSA slot family/width. A mapping of a root script's native
+  context pointer to a Scratch argument is never allowed.
 
 src/jit/rt_rooted_ssa_arguments.hpp now verifies exact 64-bit live
 nonargument instruction words against the same independent
@@ -1271,7 +1293,7 @@ nested_repeat, heap_string, nested_call_string, argument_snapshot
 and parent_ifelse_repeat_string, the actual compiler liveness
 checkpoints identified **zero new nonargument i64 PHI/SELECT aliases**.
 The real engine nevertheless emitted/transported the new mapping,
-validated original i64 source *argument* identities, and safely
+validated original i64 source _argument_ identities, and safely
 refused rehashed provenance changes. The new nonargument mapping's
 positive behavior has been proven only with synthetic LLVM IR and
 the rooted CallFrame mock, NOT with an observed real Scratch
@@ -1328,9 +1350,10 @@ Security correction: production verifyRootedSsaArguments now requires a complete
 FULL RESULT: 885/885 actual native source resume/fail-closed parity checks PASS (prior 869 +16). Actual native procedure CallFrame mirror 25/25 PASS, GC-rooted scheduler handoff 5/5 PASS. Real GUI Scratch parity off/hotspot/eager each 2123/2123 PASS. Related CallFrame/ABI/rooted/cache/IR typed SSA CTest 5/5 PASS. Standalone LLVM23 PHI/SELECT compiler ancestry smoke and C++ rooted source argument/verifier smoke PASS. Python py_compile and git diff --check PASS.
 
 Build reproducibility: concurrent agents deleted shared build/async-jit in the middle of the first test execution, causing a FileNotFoundError unrelated to Scratch parity. RT rebuilt TWO complete internally consistent LLVM JIT Release binaries OUTSIDE the shared build directory:
+
 - /home/kicky/.rt001-phi-build-20261109/xyo (headless, 885/885 PASS);
 - /home/kicky/.rt001-phi-sdl-build-20261109/xyo (SDL-enabled, 885/885 PASS, GUI parity 3x2123/2123, CTest 5/5).
-Both needed a strictly build-local forced inclusion of existing src/render/dlss_opaque_coverage.hpp because the concurrently edited SDL header references render::DlssOpaqueCoverage without including the defining header. The headless renderer object used the isolated Ninja object's -include flag; the SDL-enabled build used CMAKE_CXX_FLAGS with -include path. NO SDL renderer source or shared CMake file was changed. These are full recompiles with a documented header workaround, not an unmodified stock build.
+  Both needed a strictly build-local forced inclusion of existing src/render/dlss_opaque_coverage.hpp because the concurrently edited SDL header references render::DlssOpaqueCoverage without including the defining header. The headless renderer object used the isolated Ninja object's -include flag; the SDL-enabled build used CMAKE_CXX_FLAGS with -include path. NO SDL renderer source or shared CMake file was changed. These are full recompiles with a documented header workaround, not an unmodified stock build.
 
 Frozen verified SDL binary /home/kicky/.rt001-phi-verified-sdl-20261109-xyo; SHA256 a2b9e556430b0eaa71b46db5bc346068d6c39c1cef88e3a007f9e6323be7e550 .
 Frozen verified headless binary /home/kicky/.rt001-phi-verified-headless-20261109-xyo; SHA256 be95c9f68539df56a0760750ca925f808d57ce3d271198c6ec46a3e28c637e5e .
@@ -1339,7 +1362,7 @@ This is still ONLY an opt-in supplementary fail-closed diagnostic for source-cer
 
 ## RT-001: native-generated GC-managed strings protected across a true Fiber handoff (2026-11-09 ~19:23 JST)
 
-This extends the earlier *original argument identity* certificate to a
+This extends the earlier _original argument identity_ certificate to a
 distinct source of values: JIT-owned i64 Scratch SStrs returned by known,
 boxed string-producing native helpers. It does NOT certify arbitrary
 nonargument SSA, pointers or effect replay.
@@ -1348,7 +1371,7 @@ Compiler-side src/jit/rt_ssa_extra_capture.hpp now has
 trustedGeneratedStringSource(): a bounded (64 recursion depth / 512 total visits),
 cycle-rejecting LLVM23 analysis. An i64 value qualifies only if it is a
 direct CallBase to one of xyo_join, xyo_join_suffix, xyo_join_strings,
-or an i64 PHI/SELECT whose *every* incoming source qualifies. Other
+or an i64 PHI/SELECT whose _every_ incoming source qualifies. Other
 operators, arbitrary calls, loads, arithmetic, function arguments,
 pointer values, missing edges and cycles are unproven. This is independent
 of sameBoxedArgumentRoot(); a generated new value cannot be relabeled as
@@ -1363,7 +1386,7 @@ rt::retainGeneratedSsaRoots() at the original source-certified native
 checkpoint. It rejects bad descriptor types/owner aliases, invalid
 Scratch boxed tags, nonexistent GC allocations, wrong GC object type,
 and GC handle capacity failures. The exact membership check uses
-Gc::isObject(header) *before* dereferencing header->type; the
+Gc::isObject(header) _before_ dereferencing header->type; the
 newly generated heap-string Value must name an allocated GcType::Str.
 Each validated string is retained by a Thread-owned GcValueHandles root
 provider; an empty immediate string needs no heap root. On any error,
@@ -1413,7 +1436,7 @@ Python py_compile and git diff --check PASS.
 Frozen CLI: /home/kicky/.rt001-generated-ssa-verified-20261109-xyo
 SHA256 c9ba328f4579b859ddfe4b549ef23f5eb8299dff92c6f8840c021418b084c1b5.
 Full SDL source was built with the previously documented
-*build-local forced include* of src/render/dlss_opaque_coverage.hpp
+_build-local forced include_ of src/render/dlss_opaque_coverage.hpp
 to avoid another concurrent agent's missing include issue; SDL
 source files were not modified by RT.
 
@@ -1487,7 +1510,7 @@ made roots. An activation that allocates many strings without
 returning to the scheduler may use more peak memory. This is NOT
 general arbitrary SSA GC safety/effect-PC deoptimization.
 
-GUI Scratch parity on this *new* full-source build currently TIMES OUT
+GUI Scratch parity on this _new_ full-source build currently TIMES OUT
 at 120 seconds in play/off, including a solo rerun; do NOT claim a
 2123/2123 pass for this binary. The preceding frozen generated-string
 binary passed GUI parity 3x2123 earlier, but current concurrent changes
@@ -1635,8 +1658,8 @@ completion before the outstanding request is drained.
 Full suite count will be recorded after the full rerun finishes.
 
 Frozen current-source LLVM JIT SDL-enabled Release binary:
- /home/kicky/.rt001-explicit-gc-frozen-20261109-xyo
- SHA256 9f468ff8c9d5caa07d4421b8b7bee333dba4f6648a1ed80f53806e4550d482e7
+/home/kicky/.rt001-explicit-gc-frozen-20261109-xyo
+SHA256 9f468ff8c9d5caa07d4421b8b7bee333dba4f6648a1ed80f53806e4550d482e7
 
 Selected related CTest 8/8 PASS. On this frozen binary,
 native CallFrame 25/25 and GC-rooted scheduler handoff 5/5
@@ -1690,6 +1713,7 @@ activation could consume memory until a normal yield/finish.
 
 New opt-in XYO_RT_GC_SOFT_BUDGET_MB=<integer 1..1024>, usable ONLY
 alongside XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1:
+
 - The native RT measures the current GC-managed heap lower-bound
   with Gc::bytesAllocated() at loop yield polls. Invalid or zero
   settings are ignored; the flag does not change default behavior.
@@ -1699,7 +1723,7 @@ alongside XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1:
 - For warp loops, a positive budget poll forces the EXISTING
   variable spill + lexical checkpoint + normal Fiber yield path.
   The shared-clock fast path gets the same opt-in budget poll.
-  This is *not* a mid-instruction/opaque-PC suspension.
+  This is _not_ a mid-instruction/opaque-PC suspension.
 - The serial Sequencer consumes the request. It attempts the
   SAME strict source-certified native->Interpreter deopt path used
   by RT-001; the source revision/digest, live pointer provenance,
@@ -1728,8 +1752,8 @@ batched 4-KiB TLS pending cells only once they are flushed; it is a
 lower bound and NOT process RSS or a hard allocation limit.
 
 Verified on the experimental isolated executable:
- /home/kicky/.rt001-gc-soft-budget-verified-isolated/xyo
- SHA256 0a2de9753731fe00050a617bec3485380805a6dcad510f8a50ec070802cb444d
+/home/kicky/.rt001-gc-soft-budget-verified-isolated/xyo
+SHA256 0a2de9753731fe00050a617bec3485380805a6dcad510f8a50ec070802cb444d
 
 Real Scratch nonwarp:
 XYO_RT_GC_SOFT_BUDGET_MB=1 detected heap bytes 1,049,370,
@@ -1849,11 +1873,12 @@ forced inclusion of the existing DLSS header; there were no RT
 edits to renderer or NumericRegion source.
 
 Frozen independently from this successful full-source link:
- /home/kicky/.rt001-gc-soft-budget-fullsource-frozen-20261109-xyo
- SHA256
- e236dffda299a65792b7c4f0d30ea5cd3f3b3fe73ddf05a6e735a3f1857cfaf8
+/home/kicky/.rt001-gc-soft-budget-fullsource-frozen-20261109-xyo
+SHA256
+e236dffda299a65792b7c4f0d30ea5cd3f3b3fe73ddf05a6e735a3f1857cfaf8
 
 On that EXACT fully rebuilt CLI:
+
 - native source-authenticated real resume/fail-closed **920/920 PASS**
   (including all five new soft-budget cases);
 - GUI Scratch parity Interpreter/off **2123/2123**,
@@ -1907,24 +1932,24 @@ Real Scratch verified with the full SDL+LLVM23 current-source
 release CLI and independently generated 24,000-join UTF-16
 branching fixtures:
 
-* `ssa_budget_join_warp`: the source-certified warp procedure
+- `ssa_budget_join_warp`: the source-certified warp procedure
   was automatically adopted and a full GC executed **AFTER** Fiber
   retirement, with GC managed allocations **1,049,370 bytes ->
   31,222 bytes**, and **2** restored warp-mode CallFrames.
   Final Scratch state exactly equals independent Interpreter run.
-* `ssa_budget_join_warp_nested`: a warp outer procedure calls a
+- `ssa_budget_join_warp_nested`: a warp outer procedure calls a
   declared-nonwarp inner procedure which owns the live 24k join
   loop. The original warp flag is inherited through both calls.
   Automatic source-verified adoption succeeds, GC lowers managed
   memory **1,049,396 -> 31,828 bytes**, and **3** resumed
   warp-mode CallFrames are retained. Interpreter state matches.
-* Changing one live generated string SSA word with a recomputed
+- Changing one live generated string SSA word with a recomputed
   hash in EACH warp fixture refuses handoff:
   `requested=1 adopted=0 collected=0` while the native Fiber
   remains runnable. The Fiber finishes natively; then a complete
   GC runs (the nested case **1,759,396 -> 31,900 bytes**), with
   interpreter final-state parity.
-* Raising the soft budget to 2 MiB, with all other experiment
+- Raising the soft budget to 2 MiB, with all other experiment
   flags unchanged, causes **no speculative handoff** in either
   warp fixture; both keep independent Interpreter parity.
 
@@ -1944,12 +1969,13 @@ SHA256:
 `d679da135b4a655d1395c8febc31bea64155dd0a305c91792b973cdde28931a2`.
 
 On that exact frozen CLI:
-* Native source resume/fail-closed **925/925 PASS**.
-* GUI Scratch parity off **2123/2123**, hotspot
+
+- Native source resume/fail-closed **925/925 PASS**.
+- GUI Scratch parity off **2123/2123**, hotspot
   **2123/2123**, eager **2123/2123**.
-* Native CallFrame **25/25**, scheduler rooted source
+- Native CallFrame **25/25**, scheduler rooted source
   handoff **5/5**, eight selected RT/IR/ABI CTests **8/8**.
-* Python py_compile and git diff --check PASS.
+- Python py_compile and git diff --check PASS.
 
 Remaining limits: the budget remains a GC-managed allocation
 lower-bound SOFT threshold, not RSS or a hard limit; the source

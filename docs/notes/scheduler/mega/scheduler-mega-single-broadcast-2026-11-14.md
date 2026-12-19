@@ -10,6 +10,7 @@ broadcast and wait の受信Threadも原則1本。
 既存のソース証明とLLVMのswitch(pc)を変更せず単独にも対応。
 
 重要な結果：
+
 - 機能の正しさ・Fiberなしの継続・手続き2段ネスト・入れ子joinは検証できた。
 - **通常のFiber経路より遅い。既定ONは採用しない。**
 - 同じMega経路内部でC++側がrepeat latchを保持して
@@ -68,11 +69,11 @@ CPU16固定、Eager、30fps、同一Frozenバイナリ、
 sched_pingpong/fanwait/restart 16組交互。
 同期受信者をMega検査より前に拒否した最終候補:
 
-| case | OFF median ops/ms | ON median ops/ms | paired ratio | ON wins |
-| --- | ---: | ---: | ---: | ---: |
-| sched_pingpong | 439.9715 | 429.7755 | 0.99742x | 8/16 |
-| sched_fanwait | 759.6355 | 751.2190 | 1.00188x | 8/16 |
-| sched_restart | 1283.6605 | 1272.8660 | 0.99034x | 8/16 |
+| case           | OFF median ops/ms | ON median ops/ms | paired ratio | ON wins |
+| -------------- | ----------------: | ---------------: | -----------: | ------: |
+| sched_pingpong |          439.9715 |         429.7755 |     0.99742x |    8/16 |
+| sched_fanwait  |          759.6355 |         751.2190 |     1.00188x |    8/16 |
+| sched_restart  |         1283.6605 |        1272.8660 |     0.99034x |    8/16 |
 
 生データ:
 build-scheduler-rewrite-20261111/mega-single-receiver-20261114/bench-hoisted-16/results.json
@@ -88,10 +89,10 @@ pingpong 0.839x、0/16勝という深刻な遅延。
 原プロジェクトではない固定数値repeatのSynthetic fixture、
 CPU16固定、同一バイナリ、プロセス総時間（起動・LLVMコンパイル込）：
 
-| workload | OFF median ms | ON median ms | paired OFF/ON | ON wins |
-| --- | ---: | ---: | ---: | ---: |
-| 10k send, receiver repeat3 (12 pairs) | 79.927 | 82.183 | 0.94857x | 3/12 |
-| 100k send, receiver repeat3 (8 pairs) | 332.271 | 335.861 | 0.97984x | 3/8 |
+| workload                              | OFF median ms | ON median ms | paired OFF/ON | ON wins |
+| ------------------------------------- | ------------: | -----------: | ------------: | ------: |
+| 10k send, receiver repeat3 (12 pairs) |        79.927 |       82.183 |      0.94857x |    3/12 |
+| 100k send, receiver repeat3 (8 pairs) |       332.271 |      335.861 |      0.97984x |     3/8 |
 
 src:
 build-scheduler-rewrite-20261111/mega-single-receiver-20261114/bench-single-yield-synth-12/results.json
@@ -103,11 +104,11 @@ build-scheduler-rewrite-20261111/mega-single-receiver-20261114/bench-single-yiel
 受信repeat(3){数値更新}、CPU16固定、Eager、同一バイナリ。
 いずれもScratch Stageの最終値を厳密照合。
 
-| 比較 | OFF median ms | ON median ms | paired OFF/ON | ON wins |
-| --- | ---: | ---: | ---: | ---: |
-| 通常Fiber vs Mega sender (12組) | 88.582 | 146.782 | 0.61423x | 0/12 |
-| Mega sender (latch OFF vs ON,12組) | 150.862 | 141.830 | **1.10936x** | **12/12** |
-| **通常Fiber vs Mega sender+latch (16組)** | **97.857** | **152.326** | **0.63983x** | **0/16** |
+| 比較                                      | OFF median ms | ON median ms | paired OFF/ON |   ON wins |
+| ----------------------------------------- | ------------: | -----------: | ------------: | --------: |
+| 通常Fiber vs Mega sender (12組)           |        88.582 |      146.782 |      0.61423x |      0/12 |
+| Mega sender (latch OFF vs ON,12組)        |       150.862 |      141.830 |  **1.10936x** | **12/12** |
+| **通常Fiber vs Mega sender+latch (16組)** |    **97.857** |  **152.326** |  **0.63983x** |  **0/16** |
 
 絶対値は試験間で揺れるため、各試験内のペア比のみ比較。
 追加コンパイル費用とC++側の1回/反復のhost join管理が残り、
@@ -125,6 +126,7 @@ build-scheduler-rewrite-20261111/mega-fast-bcast-latch-20261114/bench-vs-fiber-1
 今回の性能測定は既存の全schedカーネル最適化を意味しない。
 
 今後の本命は：
+
 - ネイティブ関数ごとのfiberとscheduler dispatchを統合する
   source-certified continuation ABI。
 - 少数の既知のjoin receiverの完了を通知で伝え、
@@ -134,7 +136,6 @@ build-scheduler-rewrite-20261111/mega-fast-bcast-latch-20261114/bench-vs-fiber-1
   GC/SSA値・変数Binding・source revision・停止/再起動を保証する。
 
 決して単純な同期受信者をMega化して全体を既定ONにしない。
-
 
 ## 最終の適格性修正（重要）
 
@@ -155,9 +156,9 @@ source-certified Source::kindを使った事前確認を追加。
 
 ## 最終回帰検証
 
-| 構成 | Scheduler | E2E | Exit |
-| --- | --- | --- | --- |
-| singleton receiver/sender/fast-latch 全ON | **689/689 PASS** | **99/99 PASS** | **0** |
+| 構成                                       | Scheduler        | E2E            | Exit  |
+| ------------------------------------------ | ---------------- | -------------- | ----- |
+| singleton receiver/sender/fast-latch 全ON  | **689/689 PASS** | **99/99 PASS** | **0** |
 | singleton新フラグ全OFF（同一最終バイナリ） | **659/659 PASS** | **99/99 PASS** | **0** |
 
 全ONと全OFFを同じ最終Releaseバイナリで実行し、Eager JIT /
@@ -168,6 +169,7 @@ Megaバッチ既存フラグ（single dispatch、scalar、multi-PC、burst）は
 `build-scheduler-rewrite-20261111/mega-fast-bcast-latch-20261114-full-restricted-off.out`
 
 最終バイナリの集中回帰：
+
 - singleton sender: fast latch=0 と =1 の両方で **16/16 PASS**
   （単独送信、repeat(3)、キャッシュ、Fiberなし、受信者0、repeat(0)）
 - singleton receiver: **22/22 PASS**

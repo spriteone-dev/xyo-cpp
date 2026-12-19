@@ -46,16 +46,16 @@ real wall clock even under fixed-work conditions.
 alternating AB/BA paired subprocess trials on CPU 16 with
 `XYO_JIT_MODE=eager`. Each subprocess executes the same fixed-work
 SB3. Correct output and Mega installation are asserted during every
-run. Timing is end-to-end *process elapsed time* including process
+run. Timing is end-to-end _process elapsed time_ including process
 start, SB3 loading, JIT compiling, native scheduling and dumps.
 All comparisons use the geometric mean of **paired Fiber/Mega ratios**;
 1.0x means parity, below 1.0x means Mega is slower.
 
 | Broadcasts per round | Paired samples | Fiber median | Mega median | Paired speedup |
-|---|---:|---:|---:|---:|
-| 200 | 8 | 75.373 ms | 78.923 ms | 0.9481x |
-| 2,000 | 8 | 100.371 ms | 103.527 ms | 0.9448x |
-| 20,000 | 8 | 267.741 ms | 283.386 ms | 0.9415x |
+| -------------------- | -------------: | -----------: | ----------: | -------------: |
+| 200                  |              8 |    75.373 ms |   78.923 ms |        0.9481x |
+| 2,000                |              8 |   100.371 ms |  103.527 ms |        0.9448x |
+| 20,000               |              8 |   267.741 ms |  283.386 ms |        0.9415x |
 
 Raw JSON is in
 `build-scheduler-rewrite-20261111/mega-fixed-pingpong-{200,2000,20000}-8pairs.json`.
@@ -90,7 +90,7 @@ not complete suite_sched integration.
 ## Remaining
 
 1. Add mixed native/Fiber continuation support at arbitrary
-   procedure boundaries to optimize `sched_pingpong` *within*
+   procedure boundaries to optimize `sched_pingpong` _within_
    the original `suite_sched` without dropping later calls.
 2. Identify and eliminate the ~5–6% fixed-work end-to-end regression,
    with profiler-backed measurements.

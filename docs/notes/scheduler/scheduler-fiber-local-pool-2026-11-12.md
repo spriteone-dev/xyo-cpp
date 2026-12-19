@@ -43,16 +43,16 @@ Only `XYO_FIBER_LOCAL_POOL` toggles.
 Whole eight-kernel suite, 6 alternating pairs:
 `build-scheduler-rewrite-20261111/sched-fiber-local-pool-20261112/results.json`
 
-| Case | Paired ON/OFF throughput ratio | ON wins |
-| --- | ---: | ---: |
-| sched_looptick | 1.0336x | 5/6 |
-| sched_pingpong | 1.0117x | 4/6 |
-| sched_restart | 1.0405x | 5/6 |
-| sched_clonechurn | 1.0359x | 5/6 |
-| sched_threads | 1.0008x | 2/6 |
-| sched_fanout | 1.0131x | 5/6 |
-| sched_fanwait | 1.0616x | 4/6 |
-| sched_waituntil | 1.0096x | 3/6 |
+| Case             | Paired ON/OFF throughput ratio | ON wins |
+| ---------------- | -----------------------------: | ------: |
+| sched_looptick   |                        1.0336x |     5/6 |
+| sched_pingpong   |                        1.0117x |     4/6 |
+| sched_restart    |                        1.0405x |     5/6 |
+| sched_clonechurn |                        1.0359x |     5/6 |
+| sched_threads    |                        1.0008x |     2/6 |
+| sched_fanout     |                        1.0131x |     5/6 |
+| sched_fanwait    |                        1.0616x |     4/6 |
+| sched_waituntil  |                        1.0096x |     3/6 |
 
 This six-pair run had notable extraneous CPU load and large
 within-run fluctuations. Its apparent fanwait improvement was NOT
@@ -62,11 +62,11 @@ Targeted `sched_pingpong`, `sched_fanwait`,
 `sched_restart` run, **8 alternating pairs**:
 `build-scheduler-rewrite-20261111/sched-fiber-local-pool-targeted-20261112/results.json`
 
-| Case | OFF median (ops/ms) | ON median (ops/ms) | Paired ON/OFF | ON wins |
-| --- | ---: | ---: | ---: | ---: |
-| sched_pingpong | 431.795 | 431.519 | 0.9933x | 3/8 |
-| sched_fanwait | 825.937 | 816.151 | 0.9938x | 2/8 |
-| **sched_restart** | **1121.269** | **1161.622** | **1.0370x** | **8/8** |
+| Case              | OFF median (ops/ms) | ON median (ops/ms) | Paired ON/OFF | ON wins |
+| ----------------- | ------------------: | -----------------: | ------------: | ------: |
+| sched_pingpong    |             431.795 |            431.519 |       0.9933x |     3/8 |
+| sched_fanwait     |             825.937 |            816.151 |       0.9938x |     2/8 |
+| **sched_restart** |        **1121.269** |       **1161.622** |   **1.0370x** | **8/8** |
 
 Interpretation:
 

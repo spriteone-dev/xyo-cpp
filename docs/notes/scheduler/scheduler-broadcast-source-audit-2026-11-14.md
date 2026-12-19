@@ -19,11 +19,11 @@ Scratchプロジェクトの lexical call chain と control ancestry を
 
 元の `sched-8.sb3` の Stage で以下を確認した。
 
-| ケース | 緑旗からの手続き経路 | 送信位置の祖先ループ | ソース検証上の不足 |
-| --- | --- | --- | --- |
+| ケース         | 緑旗からの手続き経路                                 | 送信位置の祖先ループ                  | ソース検証上の不足                                  |
+| -------------- | ---------------------------------------------------- | ------------------------------------- | --------------------------------------------------- |
 | sched_pingpong | event_whenflagclicked → suite_sched → sched_pingpong | control_repeat_until → control_repeat | 動的停止条件、時計レポーター、2段ネスト、手続き復帰 |
-| sched_fanwait | event_whenflagclicked → suite_sched → sched_fanwait | control_repeat_until → control_repeat | 上記と同様。受信側は101個のclone |
-| sched_restart | event_whenflagclicked → suite_sched → sched_restart | control_repeat_until → control_repeat | 上記に加え、broadcastの直後にも後続命令がある |
+| sched_fanwait  | event_whenflagclicked → suite_sched → sched_fanwait  | control_repeat_until → control_repeat | 上記と同様。受信側は101個のclone                    |
+| sched_restart  | event_whenflagclicked → suite_sched → sched_restart  | control_repeat_until → control_repeat | 上記に加え、broadcastの直後にも後続命令がある       |
 
 元のScratchBench自体には一切変更していない。
 
@@ -34,15 +34,14 @@ Scratchプロジェクトの lexical call chain と control ancestry を
 これらは **SourceレベルのPC候補**であり、
 既存のLLVMにそのまま安全に復帰できるという証明ではない。
 
-| ケース | 手続きcall → return | 内側until body → after | 外側repeat body → after |
-| --- | --- | --- | --- |
-| pingpong | `~N5→~N6`, `~WI→~WJ` | `~Tc→~Td` | `~TT→~Th` |
-| fanwait | `~N5→~N6`, `~WO→~WP` | `~Vd→~Ve` | `~VU→~Vi` |
-| restart | `~N5→~N6`, `~WJ→~WK` | `~Tw→~Ty` | `~Tn→~U3` |
+| ケース   | 手続きcall → return  | 内側until body → after | 外側repeat body → after |
+| -------- | -------------------- | ---------------------- | ----------------------- |
+| pingpong | `~N5→~N6`, `~WI→~WJ` | `~Tc→~Td`              | `~TT→~Th`               |
+| fanwait  | `~N5→~N6`, `~WO→~WP` | `~Vd→~Ve`              | `~VU→~Vi`               |
+| restart  | `~N5→~N6`, `~WJ→~WK` | `~Tw→~Ty`              | `~Tn→~U3`               |
 
 この再開点の抽出は実SB3から行い、先行の試験4/4件に加えて、
 明示的なreturn PCとloop body/afterのIDを照合する。
-
 
 `sched_pingpong` のループは、外側repeat(5)と、内側の
 `operator_not` → `operator_lt` → `sensing_dayssince2000`
@@ -91,24 +90,25 @@ JitCtx ABIはtrivially-copyableを維持し、
 - 集中回帰: OFF 13/13、ON 14/14 PASS
 - CPU16固定、Eager、元のScratchBench、16組の交互測定：
 
-| ケース | OFF中央値 ops/ms | ON中央値 ops/ms | 対応ペア幾何平均 | ON勝 |
-| --- | ---: | ---: | ---: | ---: |
-| sched_pingpong | 431.2195 | 431.6665 | 0.99670x | 8/16 |
-| sched_fanwait | 878.8510 | 875.2075 | 0.99445x | 6/16 |
-| sched_restart | 1369.4165 | 1360.3285 | 1.00006x | 8/16 |
+| ケース         | OFF中央値 ops/ms | ON中央値 ops/ms | 対応ペア幾何平均 | ON勝 |
+| -------------- | ---------------: | --------------: | ---------------: | ---: |
+| sched_pingpong |         431.2195 |        431.6665 |         0.99670x | 8/16 |
+| sched_fanwait  |         878.8510 |        875.2075 |         0.99445x | 6/16 |
+| sched_restart  |        1369.4165 |       1360.3285 |         1.00006x | 8/16 |
 
 実ベンチで改善なし。別の合成負荷でも：
 
-| 条件 | OFF中央値 | ON中央値 | 対応ペア比 | ON勝 |
-| --- | ---: | ---: | ---: | ---: |
-| 100k送信、受信repeat1 | 256.336ms | 255.975ms | 1.01526x | 6/12 |
-| 100k送信、受信repeat8 | 419.594ms | 418.649ms | 1.00451x | 8/12 |
+| 条件                  | OFF中央値 |  ON中央値 | 対応ペア比 | ON勝 |
+| --------------------- | --------: | --------: | ---------: | ---: |
+| 100k送信、受信repeat1 | 256.336ms | 255.975ms |   1.01526x | 6/12 |
+| 100k送信、受信repeat8 | 419.594ms | 418.649ms |   1.00451x | 8/12 |
 
 大きな改善がないうえ、Threadごとの追加vectorはメモリと
 保守コストを増やす。この試験コードは**すべて取り消した**。
 共有作業ツリーの他エージェント差分はreset/stashせずそのまま。
 
 生データ：
+
 - `build-scheduler-rewrite-20261111/bcast-reuse-20261114/bench-real-eager-16/results.json`
 - `build-scheduler-rewrite-20261111/bcast-reuse-20261114/bench-synthetic-r1-12/results.json`
 - `build-scheduler-rewrite-20261111/bcast-reuse-20261114/bench-synthetic-r8-12/results.json`

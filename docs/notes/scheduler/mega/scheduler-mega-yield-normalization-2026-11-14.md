@@ -8,10 +8,10 @@
 存在すると通常Fiberより遅かった。`XYO_SCHED_TOTAL_STEPS=1`で
 Runtime::step()のフレーム数を直接測ると、2万回の送信で：
 
-| receiver | 通常Fiber | 正規化前Mega | 正規化後Mega |
-| --- | ---: | ---: | ---: |
-| repeat(1) | 2 | 20,001 | **2** |
-| repeat(8) | 3 | 20,001 | **3** |
+| receiver  | 通常Fiber | 正規化前Mega | 正規化後Mega |
+| --------- | --------: | -----------: | -----------: |
+| repeat(1) |         2 |       20,001 |        **2** |
+| repeat(8) |         3 |       20,001 |        **3** |
 
 通常のjitStepThreadはSTATUS_YIELDから復帰したFiberを
 STATUS_RUNNINGへ戻してからスケジューラpassのactiveを数える。
@@ -44,8 +44,8 @@ STATUS_RUNNINGへ戻してからスケジューラpassのactiveを数える。
 10,000回送信、受信者repeat(3)、同じMegaバイナリ、
 fast latch共通ON、正規化のみをON/OFF（16組）：
 
-| 指標 | 正規化OFF | 正規化ON |
-| --- | ---: | ---: |
+| 指標                     | 正規化OFF | 正規化ON |
+| ------------------------ | --------: | -------: |
 | 中央値、起動から終了まで | 119.246ms | 77.650ms |
 
 ペア比の幾何平均 **1.55028x**、16/16組でON勝利。
@@ -54,11 +54,11 @@ fast latch共通ON、正規化のみをON/OFF（16組）：
 
 Fiberと正規化Megaを直接比較（独立の16組交互ペア）：
 
-| workload | Fiber中央値 | Mega中央値 | 幾何ペア速度比 | Mega勝利 |
-| --- | ---: | ---: | ---: | ---: |
-| 10k送信、repeat3 | 77.153ms | 77.322ms | 1.01659x | 8/16 |
-| 20k送信、repeat1 | 89.804ms | 87.490ms | **1.02614x** | 13/16 |
-| 20k送信、repeat8 | 126.003ms | 118.877ms | **1.06882x** | 16/16 |
+| workload         | Fiber中央値 | Mega中央値 | 幾何ペア速度比 | Mega勝利 |
+| ---------------- | ----------: | ---------: | -------------: | -------: |
+| 10k送信、repeat3 |    77.153ms |   77.322ms |       1.01659x |     8/16 |
+| 20k送信、repeat1 |    89.804ms |   87.490ms |   **1.02614x** |    13/16 |
+| 20k送信、repeat8 |   126.003ms |  118.877ms |   **1.06882x** |    16/16 |
 
 それぞれ別の負荷、別のA/B。絶対時間の行間比較は禁止。
 repeat3は8/16なので確実な改善とは断言しない。
@@ -108,7 +108,6 @@ single sender/receiver/fast latchも共通ON。
 
 未コミット。他agentの変更へのreset/stash/commit/pushなし。
 
-
 ## 実ScratchBenchへの波及確認
 
 元の`sched-8.sb3`から8本の`sched_*`スケジューラ計測部分のみを
@@ -116,14 +115,15 @@ single sender/receiver/fast latchも共通ON。
 `sched_pingpong`、`sched_fanwait`、`sched_restart`を
 同一バイナリ・CPU16・Eager・30fps・12組交互A/Bで比較した。
 
-| case | OFF中央値 ops/ms | ON中央値 ops/ms | 対応ペア幾何比 | ON勝 |
-| --- | ---: | ---: | ---: | ---: |
-| sched_pingpong | 432.9805 | 443.2640 | 1.01885x | 7/12 |
-| sched_fanwait | 813.2680 | 792.1765 | 0.97178x | 3/12 |
-| sched_restart | 1344.4665 | 1327.6355 | 0.99797x | 3/12 |
+| case           | OFF中央値 ops/ms | ON中央値 ops/ms | 対応ペア幾何比 | ON勝 |
+| -------------- | ---------------: | --------------: | -------------: | ---: |
+| sched_pingpong |         432.9805 |        443.2640 |       1.01885x | 7/12 |
+| sched_fanwait  |         813.2680 |        792.1765 |       0.97178x | 3/12 |
+| sched_restart  |        1344.4665 |       1327.6355 |       0.99797x | 3/12 |
 
 結果の変動は小さくなく、このデータで実作品の改善を主張できない。
 ソースコンパイルログを同条件で確認した：
+
 - pingpong：Megaインストールなし
 - fanwait：101 clone scalar receiverのMega batchのみ（待機するsenderではない）
 - restart：単独受信側のMega repeat（待機senderではない）

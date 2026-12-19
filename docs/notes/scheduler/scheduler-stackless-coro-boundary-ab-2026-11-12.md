@@ -19,6 +19,7 @@ each case from `build-scheduler-rewrite-20261111/fiberless-coro/repeat-100k.sb3`
 and changes ONLY the loop count and increment literal.
 
 Test parameters:
+
 - Repetition counts: 0, 1, 2, 3, 8, 64, 100.
 - Signed increments: -1.
 - Other increments: 0, 2, 0.5.
@@ -37,19 +38,19 @@ All **24/24** process executions passed, and all **12/12** paired
 Fiber-vs-stackless final results matched exactly.
 
 | Repeat count | Change per repeat | Final Scratch s |
-| ---: | ---: | ---: |
-| 0 | 1 | 0 |
-| 1 | 1 | 1 |
-| 2 | 1 | 2 |
-| 3 | 1 | 3 |
-| 8 | 1 | 8 |
-| 64 | 1 | 64 |
-| 100 | 1 | 100 |
-| 1 | -1 | -1 |
-| 3 | -1 | -3 |
-| 8 | 2 | 16 |
-| 8 | 0 | 0 |
-| 9 | 0.5 | 4.5 |
+| -----------: | ----------------: | --------------: |
+|            0 |                 1 |               0 |
+|            1 |                 1 |               1 |
+|            2 |                 1 |               2 |
+|            3 |                 1 |               3 |
+|            8 |                 1 |               8 |
+|           64 |                 1 |              64 |
+|          100 |                 1 |             100 |
+|            1 |                -1 |              -1 |
+|            3 |                -1 |              -3 |
+|            8 |                 2 |              16 |
+|            8 |                 0 |               0 |
+|            9 |               0.5 |             4.5 |
 
 Existing isolated, source-edit/restart-sensitive runtime tests:
 `XYO_TEST_ONLY_STACKLESS_CORO=1` passed **20 checks, 0 failures**.

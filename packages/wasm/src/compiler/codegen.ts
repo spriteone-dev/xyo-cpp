@@ -948,7 +948,12 @@ class ScriptCompiler {
   private projectUsesClones(): boolean {
     for (const target of this.ctx.project.targets) {
       for (const block of Object.values(target.blocks)) {
-        if (block.opcode === 'control_create_clone_of' || block.opcode === 'control_start_as_clone' || block.opcode === 'control_delete_this_clone') return true
+        if (
+          block.opcode === 'control_create_clone_of' ||
+          block.opcode === 'control_start_as_clone' ||
+          block.opcode === 'control_delete_this_clone'
+        )
+          return true
       }
     }
     return false
@@ -1031,7 +1036,9 @@ class ScriptCompiler {
         if (b.shadow || b.opcode === 'text' || b.opcode === 'math_number') {
           return this.literalHasNonAscii(this.blockLiteral(b))
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
     return false
   }
@@ -1050,7 +1057,9 @@ class ScriptCompiler {
             return lit === 'last' || lit === 'random' || lit === 'any' || lit === 'all'
           }
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
     return false
   }
@@ -1066,11 +1075,16 @@ class ScriptCompiler {
         const b = this.blockById(spec.blockId)
         if (b.shadow || b.opcode === 'text' || b.opcode === 'math_number') {
           const lit = this.blockLiteral(b)
-          if (typeof lit === 'string' && (lit === 'last' || lit === 'random' || lit === 'any' || lit === 'all')) {
+          if (
+            typeof lit === 'string' &&
+            (lit === 'last' || lit === 'random' || lit === 'any' || lit === 'all')
+          ) {
             return lit
           }
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
     return null
   }
@@ -1189,7 +1203,13 @@ class ScriptCompiler {
       ...Instr.f64Sub(),
     ]
     if (!checkZero) {
-      return [...aBytes, ...bBytes, ...Instr.localSet(this.f64Tmp2Local), ...Instr.localSet(this.f64TmpLocal), ...body]
+      return [
+        ...aBytes,
+        ...bBytes,
+        ...Instr.localSet(this.f64Tmp2Local),
+        ...Instr.localSet(this.f64TmpLocal),
+        ...body,
+      ]
     }
     return [
       ...aBytes,
@@ -1334,7 +1354,11 @@ class ScriptCompiler {
     return this.emitListLoadF64Inline(this.listHdrBytes(layout), idxBytes)
   }
 
-  private emitListStoreInline(hdrBytes: number[], idxBytes: number[], valBytes: number[]): number[] {
+  private emitListStoreInline(
+    hdrBytes: number[],
+    idxBytes: number[],
+    valBytes: number[],
+  ): number[] {
     const i32t = this.i32TmpLocal
     const f64t = this.f64TmpLocal
     const i64t = this.i64TmpLocal
@@ -1566,10 +1590,18 @@ class ScriptCompiler {
         }
         const layout = this.fastVarForToken(spec.literal)
         if (layout) return this.emitVarLoadVal(layout)
-        return [...this.constHandle(spec.literal), ...this.call('varGetH'), ...this.call('handleToVal')]
+        return [
+          ...this.constHandle(spec.literal),
+          ...this.call('varGetH'),
+          ...this.call('handleToVal'),
+        ]
       }
       if (spec.primitiveType === 13) {
-        return [...this.constHandle(spec.literal), ...this.call('listContentsH'), ...this.call('handleToVal')]
+        return [
+          ...this.constHandle(spec.literal),
+          ...this.call('listContentsH'),
+          ...this.call('handleToVal'),
+        ]
       }
       return this.emitValLiteral(spec.literal)
     }
@@ -1608,44 +1640,118 @@ class ScriptCompiler {
         }
         const layout = this.fastVarForToken(this.fieldVarToken(block, 'VARIABLE'))
         if (layout) return this.emitVarLoadVal(layout)
-        return [...this.constHandle(this.fieldVarToken(block, 'VARIABLE')), ...this.call('varGetH'), ...this.call('handleToVal')]
+        return [
+          ...this.constHandle(this.fieldVarToken(block, 'VARIABLE')),
+          ...this.call('varGetH'),
+          ...this.call('handleToVal'),
+        ]
       }
       case 'operator_add':
-        return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM1')), ...this.emitValToNumberInline(v('NUM2')), ...Instr.f64Add()])
+        return this.emitNumCanonicalInline([
+          ...this.emitValToNumberInline(v('NUM1')),
+          ...this.emitValToNumberInline(v('NUM2')),
+          ...Instr.f64Add(),
+        ])
       case 'operator_subtract':
-        return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM1')), ...this.emitValToNumberInline(v('NUM2')), ...Instr.f64Sub()])
+        return this.emitNumCanonicalInline([
+          ...this.emitValToNumberInline(v('NUM1')),
+          ...this.emitValToNumberInline(v('NUM2')),
+          ...Instr.f64Sub(),
+        ])
       case 'operator_multiply':
-        return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM1')), ...this.emitValToNumberInline(v('NUM2')), ...Instr.f64Mul()])
+        return this.emitNumCanonicalInline([
+          ...this.emitValToNumberInline(v('NUM1')),
+          ...this.emitValToNumberInline(v('NUM2')),
+          ...Instr.f64Mul(),
+        ])
       case 'operator_divide':
-        return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM1')), ...this.emitValToNumberInline(v('NUM2')), ...Instr.f64Div()])
+        return this.emitNumCanonicalInline([
+          ...this.emitValToNumberInline(v('NUM1')),
+          ...this.emitValToNumberInline(v('NUM2')),
+          ...Instr.f64Div(),
+        ])
       case 'operator_mod':
-        return this.emitNumCanonicalInline(this.emitScratchModInline(this.emitValToNumberInline(v('NUM1')), this.emitValToNumberInline(v('NUM2'))))
+        return this.emitNumCanonicalInline(
+          this.emitScratchModInline(
+            this.emitValToNumberInline(v('NUM1')),
+            this.emitValToNumberInline(v('NUM2')),
+          ),
+        )
       case 'operator_round':
-        return this.emitNumCanonicalInline(this.emitScratchRoundInline(this.emitValToNumberInline(v('NUM'))))
+        return this.emitNumCanonicalInline(
+          this.emitScratchRoundInline(this.emitValToNumberInline(v('NUM'))),
+        )
       case 'operator_mathop': {
         const oper = this.fieldStr(block, 'OPERATOR', 'abs').toLowerCase()
-        if (oper === 'abs') return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM')), ...Instr.f64Abs()])
-        if (oper === 'floor') return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM')), ...Instr.f64Floor()])
-        if (oper === 'ceiling' || oper === 'ceil') return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM')), ...Instr.f64Ceil()])
-        if (oper === 'sqrt') return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM')), ...Instr.f64Sqrt()])
+        if (oper === 'abs')
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM')),
+            ...Instr.f64Abs(),
+          ])
+        if (oper === 'floor')
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM')),
+            ...Instr.f64Floor(),
+          ])
+        if (oper === 'ceiling' || oper === 'ceil')
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM')),
+            ...Instr.f64Ceil(),
+          ])
+        if (oper === 'sqrt')
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM')),
+            ...Instr.f64Sqrt(),
+          ])
         if (oper === 'atan2') {
-          return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM1')), ...this.emitValToNumberInline(v('NUM2')), ...this.call('mathOp2F')])
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM1')),
+            ...this.emitValToNumberInline(v('NUM2')),
+            ...this.call('mathOp2F'),
+          ])
         }
         if (oper === 'pow') {
-          return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM1')), ...this.emitValToNumberInline(v('NUM2')), ...this.call('mathOp2F')])
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM1')),
+            ...this.emitValToNumberInline(v('NUM2')),
+            ...this.call('mathOp2F'),
+          ])
         }
-        if (oper === 'sin') return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM')), ...Instr.call(this.ctx.helpers.sinDeg)])
-        if (oper === 'cos') return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM')), ...Instr.call(this.ctx.helpers.cosDeg)])
-        if (oper === 'e ^') return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM')), ...Instr.call(this.ctx.helpers.expF64)])
-        if (oper === 'ln') return this.emitNumCanonicalInline([...this.emitValToNumberInline(v('NUM')), ...Instr.call(this.ctx.helpers.lnF64)])
+        if (oper === 'sin')
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM')),
+            ...Instr.call(this.ctx.helpers.sinDeg),
+          ])
+        if (oper === 'cos')
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM')),
+            ...Instr.call(this.ctx.helpers.cosDeg),
+          ])
+        if (oper === 'e ^')
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM')),
+            ...Instr.call(this.ctx.helpers.expF64),
+          ])
+        if (oper === 'ln')
+          return this.emitNumCanonicalInline([
+            ...this.emitValToNumberInline(v('NUM')),
+            ...Instr.call(this.ctx.helpers.lnF64),
+          ])
         const idx = MATHOP1[oper]
         if (idx === undefined) return this.emitValLiteral(0)
-        return this.emitNumCanonicalInline([...Instr.i32Const(idx), ...this.emitValToNumberInline(v('NUM')), ...this.call('mathOp1F')])
+        return this.emitNumCanonicalInline([
+          ...Instr.i32Const(idx),
+          ...this.emitValToNumberInline(v('NUM')),
+          ...this.call('mathOp1F'),
+        ])
       }
       case 'operator_join':
         return [...v('STRING1'), ...v('STRING2'), ...this.opsCall('strConcat')]
       case 'operator_letter_of':
-        return this.emitLetterOfInline(this.inputSpec(block, 'LETTER'), this.inputSpec(block, 'STRING'))
+        return this.emitLetterOfInline(
+          this.inputSpec(block, 'LETTER'),
+          this.inputSpec(block, 'STRING'),
+        )
       case 'operator_length':
         return this.emitNumCanonicalInline(this.emitStrLengthInline(v('STRING')))
       case 'operator_contains': {
@@ -1654,13 +1760,23 @@ class ScriptCompiler {
           this.valInputHasNonAscii(block, 'STRING2')
         ) {
           // Full Unicode via host (toLowerCase), then to Val
-          return [...v('STRING1'), ...this.call('valToHandle'), ...v('STRING2'), ...this.call('valToHandle'), ...this.call('stringContains'), ...this.call('handleToVal')]
+          return [
+            ...v('STRING1'),
+            ...this.call('valToHandle'),
+            ...v('STRING2'),
+            ...this.call('valToHandle'),
+            ...this.call('stringContains'),
+            ...this.call('handleToVal'),
+          ]
         }
         const c = [...v('STRING1'), ...v('STRING2'), ...this.opsCall('strContains')]
         return this.emitI32BoolToValTrueFalse(c)
       }
       case 'operator_equals': {
-        if (this.valInputHasNonAscii(block, 'OPERAND1') || this.valInputHasNonAscii(block, 'OPERAND2')) {
+        if (
+          this.valInputHasNonAscii(block, 'OPERAND1') ||
+          this.valInputHasNonAscii(block, 'OPERAND2')
+        ) {
           const l = [...v('OPERAND1'), ...this.call('valToHandle')]
           const r = [...v('OPERAND2'), ...this.call('valToHandle')]
           const c = [...Instr.i32Const(2), ...l, ...r, ...this.call('cmpOpI')]
@@ -1688,11 +1804,19 @@ class ScriptCompiler {
             if (hybrid) return this.emitI32BoolToValTrueFalse(hybrid)
           }
         }
-        const c = [...v('OPERAND1'), ...v('OPERAND2'), ...this.opsCall('valCompare'), ...Instr.i32Eqz()]
+        const c = [
+          ...v('OPERAND1'),
+          ...v('OPERAND2'),
+          ...this.opsCall('valCompare'),
+          ...Instr.i32Eqz(),
+        ]
         return this.emitI32BoolToValTrueFalse(c)
       }
       case 'operator_lt': {
-        if (this.valInputHasNonAscii(block, 'OPERAND1') || this.valInputHasNonAscii(block, 'OPERAND2')) {
+        if (
+          this.valInputHasNonAscii(block, 'OPERAND1') ||
+          this.valInputHasNonAscii(block, 'OPERAND2')
+        ) {
           const l = [...v('OPERAND1'), ...this.call('valToHandle')]
           const r = [...v('OPERAND2'), ...this.call('valToHandle')]
           const c = [...Instr.i32Const(1), ...l, ...r, ...this.call('cmpOpI')]
@@ -1714,11 +1838,20 @@ class ScriptCompiler {
             if (hybrid) return this.emitI32BoolToValTrueFalse(hybrid)
           }
         }
-        const c = [...v('OPERAND1'), ...v('OPERAND2'), ...this.opsCall('valCompare'), ...Instr.i32Const(0), ...Instr.i32LtS()]
+        const c = [
+          ...v('OPERAND1'),
+          ...v('OPERAND2'),
+          ...this.opsCall('valCompare'),
+          ...Instr.i32Const(0),
+          ...Instr.i32LtS(),
+        ]
         return this.emitI32BoolToValTrueFalse(c)
       }
       case 'operator_gt': {
-        if (this.valInputHasNonAscii(block, 'OPERAND1') || this.valInputHasNonAscii(block, 'OPERAND2')) {
+        if (
+          this.valInputHasNonAscii(block, 'OPERAND1') ||
+          this.valInputHasNonAscii(block, 'OPERAND2')
+        ) {
           const l = [...v('OPERAND1'), ...this.call('valToHandle')]
           const r = [...v('OPERAND2'), ...this.call('valToHandle')]
           const c = [...Instr.i32Const(0), ...l, ...r, ...this.call('cmpOpI')]
@@ -1740,15 +1873,33 @@ class ScriptCompiler {
             if (hybrid) return this.emitI32BoolToValTrueFalse(hybrid)
           }
         }
-        const c = [...v('OPERAND1'), ...v('OPERAND2'), ...this.opsCall('valCompare'), ...Instr.i32Const(0), ...Instr.i32GtS()]
+        const c = [
+          ...v('OPERAND1'),
+          ...v('OPERAND2'),
+          ...this.opsCall('valCompare'),
+          ...Instr.i32Const(0),
+          ...Instr.i32GtS(),
+        ]
         return this.emitI32BoolToValTrueFalse(c)
       }
       case 'operator_and': {
-        const b = [...v('OPERAND1'), ...this.coreCall('valToBool'), ...v('OPERAND2'), ...this.coreCall('valToBool'), ...Instr.i32And()]
+        const b = [
+          ...v('OPERAND1'),
+          ...this.coreCall('valToBool'),
+          ...v('OPERAND2'),
+          ...this.coreCall('valToBool'),
+          ...Instr.i32And(),
+        ]
         return this.emitI32BoolToValTrueFalse(b)
       }
       case 'operator_or': {
-        const b = [...v('OPERAND1'), ...this.coreCall('valToBool'), ...v('OPERAND2'), ...this.coreCall('valToBool'), ...Instr.i32Or()]
+        const b = [
+          ...v('OPERAND1'),
+          ...this.coreCall('valToBool'),
+          ...v('OPERAND2'),
+          ...this.coreCall('valToBool'),
+          ...Instr.i32Or(),
+        ]
         return this.emitI32BoolToValTrueFalse(b)
       }
       case 'operator_not': {
@@ -1756,9 +1907,19 @@ class ScriptCompiler {
         return this.emitI32BoolToValTrueFalse(b)
       }
       case 'motion_xposition':
-        return this.emitNumCanonicalInline(this.emitLimitPrecision([...Instr.i32Const(this.ctx.memoryLayout.spriteXYBase), ...Instr.f64Load()]))
+        return this.emitNumCanonicalInline(
+          this.emitLimitPrecision([
+            ...Instr.i32Const(this.ctx.memoryLayout.spriteXYBase),
+            ...Instr.f64Load(),
+          ]),
+        )
       case 'motion_yposition':
-        return this.emitNumCanonicalInline(this.emitLimitPrecision([...Instr.i32Const(this.ctx.memoryLayout.spriteXYBase + 8), ...Instr.f64Load()]))
+        return this.emitNumCanonicalInline(
+          this.emitLimitPrecision([
+            ...Instr.i32Const(this.ctx.memoryLayout.spriteXYBase + 8),
+            ...Instr.f64Load(),
+          ]),
+        )
       case 'operator_random': {
         const fromSpec = this.inputSpec(block, 'FROM')
         const toSpec = this.inputSpec(block, 'TO')
@@ -1778,7 +1939,9 @@ class ScriptCompiler {
                   if (typeof lit === 'string') return !(lit as string).includes('.')
                   return typeof lit === 'number' && Number.isInteger(lit as number)
                 }
-              } catch { /* ignore */ }
+              } catch {
+                /* ignore */
+              }
               return false
             }
             return true
@@ -2114,7 +2277,9 @@ class ScriptCompiler {
             this.emitNumInputSpec(rSpec, 0),
             !unchecked,
           ),
-          mayNaN: unchecked ? false : lDirty || rDirty || this.staticNonZeroFiniteLiteral(rSpec) === null,
+          mayNaN: unchecked
+            ? false
+            : lDirty || rDirty || this.staticNonZeroFiniteLiteral(rSpec) === null,
         }
       }
       case 'operator_round':
@@ -2139,14 +2304,11 @@ class ScriptCompiler {
         const idx = MATHOP1[oper]
         if (idx === undefined) return { bytes: Instr.f64Const(0), mayNaN: false }
         const input = numIn('NUM')
-        if (oper === 'abs')
-          return { bytes: [...input, ...Instr.f64Abs()], mayNaN: false }
-        if (oper === 'floor')
-          return { bytes: [...input, ...Instr.f64Floor()], mayNaN: false }
+        if (oper === 'abs') return { bytes: [...input, ...Instr.f64Abs()], mayNaN: false }
+        if (oper === 'floor') return { bytes: [...input, ...Instr.f64Floor()], mayNaN: false }
         if (oper === 'ceiling' || oper === 'ceil')
           return { bytes: [...input, ...Instr.f64Ceil()], mayNaN: false }
-        if (oper === 'sqrt')
-          return { bytes: [...input, ...Instr.f64Sqrt()], mayNaN: true }
+        if (oper === 'sqrt') return { bytes: [...input, ...Instr.f64Sqrt()], mayNaN: true }
         if (oper === 'sin')
           return { bytes: [...input, ...Instr.call(this.ctx.helpers.sinDeg)], mayNaN: true }
         if (oper === 'cos')
@@ -2196,7 +2358,11 @@ class ScriptCompiler {
       case 'sensing_distanceto':
         return {
           bytes: [
-            ...this.exprInput(block, 'DISTANCETOMENU', this.fieldVal(block, 'DISTANCETOMENU') ?? ''),
+            ...this.exprInput(
+              block,
+              'DISTANCETOMENU',
+              this.fieldVal(block, 'DISTANCETOMENU') ?? '',
+            ),
             ...this.call('distanceToF'),
           ],
           mayNaN: false,
@@ -2240,11 +2406,7 @@ class ScriptCompiler {
           return null
         }
         return {
-          bytes: [
-            ...this.listToken(block),
-            ...numIn('INDEX', 1),
-            ...this.call('listItemNumF64'),
-          ],
+          bytes: [...this.listToken(block), ...numIn('INDEX', 1), ...this.call('listItemNumF64')],
           mayNaN: true,
         }
       }
@@ -2328,7 +2490,8 @@ class ScriptCompiler {
       const name = this.fieldStr(block, 'VALUE', '')
       if (this.directMode) {
         const localIdx = this.directArgLocals.get(name)
-        if (localIdx !== undefined) return this.nanZero({ bytes: Instr.localGet(localIdx), mayNaN: false })
+        if (localIdx !== undefined)
+          return this.nanZero({ bytes: Instr.localGet(localIdx), mayNaN: false })
         return Instr.f64Const(0)
       }
       const slot = this.argSlotsByReporter.get(name) ?? this.argSlotsByName.get(name)
@@ -2364,12 +2527,7 @@ class ScriptCompiler {
     }
     const a = this.f64CmpALocal
     const b = this.f64CmpBLocal
-    const prefix = [
-      ...left.bytes,
-      ...Instr.localSet(a),
-      ...right.bytes,
-      ...Instr.localSet(b),
-    ]
+    const prefix = [...left.bytes, ...Instr.localSet(a), ...right.bytes, ...Instr.localSet(b)]
     const loadA = Instr.localGet(a)
     const loadB = Instr.localGet(b)
     const aNan = [...loadA, ...loadA, ...Instr.f64Ne()]
@@ -2527,7 +2685,15 @@ class ScriptCompiler {
         : kind === 'lt'
           ? [...fallbackCmp, ...Instr.i32Const(0), ...Instr.i32LtS()]
           : [...fallbackCmp, ...Instr.i32Const(0), ...Instr.i32GtS()]
-    return [...preamble, ...isVarNumeric, ...Instr.if(ValType.i32), ...fast, ...Instr.else(), ...fallback, ...Instr.end()]
+    return [
+      ...preamble,
+      ...isVarNumeric,
+      ...Instr.if(ValType.i32),
+      ...fast,
+      ...Instr.else(),
+      ...fallback,
+      ...Instr.end(),
+    ]
   }
 
   private singleAsciiNonDigitChar(spec: InputSpec): string | null {
@@ -2991,57 +3157,60 @@ class ScriptCompiler {
    * `i_z3` underflowing to -3.7B. The inline byte compare fixes it.
    */
   private listItemBlockForCharFusion(spec: InputSpec): Sb3Block | null {
-    if (!spec.blockId) return null;
+    if (!spec.blockId) return null
     try {
-      const b = this.blockById(spec.blockId);
-      if (b.opcode !== 'data_itemoflist') return null;
-      return b;
+      const b = this.blockById(spec.blockId)
+      if (b.opcode !== 'data_itemoflist') return null
+      return b
     } catch {
-      return null;
+      return null
     }
   }
 
-  private emitListItemCharEqualsFusionI32(leftSpec: InputSpec, rightSpec: InputSpec): number[] | null {
-    const lc = this.singleAsciiNonDigitChar(leftSpec);
-    const rc = this.singleAsciiNonDigitChar(rightSpec);
-    if (lc === null && rc === null) return null;
-    let itemSpec: InputSpec | null = null;
-    let charSpec: InputSpec | null = null;
-    let char: string | null = null;
-    let itemBlock: Sb3Block | null = null;
-    const leftItem = this.listItemBlockForCharFusion(leftSpec);
-    const rightItem = this.listItemBlockForCharFusion(rightSpec);
+  private emitListItemCharEqualsFusionI32(
+    leftSpec: InputSpec,
+    rightSpec: InputSpec,
+  ): number[] | null {
+    const lc = this.singleAsciiNonDigitChar(leftSpec)
+    const rc = this.singleAsciiNonDigitChar(rightSpec)
+    if (lc === null && rc === null) return null
+    let itemSpec: InputSpec | null = null
+    let charSpec: InputSpec | null = null
+    let char: string | null = null
+    let itemBlock: Sb3Block | null = null
+    const leftItem = this.listItemBlockForCharFusion(leftSpec)
+    const rightItem = this.listItemBlockForCharFusion(rightSpec)
     if (leftItem && !rightItem && rc !== null) {
-      itemSpec = leftSpec;
-      charSpec = rightSpec;
-      char = rc;
-      itemBlock = leftItem;
+      itemSpec = leftSpec
+      charSpec = rightSpec
+      char = rc
+      itemBlock = leftItem
     } else if (rightItem && !leftItem && lc !== null) {
-      itemSpec = rightSpec;
-      charSpec = leftSpec;
-      char = lc;
-      itemBlock = rightItem;
+      itemSpec = rightSpec
+      charSpec = leftSpec
+      char = lc
+      itemBlock = rightItem
     } else {
-      return null;
+      return null
     }
     // Numeric lists hold Numbers; a Number never stringifies to a single
     // non-digit char ("0"-"9" excluded above), so the result is constant false.
     try {
-      const listToken = this.fieldVarToken(itemBlock!, 'LIST');
-      if (this.fastNumericListForToken(listToken)) return Instr.i32Const(0);
+      const listToken = this.fieldVarToken(itemBlock!, 'LIST')
+      if (this.fastNumericListForToken(listToken)) return Instr.i32Const(0)
     } catch {
       /* fall through to generic item load */
     }
-    const lowerCode = (char as string).toLowerCase().charCodeAt(0);
-    const S = this.i64TmpLocal;
-    const P = this.i32TmpLocal;
-    const T = this.i32Tmp2Local;
+    const lowerCode = (char as string).toLowerCase().charCodeAt(0)
+    const S = this.i64TmpLocal
+    const P = this.i32TmpLocal
+    const T = this.i32Tmp2Local
     const fallback: number[] = [
       ...Instr.localGet(S),
       ...this.emitValInputSpec(charSpec as InputSpec, ''),
       ...this.opsCall('valCompare'),
       ...Instr.i32Eqz(),
-    ];
+    ]
     return [
       ...this.emitValInputSpec(itemSpec as InputSpec, ''),
       ...Instr.localSet(S),
@@ -3099,7 +3268,7 @@ class ScriptCompiler {
       ...Instr.else(),
       ...Instr.i32Const(0),
       ...Instr.end(),
-    ];
+    ]
   }
 
   private emitBoolStaticBlock(blockId: string): number[] | null {
@@ -3111,7 +3280,8 @@ class ScriptCompiler {
       case 'operator_lt':
       case 'operator_gt':
       case 'operator_equals': {
-        const kind = block.opcode === 'operator_lt' ? 'lt' : block.opcode === 'operator_gt' ? 'gt' : 'eq'
+        const kind =
+          block.opcode === 'operator_lt' ? 'lt' : block.opcode === 'operator_gt' ? 'gt' : 'eq'
         const leftSpec = this.inputSpec(block, 'OPERAND1')
         const rightSpec = this.inputSpec(block, 'OPERAND2')
         const left = this.emitCompareNumericSpec(leftSpec, 0)
@@ -3129,7 +3299,11 @@ class ScriptCompiler {
           const leftLayout = this.fastVarForToken(leftVariable.token)
           const rightLayout = this.fastVarForToken(rightVariable.token)
           if (leftLayout && rightLayout) {
-            const cmp = [...this.emitVarLoadValCurrent(leftLayout), ...this.emitVarLoadValCurrent(rightLayout), ...this.opsCall('valCompare')]
+            const cmp = [
+              ...this.emitVarLoadValCurrent(leftLayout),
+              ...this.emitVarLoadValCurrent(rightLayout),
+              ...this.opsCall('valCompare'),
+            ]
             if (kind === 'eq') return [...cmp, ...Instr.i32Eqz()]
             if (kind === 'lt') return [...cmp, ...Instr.i32Const(0), ...Instr.i32LtS()]
             return [...cmp, ...Instr.i32Const(0), ...Instr.i32GtS()]
@@ -3149,7 +3323,10 @@ class ScriptCompiler {
           const listFusion = this.emitListItemCharEqualsFusionI32(leftSpec, rightSpec)
           if (listFusion) return listFusion
         }
-        if (this.valInputHasNonAscii(block, 'OPERAND1') || this.valInputHasNonAscii(block, 'OPERAND2')) {
+        if (
+          this.valInputHasNonAscii(block, 'OPERAND1') ||
+          this.valInputHasNonAscii(block, 'OPERAND2')
+        ) {
           const opIndex = kind === 'gt' ? 0 : kind === 'lt' ? 1 : 2
           return [
             ...Instr.i32Const(opIndex),
@@ -3183,7 +3360,11 @@ class ScriptCompiler {
             ...this.call('valBool'),
           ]
         }
-        return [...this.valInput(block, 'STRING1', ''), ...this.valInput(block, 'STRING2', ''), ...this.opsCall('strContains')]
+        return [
+          ...this.valInput(block, 'STRING1', ''),
+          ...this.valInput(block, 'STRING2', ''),
+          ...this.opsCall('strContains'),
+        ]
       case 'data_listcontainsitem': {
         const layout = this.fastNumericListForToken(this.fieldVarToken(block, 'LIST'))
         if (layout) {
@@ -3221,11 +3402,19 @@ class ScriptCompiler {
         ]
       }
       case 'sensing_touchingcolor':
-        return [...this.exprInput(block, 'COLOR'), ...this.call('touchingColorH'), ...this.call('valBool')]
+        return [
+          ...this.exprInput(block, 'COLOR'),
+          ...this.call('touchingColorH'),
+          ...this.call('valBool'),
+        ]
       case 'sensing_coloristouching':
       case 'sensing_coloristouchingcolor':
         return [
-          ...this.exprInput(block, 'COLOR', this.fieldVal(block, 'COLOR1') ?? this.fieldVal(block, 'COLOR') ?? ''),
+          ...this.exprInput(
+            block,
+            'COLOR',
+            this.fieldVal(block, 'COLOR1') ?? this.fieldVal(block, 'COLOR') ?? '',
+          ),
           ...this.exprInput(block, 'COLOR2'),
           ...this.call('colorIsTouchingH'),
           ...this.call('valBool'),
@@ -3256,11 +3445,7 @@ class ScriptCompiler {
             ]
           }
         }
-        return [
-          ...this.constHandle(spec.literal),
-          ...this.call('varGetH'),
-          ...this.call('valBool'),
-        ]
+        return [...this.constHandle(spec.literal), ...this.call('varGetH'), ...this.call('valBool')]
       }
       if (spec.primitiveType === 13) {
         return [
@@ -3273,7 +3458,10 @@ class ScriptCompiler {
     }
     if (!spec.blockId) return Instr.i32Const(compileTimeToBoolean(fallback) ? 1 : 0)
     return (
-      this.emitBoolStaticBlock(spec.blockId) ?? [...this.emitExpr(spec.blockId), ...this.call('valBool')]
+      this.emitBoolStaticBlock(spec.blockId) ?? [
+        ...this.emitExpr(spec.blockId),
+        ...this.call('valBool'),
+      ]
     )
   }
 
@@ -3574,10 +3762,10 @@ class ScriptCompiler {
     // `_Level.length=25600` and `i_z3` underflowing to -3.7B.
     if (block.opcode === 'data_itemoflist') {
       try {
-        const token = this.fieldVarToken(block, 'LIST');
-        return this.fastNumericListForToken(token) !== null;
+        const token = this.fieldVarToken(block, 'LIST')
+        return this.fastNumericListForToken(token) !== null
       } catch {
-        return false;
+        return false
       }
     }
     return new Set([
@@ -3654,7 +3842,12 @@ class ScriptCompiler {
     } catch {
       return null
     }
-    if (b.shadow || b.opcode === 'text' || b.opcode === 'math_number' || b.opcode === 'colour_picker') {
+    if (
+      b.shadow ||
+      b.opcode === 'text' ||
+      b.opcode === 'math_number' ||
+      b.opcode === 'colour_picker'
+    ) {
       return this.literalStaticNumber(this.blockLiteral(b) ?? '')
     }
     if (b.opcode === 'data_variable') {
@@ -3671,29 +3864,29 @@ class ScriptCompiler {
       b.opcode === 'argument_reporter_boolean'
     ) {
       if (spec.blockId) {
-      const b = this.blockById(spec.blockId)
-      if (b.opcode === 'data_variable') {
-        const token = this.fieldVarToken(b, 'VARIABLE')
-        if (this.directMode && this.directPromotedLocalForToken(token) !== undefined) {
-          return this.emitFastVarNum(token)
+        const b = this.blockById(spec.blockId)
+        if (b.opcode === 'data_variable') {
+          const token = this.fieldVarToken(b, 'VARIABLE')
+          if (this.directMode && this.directPromotedLocalForToken(token) !== undefined) {
+            return this.emitFastVarNum(token)
+          }
+          return null
         }
-        return null
       }
-    }
-    return this.emitNumStaticSpec(spec, fallback)
+      return this.emitNumStaticSpec(spec, fallback)
     }
     if (this.isNumericResultSpec(spec)) {
       if (spec.blockId) {
-      const b = this.blockById(spec.blockId)
-      if (b.opcode === 'data_variable') {
-        const token = this.fieldVarToken(b, 'VARIABLE')
-        if (this.directMode && this.directPromotedLocalForToken(token) !== undefined) {
-          return this.emitFastVarNum(token)
+        const b = this.blockById(spec.blockId)
+        if (b.opcode === 'data_variable') {
+          const token = this.fieldVarToken(b, 'VARIABLE')
+          if (this.directMode && this.directPromotedLocalForToken(token) !== undefined) {
+            return this.emitFastVarNum(token)
+          }
+          return null
         }
-        return null
       }
-    }
-    return this.emitNumStaticSpec(spec, fallback)
+      return this.emitNumStaticSpec(spec, fallback)
     }
     return null
   }
@@ -3721,7 +3914,10 @@ class ScriptCompiler {
         if (this.directMode) {
           const localIdx = this.directArgLocals.get(name)
           if (localIdx !== undefined) {
-            return this.emitVarStoreVal(layout, this.emitNumCanonicalInline(Instr.localGet(localIdx)))
+            return this.emitVarStoreVal(
+              layout,
+              this.emitNumCanonicalInline(Instr.localGet(localIdx)),
+            )
           }
         }
         const slot = this.argSlotsByReporter.get(name) ?? this.argSlotsByName.get(name)
@@ -3820,11 +4016,19 @@ class ScriptCompiler {
       case 'motion_pointindirection':
         return [...e('DIRECTION'), ...this.call('pointInDirectionH')]
       case 'motion_changexby':
-        return [...this.numInput(block, 'DX', 0), ...Instr.i32Const(0), ...Instr.call(this.ctx.helpers.fastChangeXY)]
+        return [
+          ...this.numInput(block, 'DX', 0),
+          ...Instr.i32Const(0),
+          ...Instr.call(this.ctx.helpers.fastChangeXY),
+        ]
       case 'motion_setx':
         return [...e('X'), ...this.call('setXPosH')]
       case 'motion_changeyby':
-        return [...this.numInput(block, 'DY', 0), ...Instr.i32Const(1), ...Instr.call(this.ctx.helpers.fastChangeXY)]
+        return [
+          ...this.numInput(block, 'DY', 0),
+          ...Instr.i32Const(1),
+          ...Instr.call(this.ctx.helpers.fastChangeXY),
+        ]
       case 'motion_sety':
         return [...e('Y'), ...this.call('setYPosH')]
       case 'motion_ifonedgebounce':
@@ -4024,12 +4228,21 @@ class ScriptCompiler {
         const cSpec = this.inputSpec(block, 'COLOR')
         if (this.isNumericResultSpec(cSpec)) {
           const cnAll = this.emitNumStaticSpec(cSpec, 0)
-          if (cnAll) return [...this.nanZero(cnAll), ...Instr.call(this.ctx.helpers.fastSetPenColor)]
+          if (cnAll)
+            return [...this.nanZero(cnAll), ...Instr.call(this.ctx.helpers.fastSetPenColor)]
         }
         if (cSpec.hasLiteral && !cSpec.blockId && typeof cSpec.literal === 'number') {
-          return [...Instr.f64Const(Number(cSpec.literal)), ...Instr.call(this.ctx.helpers.fastSetPenColor)]
+          return [
+            ...Instr.f64Const(Number(cSpec.literal)),
+            ...Instr.call(this.ctx.helpers.fastSetPenColor),
+          ]
         }
-        if (cSpec.hasLiteral && !cSpec.blockId && cSpec.primitiveType !== 12 && cSpec.primitiveType !== 13) {
+        if (
+          cSpec.hasLiteral &&
+          !cSpec.blockId &&
+          cSpec.primitiveType !== 12 &&
+          cSpec.primitiveType !== 13
+        ) {
           const n = Number(cSpec.literal)
           if (cSpec.literal !== '' && Number.isFinite(n)) {
             return [...Instr.f64Const(n), ...Instr.call(this.ctx.helpers.fastSetPenColor)]
@@ -4519,10 +4732,7 @@ class ScriptCompiler {
     ]
   }
 
-  private emitCallDirect(
-    node: Extract<Node, { k: 'call' }>,
-    loopDepth: number,
-  ): number[] {
+  private emitCallDirect(node: Extract<Node, { k: 'call' }>, loopDepth: number): number[] {
     const calleeScript = this.ctx.scripts[node.callee]!
     const directIdx = this.ctx.directProcFuncIdx.get(node.callee)!
     const argIds = parseJsonArray(node.block.mutation?.argumentids).map(String)
@@ -4600,10 +4810,7 @@ class ScriptCompiler {
       ...Instr.localSet(RESULT),
     )
     const clearAndGo = [
-      ...this.emitFrameFree([
-        ...this.slotGetF(FRAME, node.calleeSlot),
-        ...Instr.i32TruncF64S(),
-      ]),
+      ...this.emitFrameFree([...this.slotGetF(FRAME, node.calleeSlot), ...Instr.i32TruncF64S()]),
       ...this.slotSetF(FRAME, node.calleeSlot, Instr.f64Const(0)),
       ...Instr.i32Const(node.next),
       ...Instr.localSet(1),
@@ -4659,11 +4866,17 @@ class ScriptCompiler {
     const directIdx = this.ctx.directProcFuncIdx.get(node.callee)
     const calleeHasLoop = this.ctx.directProcHasLoop.get(node.callee) ?? false
     const calleeIsRecursive = this.ctx.directProcIsRecursive.get(node.callee) ?? false
-    const wantDirectStatic = callerWarp || calleeScript.warp || (!calleeHasLoop && !calleeIsRecursive)
+    const wantDirectStatic =
+      callerWarp || calleeScript.warp || (!calleeHasLoop && !calleeIsRecursive)
     if (directIdx !== undefined && wantDirectStatic) {
       return this.emitCallDirect(node, loopDepth)
     }
-    if (directIdx !== undefined && !callerWarp && !calleeScript.warp && (calleeHasLoop || calleeIsRecursive)) {
+    if (
+      directIdx !== undefined &&
+      !callerWarp &&
+      !calleeScript.warp &&
+      (calleeHasLoop || calleeIsRecursive)
+    ) {
       // Non-warp proc with loops/recursion, direct version exists for the
       // single-thread fast path. At runtime choose direct when alone (fast,
       // no yields needed for final-result correctness) and frame when
@@ -4714,10 +4927,7 @@ class ScriptCompiler {
       ...Instr.i32Eq(),
       ...Instr.i32Or(),
       ...Instr.if(),
-      ...this.emitFrameFree([
-        ...this.slotGetF(FRAME, node.calleeSlot),
-        ...Instr.i32TruncF64S(),
-      ]),
+      ...this.emitFrameFree([...this.slotGetF(FRAME, node.calleeSlot), ...Instr.i32TruncF64S()]),
       ...this.slotSetF(FRAME, node.calleeSlot, Instr.f64Const(0)),
       ...Instr.i32Const(node.next),
       ...Instr.localSet(1),
@@ -4800,7 +5010,12 @@ class ScriptCompiler {
         )
       }
     }
-    if (spec.hasLiteral && !spec.blockId && spec.primitiveType !== 12 && spec.primitiveType !== 13) {
+    if (
+      spec.hasLiteral &&
+      !spec.blockId &&
+      spec.primitiveType !== 12 &&
+      spec.primitiveType !== 13
+    ) {
       return this.slotSetTagged(
         frameLocal,
         slot,
@@ -4820,11 +5035,7 @@ class ScriptCompiler {
             slot,
             [...Instr.localGet(I32_TMP_LOCAL), ...Instr.f64ConvertI32S()],
             Instr.i32Const(1),
-            [
-              ...Instr.i32Const(2),
-              ...Instr.localGet(I32_TMP_LOCAL),
-              ...Instr.i32Sub(),
-            ],
+            [...Instr.i32Const(2), ...Instr.localGet(I32_TMP_LOCAL), ...Instr.i32Sub()],
           ),
         ]
       }
@@ -4848,7 +5059,15 @@ class ScriptCompiler {
     this.f64CmpBLocal = base + 4
     this.i64TmpLocal = base + 5
     this.i32Tmp2Local = base + 6
-    this.directExtraLocals = [ValType.i32, ValType.f64, ValType.f64, ValType.f64, ValType.f64, ValType.i64, ValType.i32]
+    this.directExtraLocals = [
+      ValType.i32,
+      ValType.f64,
+      ValType.f64,
+      ValType.f64,
+      ValType.f64,
+      ValType.i64,
+      ValType.i32,
+    ]
     this.directNextLocal = base + 7
     // Single lightweight watchdog tick counter (i32) shared by all loops in this function.
     // WASM locals are zero-initialized, so no explicit init is required.
@@ -4865,7 +5084,9 @@ class ScriptCompiler {
           this.directPromotedLayouts.set(key, layout)
         }
       }
-    } catch { /* promotion is best-effort; fall back to memory traffic */ }
+    } catch {
+      /* promotion is best-effort; fall back to memory traffic */
+    }
     const entry: number[] = []
     for (const [key, layout] of this.directPromotedLayouts) {
       const local = this.directPromotedLocals.get(key)!
@@ -4956,7 +5177,9 @@ class ScriptCompiler {
           const promoted = this.directPromotedLocalForToken(this.fieldVarToken(b, 'VARIABLE'))
           if (promoted !== undefined) return Instr.localGet(promoted)
         }
-      } catch { /* fall through to generic path */ }
+      } catch {
+        /* fall through to generic path */
+      }
     }
     // Prefer the lean f64 fast path for numeric expressions: it avoids the Val
     // round-trip (per-leaf canonicalize + tag check, then another tag check
@@ -4976,7 +5199,9 @@ class ScriptCompiler {
       if (filter && !filter.has(key)) continue
       const layout = this.directPromotedLayouts.get(key)
       if (!layout) continue
-      out.push(...this.emitVarStoreVal(layout, this.emitNumCanonicalUnchecked(Instr.localGet(local))))
+      out.push(
+        ...this.emitVarStoreVal(layout, this.emitNumCanonicalUnchecked(Instr.localGet(local))),
+      )
     }
     return out
   }
@@ -4995,7 +5220,11 @@ class ScriptCompiler {
     return out
   }
 
-  private fastVarForTokenInTarget(target: Sb3Target, targetIndex: number, token: unknown): MemoryVarLayout | null {
+  private fastVarForTokenInTarget(
+    target: Sb3Target,
+    targetIndex: number,
+    token: unknown,
+  ): MemoryVarLayout | null {
     const text = String(token ?? '')
     if (text === '') return null
     const stageIndex = this.ctx.stageIndex
@@ -5032,7 +5261,10 @@ class ScriptCompiler {
   }
 
   /** Transitive var keys (directPromoKey) read/written by a callee script. */
-  private directTransitiveCalleeKeys(calleeIdx: number, seen: Set<number> = new Set()): Set<string> {
+  private directTransitiveCalleeKeys(
+    calleeIdx: number,
+    seen: Set<number> = new Set(),
+  ): Set<string> {
     const out = new Set<string>()
     if (seen.has(calleeIdx)) return out
     seen.add(calleeIdx)
@@ -5060,27 +5292,35 @@ class ScriptCompiler {
           const tok = Array.isArray(fld) ? (fld[1] ?? fld[0] ?? '') : (fld ?? '')
           const layout = this.fastVarForTokenInTarget(target, script.targetIndex, tok)
           if (layout) out.add(this.directPromoKey(layout))
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       } else if (op === 'control_for_each') {
         try {
           const vf = b.fields['VARIABLE']
           const tok = Array.isArray(vf) ? (vf[1] ?? vf[0] ?? '') : (vf ?? '')
           const layout = this.fastVarForTokenInTarget(target, script.targetIndex, tok)
           if (layout) out.add(this.directPromoKey(layout))
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       } else if (op === 'data_variable') {
         try {
           const fld = b.fields['VARIABLE']
           const tok = Array.isArray(fld) ? (fld[1] ?? fld[0] ?? '') : (fld ?? '')
           const layout = this.fastVarForTokenInTarget(target, script.targetIndex, tok)
           if (layout) out.add(this.directPromoKey(layout))
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       } else if (op === 'procedures_call') {
         try {
           const code = String((b.mutation as Record<string, unknown> | undefined)?.proccode ?? '')
           const nested = this.ctx.resolveProcedure(script.targetIndex, code, b)
           if (nested !== null && !seen.has(nested)) nestedCallees.push(nested)
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
       // Primitive var reads in inputs.
       for (const inp of Object.values(b.inputs)) {
@@ -5093,7 +5333,9 @@ class ScriptCompiler {
             try {
               const layout = this.fastVarForTokenInTarget(target, script.targetIndex, v[1])
               if (layout) out.add(this.directPromoKey(layout))
-            } catch { /* ignore */ }
+            } catch {
+              /* ignore */
+            }
           }
         }
       }
@@ -5115,7 +5357,8 @@ class ScriptCompiler {
       for (const key of this.directPromotedLocals.keys()) {
         if (touched.has(key)) out.add(key)
       }
-    } catch { /* on error flush all: return full set */
+    } catch {
+      /* on error flush all: return full set */
       for (const key of this.directPromotedLocals.keys()) out.add(key)
     }
     return out
@@ -5204,14 +5447,15 @@ class ScriptCompiler {
     if (!calleeScript) return false
     if (calleeScript.targetIndex !== this.targetIndex) return false
     if (this.directCalleeHasStop(calleeIdx)) return false
-    if (this.directCalleeBlockCount(calleeIdx) > ScriptCompiler.DIRECT_INLINE_MAX_BLOCKS) return false
+    if (this.directCalleeBlockCount(calleeIdx) > ScriptCompiler.DIRECT_INLINE_MAX_BLOCKS)
+      return false
     return true
   }
 
   private forEachVarToken(block: Sb3Block): unknown {
     const varField = this.fieldVal(block, 'VARIABLE')
-    if (Array.isArray(varField)) return (varField[1] ?? varField[0] ?? '')
-    return (varField ?? '')
+    if (Array.isArray(varField)) return varField[1] ?? varField[0] ?? ''
+    return varField ?? ''
   }
 
   private isDirectPromoNumericSpec(spec: InputSpec, good: Set<string>): boolean {
@@ -5277,7 +5521,9 @@ class ScriptCompiler {
         writes.set(key, { layout, kinds: [kind], count: 1 })
       }
     }
-    const stack: Array<{ id: string; inLoop: boolean; inlineDepth: number }> = [{ id: rootId, inLoop: false, inlineDepth: 0 }]
+    const stack: Array<{ id: string; inLoop: boolean; inlineDepth: number }> = [
+      { id: rootId, inLoop: false, inlineDepth: 0 },
+    ]
     const visited = new Set<string>()
     const callsInLoop: number[] = []
     const LOOP_OPS = new Set([
@@ -5306,7 +5552,11 @@ class ScriptCompiler {
         try {
           const code = String(block.mutation?.proccode ?? '')
           const calleeIdx = this.ctx.resolveProcedure(this.targetIndex, code, block)
-          if (calleeIdx !== null && this.isDirectInlineEligible(calleeIdx) && inlineDepth < ScriptCompiler.DIRECT_INLINE_MAX_DEPTH) {
+          if (
+            calleeIdx !== null &&
+            this.isDirectInlineEligible(calleeIdx) &&
+            inlineDepth < ScriptCompiler.DIRECT_INLINE_MAX_DEPTH
+          ) {
             const calleeRoot = this.directCalleeRoot(calleeIdx)
             if (calleeRoot && !visited.has(calleeRoot)) {
               stack.push({ id: calleeRoot, inLoop, inlineDepth: inlineDepth + 1 })
@@ -5353,7 +5603,14 @@ class ScriptCompiler {
       }
       if (block.next) stack.push({ id: block.next, inLoop, inlineDepth })
       // SUBSTACK bodies of loops execute inside the loop; other inputs inherit.
-      const substackNames = op === 'control_if_else' ? ['SUBSTACK', 'SUBSTACK2'] : op === 'control_if' ? ['SUBSTACK'] : LOOP_OPS.has(op) ? ['SUBSTACK'] : []
+      const substackNames =
+        op === 'control_if_else'
+          ? ['SUBSTACK', 'SUBSTACK2']
+          : op === 'control_if'
+            ? ['SUBSTACK']
+            : LOOP_OPS.has(op)
+              ? ['SUBSTACK']
+              : []
       const substackIds = new Set<string>()
       for (const name of substackNames) {
         try {
@@ -5362,13 +5619,16 @@ class ScriptCompiler {
             substackIds.add(sid)
             stack.push({ id: sid, inLoop: LOOP_OPS.has(op) ? true : inLoop, inlineDepth })
           }
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
       for (const inp of Object.values(block.inputs)) {
         if (!Array.isArray(inp)) continue
         for (let i = 1; i < inp.length; i++) {
           const v = (inp as unknown[])[i]
-          if (typeof v === 'string' && !substackIds.has(v) && !visited.has(v)) stack.push({ id: v, inLoop, inlineDepth })
+          if (typeof v === 'string' && !substackIds.has(v) && !visited.has(v))
+            stack.push({ id: v, inLoop, inlineDepth })
         }
       }
     }
@@ -5399,19 +5659,25 @@ class ScriptCompiler {
               const calleeRoot = this.directCalleeRoot(calleeIdx)
               if (calleeRoot && !readSeen.has(calleeRoot)) readStack.push(calleeRoot)
             }
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
         if (block.opcode === 'data_variable') {
           try {
             const layout = this.fastVarForToken(this.fieldVarToken(block, 'VARIABLE'))
             if (layout) reads.add(this.directPromoKey(layout))
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
         if (block.opcode === 'data_changevariableby') {
           try {
             const layout = this.fastVarForToken(this.fieldVarToken(block, 'VARIABLE'))
             if (layout) reads.add(this.directPromoKey(layout))
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
         for (const name of Object.keys(block.inputs)) {
           let spec: InputSpec
@@ -5424,7 +5690,9 @@ class ScriptCompiler {
             try {
               const layout = this.fastVarForToken(spec.literal)
               if (layout) reads.add(this.directPromoKey(layout))
-            } catch { /* ignore */ }
+            } catch {
+              /* ignore */
+            }
           }
         }
         if (block.next) readStack.push(block.next)
@@ -5482,7 +5750,9 @@ class ScriptCompiler {
           for (const k of this.directTransitiveCalleeKeys(c)) touched.add(k)
         }
         for (const k of touched) good.delete(k)
-      } catch { /* best-effort */ }
+      } catch {
+        /* best-effort */
+      }
     }
     if (good.size === 0) return new Map()
     const ranked = [...writes.entries()]
@@ -5696,7 +5966,9 @@ class ScriptCompiler {
         }
         // Fast path: numeric for-each with promoted loop var reuses the
         // promoted f64 local as the loop counter (no idx copy, no memory).
-        const promotedLoop = !useList ? this.directPromotedLocalForToken(this.forEachVarToken(block)) : undefined
+        const promotedLoop = !useList
+          ? this.directPromotedLocalForToken(this.forEachVarToken(block))
+          : undefined
         const bodyBytes = this.emitDirectChain(subId)
         if (promotedLoop !== undefined) {
           out.push(
@@ -6015,7 +6287,10 @@ export function compileSb3(input: Sb3Input): CompiledProject {
   })
 
   // ---- Unified NaN-boxed layout ----
-  const stageIndexPre = Math.max(0, project.targets.findIndex((t) => t.isStage))
+  const stageIndexPre = Math.max(
+    0,
+    project.targets.findIndex((t) => t.isStage),
+  )
   const memoryVars: MemoryVarLayout[] = []
   // stage slots first, then per-target local slots
   let stageSlotCounter = 0
@@ -6070,7 +6345,11 @@ export function compileSb3(input: Sb3Input): CompiledProject {
   const staticPool = new WasmStaticStringPool(staticPoolBase, { smallInts: true })
   // intern collected strings (dedup, plus true/false/NaN/Infinity/-Infinity + ASCII already in pool)
   for (const str of collectStrings) {
-    try { staticPool.intern(str) } catch { /* ignore oversized */ }
+    try {
+      staticPool.intern(str)
+    } catch {
+      /* ignore oversized */
+    }
   }
   const asciiTableBase = align8(staticPool.base + staticPool.byteLength)
   const ASCII_TABLE_SIZE = 128 * 8
@@ -6107,15 +6386,19 @@ export function compileSb3(input: Sb3Input): CompiledProject {
     }
   })
   const memoryListByKey = new Map<string, MemoryListLayout>()
-  for (const layout of memoryLists) memoryListByKey.set(`${layout.targetIndex}:${layout.key}`, layout)
+  for (const layout of memoryLists)
+    memoryListByKey.set(`${layout.targetIndex}:${layout.key}`, layout)
   const listCount = memoryLists.length
   // Provisional bases (frameStride unknown until flatten); compute after flatten.
   // Placeholders: listHeaderBase etc relative to localVar end.
-  const _frameBasePlaceholder = align8(localVarBase + (() => {
-    let tot = 0
-    for (const c of perTargetLocalCounters.values()) tot += c
-    return tot * 8
-  })())
+  const _frameBasePlaceholder = align8(
+    localVarBase +
+      (() => {
+        let tot = 0
+        for (const c of perTargetLocalCounters.values()) tot += c
+        return tot * 8
+      })(),
+  )
   const listHeaderBase = align8(_frameBasePlaceholder + 1024 * 16 * 4) // temp large, recomputed later
   const rngStateBase = align8(listHeaderBase + listCount * 16)
   const spriteXYBase = align8(rngStateBase + 16)
@@ -6154,7 +6437,9 @@ export function compileSb3(input: Sb3Input): CompiledProject {
     initialPages: 16,
   }
   // stash placeholder to recompute later
-  ;(memoryLayout as unknown as { _frameBaseInitialPlaceholder?: number })._frameBaseInitialPlaceholder = frameBaseInitial
+  ;(
+    memoryLayout as unknown as { _frameBaseInitialPlaceholder?: number }
+  )._frameBaseInitialPlaceholder = frameBaseInitial
   void frameBaseInitial
   const stageIndex = Math.max(
     0,
@@ -6214,11 +6499,7 @@ export function compileSb3(input: Sb3Input): CompiledProject {
           const ptype = Number(payload[0])
           if (ptype === 10) {
             const lit = payload[1]
-            if (
-              typeof lit === 'string' &&
-              lit.length > 0 &&
-              !(String(Number(lit)) === lit)
-            ) {
+            if (typeof lit === 'string' && lit.length > 0 && !(String(Number(lit)) === lit)) {
               procHasNonNumericCallArg.add(calleeIdx)
             }
           }
@@ -6323,7 +6604,7 @@ export function compileSb3(input: Sb3Input): CompiledProject {
           break
         }
         if (b.opcode === 'control_stop') {
-          const opt = String((b.fields['STOP_OPTION']?.[0] ?? 'all')).toLowerCase()
+          const opt = String(b.fields['STOP_OPTION']?.[0] ?? 'all').toLowerCase()
           if (opt !== 'this script') {
             ok = false
             break
@@ -6350,11 +6631,7 @@ export function compileSb3(input: Sb3Input): CompiledProject {
           ok = false
           break
         }
-        if (
-          b.opcode === 'control_for_each' ||
-          b.opcode === 'control_for'
-        )
-          hasLoop = true
+        if (b.opcode === 'control_for_each' || b.opcode === 'control_for') hasLoop = true
         if (b.opcode === 'procedures_call') {
           const code = String(b.mutation?.proccode ?? '')
           const calleeIdx = resolveProcSafe(script.targetIndex, code)
@@ -6480,9 +6757,37 @@ export function compileSb3(input: Sb3Input): CompiledProject {
     }
   }
 
-  const dummyCore = { heapPtr: -1, curTargetVarBase: -1, alloc: -1, numCanonical: -1, parseStrToNum: -1, valToNumber: -1, valToBool: -1, intToStr: -1, valToString: -1 } as unknown as RuntimeCore
-  const dummyOps = { strConcat: -1, strLength: -1, strLetterOf: -1, strContains: -1, valCompare: -1, scratchMod: -1, scratchRound: -1 } as unknown as RuntimeOpsRefs
-  const dummyLists = { listClear: -1, listLength: -1, listAdd: -1, listItemNum: -1, listReplaceNum: -1, listDeleteNum: -1, listInsertNum: -1, listIndexOf: -1, listContains: -1 } as unknown as RuntimeListsRefs
+  const dummyCore = {
+    heapPtr: -1,
+    curTargetVarBase: -1,
+    alloc: -1,
+    numCanonical: -1,
+    parseStrToNum: -1,
+    valToNumber: -1,
+    valToBool: -1,
+    intToStr: -1,
+    valToString: -1,
+  } as unknown as RuntimeCore
+  const dummyOps = {
+    strConcat: -1,
+    strLength: -1,
+    strLetterOf: -1,
+    strContains: -1,
+    valCompare: -1,
+    scratchMod: -1,
+    scratchRound: -1,
+  } as unknown as RuntimeOpsRefs
+  const dummyLists = {
+    listClear: -1,
+    listLength: -1,
+    listAdd: -1,
+    listItemNum: -1,
+    listReplaceNum: -1,
+    listDeleteNum: -1,
+    listInsertNum: -1,
+    listIndexOf: -1,
+    listContains: -1,
+  } as unknown as RuntimeListsRefs
   const projectNonNumericVars = new Set<string>()
   const markNonNumericVar = (layout: MemoryVarLayout | undefined): void => {
     if (!layout) return
@@ -6512,8 +6817,7 @@ export function compileSb3(input: Sb3Input): CompiledProject {
       const varToken = Array.isArray(vf) ? (vf[1] ?? vf[0] ?? '') : (vf ?? '')
       const vKey = String(varToken)
       const layout =
-        memoryVarByKey.get(`${tIdx}:${vKey}`) ??
-        memoryVarByKey.get(`${stageIndex}:${vKey}`)
+        memoryVarByKey.get(`${tIdx}:${vKey}`) ?? memoryVarByKey.get(`${stageIndex}:${vKey}`)
       if (!layout) continue
       const valInp = b.inputs?.['VALUE']
       if (!Array.isArray(valInp) || valInp.length < 2) continue
@@ -6587,7 +6891,8 @@ export function compileSb3(input: Sb3Input): CompiledProject {
       if (!target) return null
       if (Object.prototype.hasOwnProperty.call(target.lists, text)) return `${tIdx}:${text}`
       const stage = project.targets[stageIndex]
-      if (stage && Object.prototype.hasOwnProperty.call(stage.lists, text)) return `${stageIndex}:${text}`
+      if (stage && Object.prototype.hasOwnProperty.call(stage.lists, text))
+        return `${stageIndex}:${text}`
       if (!target.isStage) {
         for (const [id, [name]] of Object.entries(target.lists)) {
           if (name === text) return `${tIdx}:${id}`
@@ -6601,9 +6906,16 @@ export function compileSb3(input: Sb3Input): CompiledProject {
       return null
     }
     const blockLiteralOf = (b: Sb3Block): unknown =>
-      (b.fields?.['TEXT']?.[0] ?? b.fields?.['VALUE']?.[0] ?? b.fields?.['COLOUR']?.[0] ?? b.fields?.['COLOR']?.[0] ?? Object.values(b.fields ?? {})[0]?.[0] ?? '')
+      b.fields?.['TEXT']?.[0] ??
+      b.fields?.['VALUE']?.[0] ??
+      b.fields?.['COLOUR']?.[0] ??
+      b.fields?.['COLOR']?.[0] ??
+      Object.values(b.fields ?? {})[0]?.[0] ??
+      ''
     const isNumericWriteValue = (target: Sb3Target, block: Sb3Block): boolean => {
-      const inpRaw = (block.inputs as Record<string, unknown>)['ITEM'] ?? (block.inputs as Record<string, unknown>)['VALUE']
+      const inpRaw =
+        (block.inputs as Record<string, unknown>)['ITEM'] ??
+        (block.inputs as Record<string, unknown>)['VALUE']
       if (!Array.isArray(inpRaw) || inpRaw.length < 2) return false
       const payload = (inpRaw as unknown[])[1]
       if (typeof payload === 'string') {
@@ -6622,7 +6934,8 @@ export function compileSb3(input: Sb3Input): CompiledProject {
           return numericLiteralValue(blockLiteralOf(vb)) !== null
         }
         // Conservative: list items / variables / sensors may hold strings.
-        if (op === 'data_itemoflist' || op === 'data_variable' || op === 'data_listcontents') return false
+        if (op === 'data_itemoflist' || op === 'data_variable' || op === 'data_listcontents')
+          return false
         return NUMERIC_LIST_WRITE_OPS.has(op)
       }
       if (Array.isArray(payload) && payload.length >= 2) {
@@ -6635,15 +6948,23 @@ export function compileSb3(input: Sb3Input): CompiledProject {
     const candidates = new Map<string, MemoryListLayout>()
     for (const layout of memoryLists) {
       const init = (layout as unknown as { initial?: unknown[] }).initial ?? []
-      if (init.every(isStrictNumericInitial)) candidates.set(`${layout.targetIndex}:${layout.key}`, layout)
+      if (init.every(isStrictNumericInitial))
+        candidates.set(`${layout.targetIndex}:${layout.key}`, layout)
     }
     if (candidates.size > 0) {
       const disqualified = new Set<string>()
       project.targets.forEach((target, tIdx) => {
         for (const b of Object.values(target.blocks)) {
-          if (b.opcode !== 'data_addtolist' && b.opcode !== 'data_replaceitemoflist' && b.opcode !== 'data_insertatlist') continue
+          if (
+            b.opcode !== 'data_addtolist' &&
+            b.opcode !== 'data_replaceitemoflist' &&
+            b.opcode !== 'data_insertatlist'
+          )
+            continue
           const fld = (b.fields as Record<string, unknown>)?.['LIST']
-          const token = Array.isArray(fld) ? ((fld as unknown[])[1] ?? (fld as unknown[])[0] ?? '') : (fld ?? '')
+          const token = Array.isArray(fld)
+            ? ((fld as unknown[])[1] ?? (fld as unknown[])[0] ?? '')
+            : (fld ?? '')
           const key = resolveListKey(tIdx, token)
           if (!key || !candidates.has(key) || disqualified.has(key)) continue
           if (!isNumericWriteValue(target, b)) disqualified.add(key)
@@ -6714,7 +7035,9 @@ export function compileSb3(input: Sb3Input): CompiledProject {
     for (const c of memoryLayout.targetLocalVarCounts) totalLocal += c
     const frameBase = align8(memoryLayout.localVarBase + totalLocal * 8)
     memoryLayout.frameBase = frameBase
-    const listHeaderBase = align8(frameBase + memoryLayout.frameCapacity * memoryLayout.frameStrideBytes)
+    const listHeaderBase = align8(
+      frameBase + memoryLayout.frameCapacity * memoryLayout.frameStrideBytes,
+    )
     memoryLayout.listHeaderBase = listHeaderBase
     const rngStateBase = align8(listHeaderBase + memoryLayout.listCount * 16)
     memoryLayout.rngStateBase = rngStateBase
@@ -6752,12 +7075,16 @@ export function compileSb3(input: Sb3Input): CompiledProject {
       formatF64FuncIdx: formatF64Idx,
       smallIntTableBase: staticPool.smallIntTableBase,
     })
-    const ops = emitRuntimeOps(builder, {
-      alloc: core.alloc,
-      valToNumber: core.valToNumber,
-      parseStrToNum: core.parseStrToNum,
-      valToString: core.valToString,
-    }, { asciiTableBase: memoryLayout.asciiTableBase })
+    const ops = emitRuntimeOps(
+      builder,
+      {
+        alloc: core.alloc,
+        valToNumber: core.valToNumber,
+        parseStrToNum: core.parseStrToNum,
+        valToString: core.valToString,
+      },
+      { asciiTableBase: memoryLayout.asciiTableBase },
+    )
     ctx.core = core
     ctx.ops = ops
     const lists = emitRuntimeLists(builder, {
@@ -7207,9 +7534,9 @@ export function compileSb3(input: Sb3Input): CompiledProject {
       ...Instr.localGet(3),
       ...Instr.f64Const(-0.0001984126984126984),
       ...Instr.localGet(3),
-      ...Instr.f64Const(2.7557319223985893e-06),
+      ...Instr.f64Const(2.7557319223985893e-6),
       ...Instr.localGet(3),
-      ...Instr.f64Const(-2.505210838544172e-08),
+      ...Instr.f64Const(-2.505210838544172e-8),
       ...Instr.localGet(3),
       ...Instr.f64Const(1.6059043836821613e-10),
       ...Instr.localGet(3),
@@ -7235,12 +7562,23 @@ export function compileSb3(input: Sb3Input): CompiledProject {
       ...Instr.f64Const(1e10),
       ...Instr.f64Div(),
     ]
-    builder.addFunction(null, [ValType.f64], [ValType.f64], [ValType.f64, ValType.f64, ValType.f64], body)
+    builder.addFunction(
+      null,
+      [ValType.f64],
+      [ValType.f64],
+      [ValType.f64, ValType.f64, ValType.f64],
+      body,
+    )
   }
 
   // Helper 7: cosDeg(deg: f64) -> f64
   {
-    const body = [...Instr.localGet(0), ...Instr.f64Const(90), ...Instr.f64Add(), ...Instr.call(helpers.sinDeg)]
+    const body = [
+      ...Instr.localGet(0),
+      ...Instr.f64Const(90),
+      ...Instr.f64Add(),
+      ...Instr.call(helpers.sinDeg),
+    ]
     builder.addFunction(null, [ValType.f64], [ValType.f64], [], body)
   }
 
@@ -7518,11 +7856,7 @@ export function compileSb3(input: Sb3Input): CompiledProject {
 
   // Helper 11: fastPenUp() -> void (unconditional store, no host call)
   {
-    const body = [
-      ...Instr.i32Const(spBase + 16),
-      ...Instr.i32Const(0),
-      ...Instr.i32Store(),
-    ]
+    const body = [...Instr.i32Const(spBase + 16), ...Instr.i32Const(0), ...Instr.i32Store()]
     builder.addFunction(null, [], [], [], body)
   }
 

@@ -66,15 +66,15 @@ Four alternating local measurements with the **same binary**, comparing the
 optimization toggled ON and OFF (medians, ops/ms). Raw results:
 `build/llvm-scev-loop/paired-ssa.json`.
 
-| ScratchBench | OFF | ON | Speedup | checksum |
-|---|---:|---:|---:|---:|
-| `loops_foreach` | 1,854,454 | 14,380,363 | **7.76x** | `200010000` |
-| `loops_repeat` | 2,223,974 | 18,848,346 | **8.48x** | `20000` |
-| `loops_nested` | 2,174,951 | 11,767,209 | **5.41x** | `19600` |
-| `loops_until` | 11,588,940 | 11,614,968 | 1.00x | `20000` |
-| `loops_while` | 11,591,530 | 11,629,008 | 1.00x | `20000` |
-| `app_ast` | 36,577 | 36,952 | 1.01x | `403` |
-| `app_brainfuck` | 133,769 | 132,769 | 0.99x | `931125` |
+| ScratchBench    |        OFF |         ON |   Speedup |    checksum |
+| --------------- | ---------: | ---------: | --------: | ----------: |
+| `loops_foreach` |  1,854,454 | 14,380,363 | **7.76x** | `200010000` |
+| `loops_repeat`  |  2,223,974 | 18,848,346 | **8.48x** |     `20000` |
+| `loops_nested`  |  2,174,951 | 11,767,209 | **5.41x** |     `19600` |
+| `loops_until`   | 11,588,940 | 11,614,968 |     1.00x |     `20000` |
+| `loops_while`   | 11,591,530 | 11,629,008 |     1.00x |     `20000` |
+| `app_ast`       |     36,577 |     36,952 |     1.01x |       `403` |
+| `app_brainfuck` |    133,769 |    132,769 |     0.99x |    `931125` |
 
 Additional checks:
 

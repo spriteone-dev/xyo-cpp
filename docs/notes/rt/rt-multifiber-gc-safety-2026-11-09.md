@@ -13,15 +13,18 @@
 ## 実装（opt-in限定）
 
 `src/engine/fiber.hpp`、`src/engine/fiber.cpp`:
+
 - `FiberPool::activeCount()` を追加。プールの待機Fiberは数えず、`acquire` 済みかつ `release` 前の**実際のlease数**を原子的に管理する。複数Runtimeに跨るGc共有にも対応。
 - ASanモードで中断中のスタックを意図的にリークしても、到達不能になったleaseは必ずカウントから減らす。GCの型・ABI・ポインタ表現は変更なし。
 
 `src/core/gc.cpp`:
+
 - 起動時に `XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1` を明示している場合、`Gc::collect()` のsweep前に `FiberPool::activeCount()` を確認。
 - 生存leaseが1本以上なら**マーク・スイープを行わず** `pendingExplicitCollect_` に保留。明示的・自動閾値双方の回収経路を保護する。通常モードでは従来どおり。
 - これはGCを合法化する新しいSSAルート証明ではなく、未証明の実行活性化が残る間の**回収禁止ゲート**。
 
 `src/engine/sequencer.cpp`:
+
 - `stepThreads()` の後、保留GCがあれば `collectIfNeeded()` で再試行。残存Native Fiberがある間は引き続き拒否し、最後のleaseが解放されて初めて回収する。
 - 移行成功後の `native-gc-soft-budget`、復帰拒否後の `native-gc-soft-budget-finished` は `Gc::collectCount()` で**実際の回収の有無**を記録。保留中なのに `collected=1` と出すことを修正。
 - ログへ `pending` と `active_fibers` を追加。
@@ -30,10 +33,10 @@
 
 新しい実Scratchケース（`tests/differential/native_simple_resume.py`）:
 
-| 段階 | GC | 残存Native Fiber | GC管理バイト |
-|---|---|---:|---:|
-| 1本目のLLVM→Interpreter復帰 | collected=0 / pending=1 | 1 | 1,048,662 |
-| 2本目のLLVM→Interpreter復帰 | collected=1 / pending=0 | 0 | 43,046 |
+| 段階                        | GC                      | 残存Native Fiber | GC管理バイト |
+| --------------------------- | ----------------------- | ---------------: | -----------: |
+| 1本目のLLVM→Interpreter復帰 | collected=0 / pending=1 |                1 |    1,048,662 |
+| 2本目のLLVM→Interpreter復帰 | collected=1 / pending=0 |                0 |       43,046 |
 
 双方が正しく処理を完了し、Interpreterと最終変数完全一致（`y=48005`）。
 

@@ -59,6 +59,7 @@ XYO_JIT_MEGA_DISPATCH=1（自作ブロックの関数統合）は独立し、同
     [mega-batch] installed=3 kind=yield
 
 全Scratch変数は通常方式と一致。専用unit testは次を確認:
+
 - 1回のscheduler selectionでrepeat本体を1回だけ実行し、
   各ThreadのPCと残反復数が独立している
 - 0回repeatは書込みなしで終了
@@ -82,12 +83,13 @@ Eager JIT、LLVM O1、XYO_YIELD_QMODE=off。
 計測はプロセスの総壁時計時間（起動・JITコンパイル時間を含む）。
 全ペアでScratch変数の最終値を照合。
 
-| 条件 | OFF中央値 | Mega ON中央値 | 対応ペア速度比 | ON勝利 |
-|---|---:|---:|---:|---:|
-| 3本 × 10,000反復 | 120.452ms | 118.597ms | 1.0377x | 6/8 |
-| 8本 × 15,000反復 | 284.871ms | 273.248ms | 1.0426x | 5/6 |
+| 条件             | OFF中央値 | Mega ON中央値 | 対応ペア速度比 | ON勝利 |
+| ---------------- | --------: | ------------: | -------------: | -----: |
+| 3本 × 10,000反復 | 120.452ms |     118.597ms |        1.0377x |    6/8 |
+| 8本 × 15,000反復 | 284.871ms |     273.248ms |        1.0426x |    5/6 |
 
 性能生データ:
+
 - build-scheduler-rewrite-20261111/mega-yield/ab-3x/results.json
 - build-scheduler-rewrite-20261111/mega-yield/ab-8x/results.json
 
@@ -126,7 +128,7 @@ Eager JIT、LLVM O1、XYO_YIELD_QMODE=off。
 - Mixed project: 同期2slot＋yield3slotの共存成功。
 - ScratchBench sched_*全8項目: exit=0で8行出力。
   今回の限定適格性には該当せず、mega-yieldのLLVM関数は生成されなかった。
-  したがってsched_*への速度改善は主張しない。
+  したがってsched\_*への速度改善は主張しない。
 - LLVM ORCの従来のxyo_var_get/set/changeのforward declarationが
   実装ABIの引数数と一致していなかったため修正。
 - git diff --checkおよびPython生成器・ベンチマークの構文確認PASS。

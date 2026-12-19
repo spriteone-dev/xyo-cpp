@@ -14,6 +14,7 @@ audio and sensing still run through their existing interpreter/JIT contracts.
 ## ABI
 
 `src/ir/host_effect_abi.hpp` declares:
+
 - `HostEffectOp` with stable opcode IDs compatible with the Emscripten
   `env.h` helper discriminator (16, 17, 18, 19, 20, 22).
 - `invokeHostEffect(op, lhsBits, rhsBits, compareMode, resultBits)`.

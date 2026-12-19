@@ -45,12 +45,12 @@ The output in `dist-lib/` is self-contained: `index.js` (typed via
 Consumers import it as a normal module:
 
 ```ts
-import { createXyoPlayer } from '@xyo-cpp/browser-llvm-jit';
+import { createXyoPlayer } from '@xyo-cpp/browser-llvm-jit'
 
-const player = createXyoPlayer({ canvas: document.querySelector('canvas')! });
-await player.load(sb3bytes);   // call from a user gesture (audio unlock)
-await player.greenFlag();
-player.startLoop();            // 30 fps step loop
+const player = createXyoPlayer({ canvas: document.querySelector('canvas')! })
+await player.load(sb3bytes) // call from a user gesture (audio unlock)
+await player.greenFlag()
+player.startLoop() // 30 fps step loop
 ```
 
 The worker entry points and `llvm-assets/` resolve relative to the packed

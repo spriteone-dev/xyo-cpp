@@ -15,11 +15,11 @@ use the same binary and check that every checksum matches.
 After the high host load from MATH-006 subsided (load average ~7, CPU12
 sampled ~20% busy while idle), the ABBA comparison produced:
 
-| Workload | Median stable speedup | Valid groups | Checksum |
-| --- | ---: | ---: | ---: |
-| Math Rounding | 1.1330x | 8/8 | 47241333 |
-| Math Trigonometry | 1.0923x | 7/8 | 421876317 |
-| Math Exponential & sqrt | 1.0568x | 6/8 | 718102 |
+| Workload                | Median stable speedup | Valid groups |  Checksum |
+| ----------------------- | --------------------: | -----------: | --------: |
+| Math Rounding           |               1.1330x |          8/8 |  47241333 |
+| Math Trigonometry       |               1.0923x |          7/8 | 421876317 |
+| Math Exponential & sqrt |               1.0568x |          6/8 |    718102 |
 
 These are ON/OFF ratios for the MATH-006 pure f64 math SSA compared
 with the previous compiler. Samples:
@@ -46,6 +46,7 @@ general-purpose libm pow call for every iteration.
 The JIT now emits a constant LLVM table of pow(10, k/20) for the 51
 inputs k=0..50, evaluated through the host libm during JIT compilation.
 The fast path:
+
 1. Accepts a plain IEEE-754 x only within [0, 2.5].
 2. Converts x*20 to a candidate table index, avoiding an undefined
    FPToUI conversion by using a safe select when x is out of range.
@@ -63,7 +64,7 @@ cross-platform build/target libm implementations can differ. The
 environment setting \`XYO_JIT_POW10_TABLE=0\` disables the table.
 It is evaluated during code generation, not inside the native loop.
 
-An 8-group ABBA comparison of pow10-table ON vs OFF, with the *same*
+An 8-group ABBA comparison of pow10-table ON vs OFF, with the _same_
 floating SSA path on both sides, returned a median 1.1974x with 8/8
 stable groups; checksum 718102 matched. Data:
 \`build/math007-pow10-abba.json\`,
@@ -101,6 +102,7 @@ pow for every expression. AOT always uses libm regardless of the flag.
 The exact x == k/20 runtime guard remains mandatory.
 
 On the final default-on binary:
+
 - Independently generated pow10 parity: every one of the 241 observed
   values matched on warp/nonwarp, baseline Eager, optimized Eager,
   optimized HotSpot and interpreter.

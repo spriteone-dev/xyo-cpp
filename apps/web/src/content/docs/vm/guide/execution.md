@@ -1,14 +1,15 @@
 ---
 title: 実行モードと JIT
 ---
+
 xyo-cpp はインタプリタ、LLVM JIT、AOT を組み合わせる実行基盤です。
 
-| モード | 設定 | 動作 |
-| --- | --- | --- |
-| HotSpot | `--jit=hotspot` | まず解釈実行し、ホットなスクリプトをコンパイル。通常の既定 |
-| Eager | `--jit=eager` | スクリプトを早期に JIT コンパイル |
-| Interpreter | `--jit=off` | JIT を無効化 |
-| AOT | `xyo aot` | 実行前にネイティブコードを生成 |
+| モード      | 設定            | 動作                                                       |
+| ----------- | --------------- | ---------------------------------------------------------- |
+| HotSpot     | `--jit=hotspot` | まず解釈実行し、ホットなスクリプトをコンパイル。通常の既定 |
+| Eager       | `--jit=eager`   | スクリプトを早期に JIT コンパイル                          |
+| Interpreter | `--jit=off`     | JIT を無効化                                               |
+| AOT         | `xyo aot`       | 実行前にネイティブコードを生成                             |
 
 ```sh
 XYO_HOT_STATS=1 ./xyo run project.sb3

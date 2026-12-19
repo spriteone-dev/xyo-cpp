@@ -4,7 +4,7 @@
 
 Continue improving the unchanged native runtime on the 47-workload ScratchBench against the best stored results from MistWarp, TurboWarp, NitroBolt, Scratch Everywhere! and Scratch. This experiment targets `sched_clonechurn`. The original source-derived project is `build/scratchbench-cause-probes/projects/clonechurn.sb3`. The workload spawns 100 clones at a time, waits until `sc_hits == k_n`, repeats for a time budget, and reports a checksum that depends on elapsed time. The time-dependent checksum is **not expected to be identical** across trials.
 
-All isolated A/B tests were pinned to CPU14 (P-core), used the *same frozen binary* per trial, and alternated the flag order for each pair. No benchmark source or original rival reports were edited.
+All isolated A/B tests were pinned to CPU14 (P-core), used the _same frozen binary_ per trial, and alternated the flag order for each pair. No benchmark source or original rival reports were edited.
 
 ## Failed experiments, reverted in full
 
@@ -20,7 +20,7 @@ The preceding batch also rejected and reverted two changes: omitting non-restart
 
 The benchmark's `wait until sc_hits == k_n` condition has **two** distinct scalar dependencies. The existing native `event_wait_dependency.hpp` safely snapshots **one** scalar and its exact `Value::bits`, then skips resuming its waiting Fiber while that value, source revision and target variable-binding generation are unchanged. Multiple-scalar predicates conservatively fell back to ordinary polling.
 
-Added **opt-in** `XYO_WAIT_MULTIVAR=1`, *default OFF*. When enabled, pure source-validated wait-until expressions depending on up to **four distinct scalar variables** may be watched. The first variable retains the original allocation-free single-variable fields. A small optional `Thread::AdditionalWaitDependencies` heap block, allocated only when an actual 2–4-variable pure predicate is armed, holds at most three more variable pointers and their raw `Value` bits.
+Added **opt-in** `XYO_WAIT_MULTIVAR=1`, _default OFF_. When enabled, pure source-validated wait-until expressions depending on up to **four distinct scalar variables** may be watched. The first variable retains the original allocation-free single-variable fields. A small optional `Thread::AdditionalWaitDependencies` heap block, allocated only when an actual 2–4-variable pure predicate is armed, holds at most three more variable pointers and their raw `Value` bits.
 
 All source and variable binding revision checks occur **before dereferencing any saved Variable***, exactly as for one-variable waits. Any scalar mutation (including a number-to-string transition), target variable-map rebind, Stage reassignment or code revision triggers reevaluation. Unproven/side-effecting/nondeterministic predicates, more than four independent scalar dependencies, unknown/AOT sites, and Emscripten remain in the original path. Optional storage is released from `Thread::releaseFinished`.
 
@@ -30,10 +30,10 @@ Touched: `src/engine/thread.hpp`, `src/engine/thread.cpp`, `src/engine/event_wai
 
 Frozen native **headless** Release binary `build/perf-clone-multivar-frozen-xyo`, SHA256 `6119472afc3eb4679e4c2181ab4e7130fbe7ec6aab609ba7821960365681cfa6`. CPU14, 24 alternating pairs, original clonechurn probe:
 
-| Mode | Median ops/ms | Paired ON wins | Geometric paired ratio |
-|---|---:|---:|---:|
-| `XYO_WAIT_MULTIVAR=0` | **1047.519** | — | — |
-| `XYO_WAIT_MULTIVAR=1` | 1043.1765 | **11/24** | **0.99561** |
+| Mode                  | Median ops/ms | Paired ON wins | Geometric paired ratio |
+| --------------------- | ------------: | -------------: | ---------------------: |
+| `XYO_WAIT_MULTIVAR=0` |  **1047.519** |              — |                      — |
+| `XYO_WAIT_MULTIVAR=1` |     1043.1765 |      **11/24** |            **0.99561** |
 
 The new path did not improve clonechurn and may introduce minor overhead. It is **not** enabled by default, and no performance breakthrough is claimed. Raw `build/perf-clone-multivar-ab.{json,log}`.
 

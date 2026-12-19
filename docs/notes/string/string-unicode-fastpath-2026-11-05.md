@@ -24,13 +24,13 @@ UTF-16サロゲートペアはUnicodeコードポイントとして解析する�
 
 最適化は**既定ON**。同じバイナリで従来経路を比較したいとき:
 
-~~~sh
+```sh
 XYO_STRING_UNICODE_FAST=0 build/xyo run project.sb3 --jit eager
-~~~
+```
 
 ## 検証
 
-~~~sh
+```sh
 cmake --build build --target xyo xyo-tests -j4
 ctest --test-dir build --output-on-failure
 python3 tests/differential/string_unicode_fast.py build/xyo
@@ -41,7 +41,7 @@ c++ -O3 -DNDEBUG -std=c++20 -Isrc \
   tests/bench/string_unicode_case_bench.cpp build/libxyo.a \
   -lz -lLLVM-23 -ldl -lSDL2 -o build/string_unicode_case_bench
 build/string_unicode_case_bench
-~~~
+```
 
 \`tests/unit/test_sstr_cons.cpp\` に日本語、ハングル、ギリシャ語、İ、K、Deseret、絵文字、不正なサロゲートを含むケース群について、従来のUnicode小文字化結果との照合を追加した。
 
@@ -51,20 +51,20 @@ build/string_unicode_case_bench
 
 同じビルドで \`XYO_STRING_UNICODE_FAST=0/1\` を切り替えた。CPU 0固定でOFF/ONをランダム順に各7回実行し、プロセス起動・JITコンパイル・変数出力を含むwall-clock中央値を取った。
 
-| ケース | 実行経路 | OFF | ON | 速度比 |
-|---|---|---:|---:|---:|
-| 長い日本語 | interpreter | 63.96ms | 18.32ms | 3.49x |
-| 長い日本語 | eager JIT | 58.94ms | 44.10ms | 1.34x |
-| 長い日本語 | hotspot | 61.58ms | 45.44ms | 1.36x |
-| 日本語＋英大文字 | interpreter | 60.61ms | 17.29ms | 3.50x |
-| 日本語＋英大文字 | eager JIT | 85.74ms | 41.87ms | 2.05x |
-| 日本語＋英大文字 | hotspot | 86.13ms | 41.57ms | 2.07x |
-| Unicode特殊大小文字 | interpreter | 16.84ms | 16.63ms | 1.01x |
-| Unicode特殊大小文字 | eager JIT | 41.81ms | 42.03ms | 0.99x |
-| Unicode特殊大小文字 | hotspot | 41.94ms | 41.79ms | 1.00x |
-| 日本語＋絵文字 | interpreter | 16.39ms | 15.74ms | 1.04x |
-| 日本語＋絵文字 | eager JIT | 41.55ms | 41.88ms | 0.99x |
-| 日本語＋絵文字 | hotspot | 42.49ms | 41.15ms | 1.03x |
+| ケース              | 実行経路    |     OFF |      ON | 速度比 |
+| ------------------- | ----------- | ------: | ------: | -----: |
+| 長い日本語          | interpreter | 63.96ms | 18.32ms |  3.49x |
+| 長い日本語          | eager JIT   | 58.94ms | 44.10ms |  1.34x |
+| 長い日本語          | hotspot     | 61.58ms | 45.44ms |  1.36x |
+| 日本語＋英大文字    | interpreter | 60.61ms | 17.29ms |  3.50x |
+| 日本語＋英大文字    | eager JIT   | 85.74ms | 41.87ms |  2.05x |
+| 日本語＋英大文字    | hotspot     | 86.13ms | 41.57ms |  2.07x |
+| Unicode特殊大小文字 | interpreter | 16.84ms | 16.63ms |  1.01x |
+| Unicode特殊大小文字 | eager JIT   | 41.81ms | 42.03ms |  0.99x |
+| Unicode特殊大小文字 | hotspot     | 41.94ms | 41.79ms |  1.00x |
+| 日本語＋絵文字      | interpreter | 16.39ms | 15.74ms |  1.04x |
+| 日本語＋絵文字      | eager JIT   | 41.55ms | 41.88ms |  0.99x |
+| 日本語＋絵文字      | hotspot     | 42.49ms | 41.15ms |  1.03x |
 
 **これは文字列検索・比較を意図的に繰り返す合成SB3の計測であり、一般のScratch作品全体の高速化率ではない。** 文字列長・実行数・JIT編成に依存する。
 

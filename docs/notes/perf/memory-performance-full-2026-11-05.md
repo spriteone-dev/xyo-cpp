@@ -2,13 +2,13 @@
 
 同一SHA256 `e76c4a1a595e8a22af72a499a530300edb86a735ccc8701a12ba6cdb35623a93` の `debug/projects/performance.sb3` を Linux/x86_64 の `build/xyo` で測定。対象SB3は4 targets / 2310 blocks / 初期空のリスト22個。測定は `tools/profile_memory.py` が `smaps` をサンプリング。強制停止したものは未完走であり、パリティ成功を意味しない。
 
-| モード | 結果 | 時間 | sampled peak RSS | heap at peak |
-|---|---|---:|---:|---:|
-| Interpreter, full run | 正常完走 | 32.0s | 116060 KiB | 66916 KiB |
-| HotSpot auto, full run | RSS 1GiB limit | 14.9s | 1049036 KiB | 934852 KiB |
-| HotSpot, list-limit=200000 | RSS 1GiB limit | 17.2s | 1050236 KiB | 937088 KiB |
-| HotSpot, XYO_PARFOR=0 | RSS 1GiB limit | 27.3s | 1050332 KiB | 931376 KiB |
-| HotSpot, lazy off, timing enabled | RSS 512MiB limit | 16.1s | 550496 KiB | 473292 KiB |
+| モード                            | 結果             |  時間 | sampled peak RSS | heap at peak |
+| --------------------------------- | ---------------- | ----: | ---------------: | -----------: |
+| Interpreter, full run             | 正常完走         | 32.0s |       116060 KiB |    66916 KiB |
+| HotSpot auto, full run            | RSS 1GiB limit   | 14.9s |      1049036 KiB |   934852 KiB |
+| HotSpot, list-limit=200000        | RSS 1GiB limit   | 17.2s |      1050236 KiB |   937088 KiB |
+| HotSpot, XYO_PARFOR=0             | RSS 1GiB limit   | 27.3s |      1050332 KiB |   931376 KiB |
+| HotSpot, lazy off, timing enabled | RSS 512MiB limit | 16.1s |       550496 KiB |   473292 KiB |
 
 HotSpot auto では約14.22秒の 201604 KiB から14.87秒の1049036 KiBへ約0.65秒でRSSが急増。ほぼ `[heap]` の増加。 `XYO_GC_DEBUG=1` 指定しても試験停止まで収集ログがない（GCはこの経路で走っていない、あるいは到達していない可能性。未断定）。
 

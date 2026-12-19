@@ -35,6 +35,7 @@ no observable effect and the native helper reproduces the list append.
 Any definition of this call **disqualifies** the optimized path.
 
 The specialized source proof additionally checks:
+
 - call arguments and prototype argument IDs;
 - all nested reporter structure, literal values, variable names and IDs;
 - procedure and external logging call sequence, warp flags and side effects;
@@ -63,6 +64,7 @@ The native flag never silently discards additional Scratch statements.
 - Missing list target prevents native installation.
 
 `tests/bench/algos/test_mega_real_pingpong_full.py`:
+
 - Uses the **unchanged original `sched_pingpong` procedure body** from
   the complete `sched-8.sb3`, with the original receiver scripts.
 - Only replaces its green-flag entrypoint with a direct call and changes

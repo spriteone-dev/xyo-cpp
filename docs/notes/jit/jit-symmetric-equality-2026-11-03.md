@@ -14,9 +14,9 @@
 
 同じビルドの `build/jit-eq-proven-frozen-xyo` を使用し、8回の交互ON/OFF比較をCPU10固定で実行。候補に含まれていた別の「動的SSAペア比較」は `XYO_JIT_DISABLE_EQ_SHADOW_PAIR=1` で両条件とも無効にし、**左右対称化の効果だけ**を検証した。
 
-| 条件 | Symmetric OFF | Symmetric ON | ON/OFF |
-| --- | ---: | ---: | ---: |
-| `0 == k_n` へ反転 | 50,626 ops/ms | 54,714 ops/ms | **1.0807倍** |
+| 条件                  | Symmetric OFF |  Symmetric ON |       ON/OFF |
+| --------------------- | ------------: | ------------: | -----------: |
+| `0 == k_n` へ反転     | 50,626 ops/ms | 54,714 ops/ms | **1.0807倍** |
 | オリジナル `k_n == 0` | 54,859 ops/ms | 55,025 ops/ms | **1.0030倍** |
 
 各8回中央値、チェックサム110がすべて一致。元のScratchBenchファイルは変更していない。生成した診断用ファイルは `build/scratchbench-cause-probes/projects/primes_reversed.sb3`、測定記録は `build/jit-eq-symmetric-controlled-20261103.json` と `.log`。

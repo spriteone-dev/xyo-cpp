@@ -81,7 +81,6 @@ full-runtime measurements, not data-structure-only timings. There is no
 benchmark-specific optimization, and values from two samples should be
 treated as approximate rather than statistically conclusive.
 
-
 ### Observed results (Release, LLVM HotSpot JIT, 2 runs/mode)
 
 Same executable `build-list-adaptive/xyo`, with only
@@ -90,16 +89,16 @@ Data and raw logs are in
 `scratch-bench/results/list-adaptive-20261107/`, with ratio summary in
 `summary.json`.
 
-| backend | geometric mean all 47 vs flat | geometric mean list 5 vs flat | overall score | list score | RSS median |
-|---|---:|---:|---:|---:|---:|
-| flat | 1.000 | 1.000 | 83,179 | 62,518 | 238.15 MB |
-| adaptive | 0.987 | 1.399 | 81,896 | 87,469 | 204.35 MB |
-| gap | 0.756 | 0.799 | 60,270 | 49,961 | 204.35 MB |
+| backend  | geometric mean all 47 vs flat | geometric mean list 5 vs flat | overall score | list score | RSS median |
+| -------- | ----------------------------: | ----------------------------: | ------------: | ---------: | ---------: |
+| flat     |                         1.000 |                         1.000 |        83,179 |     62,518 |  238.15 MB |
+| adaptive |                         0.987 |                         1.399 |        81,896 |     87,469 |  204.35 MB |
+| gap      |                         0.756 |                         0.799 |        60,270 |     49,961 |  204.35 MB |
 
-| backend | append | read | replace | middle insert/delete | search |
-|---|---:|---:|---:|---:|---:|
-| adaptive | 1.517 | 0.870 | 0.953 | 4.224 | 1.009 |
-| gap | 1.272 | 0.487 | 0.351 | 3.310 | 0.453 |
+| backend  | append |  read | replace | middle insert/delete | search |
+| -------- | -----: | ----: | ------: | -------------------: | -----: |
+| adaptive |  1.517 | 0.870 |   0.953 |                4.224 |  1.009 |
+| gap      |  1.272 | 0.487 |   0.351 |                3.310 |  0.453 |
 
 Ratios are medians of `ops_per_ms` divided by the flat mode's median;
 this geometric mean and the benchmark site's weighted scores are different

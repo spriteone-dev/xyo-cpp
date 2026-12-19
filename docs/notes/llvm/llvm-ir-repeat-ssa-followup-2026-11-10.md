@@ -1,12 +1,12 @@
 # LLVM repeat SSA / lazy post-optimization IR (2026-11-10)
 
-## Correction: the previous IR dump was *not* always post-O3
+## Correction: the previous IR dump was _not_ always post-O3
 
 The original `XYO_JIT_DUMP2=1` output was printed after `jitEmitScript` but **before
 O3** when the script selected lazy materialization. Such modules include the
 `xyo.lazy.optimize` module flag and are optimized later by the lazy ORC IR
 transform (`configureLazyIR`). Thus an earlier `app_life` dump with many
-`rep_i32` allocas was not evidence of inefficient *final* native IR.
+`rep_i32` allocas was not evidence of inefficient _final_ native IR.
 
 Confirmed with the original dump: `build/multi-bench-20261110/repeat-ssa-inspect/current.ll`
 contains 14 `alloca i32`; LLVM 23 `opt -passes=mem2reg` eliminates all 14.
@@ -82,7 +82,7 @@ The standard fixed-repeat integer counter is already converted to LLVM SSA
 by O3. Duplicating this optimization in C++ would not help. For the next
 larger gain, the relevant facts are instead the Scratch variable and
 list-item types/ranges spanning each yield-free loop body, which are
-still *unproved*. Exposing only
+still _unproved_. Exposing only
 **verified** facts to LLVM (without crossing list writes, GC, yield, or
 source mutation) is the remaining compiler-front-end task. Use the
 corrected post-O3 dumps and machine objects to distinguish existing

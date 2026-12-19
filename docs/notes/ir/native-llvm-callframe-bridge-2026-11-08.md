@@ -172,7 +172,7 @@ remain owned by the session until destruction, avoiding premature release
 while a native Fiber may still be suspended.
 
 The default JIT path is unchanged (XYO_JIT_CALLFRAME=0). This is an
-*observability mirror*, not native execution from the portable frame;
+_observability mirror_, not native execution from the portable frame;
 instruction-level resume, SSA reconstruction, non-string host objects
 (list identities), and all cross-backend side effects remain separate work.
 The GC-handle implementation is explicitly scheduler-safe-point/thread-
@@ -202,13 +202,14 @@ iteration) and submits a single checkpoint_path host call.
 
 A procedure CallFrame reserves 2*N+1 local words for N distinct source
 loop IDs (N<=32):
-  - [0,N) individual counters, or kNoLoopCounter;
-  - [N,2*N) ordered source loop PCs (0 denotes an unused entry);
-  - [2*N] current active loop depth (raw uint64).
+
+- [0,N) individual counters, or kNoLoopCounter;
+- [N,2*N) ordered source loop PCs (0 denotes an unused entry);
+- [2*N] current active loop depth (raw uint64).
 
 Every checkpoint validates the complete candidate path, clears stale
 loop counters/path entries, and atomically publishes the source resume
-PC and all active loop counters *before* the Fiber yields. The optional
+PC and all active loop counters _before_ the Fiber yields. The optional
 sourceCheckpoint() accessor exposes the pointer-free procedure header,
 active loop path, and counter bits. It is validated at actual native
 yield boundaries. This state is suitable as input to future scheduler
@@ -244,7 +245,7 @@ not match the root-protected typed Value, or any copy operation fails.
 No live mutable CallFrame arena is passed to external JIT code.
 
 Before an LLVM procedure call inside a lexical loop, the caller now
-checkpoints its own full loop path *before* pushing the callee frame.
+checkpoints its own full loop path _before_ pushing the callee frame.
 Otherwise an inner recursive yield could preserve a correct callee
 counter but stale parent loop counters. Recursive procedures therefore
 capture independently nested instances of the same source loop.
@@ -257,6 +258,7 @@ max_export_depth, and ancestor_loop_frames. The default JIT still
 has no new helper calls or frame allocations.
 
 Validation of the opt-in probe:
+
 - native_callframe_mirror.py --export-probe: 13/13 fixed cases,
   including a new recursive call inside a nonwarp repeat with 84
   procedure calls, 84 returns, 240 observed yields, and live parent
@@ -289,9 +291,10 @@ numbered **synthetic post-call PC**, separate from block PCs
 is independent of unordered_map iteration and transfer traversal.
 
 An immutable SourceReturnSite maps each synthetic returnPc to:
-  - callBlockPc: the source call opcode
-  - targetPc: source next block or loop header (0 on exit)
-  - kind: NextBlock, AfterBranch, LoopLatch, ProcedureExit, ScriptExit
+
+- callBlockPc: the source call opcode
+- targetPc: source next block or loop header (0 on exit)
+- kind: NextBlock, AfterBranch, LoopLatch, ProcedureExit, ScriptExit
 
 The structural resolver walks parent links when block.next is missing.
 A parent whose next points to the current node is a previous linear
@@ -300,9 +303,10 @@ the loop-latch/after-branch successor. The returned source PC is a
 semantic **phase identity**, not an executable machine PC.
 
 A new SelfContainedSourceContinuation bundles:
-  - independently GC-rooted RootedScratchCallStack;
-  - shared, immutable SourceFrameSymbols containing the block-PC names,
-    procedure-ID names, and synthetic return-site decode table.
+
+- independently GC-rooted RootedScratchCallStack;
+- shared, immutable SourceFrameSymbols containing the block-PC names,
+  procedure-ID names, and synthetic return-site decode table.
 
 exportSelfContained() retains the original exportContinuation() API as a
 compatibility path and validates that every nested frame has a known
@@ -327,7 +331,7 @@ themselves, provide executable Fiber-independent recovery.
 
 LLVM source-loop PCs are NOT sufficient to reconstruct execution: a
 checkpoint just before entering a nested procedure is not equivalent
-to a checkpoint *after* the loop body has completed. Both can have
+to a checkpoint _after_ the loop body has completed. Both can have
 exactly the same loop PC and repeat counter, but resuming one in
 the wrong phase would re-run the caller's side effects.
 
@@ -336,6 +340,7 @@ the final local of each nonroot frame. For N source loops the layout is:
 N raw boxed numeric counter words, N ordered loop-PC words, path depth,
 and a phase word (2*N+2 locals). The root has no local words.
 Values are:
+
 - ProcedureEntry: a child call has been pushed but its body has not run;
 - InsideLoopBody: a nested source call is about to execute;
 - AfterLoopBody: the iteration's body completed and the native Fiber yielded;
@@ -459,7 +464,7 @@ When XYO_JIT_CALLFRAME=1, LLVM codegen saves the captured source digest
 next to the already embedded revision and emits
 xyo_proc_frame_enter_verified(..., compiledRevision, digestLo, digestHi).
 At the first native call, the live source graph is captured and compared
-with the compile-time revision *and* digest. The former xyo_proc_frame_enter_rev
+with the compile-time revision _and_ digest. The former xyo_proc_frame_enter_rev
 symbol remains for ABI compatibility but its frames have no digest and are
 not eligible for cross-backend handoff.
 
@@ -486,7 +491,6 @@ instance, not for persistent storage or cross-process authentication.
 Unsafe concurrent mutation of the original Blocks is outside the
 single-threaded scheduler snapshot contract.
 
-
 ## Exact caller/callee identity and source conditional arms
 
 A synthetic post-call return PC is necessary but not sufficient for a
@@ -497,7 +501,7 @@ syntactically valid return PC. Native CallFrame metadata now records:
 - callerProcedureId (0 only for the captured root script),
   calleeProcedureId and calleeEntryPc;
 - exact argument count for the original callsite;
-- a lexical source branchPath, outermost-to-innermost, of the *source*
+- a lexical source branchPath, outermost-to-innermost, of the _source_
   control_if / control_if_else block PC with selected SUBSTACK arm
   (1=then, 2=else).
 
@@ -535,7 +539,6 @@ a newly added bounded_recursive_if case still fails opt-in adoption:
 its source CallFrame is exported correctly, but RT's committed-prefix
 walk currently rejects a previously completed IF before the leaf repeat.
 The targeted diagnosis was passed to RT-001, its separate owner.
-
 
 ## Lexical loop-path and parent-phase validation (2026-11-08)
 
@@ -578,7 +581,6 @@ Interpreter, regular LLVM and opt-in LLVM results agree.
 This is source-structural validation, not general recovery of LLVM
 machine PC, SSA temporaries or commit-once host effects.
 
-
 ## Lexical topology and procedure ownership of saved loop PCs
 
 A sequence of individually valid loop source PCs is not necessarily an
@@ -611,7 +613,6 @@ image validation. Differential native_callframe_mirror.py 22 cases
 and native_simple_resume.py 209 resumed/refused parity runs pass with
 the stricter contract; scheduler handoff 5/5 and recursive fuzz 32/32.
 
-
 ## Expiring completed native source checkpoints on statement entry
 
 The LLVM-native opt-in mirror has precisely defined checkpoint phases,
@@ -629,7 +630,7 @@ when XYO_JIT_CALLFRAME=1. NativeProcedureFrameSession::statementStarted
 checks that the source block belongs to the compiled source symbol
 dictionary, and expires any previously clean ProcedureEntry,
 AfterLoopBody, InsideLoopBody or AfterCallee phase to UnknownBody
-*before* the statement's reporters/effects can execute. It rejects a
+_before_ the statement's reporters/effects can execute. It rejects a
 statement while the current frame claims AwaitingCallee, and also
 rejects unknown block IDs. No raw native PC, thread pointer or GC
 address is retained; the existing immutable Return PC is kept for
@@ -650,7 +651,6 @@ ID. The differential post_loop_wait workload yields during a wait
 after a completed repeat and requires the actual native probe to report
 UnknownBody rather than reusing that repeat's old checkpoint.
 All of this is opt-in and leaves the ordinary LLVM fast path alone.
-
 
 ## Authenticating statement and callsite procedure ownership (2026-11-08)
 
@@ -689,11 +689,10 @@ callsite forged in a child frame. Valid ownership proceeds; all incorrect
 cases fail closed. The normal LLVM JIT path is unchanged because the
 source-statement instrumentation remains opt-in.
 
-
 ## Verified source post-call successors (2026-11-08)
 
 The independent native CallFrame image now distinguishes a return PC
-that identifies the native callee's *caller* from a completed call's
+that identifies the native callee's _caller_ from a completed call's
 source successor inside the executing procedure.
 
 SourceFrameSymbols::validReturnTarget verifies the original immutable
@@ -715,13 +714,12 @@ the independently rooted image is valid and its executing leaf phase
 is AfterCallee; it returns no successor for UnknownBody, loop checkpoints
 or root-only images lacking a source phase.
 
-This API does *not* reconstruct LLVM SSA values or authorize migration
+This API does _not_ reconstruct LLVM SSA values or authorize migration
 at any arbitrary native machine instruction. RT-001 still controls
 whether a source continuation can be executed by the interpreter.
 Native revision CTest verifies a true NextBlock after a nested call,
 LoopLatch inside a repeat, stale UnknownBody refusal, a forged foreign
 caller resume PC and a forged cross-procedure target PC.
-
 
 ## Exact return-edge provenance inside the same procedure (2026-11-08)
 
@@ -752,7 +750,7 @@ and exact agreement between the original graph-derived return kind/PC
 and the exported SourceReturnSite. This is applied to every active
 parent-child CallFrame, to nonroot AfterCallee leaves, and also to
 root-only images retaining a completed root-owned synthetic call PC.
-postCallSuccessor() remains a *structural description* of source
+postCallSuccessor() remains a _structural description_ of source
 control flow, not a general SSA/effect-resumption authorization.
 
 The native C++ revision smoke includes same-owner NEXT redirection
@@ -763,13 +761,12 @@ Every altered image is rejected even though its target PC and owning
 procedure were individually valid; original unmodified images continue
 to export.
 
-
 ## Source-derived caller branch and loop ancestry (2026-11-08)
 
 An exact post-call target alone does not establish the lexical caller
 path. Two calls in the then/else arms of one Scratch conditional can have
 the same AfterBranch target, and a copied native parent frame can carry
-loop locals that agree with a *forged* callsite metadata vector while
+loop locals that agree with a _forged_ callsite metadata vector while
 disagreeing with the actual source graph.
 
 SourceFrameSymbols::structuralCallerContext(callPc) independently ascends
@@ -783,7 +780,7 @@ or parent cycles. The known control_all_at_once wrapper is recognized as
 a source SUBSTACK container without introducing a false branch/loop.
 
 validReturnTarget now requires the captured SourceReturnSite's
-callerProcedureId, branchPath and callerLoopPath to *exactly* match this
+callerProcedureId, branchPath and callerLoopPath to _exactly_ match this
 independently computed context, in addition to the already required
 exact target kind/PC. This check is enforced in detached rooted image
 validation and the native export probe without consulting the LLVM
@@ -798,7 +795,7 @@ appear self-consistent. The original source path still rejects every
 forgery. An extra clone-hat test verifies control_start_as_clone remains
 an accepted legitimate script root.
 
-This establishes the original source *identity and ancestry*, not a
+This establishes the original source _identity and ancestry_, not a
 general LLVM SSA/effect continuation or authorization to replay
 side-effectful reporter conditions.
 
@@ -810,7 +807,6 @@ return cases, completed 339/339 native resume/fail-closed parity runs
 on a stable copy of the executable. Scheduler GC-rooted handoffs 5/5,
 seeded recursive fuzz 32/32 and 50,001 nested call/return stress also
 passed. RT-owned files and frontend ABI were not modified by this change.
-
 
 ## Precomputed immutable caller proofs for repeated handoffs (2026-11-08)
 
@@ -846,7 +842,6 @@ This is an internal-source consistency mechanism, not a cryptographic
 signature or a guarantee of arbitrary SSA/effect replay. Source
 revision/digest and RT-owned executable handoff checks remain
 mandatory before any actual interpreter adoption.
-
 
 ## Root counted-repeat CallFrame ABI (2026-11-08)
 
@@ -886,7 +881,6 @@ consume the verified root counter bits and separately prove exactly-once
 execution and effect-commit semantics. This change alone does not
 claim arbitrary source or SSA resume support.
 
-
 ## Final native root-loop bridge regression (2026-11-08)
 
 The LLVM CallFrame root-counter bridge and the concurrent RT-001
@@ -908,10 +902,9 @@ reconstruction. General counted root repeats with arbitrary remaining
 counts, root-only yield, and arbitrary SSA/effect PC resumes are not
 newly authorized by this change.
 
-
 ## Root repeat counter exactness and dormant-slot validation (2026-11-08)
 
-The root numeric CallFrame is now tested against *exact* SSA counter
+The root numeric CallFrame is now tested against _exact_ SSA counter
 values, not merely their existence. When the optional exported-image
 probe is active, it reports root_counter_sum (sum of finite,
 nonnegative integral active counters) and root_max_depth (maximum
@@ -922,6 +915,7 @@ rather than coercing them into an executable counter.
 
 The LLVM source mirror now tests 25 programs, including two additional
 real projects with nonwarp child procedure yields:
+
 - A source root repeat(12) makes 12 calls; 3 child yields per call
   expose the expected counter sum 3*(1+...+12) = 234 and depth 1.
 - A root repeat(3) enclosing repeat(4) makes the same 12 calls.
@@ -941,7 +935,7 @@ Every newly published loop checkpoint resets all dormant slots to the
 kNoLoopCounter sentinel, so a contradictory extra counter cannot be
 smuggled into an apparently valid image. The dedicated C++ smoke test
 constructs a root with two nested counted repeats, publishes an
-outer-only live path, then modifies the *inactive inner loop's*
+outer-only live path, then modifies the _inactive inner loop's_
 counter in a fresh detached numeric frame; validation rejects it.
 Native source revision CTest passed; GC scheduler handoff 5/5,
 recursive fuzz 32/32, 50,001 call/return stress and the six related
@@ -953,13 +947,12 @@ stale expected-fail-closed assertion for ProcedureExit after the actual
 output parity tests succeeded; the mismatch was reported to RT-001.
 Do not infer full RT-001-suite success from the IR-001 results.
 
-
 ## Immutable callee identity and synthetic return-PC binding (2026-11-08)
 
 The prior immutable source proof certified the lexical caller, branch
 arms, loop ancestry and exact return successor, but the detached
-SourceReturnSite's *callee procedure ID, entry PC, argument count and
-synthetic return PC* were checked only against other exported frame
+SourceReturnSite's _callee procedure ID, entry PC, argument count and
+synthetic return PC_ were checked only against other exported frame
 metadata. A malicious or corrupted image could alter a return record
 and the corresponding child frame together, making both agree while
 describing a different procedure than the original Scratch callsite.
@@ -974,12 +967,11 @@ The lookup and hot-path complexity remain unchanged.
 
 The C++ native source revision smoke now independently alters each
 return-PC/callee/entry/arity field and verifies rejection. A stronger
-test alters *both* a return site's callee/entry and its numeric child
+test alters _both_ a return site's callee/entry and its numeric child
 CallFrame to reference a different, valid procedure definition with
 the same argument count and identical original AfterBranch successor.
 This self-consistent but source-inconsistent image is rejected.
 No general LLVM SSA/deopt checkpoint is inferred from this metadata.
-
 
 ## Verified source callsite: final 2026-11-08 checks
 
@@ -1001,7 +993,6 @@ of completed independent root adoptions for later checkpoints was
 corrected, and the same frozen CLI passed the revised suite.
 
 Arbitrary LLVM SSA/effect reconstruction remains out of scope.
-
 
 ## Root-only post-call source successor metadata (2026-11-09)
 
@@ -1027,7 +1018,6 @@ metadata. This API does not authorize migration of a root-only Fiber:
 only RT-001 may prove effects, live Scratch state and actual executable
 control reconstruction before choosing that transfer.
 
-
 The dedicated root-only C++ revision smoke and six related CTests
 passed. In a frozen integrated LLVM executable
 (build/async-jit/ir001-root-return-frozen-xyo), native callframe
@@ -1035,13 +1025,12 @@ mirror 25/25, actual Fiber-to-Interpreter resume/fail-closed 490/490,
 scheduler GC-root handoff 5/5, seeded recursive fuzz 32/32 and
 50,001 call/return stress all passed. No RT-owned source was changed.
 
-
 ## Synthetic return-PC dictionary alias rejection (2026-11-09)
 
 The immutable VerifiedCallsite proof certifies a callsite's original
 synthetic return PC, caller/callee identities and source graph edges.
 A detached diagnostic copy of SourceFrameSymbols could still insert
-a *second dictionary key* pointing to the same authentic SourceReturnSite.
+a _second dictionary key_ pointing to the same authentic SourceReturnSite.
 If the numeric root resume PC, or both a child's return PC and its
 parent's saved resume PC, were changed to this alias, the old
 returnSite(key) would return the authentic payload. Its immutable proof
@@ -1050,7 +1039,7 @@ original source return site.
 
 SourceFrameSymbols::returnSite(pc) now rejects any entry whose stored
 SourceReturnSite::returnPc differs from the requested key. This binds
-the *dictionary lookup address* to the proof's callsite identity without
+the _dictionary lookup address_ to the proof's callsite identity without
 adding a hash lookup or graph traversal to the existing hot path.
 
 The dedicated native C++ regression demonstrably failed before this
@@ -1065,7 +1054,6 @@ proof checks remain unaffected.
 Only IR-001's source metadata lookup and native source-revision smoke
 were modified. This is a structural integrity constraint, not a
 general source effect/LLVM SSA deoptimizer.
-
 
 Final integrated regressions for the canonical return-key fix used a
 frozen LLVM/RT executable with matching RT-001 source changes:
@@ -1082,7 +1070,6 @@ the current RT root-only test expectations had stopped at
 terminal_call; rebuilding the same IR-001 change with the newer
 RT-001 implementation resolved that version mismatch. No RT-owned
 code was changed by IR-001.
-
 
 ## Immutable source PC/name and compile-time provenance (2026-11-09)
 
@@ -1121,7 +1108,6 @@ frames retain their existing GC roots and CallFrame layout; no ABI
 word/slot change or new runtime JIT instrumentation was needed.
 This checks internal snapshot consistency, not cryptographic origin
 authentication of arbitrary untrusted external serialized data.
-
 
 The subsequent isolated provenance build was frozen at
 build/async-jit/ir001-frozen-source-provenance-xyo with SHA256
@@ -1162,7 +1148,7 @@ effect-continuity validation; LoopBody/LoopLatch/PostCall require effect and
 live-SSA proofs (including a certificate that no SSA values are live); a
 suspended caller additionally requires its active callee; UnknownBody
 requires effect continuity, live SSA and the exact in-statement PC.
-This API publishes *obligations*, never completed proof or execution approval.
+This API publishes _obligations_, never completed proof or execution approval.
 RT-001 must continue its independent resume validation. There is no new
 SSA storage, effect log, executor, or default-path JIT overhead.
 
@@ -1270,7 +1256,7 @@ remains opt-in and no SSA snapshot is yet transferred to CallFrame.
 
 Added `emitLlvmNumericSsaTransfer` in `llvm_ssa_spill.hpp`. The opt-in
 LLVM emitter now has a separate function to read volatile numeric spill
-words and copy them into a caller-owned i64 buffer *before* leaving the
+words and copy them into a caller-owned i64 buffer _before_ leaving the
 native activation. It requires an explicit capacity and a destination
 owned by the same LLVM function; foreign-function pointer operands and
 insufficient capacity are rejected before IR mutation.
@@ -1450,6 +1436,7 @@ These observations are not a proof of effect atomicity, replay safety
 or executable deoptimization.
 
 Real LLVM E2E tests:
+
 - tests/differential/ir001_effect_source_trace.py: two distinct broadcast
   source sites independently matched to exact PCs, plus three repeated
   dynamic executions of ONE loop-body block, all with the same source PC.
@@ -1473,6 +1460,7 @@ Additional E2E validation: existing tests/differential/runtime_broadcast_journal
 ## 2026-11-09: IR-001 exact host dispatch provenance -> native loop checkpoint
 
 New IR-only headers:
+
 - src/ir/source_effect_dispatch.hpp: a stack-scoped, thread-local source
   origin used during ONE compiled observable operation. It claims one
   source-tagged CommitOnceEffects record, records the exact journal
@@ -1512,10 +1500,10 @@ has executable=0 and uninstrumented effects / active callees / GC roots /
 SSA-to-source mapping are still unproven.
 
 Actual native LLVM root-loop integration under:
-  XYO_IR001_TRACE_EFFECT_PC=1
-  XYO_JIT_CALLFRAME=1
-  XYO_RT_ROOT_ONLY_DEOPT=1
-  XYO_EFFECT_JOURNAL=1
+XYO_IR001_TRACE_EFFECT_PC=1
+XYO_JIT_CALLFRAME=1
+XYO_RT_ROOT_ONLY_DEOPT=1
+XYO_EFFECT_JOURNAL=1
 
 One Scratch broadcast block (source PC=6) was dispatched three times in
 a repeat; the corresponding root loop checkpoint (PC=3) observed
@@ -1526,6 +1514,7 @@ With the journal disabled, the same Scratch outcome was preserved and
 all three diagnostic checkpoints were rejected (captured=0).
 
 Verification:
+
 - Clean native headless CMake build of xyo-cli: PASS. The existing
   unrelated sdl_renderer.hpp error (DlssOpaqueCoverage declaration)
   required an isolated, compiler-only forced include for that object;
@@ -1542,7 +1531,7 @@ Verification:
   copied checkpoint and registry address-reuse hygiene.
 - Focused CTest xyo-ir001-effect-dispatch-smoke: 1/1 PASS.
 - git diff --check: PASS; full Scratch parity/CI was not run.
-No RT-001 executable deopt permission added. No commit/push.
+  No RT-001 executable deopt permission added. No commit/push.
 
 ## 2026-11-09: IR-001 fail-closed host effect epoch validation
 
@@ -1562,6 +1551,7 @@ journal presence. LLVM's synchronous wrapper captures this AFTER the
 host dispatch, and a root loop source checkpoint captures it again.
 Exact delivery additionally requires a quiescent journal and matching
 slice/revision. SourceEffectTimeline rejects:
+
 - intervening journal slices or immediate fallbacks between two
   attributed effects (requires contiguous slice/revision sequence);
 - an intervening uninstrumented event after the last attributed effect
@@ -1583,6 +1573,7 @@ preserves Scratch's output. Two other generated broadcast source sites,
 three normally repeated broadcasts, and pen_stamp attribution pass.
 
 Testing with a freshly built isolated headless native xyo-cli:
+
 - IR-001 live broadcast differential PASS, including the untraced
   looks_say and journal-off denial;
 - IR-001 live pen differential PASS;
@@ -1681,6 +1672,7 @@ In O3 the live differential test reports six fenced checkpoints and
 the same Scratch-visible results.
 
 New regression tests:
+
 - tests/platform/llvm_effect_write_audit_smoke.cpp: constructs real
   LLVM CFGs with a correctly guarded store, an unguarded store,
   a one-sided branch guard, a loop backedge carrying unguarded state,
@@ -1775,6 +1767,7 @@ classified as opaque: LLVM readonly memory effects alone do not prove
 the absence of host-visible side effects.
 
 Focused LLVM O2 regression fixtures now cover:
+
 - internal leaf with solely nonescaping stack state and a scalar return;
 - another internal helper calling the pure leaf transitively;
 - an internal callee storing through a caller-provided pointer;
@@ -1783,11 +1776,11 @@ Focused LLVM O2 regression fixtures now cover:
 - a readonly-but-possibly-throwing external function;
 - the previous missing/barrier CFG, stack escape/GEP, branch, loop and
   two-independent-checkpoint tests.
-The pure chain is not fenced, while external/nested/indirect/escaping
-and source-unknown callsites are rejected. The same test runs the
-actual LLVM O2 pass pipeline and verifies the resulting LLVM module
-and fail-closed write-fence insertion. LLVM O2 standalone and focused
-CTest 2/2 PASS.
+  The pure chain is not fenced, while external/nested/indirect/escaping
+  and source-unknown callsites are rejected. The same test runs the
+  actual LLVM O2 pass pipeline and verifies the resulting LLVM module
+  and fail-closed write-fence insertion. LLVM O2 standalone and focused
+  CTest 2/2 PASS.
 
 Native xyo-cli was rebuilt in the isolated headless CMake directory.
 Real native LLVM O2/O3 postopt source-effect parity PASS:
@@ -1824,6 +1817,7 @@ purity analysis a reachable volatile/atomic load or fence prevents a
 helper from being marked pure; transitive callers also lose proof.
 
 Extended actual LLVM O2 unit regression:
+
 - external readnone + nounwind i64-returning call remains opaque and
   receives a source-checkpoint denial marker;
 - an internal, nounwind wrapper that returns that external call
@@ -1834,11 +1828,11 @@ Extended actual LLVM O2 unit regression:
   caller's source checkpoint;
 - a side-effect-free LLVM sqrt intrinsic is NOT mistaken for an
   unknown external callback (no extraneous denial marker).
-All tests also run real LLVM O2 module optimization and verify exact
-post-opt checkpoint marker insertion and module validity.
-xyo-ir001-postopt-write-audit-smoke and
-xyo-ir001-effect-dispatch-smoke CTest 2/2 PASS, strict C++20 compile
--Wall -Wextra -Werror PASS, git diff --check PASS.
+  All tests also run real LLVM O2 module optimization and verify exact
+  post-opt checkpoint marker insertion and module validity.
+  xyo-ir001-postopt-write-audit-smoke and
+  xyo-ir001-effect-dispatch-smoke CTest 2/2 PASS, strict C++20 compile
+  -Wall -Wextra -Werror PASS, git diff --check PASS.
 
 Native build limitation: concurrently edited unrelated sources currently
 reference absent analysis/numeric_region_lower.hpp and
@@ -1896,6 +1890,7 @@ different Runtime objects it may reject unnecessarily; those false
 positives are preferable to unproven source replay.
 
 Validation:
+
 - Strict C++20 source_effect_dispatch_smoke PASS, including GC
   generation drift, deferred explicit GC, cross-Thread Scratch
   identity mutation, journal drift and pending/complete boundaries.
@@ -2034,6 +2029,7 @@ BEFORE accessing any object type. It never registers new roots or
 dereferences an arbitrary NaN-boxed pointer to manufacture evidence.
 
 The audit reports separate counts and gaps for:
+
 - certified generated strings with exact rooted heap handles;
 - immediate empty strings needing no heap roots;
 - unproven boxed-string-looking i64 values (not dereferenced);
@@ -2289,6 +2285,7 @@ automatically assigned a source PC. No source resume is authorized:
 sourceEnvironmentComplete() and executable() are always false.
 
 The native diagnostics now emit:
+
 - [ir001-source-resume-gap-item] per live reporter,
   with checkpoint_pc, frozen loop block, phase, reporter_pc,
   source reporter block, parent/input identity, no root/slot proof.
@@ -2305,7 +2302,7 @@ attributed physical LLVM source checkpoints (source PC 3,
 phase AfterLoopBody), with (live reporters / unrooted boxed /
 other unsupported live LLVM values) of
 0/0/29, 1/1/29, and 1/1/31 respectively. The counts are conservative
-*diagnostic observations*, not proof of required source temporaries.
+_diagnostic observations_, not proof of required source temporaries.
 The same reporter value can cross two distinct physical checkpoints,
 and both sites must independently refuse to assume a GC root.
 The project produces identical Scratch final states with diagnostics
@@ -2344,7 +2341,7 @@ Fresh native xyo-cli built successfully; 2 new focused tests PASS, full IR-001 +
 
 The runtime LLVM checkpoint now supports opt-in **diagnostic-only** readback
 with `XYO_IR001_TRACE_SOURCE_VALUES=1` plus native CallFrame support. The
-compiler-supplied ordered source loop IDs, IEEE-754 counter *bits*, depth and
+compiler-supplied ordered source loop IDs, IEEE-754 counter _bits_, depth and
 phase are checked against the stored `NativeProcedureFrameSession` CallFrame,
 the frozen `SourceFrameSymbols` name table, exact lexical ownership/ancestors,
 and each counted-loop slot. This cannot establish the complete source
@@ -2400,7 +2397,6 @@ CTest selection **17/17 PASS** after integration, including new negative
 counter and two-CallBase SSA ID regressions. Python syntax check and
 targeted `git diff --check` PASS. No full CI run; no commit or push.
 
-
 ## 2026-11-10: IR-001 reporter SSA -> rooted location audit (follow-up)
 
 Added diagnostic-only `src/ir/source_reporter_ssa_location_bridge.hpp` to
@@ -2413,7 +2409,7 @@ to source PC, ordered loop IDs and reporter->SSA descriptor mappings. The
 RT detached capture side assigns its site ID for **every physical LLVM
 checkpoint**, even for a checkpoint that cannot be captured; previously
 site numbering depended on successful captures. Thus different physical
-yield sites at the *same* Scratch source PC cannot accidentally alias.
+yield sites at the _same_ Scratch source PC cannot accidentally alias.
 The synthetic dual-CallBase regression verifies distinct IDs; a real
 nested-repeat/list project observes four distinct compiler sites 1..4.
 
@@ -2744,14 +2740,15 @@ origin trace still never installs the native observers.
 
 Real nested-list Scratch parity across all five backends
 (flat/deque/gap/chunked/adaptive):
-  - unchanged list between read and checkpoint: accepted=1, stable=1
-  - LLVM inline or backend helper replace-after-read:
-    accepted=0, changed=1
-  - final Scratch values match interpreter in every case:
-    unchanged history=["4"], done=1, x=60;
-    changed history=["5"], done=1, x=67
-The source proof remains diagnostic and never declares source
-environment executable/restorable.
+
+- unchanged list between read and checkpoint: accepted=1, stable=1
+- LLVM inline or backend helper replace-after-read:
+  accepted=0, changed=1
+- final Scratch values match interpreter in every case:
+  unchanged history=["4"], done=1, x=60;
+  changed history=["5"], done=1, x=67
+  The source proof remains diagnostic and never declares source
+  environment executable/restorable.
 
 Regression now includes actual nested in-flight write scopes, a
 zero/untracked pre-read token, stale saved roots, exact historical
@@ -2811,9 +2808,9 @@ missing earlier op (ID, opcode, position) in the ORIGINAL cache
 order. A gap cannot be treated as a replayable reporter merely
 because a later SSA value was captured. The real nested-list
 Scratch SB3 produces for site 1:
-  mapped=2, unavailable=0, rootless=0,
-  incomplete_prefix=1, contiguous_prefix=1,
-  missing_prefix_statements=1.
+mapped=2, unavailable=0, rootless=0,
+incomplete_prefix=1, contiguous_prefix=1,
+missing_prefix_statements=1.
 Its list reporter lives at flattened position 1 in a four-op
 statement, but the earlier position-0 data_variable reporter
 (b0008) is no longer in the checkpoint's live SSA bindings.
@@ -2893,8 +2890,8 @@ diagnostic NativeRtSsaCapture and revalidated at the strict scheduler
 safe point before any contemplated interpreter adoption. It does not
 mutate any ArgValues, ReportedEntry, StackFrame, Thread/Fiber or
 Scratch storage. Site 1 of the real nested-list fixture yields:
-    captured=2 unsupported=1 missing=0 ambiguous=0
-    invalid_roots=0 order_bad=0 gaps=0 verified=1 executable=0
+captured=2 unsupported=1 missing=0 ambiguous=0
+invalid_roots=0 order_bad=0 gaps=0 verified=1 executable=0
 in repeated native iterations, with Scratch final state
 history=["4"], x=60, done=1. The one unsupported site-local
 reporter is tracked separately; "verified=1" means ONLY the

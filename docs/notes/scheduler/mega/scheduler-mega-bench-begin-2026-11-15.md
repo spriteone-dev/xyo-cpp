@@ -37,7 +37,7 @@ prelude variables, it checks:
 - 0, 1, 3 outer repeat iterations, each in Fiber and Mega.
 - Positive/zero iteration initialization order and observable state.
 - Stable variable-output equivalence; a zero-time duration can produce
-  NaN in `b_bestrate` in *both* executors.
+  NaN in `b_bestrate` in _both_ executors.
 - Mutated numeric initialization constant: Mega must reject, Fiber runs it.
 - Mutated variable destination/order: Mega must reject.
 - Extra trailing initializer side effect: Mega must reject and Fiber
@@ -47,6 +47,7 @@ prelude variables, it checks:
 Release `xyo` target compiles successfully.
 
 Additional run results:
+
 - Previous `test_mega_outer_final_set.py` PASS.
 - Previous exact real `test_mega_real_bench_end.py` PASS
   (unsupported `bench_end` continues to fall back).

@@ -80,11 +80,11 @@ root repeat(3)
 
 新規ヘッドレス CTest は以下の4件。
 
-| CTest | 結果 |
-|---|---|
-| `xyo-nested-warp-triple-yield-deopt` | PASS（29.34秒） |
-| `xyo-nested-warp-triple-yield-deopt-fast` | PASS（28.80秒） |
-| `xyo-nested-warp-triple-yield-fractional` | PASS（33.42秒） |
+| CTest                                          | 結果            |
+| ---------------------------------------------- | --------------- |
+| `xyo-nested-warp-triple-yield-deopt`           | PASS（29.34秒） |
+| `xyo-nested-warp-triple-yield-deopt-fast`      | PASS（28.80秒） |
+| `xyo-nested-warp-triple-yield-fractional`      | PASS（33.42秒） |
 | `xyo-nested-warp-triple-yield-fractional-fast` | PASS（31.96秒） |
 
 ```bash

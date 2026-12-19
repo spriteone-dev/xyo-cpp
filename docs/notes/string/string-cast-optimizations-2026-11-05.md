@@ -12,7 +12,7 @@
 
 ## 再現
 
-~~~sh
+```sh
 cmake --build build --target xyo xyo-tests -j4
 ctest --test-dir build --output-on-failure -j4
 
@@ -25,18 +25,18 @@ c++ -O3 -std=c++20 -Isrc tests/bench/string_cast_scan_bench.cpp \
   build/libxyo.a -lz -lLLVM-23 -ldl -lSDL2 \
   -o build/string_cast_scan_bench
 build/string_cast_scan_bench
-~~~
+```
 
 ## 定数文字列への変換
 
 一つのバイナリをそれぞれの実装でビルドして実行。GC回収を試験中は遅延し、100,000回のループで測定。
 
-| 変換 | 最適化前 | 最適化後 | 生成GCオブジェクト数（前→後） |
-|---|---:|---:|---:|
-| `Value::emptyStr()` | 30.5 ns/call | 2.2 ns/call | 100,000 → 4（共有文字列の初期化） |
-| `Value::boolean(true)` | 33.3 ns/call | 3.6 ns/call | 100,000 → 0 |
-| `Value::boolean(false)` | 34.4 ns/call | 3.4 ns/call | 100,000 → 0 |
-| `Value::undefined()` | 36.1 ns/call | 3.5 ns/call | 100,000 → 0 |
+| 変換                    |     最適化前 |    最適化後 |     生成GCオブジェクト数（前→後） |
+| ----------------------- | -----------: | ----------: | --------------------------------: |
+| `Value::emptyStr()`     | 30.5 ns/call | 2.2 ns/call | 100,000 → 4（共有文字列の初期化） |
+| `Value::boolean(true)`  | 33.3 ns/call | 3.6 ns/call |                       100,000 → 0 |
+| `Value::boolean(false)` | 34.4 ns/call | 3.4 ns/call |                       100,000 → 0 |
+| `Value::undefined()`    | 36.1 ns/call | 3.5 ns/call |                       100,000 → 0 |
 
 この測定はGCが回収動作を実行するコストを含まない。GCプレッシャー減少により実作品では副次的な効果があり得るが、定量的な全体効果は別途調べる。
 
@@ -44,12 +44,12 @@ build/string_cast_scan_bench
 
 4096 UTF-16コードユニット（または2048+2048の連結文字列）を5000回走査するマイクロベンチマーク。単発の概数であり、CPUのばらつきはある。
 
-| ケース | 変更前 | 変更後 | 速度比 |
-|---|---:|---:|---:|
-| 数値文字列 `isInt` | 3049.75ns | 940.66ns | 3.2倍 |
-| 連結数値文字列 `isInt` | 4502.82ns | 926.36ns | 4.9倍 |
-| 空白文字列 `isWhiteSpace` | 5038.41ns | 4185.02ns | 1.2倍 |
-| 日本語文字列 `isNotActuallyZero` | 2279.93ns | 1423.60ns | 1.6倍 |
+| ケース                           |    変更前 |    変更後 | 速度比 |
+| -------------------------------- | --------: | --------: | -----: |
+| 数値文字列 `isInt`               | 3049.75ns |  940.66ns |  3.2倍 |
+| 連結数値文字列 `isInt`           | 4502.82ns |  926.36ns |  4.9倍 |
+| 空白文字列 `isWhiteSpace`        | 5038.41ns | 4185.02ns |  1.2倍 |
+| 日本語文字列 `isNotActuallyZero` | 2279.93ns | 1423.60ns |  1.6倍 |
 
 ## 正当性
 

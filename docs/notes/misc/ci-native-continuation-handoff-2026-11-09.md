@@ -108,7 +108,6 @@ The CI-only patch is not independently deployable: the dependent OSR test
 scripts/harnesses and underlying runtime modifications must be integrated
 together before GitHub Actions can pass.
 
-
 ### Isolated regression suite for the pre-configure gate
 
 - CI runs tools/ci/test_native_continuation_checkout.py before the audit.
@@ -125,7 +124,6 @@ together before GitHub Actions can pass.
   board/qa001-checkout-ci-step.log, board/qa001-source-audit-strict.log.
 - The regenerated 3-file CI patch includes the workflow, audit,
   and its 13-test self-check; git apply --cached --check PASS.
-
 
 ## v1.2.3 integration recheck (2026-11-10)
 

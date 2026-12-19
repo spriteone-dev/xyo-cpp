@@ -3,13 +3,7 @@ import { WasmModuleBuilder } from './encoder'
 import { emitRuntimeCore } from './runtime-core'
 import { emitRuntimeLists } from './runtime-lists'
 import { emitRuntimeOps } from './runtime-ops'
-import {
-  VAL_EMPTY_STR,
-  VAL_NAN,
-  encodeStrPtrValue,
-  writeWStr,
-  wstrByteSizeFor,
-} from './value-abi'
+import { VAL_EMPTY_STR, VAL_NAN, encodeStrPtrValue, writeWStr, wstrByteSizeFor } from './value-abi'
 
 type ListExports = {
   memory: WebAssembly.Memory
@@ -34,12 +28,28 @@ async function setup(heapStart = 1024) {
     parseStrToNum: core.parseStrToNum,
     valToString: core.valToString,
   })
-  emitRuntimeLists(b, { alloc: core.alloc, valToNumber: core.valToNumber, valCompare: ops.valCompare })
+  emitRuntimeLists(b, {
+    alloc: core.alloc,
+    valToNumber: core.valToNumber,
+    valCompare: ops.valCompare,
+  })
   const bytes = b.build()
   expect(WebAssembly.validate(bytes)).toBe(true)
   const { instance } = await WebAssembly.instantiate(bytes)
   const e = instance.exports as unknown as ListExports
-  for (const k of ['$alloc', '$listClear', '$listLength', '$listAdd', '$listItemNum', '$listReplaceNum', '$listDeleteNum', '$listInsertNum', '$listIndexOf', '$listContains', 'memory']) {
+  for (const k of [
+    '$alloc',
+    '$listClear',
+    '$listLength',
+    '$listAdd',
+    '$listItemNum',
+    '$listReplaceNum',
+    '$listDeleteNum',
+    '$listInsertNum',
+    '$listIndexOf',
+    '$listContains',
+    'memory',
+  ]) {
     expect((e as Record<string, unknown>)[k]).toBeDefined()
   }
   return { e }
@@ -264,9 +274,7 @@ describe('runtime-lists insert', () => {
     expect(itemsOf(e, hdr).map(String)).toEqual(before.map(String))
     // fractional: 1.5 floors to 1 -> valid insert at front
     e.$listInsertNum(hdr, 1.5, numVal(0))
-    expect(itemsOf(e, hdr).map(String)).toEqual(
-      [numVal(0), numVal(1), numVal(2)].map(String),
-    )
+    expect(itemsOf(e, hdr).map(String)).toEqual([numVal(0), numVal(1), numVal(2)].map(String))
   })
 
   test('insert grows capacity when full', async () => {

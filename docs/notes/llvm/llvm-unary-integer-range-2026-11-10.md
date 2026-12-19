@@ -10,7 +10,7 @@ such as `list[round(i)]`, `list[floor(i)]`, or `list[ceiling(i)]` lost the
 integer interval at the unary reporter and consequently had to call the
 x86-64 `cvttsd2si64` intrinsic and perform 64-bit bounds arithmetic.
 
-`src/jit/codegen.cpp` now records a verified `IntInterval` for the *result*
+`src/jit/codegen.cpp` now records a verified `IntInterval` for the _result_
 of `operator_round`, `operator_mathop` floor and ceiling if, and only if,
 `intInterval(x)` proved an **immutable exact-integer f64 SSA input** already
 bounded within the signed-i32 range. Round/floor/ceiling return the same
@@ -51,12 +51,12 @@ inside-project clock intervals per run. 8 randomized paired ON/OFF blocks,
 i7-12700 CPU8 pinned, same binary, eager JIT, benchmark data unchanged.
 The project checksum was **150000** for both modes in every measurement.
 
-| List index | OFF median | ON median | Paired speed ratio (geometric mean) | ON wins |
-|---|---:|---:|---:|---:|
-| `round(i)` | 22 ms | 20 ms | **1.12665×** | 8/8 |
-| `floor(i)` | 22 ms | 20 ms | **1.12569×** | 8/8 |
-| `ceiling(i)` | 23 ms | 20 ms | **1.15296×** | 8/8 |
-| `abs(i - 150001)` (rejected candidate) | 25 ms | 26 ms | **0.97082×** | 0/8 |
+| List index                             | OFF median | ON median | Paired speed ratio (geometric mean) | ON wins |
+| -------------------------------------- | ---------: | --------: | ----------------------------------: | ------: |
+| `round(i)`                             |      22 ms |     20 ms |                        **1.12665×** |     8/8 |
+| `floor(i)`                             |      22 ms |     20 ms |                        **1.12569×** |     8/8 |
+| `ceiling(i)`                           |      23 ms |     20 ms |                        **1.15296×** |     8/8 |
+| `abs(i - 150001)` (rejected candidate) |      25 ms |     26 ms |                        **0.97082×** |     0/8 |
 
 Clock resolution is approximately 1 ms; use eight paired ratios rather than
 claiming single-run precision. Raw results:
@@ -95,6 +95,7 @@ There was no checksum mismatch.
   `scratch-bench/results/llvm-unary-integer-range-final-parity-20261110/`.
 
 Related sources:
+
 - `src/jit/codegen.cpp`
 - `tests/differential/jit_unary_integer_range.py`
 - `tests/bench/algos/bench_jit_unary_integer_range.py`

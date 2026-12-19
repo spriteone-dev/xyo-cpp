@@ -6,12 +6,12 @@
 `items` の位置）と連続した `Value[]` 表現を保持しつつ、
 環境変数 `XYO_LIST_STORAGE` で切り替え可能な4方式を追加した。
 
-| mode | storage | resize |
-|---|---|---|
-| `flat` | malloc + realloc（既定） | 容量 2 倍 |
-| `sbo4` | 4要素以内は GC オブジェクトの末尾に格納。超過時にヒープへ移行 | 容量 2 倍 |
-| `sbo8` | 8要素以内は GC オブジェクトの末尾に格納。超過時にヒープへ移行 | 容量 2 倍 |
-| `flat15` | malloc + realloc | 容量 1.5 倍 |
+| mode     | storage                                                       | resize      |
+| -------- | ------------------------------------------------------------- | ----------- |
+| `flat`   | malloc + realloc（既定）                                      | 容量 2 倍   |
+| `sbo4`   | 4要素以内は GC オブジェクトの末尾に格納。超過時にヒープへ移行 | 容量 2 倍   |
+| `sbo8`   | 8要素以内は GC オブジェクトの末尾に格納。超過時にヒープへ移行 | 容量 2 倍   |
+| `flat15` | malloc + realloc                                              | 容量 1.5 倍 |
 
 単に `std::deque` / B+ tree に置き換えると、JIT が `SList::items` を
 直接インデックス参照する ABI を壊す。今回はデータ構造を分割する方式は
@@ -32,21 +32,21 @@ GC はインラインの場合に `items` を外部ヒープとして `free`・�
 - 速度比は同じワークロードに対する `ops_per_ms` 中央値の比を幾何平均。
   サイトの重み付き score とは異なる。
 
-| mode | all vs flat | lists vs flat | startup median | peak RSS median |
-|---|---:|---:|---:|---:|
-| flat | 1.0000 | 1.0000 | 329.15 ms | 241.10 MB |
-| sbo4 | 1.0010 | 0.9876 | 328.75 ms | 229.45 MB |
-| sbo8 | 0.9963 | 0.9839 | 324.20 ms | 241.05 MB |
-| flat15 | 0.9992 | 0.9971 | 327.15 ms | 239.45 MB |
+| mode   | all vs flat | lists vs flat | startup median | peak RSS median |
+| ------ | ----------: | ------------: | -------------: | --------------: |
+| flat   |      1.0000 |        1.0000 |      329.15 ms |       241.10 MB |
+| sbo4   |      1.0010 |        0.9876 |      328.75 ms |       229.45 MB |
+| sbo8   |      0.9963 |        0.9839 |      324.20 ms |       241.05 MB |
+| flat15 |      0.9992 |        0.9971 |      327.15 ms |       239.45 MB |
 
 各 list workload の flat 比:
 
-| mode | append | read | replace | insdel | search |
-|---|---:|---:|---:|---:|---:|
-| flat | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
-| sbo4 | 0.982 | 0.999 | 0.994 | 0.967 | 0.996 |
-| sbo8 | 0.948 | 0.992 | 0.994 | 0.986 | 1.002 |
-| flat15 | 0.995 | 0.999 | 0.985 | 1.016 | 0.991 |
+| mode   | append |  read | replace | insdel | search |
+| ------ | -----: | ----: | ------: | -----: | -----: |
+| flat   |  1.000 | 1.000 |   1.000 |  1.000 |  1.000 |
+| sbo4   |  0.982 | 0.999 |   0.994 |  0.967 |  0.996 |
+| sbo8   |  0.948 | 0.992 |   0.994 |  0.986 |  1.002 |
+| flat15 |  0.995 | 0.999 |   0.985 |  1.016 |  0.991 |
 
 4方式・各2回とも完走。各方式の最初の run を比較したところ、
 47項目中39項目の checksum は一致した。差がある残り8項目はいずれも
@@ -57,7 +57,7 @@ GC はインラインの場合に `items` を外部ヒープとして `free`・�
 `cmake --build build -j4 --target xyo xyo-tests`: 成功
 
 `XYO_JIT_MODE=eager build/tests/xyo-tests`: 成功
-（`test_list_limit` 308 checks / 0 failures、`list codegen bounds` 
+（`test_list_limit` 308 checks / 0 failures、`list codegen bounds`
 3497 checks / 0 failures、`GC pool` 10943 checks / 0 failures）。
 
 ## 再測定

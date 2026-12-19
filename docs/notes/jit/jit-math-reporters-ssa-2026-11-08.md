@@ -4,6 +4,7 @@
 
 Extend src/jit/numeric_repeat_ssa.inc to parse side-effect-free pure math
 reporters inside numeric repeat:
+
 - operator_round through the existing emitJsRound implementation;
 - operator_mathop abs, floor, ceiling, sqrt, sin, cos, atan, ln, e ^, 10 ^;
 - modulo via the existing exact Scratch emitArithNumeric lowering.
@@ -34,12 +35,12 @@ being edited concurrently by other agents.
 Unmodified ScratchBench source, fixed CPU12, same binary within each
 shuffled ON/OFF pair. Early, relatively low-load two-pair observation:
 
-| Kernel | Median ON/OFF | Checksum |
-| --- | ---: | ---: |
-| Math Rounding | 1.1227x | 47241333 |
-| Math Trigonometry | 1.0874x | 421876317 |
-| Math Exponential & sqrt | 1.0426x | 718102 |
-| Math Two-body control | 1.4867x | 51200 |
+| Kernel                  | Median ON/OFF |  Checksum |
+| ----------------------- | ------------: | --------: |
+| Math Rounding           |       1.1227x |  47241333 |
+| Math Trigonometry       |       1.0874x | 421876317 |
+| Math Exponential & sqrt |       1.0426x |    718102 |
+| Math Two-body control   |       1.4867x |     51200 |
 
 Raw early records: build/math006-initial.json and .log.
 

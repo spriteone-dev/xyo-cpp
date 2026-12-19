@@ -65,11 +65,11 @@ Runs used the same Release binary, seven alternating OFF/ON pairs, and 5,000,000
 project warms up before timing and uses its own `days since 2000` clock. Both
 variants produce checksum `900000000`.
 
-| Configuration | Median | Observed range |
-|---|---:|---:|
-| Attributes OFF | 88 ms | 87–91 ms |
-| Attributes ON | 52 ms | 51–54 ms |
-| Speedup | **1.69x** | |
+| Configuration  |    Median | Observed range |
+| -------------- | --------: | -------------: |
+| Attributes OFF |     88 ms |       87–91 ms |
+| Attributes ON  |     52 ms |       51–54 ms |
+| Speedup        | **1.69x** |                |
 
 An earlier seven-pair run gave 89 → 52 ms (1.71x); the table uses the final
 rerun after strengthening the HotSpot/CSE assertions.

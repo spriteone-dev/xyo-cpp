@@ -15,7 +15,7 @@ budget is not exhausted, and redraw policy permits it.
 The CLI's `xyo play --fps 60` changes the presentation/pacing
 interval but does **not** write `runtime.currentStepTime`. Thus,
 for projects that retain the default 30fps Scratch runtime step time,
-60fps presentation still allocates ~25ms *before* drawing. The source
+60fps presentation still allocates ~25ms _before_ drawing. The source
 SB3 may also override `currentStepTime` through TurboWarp metadata;
 the relevant code is in `src/load/sb3.cpp`.
 
@@ -26,7 +26,7 @@ traversal itself consumes 25ms.
 
 ## Explicit diagnostic cap (default unchanged)
 
-`src/engine/sequencer.cpp` now accepts a *strictly optional*
+`src/engine/sequencer.cpp` now accepts a _strictly optional_
 `XYO_SCHED_WORK_BUDGET_MS` for A/B measurement:
 
 ```
@@ -62,15 +62,15 @@ PPM at frame 50.
 Raw data and per-trial images, CSVs and source:
 `build-scheduler-rewrite-20261111/wait-real-frame-ab-20261112/frame-budget-ab/`
 
-| Project | Work budget | Median frame step p50 | Median frame step p95 |
-| --- | ---: | ---: | ---: |
-| rubikscube | 25.0ms | 30.478ms | 31.256ms |
-| rubikscube | 12.5ms | 17.276ms | 18.418ms |
-| rubik-with-waiters | 25.0ms | 30.298ms | 31.060ms |
-| rubik-with-waiters | 12.5ms | 17.121ms | 17.915ms |
+| Project            | Work budget | Median frame step p50 | Median frame step p95 |
+| ------------------ | ----------: | --------------------: | --------------------: |
+| rubikscube         |      25.0ms |              30.478ms |              31.256ms |
+| rubikscube         |      12.5ms |              17.276ms |              18.418ms |
+| rubik-with-waiters |      25.0ms |              30.298ms |              31.060ms |
+| rubik-with-waiters |      12.5ms |              17.121ms |              17.915ms |
 
 Across all 8 trials per project (both budgets), the script
-recorded *one distinct* framebuffer hash and *one distinct*
+recorded _one distinct_ framebuffer hash and _one distinct_
 normalized variable-state hash for each project. In the derived
 project `wait_ready_done=24`, `wait_ready_gate=1`
 with both work budgets. These limited fixtures happen to

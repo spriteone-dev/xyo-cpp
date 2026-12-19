@@ -24,16 +24,16 @@ ScratchBenchの `math_arith` は、通常の `xyo_to_num`、`xyo_eq` の呼び�
 
 Intel i7-12700、CPU 12固定、ScratchBenchの各カーネルを同じソースから単独SB3へ複製し、同一実行ファイルで `XYO_JIT_SAFE_ARITH_CANON=0` と既定ONを比較した。各ケース8組で、組内のON/OFFを交互に入れ替え、組ごとのops/ms比の中央値を示す。計測には各SB3内のタイマを使い、起動・コンパイル時間は含まない。全チェックサム一致。元のScratchBenchの測定内容は変更していない。
 
-| ワークロード | ON/OFF速度比 |
-| --- | ---: |
-| `math_arith` | **1.127倍** |
-| `math_round` | **1.142倍** |
-| `math_nbody` | **1.153倍** |
-| `app_raycast` | **1.123倍** |
-| `list_read` | **1.219倍** |
-| `algo_sort` | **1.164倍** |
+| ワークロード  |              ON/OFF速度比 |
+| ------------- | ------------------------: |
+| `math_arith`  |               **1.127倍** |
+| `math_round`  |               **1.142倍** |
+| `math_nbody`  |               **1.153倍** |
+| `app_raycast` |               **1.123倍** |
+| `list_read`   |               **1.219倍** |
+| `algo_sort`   |               **1.164倍** |
 | `algo_primes` | **0.953倍（約4.7%回帰）** |
-| `str_join` | 0.987倍（実質変化なし） |
+| `str_join`    |   0.987倍（実質変化なし） |
 
 統計的に厳密な改善率を主張するには、より長時間のワークロードと複数ブロック間の不確実性評価が必要。プロジェクト固有の最適化条件は足していない。特に `algo_primes` の回帰は今後のコード生成調査対象。
 
@@ -43,13 +43,13 @@ Intel i7-12700、CPU 12固定、ScratchBenchの各カーネルを同じソース
 
 同一の `math_arith` 単独SB3で、`XYO_JIT_DUMP2=1` と `XYO_JIT_DUMP_OBJECT` により最適化済みLLVM IRとORC JITオブジェクトを保存した。対象手続き `xyo_script_0_p2` の静的計数:
 
-| 指標 | OFF | ON |
-| --- | ---: | ---: |
-| LLVM IR行数 | 865 | 857 |
-| `fcmp ord` | 31 | 27 |
+| 指標         | OFF |  ON |
+| ------------ | --: | --: |
+| LLVM IR行数  | 865 | 857 |
+| `fcmp ord`   |  31 |  27 |
 | 機械語命令数 | 895 | 869 |
-| `movsd` | 45 | 28 |
-| `callq` | 24 | 24 |
+| `movsd`      |  45 |  28 |
+| `callq`      |  24 |  24 |
 
 これらは静的な命令数であり、実行された回数ではない。結果は `build/finite-ssa-{on,off}.ll`、`build/finite-ssa-{on,off}.asm` に保存した。
 

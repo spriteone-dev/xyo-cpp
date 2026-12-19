@@ -56,10 +56,10 @@ bun tools/xyo-aot-cache.ts prepare project.sb3 --bin ./build/xyo \
 対象: 2656件ScratchBench Parity GUI、
 SDL `offscreen`、オーディオ `dummy`。
 
-| 経路 | 最初のScratch出力 | 完走時間 | Parity |
-| --- | ---: | ---: | ---: |
-| Eager JIT（START-001後） | 2292.2 ms | 32272.8 ms | 2656/2656 |
-| AOTキャッシュヒット | 313.9 ms | 14499.1 ms | 2656/2656 |
+| 経路                     | 最初のScratch出力 |   完走時間 |    Parity |
+| ------------------------ | ----------------: | ---------: | --------: |
+| Eager JIT（START-001後） |         2292.2 ms | 32272.8 ms | 2656/2656 |
+| AOTキャッシュヒット      |          313.9 ms | 14499.1 ms | 2656/2656 |
 
 同一バイナリで起動のみを交互に4回ずつ追加測定した結果、
 AOTキャッシュヒットは **中央値333.7 ms**

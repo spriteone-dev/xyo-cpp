@@ -17,18 +17,13 @@
     {
       "id": "loop",
       "label": "repeat n",
-      "lines": [
-        445
-      ],
+      "lines": [445],
       "explanation": "The remaining-repeat counter is carried between iterations with phi. Its decrement and exit test are in another basic block."
     },
     {
       "id": "increment",
       "label": "change i by 1",
-      "lines": [
-        447,
-        448
-      ],
+      "lines": [447, 448],
       "explanation": "fadd adds one to the running numeric value of i. store saves it in a compiler temporary; the variable-slot writeback is elsewhere in the module."
     }
   ]

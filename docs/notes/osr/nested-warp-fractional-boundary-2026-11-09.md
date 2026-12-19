@@ -17,12 +17,12 @@ OSR-014/015や本体ABIは変更していない。
 
 ## 4通りの境界
 
-| case | middle TIMES | round | leaf TIMES | round | outer=100000での合計 |
-|---|---|---:|---|---:|---:|
-| both-below | 17 - 14.500000000001 | 2 | 17 + 0.499999999999 | 17 | 20,400,000 |
-| middle-tie | 17 - 14.5 | 3 | 17 + 0.499999999999 | 17 | 30,600,000 |
-| leaf-tie | 17 - 14.500000000001 | 2 | 17 + 0.5 | 18 | 21,600,000 |
-| both-tie | 17 - 14.5 | 3 | 17 + 0.5 | 18 | 32,400,000 |
+| case       | middle TIMES         | round | leaf TIMES          | round | outer=100000での合計 |
+| ---------- | -------------------- | ----: | ------------------- | ----: | -------------------: |
+| both-below | 17 - 14.500000000001 |     2 | 17 + 0.499999999999 |    17 |           20,400,000 |
+| middle-tie | 17 - 14.5            |     3 | 17 + 0.499999999999 |    17 |           30,600,000 |
+| leaf-tie   | 17 - 14.500000000001 |     2 | 17 + 0.5            |    18 |           21,600,000 |
+| both-tie   | 17 - 14.5            |     3 | 17 + 0.5            |    18 |           32,400,000 |
 
 合計は root repeat(3) * outer repeat(100000) * middle * leaf * change(sum,2)。
 これらの定数はdoubleで0.5境界の上下を確実に分離できる。
@@ -62,10 +62,10 @@ python3 tests/differential/jit_nested_warp_fractional_boundary.py \
 
 凍結済みOSR-013実行ファイル（SHA256を上記に記載）で完走。
 
-| モード | both-below | middle-tie | leaf-tie | both-tie |
-|---|---|---|---|---|
-| 計数ON（baseline / disabled / positive / guarded） | PASS | PASS | PASS | PASS |
-| 計数OFF（baseline / disabled / positive / guarded） | PASS | PASS | PASS | PASS |
+| モード                                              | both-below | middle-tie | leaf-tie | both-tie |
+| --------------------------------------------------- | ---------- | ---------- | -------- | -------- |
+| 計数ON（baseline / disabled / positive / guarded）  | PASS       | PASS       | PASS     | PASS     |
+| 計数OFF（baseline / disabled / positive / guarded） | PASS       | PASS       | PASS     | PASS     |
 
 `both-tie`では計数ON・OFFそれぞれで`guarded-late`も追加実行し、
 **4回目の実native yield後のsource edit・三重カウンター復帰ともPASS**。
@@ -83,7 +83,6 @@ Python構文検証と`git diff --check`もPASS。
 実行状況は `board/tasks/OSR-016.md` と投稿を参照。
 
 コミット・プッシュはしない。
-
 
 ## 最新の共有ソースからの一貫した再ビルド（OSR-016 継続）
 
@@ -125,7 +124,6 @@ ctest --test-dir board/.osr016-current-headless \
 - GUI Parityは別工程。LLVM 23のheadless回帰成功を
   GUI 2123/2123の確認と混同しない。
 
-
 ## 2026-11-09 OSR-016 正式CTest登録・実GUIパリティ検証
 
 新規 `tests/differential/osr016_fractional_boundary_tests.cmake` を
@@ -139,12 +137,12 @@ ctest --test-dir board/.osr016-current-headless \
   --output-on-failure --parallel 2
 ```
 
-| Test | Result |
-|---|---:|
-| xyo-nested-warp-fractional-boundary | PASS / 170.22s |
-| xyo-nested-warp-fractional-boundary-fast | PASS / 158.79s |
-| xyo-nested-warp-fractional-boundary-late | PASS / 65.43s |
-| xyo-nested-warp-fractional-boundary-late-fast | PASS / 66.36s |
+| Test                                          |         Result |
+| --------------------------------------------- | -------------: |
+| xyo-nested-warp-fractional-boundary           | PASS / 170.22s |
+| xyo-nested-warp-fractional-boundary-fast      | PASS / 158.79s |
+| xyo-nested-warp-fractional-boundary-late      |  PASS / 65.43s |
+| xyo-nested-warp-fractional-boundary-late-fast |  PASS / 66.36s |
 
 **4/4 PASS, elapsed wall-clock 236.58s**（2並列）。
 ログ `board/osr016-official-ctest.log`。
@@ -196,7 +194,6 @@ GUIフィクスチャ内のすべてのスクリプトがOSRを行ったと主�
 
 CIでのGitHub Actions実行とGit上のcommit/pushは未実施。
 製品ランタイムのソースに変更なし。
-
 
 ## GitHub Actions CI coverage / dedicated OSR job (2026-11-09)
 
@@ -266,7 +263,6 @@ board/generalに報告した。
 
 **未実施:** 実際のGitHub Actions上でのOSRを含むrun、commit/push。
 
-
 ## CI相当のOSR全37件一括実行（追補）
 
 以前に選択ビルドを完了した`board/.osr016-ci-gui-sim`を使い、
@@ -296,7 +292,6 @@ OSR-015のfail-closed、OSR-016の小数境界と遅延ソース編集、
 `tests/CMakeLists.txt`修正（`unit/*.cpp`から`unit/test_*.cpp`へ対象限定）で
 解消され、当該ターゲットの再ビルドでexit 0を確認した。
 全体掲示板にも修正確認を報告済み。
-
 
 ### 追加の全ターゲット・非OSRスモーク検査
 

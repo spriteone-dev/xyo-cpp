@@ -52,6 +52,7 @@ toroidal indices. The test sources are unchanged.
   `scratch-bench/results/perf-life-miss-direct-parity-20261110/`.
 
 Raw data:
+
 - `build/perf-life-wrap-ab.log` (LLVM abort)
 - `build/perf-life-index32-ab.{json,log}` (rollback evidence)
 - `build/perf-life-miss-direct-ab.{json,log}`

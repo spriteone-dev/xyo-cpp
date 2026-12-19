@@ -280,17 +280,29 @@ class TargetFacade {
         if (!target) return type === 'list' ? [] : ''
         if (type === 'list') {
           try {
-            const host = (owner as unknown as { bridge: { runtime: { host: { getListByName: (n: string, s?: string) => unknown[] } } } }).bridge.runtime.host
+            const host = (
+              owner as unknown as {
+                bridge: {
+                  runtime: { host: { getListByName: (n: string, s?: string) => unknown[] } }
+                }
+              }
+            ).bridge.runtime.host
             let v = host.getListByName(name, owner.name) as unknown[] | undefined
             if (v === undefined) v = host.getListByName(key, owner.name) as unknown[] | undefined
             if (v === undefined) v = host.getListByName(name) as unknown[] | undefined
             if (Array.isArray(v)) return [...v]
-          } catch { /* fallback */ }
+          } catch {
+            /* fallback */
+          }
           return target.lists.get(key) ?? []
         }
         // Unified vars: read via host
         try {
-          const host = (owner as unknown as { bridge: { runtime: { host: { getVarByName: (n: string, s?: string) => unknown } } } }).bridge.runtime.host
+          const host = (
+            owner as unknown as {
+              bridge: { runtime: { host: { getVarByName: (n: string, s?: string) => unknown } } }
+            }
+          ).bridge.runtime.host
           // Try by id first, then by name
           let v = host.getVarByName(key, owner.name)
           if (v === undefined) v = host.getVarByName(name, owner.name)
@@ -307,10 +319,18 @@ class TargetFacade {
         if (type === 'list') target.lists.set(key, Array.isArray(value) ? [...value] : [])
         else {
           try {
-            const host = (owner as unknown as { bridge: { runtime: { host: { setVarByName: (n: string, v: unknown, s?: string) => void } } } }).bridge.runtime.host
+            const host = (
+              owner as unknown as {
+                bridge: {
+                  runtime: { host: { setVarByName: (n: string, v: unknown, s?: string) => void } }
+                }
+              }
+            ).bridge.runtime.host
             // Prefer id, fallback to name
             host.setVarByName(key, value as never, owner.name)
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
       },
     }

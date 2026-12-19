@@ -64,12 +64,12 @@ python3 tests/differential/wasm_scratchbench_backend_parity.py \
 One run per performance measurement, same scratch-bench fixture
 (source hash e8bd5be3e7345088), scoring version 2:
 
-| Runtime | Overall | Peak RSS | Notes |
-|---|---:|---:|---|
-| Native LLVM JIT, before WASM extension | 87,204 | 226.1 MB | hotspot |
-| WASM HotSpot + Binaryen, before extension | 681.1 | 134.3 MB | many interpreter fallbacks |
-| WASM HotSpot + Binaryen, after extension | 677.5 | 142.8 MB | no demonstrated speedup |
-| WASM HotSpot + Binaryen, dynamic nested repeat and non-warp leaf support | 614.2 | 136.2 MB | one isolated run; no demonstrated speedup |
+| Runtime                                                                  | Overall | Peak RSS | Notes                                     |
+| ------------------------------------------------------------------------ | ------: | -------: | ----------------------------------------- |
+| Native LLVM JIT, before WASM extension                                   |  87,204 | 226.1 MB | hotspot                                   |
+| WASM HotSpot + Binaryen, before extension                                |   681.1 | 134.3 MB | many interpreter fallbacks                |
+| WASM HotSpot + Binaryen, after extension                                 |   677.5 | 142.8 MB | no demonstrated speedup                   |
+| WASM HotSpot + Binaryen, dynamic nested repeat and non-warp leaf support |   614.2 | 136.2 MB | one isolated run; no demonstrated speedup |
 
 All scores above are single-run measurements in separate time windows,
 not a controlled A/B comparison. The current result remains dominated by
@@ -78,6 +78,7 @@ unsupported general procedures, string joins and nested control flow.
 The observations do not establish an optimizer speedup or regression.
 
 Results:
+
 - Native LLVM (with graphical renderer): 2123/2123 parity passed
   (`scratch-bench/results/llvm-jit-parity-20261107`).
 - Emscripten headless interpreter / builtin WASM / Binaryen:
@@ -153,7 +154,7 @@ binaryen-hybrid-fuzz128.log, hybrid-region-validation4.log,
 binaryen-hybrid-integration7.log, and
 binaryen-hybrid-performance-20261107.log.
 
-The remaining blocker for *full native LLVM JIT equivalence* is not merely
+The remaining blocker for _full native LLVM JIT equivalence_ is not merely
 opcode coverage: a common effectful, resumable ABI for arbitrary
 procedures, interpreter-independent string and list Values, and all
 scheduler/clone/pen/sound operations is still needed.
@@ -170,7 +171,7 @@ String results and scalar-to-scalar copies preserve original tagged
 Values, including booleans, strings, -0 and canonical NaN.
 
 GC-managed strings created by WASM helpers are not published into
-Target variables until the *entire* speculative segment succeeds.
+Target variables until the _entire_ speculative segment succeeds.
 A scoped collector defer protects pending SStr values across nested
 host calls. String literals are compiler-owned UTF-16 values and are
 resolved/cached within an invocation, and are never embedded GC pointers.
@@ -216,7 +217,6 @@ binaryen-string-listguard-fixtures2.log,
 binaryen-string-warp-regression3.log,
 binaryen-string-final-performance-20261107.log.
 
-
 ## Full tagged list transactions and procedure arguments
 
 The numeric-only list journal was extended to stage complete tagged
@@ -255,7 +255,7 @@ Binaryen Node optimizer:
   (excluding 8 nondeterministic scheduler throughput counters).
 - Isolated scratch-bench **643.9** overall, **189.5 ms** startup,
   **32.127 s** runtime, **142.7 MB** maximum RSS (one run).
-  Earlier string-only run was **658.3**. This is *not* evidence of
+  Earlier string-only run was **658.3**. This is _not_ evidence of
   higher performance or full LLVM backend parity.
 
 Reproducible logs:

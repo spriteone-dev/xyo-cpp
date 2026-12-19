@@ -71,12 +71,12 @@ Linux 版は 2 種類あります。どちらも **LLVM は静的リンク**な�
 
 動的リンクの依存（**LLVM は静的リンク済み**なので `libLLVM` は不要）:
 
-| ライブラリ | パッケージ例（Ubuntu 24.04） |
-|---|---|
-| `libSDL2-2.0.so.0` | `libsdl2-2.0-0` |
-| `librsvg-2.so.2` / `libcairo.so.2` / `libglib-2.0.so.0` / `libgobject-2.0.so.0` | `librsvg2-2` |
-| `libGL.so.1`（GPU ペン層） | `libgl1` |
-| `libz.so.1` / `libzstd.so.1` / `libtinfo.so.6`（LLVM 静的ライブラリが参照） | `zlib1g` / `libzstd1` / `libtinfo6` |
+| ライブラリ                                                                                          | パッケージ例（Ubuntu 24.04）                                                  |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `libSDL2-2.0.so.0`                                                                                  | `libsdl2-2.0-0`                                                               |
+| `librsvg-2.so.2` / `libcairo.so.2` / `libglib-2.0.so.0` / `libgobject-2.0.so.0`                     | `librsvg2-2`                                                                  |
+| `libGL.so.1`（GPU ペン層）                                                                          | `libgl1`                                                                      |
+| `libz.so.1` / `libzstd.so.1` / `libtinfo.so.6`（LLVM 静的ライブラリが参照）                         | `zlib1g` / `libzstd1` / `libtinfo6`                                           |
 | `libQt6Core.so.6` / `libQt6Gui.so.6` / `libQt6Qml.so.6` / `libQt6Quick.so.6`（ランチャー GUI のみ） | `libqt6qml6` / `libqt6quick6`（`apt install qt6-declarative-dev` の実行時側） |
 
 `ldd` で実際に必要なのは上記のみです（`libxml2` は不要）。
@@ -232,7 +232,6 @@ Rope-only joins, also set `XYO_JIT_TRANSIENT_STRINGS=0`.
 `XYO_STRING_APPEND_LOG=1` is retained as a legacy alias when
 `XYO_STRING_STORAGE` is unset.
 
-
 ### Experimental 8-bit string leaves (Latin-1)
 
 `XYO_STRING_LEAF=latin1` (or `--string-leaf latin1`) packs individual
@@ -254,7 +253,6 @@ for compact leaves. Compact storage can reduce GC bytes but may increase
 latency if code frequently requests `view()`; compare workloads before
 changing the default.
 
-
 ### x86 SIMD string kernels
 
 On AVX2-capable x86-64 hosts, long string ASCII detection, exact and
@@ -262,7 +260,6 @@ case-insensitive comparisons, and single-character ASCII `contains` scans use
 runtime-dispatched 256-bit SIMD kernels. Binaries still run on baseline
 x86-64 through the scalar fallback. Set `XYO_STRING_AVX2=0` to disable the
 kernels for paired A/B benchmarks.
-
 
 ### Experimental short-string interning
 

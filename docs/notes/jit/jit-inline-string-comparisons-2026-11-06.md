@@ -38,7 +38,7 @@ backend for `operator_equals`, `operator_lt`, and `operator_gt`.
 
 The ASCII scan clamps every out-of-range UTF-16 load to index zero (a flat
 SStr has a guaranteed terminating code unit), masks absent values, scans the
-*entire* short pair before declaring it ASCII, and compares original lengths
+_entire_ short pair before declaring it ASCII, and compares original lengths
 to handle embedded NULs. Unicode lowercase may expand characters (e.g.
 `U+0130`); such cases always defer to the original Scratch runtime. The
 cached numeric strings are compared before the ASCII path, so `"03" == "3"`
@@ -60,19 +60,19 @@ Single fixed binary, five alternating measurements per case, medians in
 operations/ms (higher is faster); all checksums matched. Raw data:
 `build/comparison-pair-20261106/knownnum-paired.json`.
 
-| ScratchBench | Disabled | Enabled | Ratio |
-|---|---:|---:|---:|
-| `math_strcompare` | 29,623 | 33,556 | **1.133×** |
-| `math_compare` | 265,878 | 266,252 | 1.001× |
-| `app_life` | 14,156 | 14,181 | 1.002× |
-| `app_brainfuck` | 138,859 | 138,246 | 0.996× |
-| `app_ast` | 37,873 | 37,210 | 0.982× |
-| `algo_sort` | 372,373 | 373,487 | 1.003× |
+| ScratchBench      | Disabled | Enabled |      Ratio |
+| ----------------- | -------: | ------: | ---------: |
+| `math_strcompare` |   29,623 |  33,556 | **1.133×** |
+| `math_compare`    |  265,878 | 266,252 |     1.001× |
+| `app_life`        |   14,156 |  14,181 |     1.002× |
+| `app_brainfuck`   |  138,859 | 138,246 |     0.996× |
+| `app_ast`         |   37,873 |  37,210 |     0.982× |
+| `algo_sort`       |  372,373 | 373,487 |     1.003× |
 
 The standalone generated test has 40 dynamic string/type pairs, each with
 130 repeated `=`, `<` and `>` checks. With `XYO_PROF=1`, the combined
 `xyo_eq`/`xyo_lt`/`xyo_gt` call count fell from **8,060 to 4,030 (−50%)**;
-this is a *call count*, not a runtime improvement estimate. Cases not proven
+this is a _call count_, not a runtime improvement estimate. Cases not proven
 safe remain on the helper, including cold parse caches and Unicode text.
 
 A 16-character ASCII extension reduced helper calls further but slowed
@@ -107,7 +107,7 @@ A direct 5–32 code-unit ASCII extension was tested first. Even after checking
 Raw data: `build/comparison-followup-20261106/paired.json`.
 
 Instead, for the already-fast **≤4 UTF-16 code-unit** dynamic string pair,
-the LLVM scan now handles Unicode as well when *both* immutable `SStr` values
+the LLVM scan now handles Unicode as well when _both_ immutable `SStr` values
 have already published a sound case-folding proof:
 
 - `kLowerStableKnown | kLowerStableValue`: Unicode lowercasing is a no-op;
@@ -136,14 +136,14 @@ and both sides of all three comparisons.
 Against the fixed pre-follow-up native binary, five paired ScratchBench
 measurements of the Unicode-enhanced binary gave:
 
-| ScratchBench | Before ops/ms | After ops/ms | Ratio |
-|---|---:|---:|---:|
-| `math_strcompare` | 32,589 | 32,623 | 1.001× |
-| `math_compare` | 259,577 | 260,000 | 1.002× |
-| `algo_sort` | 368,382 | 368,303 | 1.000× |
-| `app_life` | 14,021 | 13,879 | 0.990× |
-| `app_ast` | 37,122 | 37,671 | 1.015× |
-| `app_brainfuck` | 135,470 | 138,855 | 1.025× |
+| ScratchBench      | Before ops/ms | After ops/ms |  Ratio |
+| ----------------- | ------------: | -----------: | -----: |
+| `math_strcompare` |        32,589 |       32,623 | 1.001× |
+| `math_compare`    |       259,577 |      260,000 | 1.002× |
+| `algo_sort`       |       368,382 |      368,303 | 1.000× |
+| `app_life`        |        14,021 |       13,879 | 0.990× |
+| `app_ast`         |        37,122 |       37,671 | 1.015× |
+| `app_brainfuck`   |       135,470 |      138,855 | 1.025× |
 
 Raw data: `build/comparison-followup-20261106/unicode-paired.json`.
 The improvement is **fewer host helper calls for known Unicode**, not an

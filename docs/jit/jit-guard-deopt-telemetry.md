@@ -32,25 +32,25 @@ messages require the appropriate diagnostic/experimental flags, such as
 `XYO_JIT_OSR_NESTED_TRACE` for nested OSR. Source handoff diagnostics
 only occur on their experimental code path.
 
-**IMPORTANT:** The analyzer counts only *observed diagnostic log lines*.
+**IMPORTANT:** The analyzer counts only _observed diagnostic log lines_.
 These represent incomplete coverage and must never be presented as total
 runtime deoptimizations or as a side-exit rate. The native handoff refusal
 counter in particular is not a completed deoptimization.
 
 ## Rejection reasons
 
-| Name | Meaning |
-| --- | --- |
-| edge_activated_hat | Edge-activated hat is not a supported compile target |
-| invalid_source | Scratch source snapshot rejected in synchronous compile |
-| sync_backend_failure | Backend returned no native code |
-| numeric_rejected_cached | Previously rejected numeric kernel skipped |
-| numeric_source_invalid | Numeric source snapshot invalid |
-| numeric_not_lowered | Numeric CFG lowering did not produce a kernel |
-| numeric_loop_shape | Kernel has unsupported yielding/loop structure |
-| numeric_slot_guard | Runtime variable/type guard rejected attachment |
-| numeric_backend_failure | Numeric backend returned no runnable code |
-| numeric_attach_failure | Numeric kernel attachment itself failed |
+| Name                    | Meaning                                                 |
+| ----------------------- | ------------------------------------------------------- |
+| edge_activated_hat      | Edge-activated hat is not a supported compile target    |
+| invalid_source          | Scratch source snapshot rejected in synchronous compile |
+| sync_backend_failure    | Backend returned no native code                         |
+| numeric_rejected_cached | Previously rejected numeric kernel skipped              |
+| numeric_source_invalid  | Numeric source snapshot invalid                         |
+| numeric_not_lowered     | Numeric CFG lowering did not produce a kernel           |
+| numeric_loop_shape      | Kernel has unsupported yielding/loop structure          |
+| numeric_slot_guard      | Runtime variable/type guard rejected attachment         |
+| numeric_backend_failure | Numeric backend returned no runnable code               |
+| numeric_attach_failure  | Numeric kernel attachment itself failed                 |
 
 Only nonzero reasons are printed. Counters are process-local, atomic, and
 updated only if `XYO_JIT_COMPILE_STATS=1`. No native OSR/RT code paths were

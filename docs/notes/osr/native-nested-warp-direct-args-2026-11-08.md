@@ -31,7 +31,7 @@ already-supported native-loop argument reporters use `xyo_rt_reporter`.
 - `src/jit/codegen.cpp` emits `xyo_rt_nested_osr_arg_get(ctx, reporterId,
   utf16Name, length)` only from a `standaloneOsrLoop` entry with explicit
   `DIRECT_ARGS=1`. The UTF-16 length is explicit to preserve embedded NULs.
-- `src/jit/rt.cpp` retrieves the *live* `Thread::stackFrames[0].params`
+- `src/jit/rt.cpp` retrieves the _live_ `Thread::stackFrames[0].params`
   value, requiring `nestedOsrActive`, exactly two source frames, and the
   original interpreter procedure frame. The native continuation does not
   own an unrooted copy of the argument and does not alter `JitCtx` layout.
@@ -64,7 +64,7 @@ Coherent build of the updated C++ sources via
 `xyo-nested-warp-direct-arguments-osr`, CTest #54):
 
 - Numerical argument in a warp repeat: existing reporter and new direct
-  bridge both *actually promoted* the loop and restored the caller.
+  bridge both _actually promoted_ the loop and restored the caller.
 - Nested `repeat` with a Unicode / astral-plane string argument, and
   non-ASCII declared parameter names (`表示🌠`, `増分`): both
   paths promoted and preserved exact final Scratch state.
@@ -152,11 +152,11 @@ normalize out variability from asynchronous compilation. Same frozen
 binary, same 12-million-iteration Scratch project, two ABCCBA rounds
 (four native intervals per mode), final Scratch state checked.
 
-| Native mode | Median million iterations/sec | Reporter-relative |
-| --- | ---: | ---: |
-| Interpreter reporter trampoline | 8.9565 | 1.00x |
-| Live frame map lookup per argument read | 92.6054 | 10.34x |
-| Hoisted, GC-rooted SSA argument | 483.7816 | 54.02x |
+| Native mode                             | Median million iterations/sec | Reporter-relative |
+| --------------------------------------- | ----------------------------: | ----------------: |
+| Interpreter reporter trampoline         |                        8.9565 |             1.00x |
+| Live frame map lookup per argument read |                       92.6054 |            10.34x |
+| Hoisted, GC-rooted SSA argument         |                      483.7816 |            54.02x |
 
 The SSA path was approximately **5.22x** faster than the per-read map
 lookup in this microbenchmark. Raw measurements:

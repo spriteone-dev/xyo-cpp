@@ -115,7 +115,8 @@ function hostParseStrToNum(ptr: number): number {
       state = 1 // WSTR_NUM_NUMBER
     }
   }
-  const newFlags = (flags & WSTR_FLAG_LATIN1) | WSTR_FLAG_NUM_CACHED | (state << WSTR_NUM_STATE_SHIFT)
+  const newFlags =
+    (flags & WSTR_FLAG_LATIN1) | WSTR_FLAG_NUM_CACHED | (state << WSTR_NUM_STATE_SHIFT)
   d.setUint32(ptr + 4, newFlags, true)
   d.setFloat64(ptr + 8, num, true)
   return num
@@ -168,13 +169,22 @@ const api2: Api = await (async (): Promise<Api> => {
   const valToNumber = builder.addImportFunc('env', 'valToNumber', [ValType.i64], [ValType.f64])
   const parseStrToNum = builder.addImportFunc('env', 'parseStrToNum', [ValType.i32], [ValType.f64])
   const valToString = builder.addImportFunc('env', 'valToString', [ValType.i64], [ValType.i64])
-  const refs = emitRuntimeOps(builder, { alloc, valToNumber, parseStrToNum, valToString }, { asciiTableBase: TABLE_BASE })
+  const refs = emitRuntimeOps(
+    builder,
+    { alloc, valToNumber, parseStrToNum, valToString },
+    { asciiTableBase: TABLE_BASE },
+  )
   expect(refs.strFlatten).toBe(4)
   expect(refs.strConcat).toBe(5)
   const bytes_ = builder.build()
   expect(WebAssembly.validate(bytes_)).toBe(true)
   const { instance } = await WebAssembly.instantiate(bytes_, {
-    env: { alloc: hostAlloc, valToNumber: hostValToNumber, parseStrToNum: hostParseStrToNum, valToString: hostValToString },
+    env: {
+      alloc: hostAlloc,
+      valToNumber: hostValToNumber,
+      parseStrToNum: hostParseStrToNum,
+      valToString: hostValToString,
+    },
   })
   memory = instance.exports.memory as WebAssembly.Memory
   // Copy the static string pool into linear memory, then reset the heap top.
@@ -338,12 +348,32 @@ describe('strLetterOf', () => {
   test('1-based indexing with truncation toward zero', () => {
     const strs = ['hello', 'héllo', '日本', '😀ab', 'a😀b', 'x']
     const idxs: (number | boolean | string)[] = [
-      1, 2, 3, 5, 0, -1, 2.9, 1.1, -0.5, '2', ' 3 ', '2.9', true, false, '', 'hello',
-      Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 100,
+      1,
+      2,
+      3,
+      5,
+      0,
+      -1,
+      2.9,
+      1.1,
+      -0.5,
+      '2',
+      ' 3 ',
+      '2.9',
+      true,
+      false,
+      '',
+      'hello',
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      100,
     ]
     for (const s of strs) {
       for (const idx of idxs) {
-        expect(readValString(testApi.strLetterOf(toVal(idx), strV(s)))).toBe(expectedLetterOf(idx, s))
+        expect(readValString(testApi.strLetterOf(toVal(idx), strV(s)))).toBe(
+          expectedLetterOf(idx, s),
+        )
       }
     }
   })
@@ -356,7 +386,11 @@ describe('strLetterOf', () => {
 
   test('ASCII codes below 128 come from the pre-populated table', () => {
     const d = view()
-    for (const [s, idx, ch] of [['hello', 1, 104], ['ABC', 2, 66], ['héllo', 2, 233]] as const) {
+    for (const [s, idx, ch] of [
+      ['hello', 1, 104],
+      ['ABC', 2, 66],
+      ['héllo', 2, 233],
+    ] as const) {
       const r = testApi.strLetterOf(numV(idx), strV(s))
       if (ch < 128) expect(r).toBe(d.getBigUint64(TABLE_BASE + ch * 8, true))
       else expect(readValString(r)).toBe(String.fromCharCode(ch))
@@ -556,7 +590,15 @@ describe('scratchMod', () => {
   })
 
   test('zero divisor and NaN operands yield NaN', () => {
-    for (const [a, b] of [[5, 0], [0, 0], [-3, 0], [5, -0], [Number.NaN, 3], [3, Number.NaN], [Number.NaN, Number.NaN]] as const) {
+    for (const [a, b] of [
+      [5, 0],
+      [0, 0],
+      [-3, 0],
+      [5, -0],
+      [Number.NaN, 3],
+      [3, Number.NaN],
+      [Number.NaN, Number.NaN],
+    ] as const) {
       expect(testApi.scratchMod(a, b)).toBeNaN()
       expect(scratchMod(a, b)).toBeNaN()
     }
@@ -566,9 +608,8 @@ describe('scratchMod', () => {
 describe('scratchRound', () => {
   test('JS Math.round semantics incl. halves and -0', () => {
     const cases = [
-      0, -0, 0.5, -0.5, 0.49, 0.51, 1.5, 2.5, -1.5, -2.5, -0.6, 3.7, -3.7,
-      123.456, 0.49999999999999994, 4503599627370496, -4503599627370496,
-      1e21, -1e21, 100, -100,
+      0, -0, 0.5, -0.5, 0.49, 0.51, 1.5, 2.5, -1.5, -2.5, -0.6, 3.7, -3.7, 123.456,
+      0.49999999999999994, 4503599627370496, -4503599627370496, 1e21, -1e21, 100, -100,
     ]
     for (const x of cases) {
       const got = testApi.scratchRound(x)

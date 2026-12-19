@@ -373,8 +373,16 @@ export class HostRuntime {
   private readonly broadcastTokens = new Map<number, Set<number>>()
   private nextToken = 1
   private threadsDirty = false
-  private readonly broadcastReceivers = new Map<string, Array<{ scriptIndex: number; origIndex: number }>>()
-  private readonly greaterThanHats: Array<{ scriptIndex: number; targetOrigIndex: number; kind: string; threshold: number }> = []
+  private readonly broadcastReceivers = new Map<
+    string,
+    Array<{ scriptIndex: number; origIndex: number }>
+  >()
+  private readonly greaterThanHats: Array<{
+    scriptIndex: number
+    targetOrigIndex: number
+    kind: string
+    threshold: number
+  }> = []
   private readonly scriptNeedsSpriteSync: boolean[] = []
 
   constructor(
@@ -665,10 +673,23 @@ export class HostRuntime {
 
   greenFlag(): void {
     // Preserve pen state across greenFlag (Scratch keeps penDown/size/color, clears trails only)
-    const savedPen = new Map<number, { down: boolean; size: number; rgba: [number, number, number, number]; hsv: [number, number, number, number] }>()
+    const savedPen = new Map<
+      number,
+      {
+        down: boolean
+        size: number
+        rgba: [number, number, number, number]
+        hsv: [number, number, number, number]
+      }
+    >()
     for (const t of this.targets) {
       if (!t.isClone && !t.deleted) {
-        savedPen.set(t.origIndex, { down: t.penDown, size: t.penSize, rgba: [...t.penRgba] as [number, number, number, number], hsv: [...t.penHsv] as [number, number, number, number] })
+        savedPen.set(t.origIndex, {
+          down: t.penDown,
+          size: t.penSize,
+          rgba: [...t.penRgba] as [number, number, number, number],
+          hsv: [...t.penHsv] as [number, number, number, number],
+        })
       }
     }
     this.threads = []
@@ -724,7 +745,9 @@ export class HostRuntime {
           try {
             view.setFloat64(base, rt.x, true)
             view.setFloat64(base + 8, rt.y, true)
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
           break
         }
         try {
@@ -732,9 +755,13 @@ export class HostRuntime {
           view.setInt32(base + 20, initRgba, true)
           view.setInt32(base + 24, initEligible, true)
           view.setInt32(base + 28, 0, true)
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
     for (const rt of this.targets) this.syncSoundEffects(rt)
     const activationOrder = [...this.targets].sort((a, b) => {
       if (a.isStage !== b.isStage) return a.isStage ? 1 : -1
@@ -906,7 +933,11 @@ export class HostRuntime {
     // Set $curTargetVarBase for unified local vars
     const curBaseGlobal = this.exportsMap?.['$curTargetVarBase'] as WebAssembly.Global | undefined
     if (curBaseGlobal) {
-      try { curBaseGlobal.value = thread.target.varBase } catch { /* ignore */ }
+      try {
+        curBaseGlobal.value = thread.target.varBase
+      } catch {
+        /* ignore */
+      }
     }
     let result: number
     try {
@@ -943,9 +974,7 @@ export class HostRuntime {
       if (!t.alive) {
         if (t.tokenId !== null) this.broadcastTokens.get(t.tokenId)?.delete(t.id)
         const f =
-          t.frameId > 0 && t.frameId <= this.frames.length
-            ? this.frames[t.frameId - 1]
-            : undefined
+          t.frameId > 0 && t.frameId <= this.frames.length ? this.frames[t.frameId - 1] : undefined
         if (f) this.releaseFrame(f)
       }
     }
@@ -1007,7 +1036,9 @@ export class HostRuntime {
     if (!hg) return
     try {
       this.heapPtr = hg.value as number
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }
 
   private flushHeapToWasm(): void {
@@ -1015,7 +1046,9 @@ export class HostRuntime {
     if (!hg) return
     try {
       hg.value = this.heapPtr
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }
 
   private wasmAlloc(bytes: number): number {
@@ -1064,12 +1097,20 @@ export class HostRuntime {
     // reset $heapPtr global to heapBase
     const hg = this.exportsMap?.['$heapPtr'] as WebAssembly.Global | undefined
     if (hg) {
-      try { hg.value = layout.heapBase } catch { /* ignore */ }
+      try {
+        hg.value = layout.heapBase
+      } catch {
+        /* ignore */
+      }
     }
     // reset $curTargetVarBase
     const curBase = this.exportsMap?.['$curTargetVarBase'] as WebAssembly.Global | undefined
     if (curBase) {
-      try { curBase.value = 0 } catch { /* ignore */ }
+      try {
+        curBase.value = 0
+      } catch {
+        /* ignore */
+      }
     }
     this.penBufPtr = this.wasmAlloc(480 * 360 * 4)
     // memory may have grown, refresh view
@@ -1077,13 +1118,19 @@ export class HostRuntime {
     // zero pen buffer (handle possible growth)
     try {
       new Uint8Array(this.wasmMemory!.buffer, this.penBufPtr, 480 * 360 * 4).fill(0)
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
     vInit.setInt32(layout.spriteXYBase + 32, this.penBufPtr, true)
     vInit.setInt32(layout.spriteXYBase + 28, 0, true)
     this.wasmPenDirty = false
     // Seed xorshift128+ PRNG state (must be non-zero)
-    const seed0 = BigInt(Math.floor(Math.random() * 0xffffffff) | 1) | (BigInt(Math.floor(Math.random() * 0xffffffff) | 1) << 32n)
-    const seed1 = BigInt(Math.floor(Math.random() * 0xffffffff) | 1) | (BigInt(Math.floor(Math.random() * 0xffffffff) | 1) << 32n)
+    const seed0 =
+      BigInt(Math.floor(Math.random() * 0xffffffff) | 1) |
+      (BigInt(Math.floor(Math.random() * 0xffffffff) | 1) << 32n)
+    const seed1 =
+      BigInt(Math.floor(Math.random() * 0xffffffff) | 1) |
+      (BigInt(Math.floor(Math.random() * 0xffffffff) | 1) << 32n)
     vInit.setBigUint64(layout.rngStateBase, seed0, true)
     vInit.setBigUint64(layout.rngStateBase + 8, seed1, true)
     // Assign varBase for original targets
@@ -1133,7 +1180,11 @@ export class HostRuntime {
       if (cap > 0) {
         const v = this.memoryView()!
         for (let i = 0; i < len; i++) {
-          try { v.setBigUint64(ptr + i * 8, BigInt.asUintN(64, bits[i]!), true) } catch { /* ignore */ }
+          try {
+            v.setBigUint64(ptr + i * 8, BigInt.asUintN(64, bits[i]!), true)
+          } catch {
+            /* ignore */
+          }
         }
       }
       const v2 = this.memoryView()!
@@ -1204,7 +1255,9 @@ export class HostRuntime {
     if (used < 32 * 1024 * 1024) return
     try {
       this.compactHeap()
-    } catch { /* GC is best-effort; OOM will surface as usual */ }
+    } catch {
+      /* GC is best-effort; OOM will surface as usual */
+    }
   }
 
   private compactHeap(): void {
@@ -1228,10 +1281,13 @@ export class HostRuntime {
       if (reservedEnd > heapTop) reservedEnd = heapTop
     }
 
-    const isStrBits = (bits: bigint): boolean => (bits >> 48n & 0xffffn) === 0x7ff9n
+    const isStrBits = (bits: bigint): boolean => ((bits >> 48n) & 0xffffn) === 0x7ff9n
     const ptrOf = (bits: bigint): number => Number(bits & 0xffffffffn) >>> 0
 
-    interface VarRoot { addr: number; oldPtr: number }
+    interface VarRoot {
+      addr: number
+      oldPtr: number
+    }
     const varRoots: VarRoot[] = []
     // Stage + all live targets (including clones) hold unified i64 vars.
     for (const rt of this.targets) {
@@ -1243,7 +1299,9 @@ export class HostRuntime {
         let bits: bigint
         try {
           bits = BigInt.asUintN(64, view.getBigUint64(addr, true))
-        } catch { continue }
+        } catch {
+          continue
+        }
         if (!isStrBits(bits)) continue
         const p = ptrOf(bits)
         if (p < heapBase || p >= heapTop) continue
@@ -1252,7 +1310,14 @@ export class HostRuntime {
       }
     }
 
-    interface ListSnap { slot: number; hdr: number; dataPtr: number; len: number; cap: number; elems: bigint[] }
+    interface ListSnap {
+      slot: number
+      hdr: number
+      dataPtr: number
+      len: number
+      cap: number
+      elems: bigint[]
+    }
     const listSnaps: ListSnap[] = []
     for (const list of layout.lists) {
       const hdr = layout.listHeaderBase + list.slot * 16
@@ -1266,7 +1331,9 @@ export class HostRuntime {
         dataPtr = view.getInt32(hdr + 0, true) >>> 0
         len = view.getInt32(hdr + 4, true)
         cap = view.getInt32(hdr + 8, true)
-      } catch { continue }
+      } catch {
+        continue
+      }
       if (len < 0 || cap < 0 || len > cap) continue
       if (len === 0) {
         listSnaps.push({ slot: list.slot, hdr, dataPtr, len, cap, elems: [] })
@@ -1279,13 +1346,20 @@ export class HostRuntime {
       for (let i = 0; i < len; i++) {
         try {
           elems[i] = BigInt.asUintN(64, view.getBigUint64(dataPtr + i * 8, true))
-        } catch { ok = false; break }
+        } catch {
+          ok = false
+          break
+        }
       }
       if (!ok) continue
       listSnaps.push({ slot: list.slot, hdr, dataPtr, len, cap, elems })
     }
 
-    interface CloneSnap { rt: RuntimeTarget; count: number; elems: bigint[] }
+    interface CloneSnap {
+      rt: RuntimeTarget
+      count: number
+      elems: bigint[]
+    }
     const cloneSnaps: CloneSnap[] = []
     for (const rt of this.targets) {
       if (rt.deleted || !rt.isClone) continue
@@ -1299,7 +1373,10 @@ export class HostRuntime {
       for (let i = 0; i < count; i++) {
         try {
           elems[i] = BigInt.asUintN(64, view.getBigUint64(base + i * 8, true))
-        } catch { ok = false; break }
+        } catch {
+          ok = false
+          break
+        }
       }
       if (!ok) continue
       cloneSnaps.push({ rt, count, elems })
@@ -1325,7 +1402,9 @@ export class HostRuntime {
         let flags = 0
         try {
           flags = view.getUint32(curPtr + 4, true)
-        } catch { continue }
+        } catch {
+          continue
+        }
         if ((flags & WSTR_FLAG_CONS) === 0) continue
         let left = 0
         let right = 0
@@ -1334,7 +1413,9 @@ export class HostRuntime {
           left = view.getUint32(curPtr + WSTR_OFF_LEFT, true) >>> 0
           right = view.getUint32(curPtr + WSTR_OFF_RIGHT, true) >>> 0
           flat = view.getUint32(curPtr + WSTR_OFF_FLAT, true) >>> 0
-        } catch { continue }
+        } catch {
+          continue
+        }
         const children = [left, right, flat]
         for (const child of children) {
           if (child === 0) continue
@@ -1368,7 +1449,11 @@ export class HostRuntime {
         const bytes = s.count * 8
         const np = (cur + 7) & ~7
         for (let i = 0; i < s.count; i++) {
-          try { vd.setBigUint64(np + i * 8, BigInt.asUintN(64, s.elems[i]!), true) } catch { /* ignore */ }
+          try {
+            vd.setBigUint64(np + i * 8, BigInt.asUintN(64, s.elems[i]!), true)
+          } catch {
+            /* ignore */
+          }
         }
         s.rt.varBase = np | 0
         cur = np + bytes
@@ -1379,7 +1464,11 @@ export class HostRuntime {
     }
 
     // Validate headers and compute sizes (Cons/Rope = 32 bytes via wstrByteSizeAt).
-    interface LiveStr { oldPtr: number; size: number; isCons: boolean }
+    interface LiveStr {
+      oldPtr: number
+      size: number
+      isCons: boolean
+    }
     const strs: LiveStr[] = []
     for (const p of live) {
       let size = 0
@@ -1390,7 +1479,9 @@ export class HostRuntime {
         isCons = (flags & WSTR_FLAG_CONS) !== 0
         // wstrByteSizeAt returns WSTR_CONS_BYTES (32) for Cons nodes
         if (isCons && size !== WSTR_CONS_BYTES) size = WSTR_CONS_BYTES
-      } catch { continue }
+      } catch {
+        continue
+      }
       if (size <= 0 || size > 100_000_000) continue
       if (p + size > bufLen) continue
       // Extra sanity for flat strings: len bound
@@ -1398,7 +1489,9 @@ export class HostRuntime {
         try {
           const len = view.getUint32(p, true)
           if (len > 50_000_000) continue
-        } catch { continue }
+        } catch {
+          continue
+        }
       }
       strs.push({ oldPtr: p, size, isCons })
     }
@@ -1434,13 +1527,17 @@ export class HostRuntime {
         let oldChild = 0
         try {
           oldChild = view.getUint32(np + off, true) >>> 0
-        } catch { continue }
+        } catch {
+          continue
+        }
         if (oldChild === 0) continue
         const newChild = remap.get(oldChild)
         if (newChild === undefined) continue
         try {
           view.setUint32(np + off, newChild >>> 0, true)
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
     }
 
@@ -1449,7 +1546,11 @@ export class HostRuntime {
       const np = remap.get(r.oldPtr)
       if (np === undefined) continue
       const nb = TAG_STR | BigInt(np >>> 0)
-      try { view.setBigUint64(r.addr, BigInt.asUintN(64, nb), true) } catch { /* ignore */ }
+      try {
+        view.setBigUint64(r.addr, BigInt.asUintN(64, nb), true)
+      } catch {
+        /* ignore */
+      }
     }
 
     const remapBits = (b: bigint): bigint => {
@@ -1466,20 +1567,28 @@ export class HostRuntime {
         cur = (cur + 7) & ~7
         const np = cur
         for (let i = 0; i < s.len; i++) {
-          try { view.setBigUint64(np + i * 8, BigInt.asUintN(64, remapBits(s.elems[i]!)), true) } catch { /* ignore */ }
+          try {
+            view.setBigUint64(np + i * 8, BigInt.asUintN(64, remapBits(s.elems[i]!)), true)
+          } catch {
+            /* ignore */
+          }
         }
         try {
           view.setInt32(s.hdr + 0, np | 0, true)
           view.setInt32(s.hdr + 4, s.len, true)
           view.setInt32(s.hdr + 8, s.cap, true)
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
         cur = np + bytes
       } else {
         try {
           view.setInt32(s.hdr + 0, 0, true)
           view.setInt32(s.hdr + 4, s.len, true)
           view.setInt32(s.hdr + 8, 0, true)
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
     }
 
@@ -1489,7 +1598,11 @@ export class HostRuntime {
       cur = (cur + 7) & ~7
       const np = cur
       for (let i = 0; i < s.count; i++) {
-        try { view.setBigUint64(np + i * 8, BigInt.asUintN(64, remapBits(s.elems[i]!)), true) } catch { /* ignore */ }
+        try {
+          view.setBigUint64(np + i * 8, BigInt.asUintN(64, remapBits(s.elems[i]!)), true)
+        } catch {
+          /* ignore */
+        }
       }
       s.rt.varBase = np | 0
       cur = np + bytes
@@ -1552,7 +1665,11 @@ export class HostRuntime {
     if (view.getInt32(hdr + 12, true) !== 1) return
     const ptr = view.getInt32(hdr + 0, true)
     if (ptr <= 0) return
-    try { view.setBigUint64(ptr + (index1Based - 1) * 8, BigInt.asUintN(64, bits), true) } catch { /* ignore */ }
+    try {
+      view.setBigUint64(ptr + (index1Based - 1) * 8, BigInt.asUintN(64, bits), true)
+    } catch {
+      /* ignore */
+    }
   }
 
   private appendWListValue(slot: number, bits: bigint): void {
@@ -1565,7 +1682,11 @@ export class HostRuntime {
     const ptr = view.getInt32(hdr + 0, true)
     const len = view.getInt32(hdr + 4, true)
     if (ptr <= 0) return
-    try { view.setBigUint64(ptr + len * 8, BigInt.asUintN(64, bits), true) } catch { return }
+    try {
+      view.setBigUint64(ptr + len * 8, BigInt.asUintN(64, bits), true)
+    } catch {
+      return
+    }
     view.setInt32(hdr + 4, len + 1, true)
   }
 
@@ -1580,14 +1701,22 @@ export class HostRuntime {
     if (!view0) return
     const bits: bigint[] = []
     for (let i = 0; i < arr.length; i++) {
-      try { bits.push(this.encodeVarValue(arr[i] as ScratchValue)) } catch { bits.push(encodeNumberValue(0)) }
+      try {
+        bits.push(this.encodeVarValue(arr[i] as ScratchValue))
+      } catch {
+        bits.push(encodeNumberValue(0))
+      }
     }
     const len = arr.length
     const ptr = len > 0 ? this.allocHeap(len * 8) : 0
     if (len > 0) {
       const v = this.memoryView()!
       for (let i = 0; i < len; i++) {
-        try { v.setBigUint64(ptr + i * 8, BigInt.asUintN(64, bits[i]!), true) } catch { /* ignore */ }
+        try {
+          v.setBigUint64(ptr + i * 8, BigInt.asUintN(64, bits[i]!), true)
+        } catch {
+          /* ignore */
+        }
       }
     }
     const v2 = this.memoryView()!
@@ -1700,9 +1829,9 @@ export class HostRuntime {
         for (const list of layout.lists) {
           const hdr = layout.listHeaderBase + list.slot * 16
           const ptr = view.getInt32(hdr + 0, true)
-          if ((ptr >>> 0) >= (oldHeapBase >>> 0)) view.setInt32(hdr + 0, ptr + shift, true)
+          if (ptr >>> 0 >= oldHeapBase >>> 0) view.setInt32(hdr + 0, ptr + shift, true)
         }
-        if ((this.penBufPtr >>> 0) >= (oldHeapBase >>> 0)) {
+        if (this.penBufPtr >>> 0 >= oldHeapBase >>> 0) {
           this.penBufPtr += shift
           view.setInt32(layout.spriteXYBase + 32, this.penBufPtr, true)
         }
@@ -1711,49 +1840,71 @@ export class HostRuntime {
         try {
           const dv = this.memoryView()!
           const shiftPtr = (bits: bigint): bigint | null => {
-            if ((bits >> 48n & 0xffffn) !== 0x7ff9n) return null
+            if (((bits >> 48n) & 0xffffn) !== 0x7ff9n) return null
             const p = Number(bits & 0xffffffffn) >>> 0
-            if (p < (oldHeapBase >>> 0)) return null
-            return TAG_STR | BigInt(((p + shift) >>> 0))
+            if (p < oldHeapBase >>> 0) return null
+            return TAG_STR | BigInt((p + shift) >>> 0)
           }
           for (const rt of this.targets) {
             if (rt.deleted) continue
             for (const v of layout.vars) {
               if (v.targetIndex !== rt.origIndex) continue
               if (v.isStage !== rt.isStage) continue
-              const addr = v.isStage
-                ? layout.stageVarBase + v.slot * 8
-                : rt.varBase + v.slot * 8
+              const addr = v.isStage ? layout.stageVarBase + v.slot * 8 : rt.varBase + v.slot * 8
               let bits: bigint
-              try { bits = dv.getBigUint64(addr, true) } catch { continue }
+              try {
+                bits = dv.getBigUint64(addr, true)
+              } catch {
+                continue
+              }
               const nb = shiftPtr(BigInt.asUintN(64, bits))
               if (nb !== null) {
-                try { dv.setBigUint64(addr, BigInt.asUintN(64, nb), true) } catch { /* ignore */ }
+                try {
+                  dv.setBigUint64(addr, BigInt.asUintN(64, nb), true)
+                } catch {
+                  /* ignore */
+                }
               }
             }
           }
           for (const list of layout.lists) {
             const hdr = layout.listHeaderBase + list.slot * 16
             let flag = 0
-            try { flag = dv.getInt32(hdr + 12, true) } catch { continue }
+            try {
+              flag = dv.getInt32(hdr + 12, true)
+            } catch {
+              continue
+            }
             if (flag !== 1) continue
             let dataPtr = 0
             let len = 0
             try {
               dataPtr = dv.getInt32(hdr + 0, true) >>> 0
               len = dv.getInt32(hdr + 4, true)
-            } catch { continue }
+            } catch {
+              continue
+            }
             if (len <= 0 || dataPtr === 0) continue
             for (let i = 0; i < len; i++) {
               let bits: bigint
-              try { bits = dv.getBigUint64(dataPtr + i * 8, true) } catch { break }
+              try {
+                bits = dv.getBigUint64(dataPtr + i * 8, true)
+              } catch {
+                break
+              }
               const nb = shiftPtr(BigInt.asUintN(64, bits))
               if (nb !== null) {
-                try { dv.setBigUint64(dataPtr + i * 8, BigInt.asUintN(64, nb), true) } catch { /* ignore */ }
+                try {
+                  dv.setBigUint64(dataPtr + i * 8, BigInt.asUintN(64, nb), true)
+                } catch {
+                  /* ignore */
+                }
               }
             }
           }
-        } catch { /* best-effort pointer shift */ }
+        } catch {
+          /* best-effort pointer shift */
+        }
       }
       this.frameCapacity = newCap
       this.heapPtr = (newHeapBase + heapSize) | 0
@@ -1818,7 +1969,9 @@ export class HostRuntime {
             const f = this.frames[candidate - 1]
             if (f) f.free = true
           }
-        } catch { break }
+        } catch {
+          break
+        }
       }
     }
     let id = 0
@@ -1933,7 +2086,12 @@ export class HostRuntime {
       } else if (valueSpec && Array.isArray(valueSpec[1])) {
         threshold = toNumber((valueSpec[1] as unknown[])[1])
       }
-      this.greaterThanHats.push({ scriptIndex: script.index, targetOrigIndex: script.targetIndex, kind, threshold })
+      this.greaterThanHats.push({
+        scriptIndex: script.index,
+        targetOrigIndex: script.targetIndex,
+        kind,
+        threshold,
+      })
     }
   }
 
@@ -2175,7 +2333,9 @@ export class HostRuntime {
       try {
         const resolvedById = this.resolveVarRef(rt, varName)
         if (this.fastVarLayout(rt, resolvedById)) return this.readVarValue(rt, resolvedById)
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       // Search by display name
       const orig = this.project.targets[rt.origIndex]!
       for (const [id, [vname]] of Object.entries(orig.variables)) {
@@ -2571,8 +2731,13 @@ export class HostRuntime {
     view.setFloat64(base + 8, rt.y, true)
     view.setInt32(base + 16, rt.penDown ? 1 : 0, true)
     const [r, g, b, a] = rt.penRgba
-    view.setInt32(base + 20, (r & 0xff) | ((g & 0xff) << 8) | ((b & 0xff) << 16) | ((a & 0xff) << 24), true)
-    const eligible = !rt.isStage && !rt.isClone && rt.penSize === 1 && a === 255 && this.penBufPtr > 0 ? 1 : 0
+    view.setInt32(
+      base + 20,
+      (r & 0xff) | ((g & 0xff) << 8) | ((b & 0xff) << 16) | ((a & 0xff) << 24),
+      true,
+    )
+    const eligible =
+      !rt.isStage && !rt.isClone && rt.penSize === 1 && a === 255 && this.penBufPtr > 0 ? 1 : 0
     view.setInt32(base + 24, eligible, true)
   }
 
@@ -2613,7 +2778,9 @@ export class HostRuntime {
       try {
         const [hh2, ss2, vv2] = rgbToHsv(mr, mg, mb)
         rt.penHsv = [(hh2 / 360) * 100, ss2, vv2, 0]
-      } catch { rt.penHsv[3] = 0 }
+      } catch {
+        rt.penHsv[3] = 0
+      }
     }
     if (view.getInt32(base + 28, true) !== 0) {
       // Fast WASM pen wrote pixels: O(1) mark host dirty, defer 691KB copy
@@ -2621,7 +2788,11 @@ export class HostRuntime {
       // Keep transparent penPoint no-op to trigger test probes (renderer.penPoint counts).
       view.setInt32(base + 28, 0, true)
       this.wasmPenDirty = true
-      try { this.compositor.penPoint(rt.x, rt.y, 1, [0, 0, 0, 0]) } catch { /* ignore */ }
+      try {
+        this.compositor.penPoint(rt.x, rt.y, 1, [0, 0, 0, 0])
+      } catch {
+        /* ignore */
+      }
       this.requestRedraw()
     }
   }
@@ -2640,7 +2811,9 @@ export class HostRuntime {
       this.compositor.penLayer.set(
         new Uint8ClampedArray(memory.buffer, this.penBufPtr, 480 * 360 * 4),
       )
-    } catch { /* ignore growth races */ }
+    } catch {
+      /* ignore growth races */
+    }
   }
 
   private mirrorPenLineToWasm(ox: number, oy: number, x: number, y: number, size: number): void {
@@ -2664,7 +2837,9 @@ export class HostRuntime {
         const len = (x1 - x0 + 1) * 4
         wbuf.set(host.subarray(off, off + len), off)
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }
 
   private moveTo(rt: RuntimeTarget, x: number, y: number): void {
@@ -2929,9 +3104,11 @@ export class HostRuntime {
         return (op === 0 ? c > 0 : op === 1 ? c < 0 : c === 0) ? 1 : 0
       },
       boolOpI: (op, a, b) =>
-        (op === 0
-          ? toBoolean(self.val(a)) && toBoolean(self.val(b))
-          : toBoolean(self.val(a)) || toBoolean(self.val(b)))
+        (
+          op === 0
+            ? toBoolean(self.val(a)) && toBoolean(self.val(b))
+            : toBoolean(self.val(a)) || toBoolean(self.val(b))
+        )
           ? 1
           : 0,
       boolNotI: (a) => (toBoolean(self.val(a)) ? 0 : 1),
@@ -3407,12 +3584,18 @@ export class HostRuntime {
         self.compositor.penStamp(self.toSprite(self.cur()))
         try {
           if (self.wasmMemory && self.penBufPtr > 0) {
-            const wbuf = new Uint8ClampedArray(self.wasmMemory.buffer, self.penBufPtr, 480 * 360 * 4)
+            const wbuf = new Uint8ClampedArray(
+              self.wasmMemory.buffer,
+              self.penBufPtr,
+              480 * 360 * 4,
+            )
             const host = self.compositor.penLayer
             // stamp is rare; full copy keeps WASM buffer coherent
             wbuf.set(host)
           }
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
         self.wasmPenDirty = false
         self.requestRedraw()
       },
@@ -3439,7 +3622,9 @@ export class HostRuntime {
         try {
           const [hh, ss, vv] = rgbToHsv(r, g, b)
           rt.penHsv = [(hh / 360) * 100, ss, vv, 100 * (1 - a / 255)]
-        } catch { /* ignore hsv errors */ }
+        } catch {
+          /* ignore hsv errors */
+        }
         self.syncSpriteXY(rt)
       },
       changePenColorParamH: (ph, vh) => {
@@ -3895,11 +4080,7 @@ export class HostRuntime {
       varChangeByH: (vh, valH) => {
         const rt = self.cur()
         const resolved = self.resolveVarHandle(rt, vh)
-        self.writeVarValue(
-          rt,
-          resolved,
-          toNumber(self.readVarValue(rt, resolved)) + self.num(valH),
-        )
+        self.writeVarValue(rt, resolved, toNumber(self.readVarValue(rt, resolved)) + self.num(valH))
       },
       varGetNumH: (h) => {
         const rt = self.cur()
@@ -3927,7 +4108,9 @@ export class HostRuntime {
           try {
             const bits = self.encodeVarValue(v)
             self.appendWListValue(fast.slot, bits)
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
       },
       listDeleteH: (lh, ih) => {
@@ -3976,7 +4159,9 @@ export class HostRuntime {
           try {
             const bits = self.encodeVarValue(val)
             self.writeWListValue(fast.slot, idx, bits)
-          } catch { /* ignore */ }
+          } catch {
+            /* ignore */
+          }
         }
       },
       listItemH: (lh, ih) => {
@@ -3992,7 +4177,11 @@ export class HostRuntime {
         const resolved = self.resolveListHandle(rt, lh)
         const fast = self.fastListLayout(rt, resolved)
         if (fast) {
-          try { self.appendWListValue(fast.slot, self.encodeVarValue(value as ScratchValue)) } catch { /* ignore */ }
+          try {
+            self.appendWListValue(fast.slot, self.encodeVarValue(value as ScratchValue))
+          } catch {
+            /* ignore */
+          }
         }
       },
       listItemNumF64: (lh, index) => {
@@ -4010,7 +4199,11 @@ export class HostRuntime {
         const resolved = self.resolveListHandle(rt, lh)
         const fast = self.fastListLayout(rt, resolved)
         if (fast) {
-          try { self.writeWListValue(fast.slot, idx, self.encodeVarValue(value as ScratchValue)) } catch { /* ignore */ }
+          try {
+            self.writeWListValue(fast.slot, idx, self.encodeVarValue(value as ScratchValue))
+          } catch {
+            /* ignore */
+          }
         }
       },
       listGrow: (slot) => {
@@ -4046,7 +4239,9 @@ export class HostRuntime {
           try {
             const r = self.resolveVarRef(rt, token)
             key = r.key
-          } catch { /* use token */ }
+          } catch {
+            /* use token */
+          }
           self.monitorVisibility.set(key, visible !== 0)
         }
       },
@@ -4082,7 +4277,7 @@ export class HostRuntime {
           const ptr = self.wasmAlloc(size)
           writeWStr(mem, ptr, str)
           // Return TAG_STR|ptr as bigint
-          return (0x7ff9000000000000n | (BigInt(ptr >>> 0) & 0xffffffffn))
+          return 0x7ff9000000000000n | (BigInt(ptr >>> 0) & 0xffffffffn)
         } catch {
           return VAL_EMPTY_STR
         }

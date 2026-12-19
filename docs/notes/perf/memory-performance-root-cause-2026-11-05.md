@@ -1,6 +1,7 @@
 # performance.sb3 異常メモリ増大: 直接の割当元を特定 (2026-11-05)
 
 ## 再現環境
+
 `debug/projects/performance.sb3`, `build/xyo`, Linux/x86_64。完全実行は `--frames 1000000` で、RSS上限を超えたら測定器が SIGKILL する。対象は4 targets / 2310 blocks。作業ツリーに既存の未コミット変更が多数あるため、最適化自体の修正はまだ行っていない。
 
 ## 確定した事実

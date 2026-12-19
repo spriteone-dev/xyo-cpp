@@ -40,6 +40,7 @@ project. All 47 kernel keys matched; all non-scheduler checksums
 were identical (zero mismatches).
 
 Math Exponential & sqrt:
+
 - OFF: 47,947.024 ops/ms
 - ON: 91,674.945 ops/ms
 - Sequential ratio: 1.9120x
@@ -58,23 +59,25 @@ Added tools/bench_math_codegen_cost.py. It benchmarks the same
 independently generated warp projects in alternating ABBA groups,
 preserves the exact output digest, measures per-process wall time,
 user+system CPU time via os.wait4 and peak ru_maxrss. This is a
-*whole-process launch+compile+execution* test, not an isolated LLVM
+_whole-process launch+compile+execution_ test, not an isolated LLVM
 codegen microbenchmark.
 
 Eight ON and eight OFF runs for each table (four ABBA groups), pinned
 to CPU12. All per-project output hashes matched.
 
 With the existing per-LLVM-module 8193-element ln table:
+
 - Groupwise ON/OFF CPU ratios: 1.124, 1.059, 1.108, 1.212.
 - Median within-group peak RSS increase about 4.91 MiB.
 - The underlying raw constant data is only about 64 KiB. Extra
   memory and CPU are LLVM module optimization and process-level costs.
 
 With the 51-element exp table:
+
 - Groupwise ON/OFF CPU ratios: 1.272, 1.146, 1.134, 1.292.
 - Median within-group peak RSS increase about 3.00 MiB.
 
-These are synthetic *compilation-heavy* projects with many similar
+These are synthetic _compilation-heavy_ projects with many similar
 math reporter instances. They do not imply that a typical Scratch
 project increases startup by these percentages. Concurrent shared-host
 load varied dramatically over the run; wall times are noisy.
@@ -89,6 +92,7 @@ host contention. Do NOT ascribe the 39.98 s Eager figure to MATH-008.
 
 Created an optional native-JIT-only alternative in
 src/jit/numeric_repeat_float_ssa.inc:
+
 - Setting XYO_JIT_LOG_SHARED_TABLE=1 switches from an immutable
   per-LLVM-module global to an immutable, process-lifetime vector
   populated from the exact jsnum::jsLog implementation.

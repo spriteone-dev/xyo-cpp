@@ -35,7 +35,7 @@ integer SSA path remains available.
 - Track NaN at EVERY intermediate arithmetic result, not just final values:
   Scratch may canonicalize an intermediate NaN and use it as zero in a later
   operation.
-- If any intermediate expression produces NaN, reject the *current*
+- If any intermediate expression produces NaN, reject the _current_
   iteration, commit only completed PHI iterations, adjust the native private
   repeat countdown and yield count, and execute the failed iteration through
   the original JIT code. The ordinary yield and countdown then execute once.
@@ -64,10 +64,10 @@ Environment variables are read when compiling, not inside the native loop.
 The unmodified ScratchBench N-body source was executed on the same compiled
 native executable with CPU 12 pinned, eight shuffled ON/OFF pairs.
 
-| Benchmark | Earlier JIT | Float SSA | Median speed ratio |
-| --- | ---: | ---: | ---: |
-| Math / Two-body simulation | ~40.3k ops/ms | ~60.1k ops/ms | 1.4909x |
-| Math / Arithmetic | ~243k ops/ms | ~243k ops/ms | 1.0009x |
+| Benchmark                  |   Earlier JIT |     Float SSA | Median speed ratio |
+| -------------------------- | ------------: | ------------: | -----------------: |
+| Math / Two-body simulation | ~40.3k ops/ms | ~60.1k ops/ms |            1.4909x |
+| Math / Arithmetic          |  ~243k ops/ms |  ~243k ops/ms |            1.0009x |
 
 Checksums matched: N-body 51200; Arithmetic 620203352.
 All eight N-body pairs improved (speed ratio 1.4899..1.4939).
@@ -87,7 +87,7 @@ per-intermediate check is retained.
   interpreter/Eager/HotSpot. Includes 0/1/63/64/65/127/128/129/255/512/2000
   iteration boundaries, strings, fractions, Infinity, NaN, negative zero,
   very large/small numbers and singular trajectories. An additional
-  130-iteration test generates NaN *after* the 64-tick boundary and verifies
+  130-iteration test generates NaN _after_ the 64-tick boundary and verifies
   the current iteration is rolled back rather than executed twice.
 - tests/differential/jit_numeric_repeat_ssa.py: existing 178-output
   integer/f64 cases, warp/non-warp, Eager/HotSpot/interpreter.

@@ -15,7 +15,7 @@ output on existing Scratch projects.
 ## Rendering build
 
 The existing `build-scheduler-rewrite-20261111/xyo` binary has
-`XYO_SDL2=OFF`, so it cannot execute `xyo play`. A *separate*
+`XYO_SDL2=OFF`, so it cannot execute `xyo play`. A _separate_
 SDL2-enabled Release/LLVM JIT configuration was created at
 `build-scheduler-play-20261112`:
 
@@ -59,7 +59,7 @@ New tool: `tests/bench/algos/bench_wait_ready_play.py`.
   normalized full Scratch variable-state JSON for each OFF/ON pair.
 
 A ratio higher than 1 means ON reduced frame-processing time.
-Frame-time ratios here compare the *95th percentiles* of 60 measured
+Frame-time ratios here compare the _95th percentiles_ of 60 measured
 frames within each run; they are not normalized by random event counts.
 
 ### Unmodified existing Scratch projects
@@ -67,13 +67,14 @@ frames within each run; they are not normalized by random event counts.
 Results:
 `build-scheduler-rewrite-20261111/wait-real-frame-ab-20261112/real-projects/results.json`
 
-| Project | OFF p95 step (ms) | ON p95 step (ms) | Pair speed ratio | Matching final images |
-| --- | ---: | ---: | ---: | ---: |
-| mandelbrot.sb3 | 87.41 | 94.15 | 0.943x | 2/4 |
-| rubikscube.sb3 | 30.85 | 31.01 | 0.995x | 4/4 |
-| 3D2.sb3 | 87.85 | 84.59 | 1.026x | 1/4 |
+| Project        | OFF p95 step (ms) | ON p95 step (ms) | Pair speed ratio | Matching final images |
+| -------------- | ----------------: | ---------------: | ---------------: | --------------------: |
+| mandelbrot.sb3 |             87.41 |            94.15 |           0.943x |                   2/4 |
+| rubikscube.sb3 |             30.85 |            31.01 |           0.995x |                   4/4 |
+| 3D2.sb3        |             87.85 |            84.59 |           1.026x |                   1/4 |
 
 Static Scratch block inspection:
+
 - mandelbrot: 1 `control_wait_until`, 1 `sensing_timer`
 - rubikscube: 0 `control_wait_until`, no `sensing_timer`
 - 3D2: 1 `control_wait_until`, 1 `sensing_timer`
@@ -118,6 +119,7 @@ The test harness sends only `25:bc:UNLOCK`; no test-harness variable
 write occurs. A JIT-compiled Scratch receiver performs the gate store.
 
 `XYO_DUMPVARS=json` showed:
+
 - Before broadcast: gate 0, completed 0, red overlay visible.
 - After broadcast: gate 1, completed **24**, overlay hidden.
 - ON and OFF final full variable JSON: **identical**.
@@ -125,13 +127,13 @@ write occurs. A JIT-compiled Scratch receiver performs the gate store.
 Strict four-pair benchmark result:
 `build-scheduler-rewrite-20261111/wait-real-frame-ab-20261112/visual-wait-parity/results.json`
 
-| Metric | OFF (median of four runs) | ON (median of four runs) | Paired ratio |
-| --- | ---: | ---: | ---: |
-| p50 step | 30.54ms | 30.60ms | 0.988x |
-| p95 step | 31.12ms | 31.18ms | 0.998x |
-| p99 step | 31.48ms | 31.41ms | 1.001x |
-| p95 VM | 27.18ms | 27.21ms | 0.999x |
-| p95 draw | 4.33ms | 4.27ms | 1.015x |
+| Metric   | OFF (median of four runs) | ON (median of four runs) | Paired ratio |
+| -------- | ------------------------: | -----------------------: | -----------: |
+| p50 step |                   30.54ms |                  30.60ms |       0.988x |
+| p95 step |                   31.12ms |                  31.18ms |       0.998x |
+| p99 step |                   31.48ms |                  31.41ms |       1.001x |
+| p95 VM   |                   27.18ms |                  27.21ms |       0.999x |
+| p95 draw |                    4.33ms |                   4.27ms |       1.015x |
 
 - **All 4/4 final framebuffer images match exactly.**
 - **All 4/4 normalized complete Scratch variable states match exactly.**
@@ -139,7 +141,7 @@ Strict four-pair benchmark result:
   in **every trial** (mandatory assertions in strict mode).
 - With ON, `XYO_WAIT_READY_STATS=1` reported:
   `deferred=624 sparse_passes=223 waiter_visits=672 full_rechecks=26`.
-  The optimization therefore *really was active*, despite nearly
+  The optimization therefore _really was active_, despite nearly
   unchanged drawn-frame latency.
 
 A separate manually controlled probe with mouse and key events

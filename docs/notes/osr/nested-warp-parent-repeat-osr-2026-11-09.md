@@ -46,15 +46,15 @@ XYO_JIT_OSR_TIMING=1 \
 
 `tests/differential/jit_nested_warp_parent_repeat_osr.py`（CTest #58、**1/1 PASS、102.27秒**）は全 Scratch 変数を Interpreter と比較し、実際の `[jit-osr-nested] promoted` / `restored caller` ログの件数を照合する。以下の初回実行で全 PASS。
 
-| 入力と検証 | 結果 |
-|---|---|
+| 入力と検証                                  | 結果                                                       |
+| ------------------------------------------- | ---------------------------------------------------------- |
 | root `repeat(3)`、TIMES変数を本体で17に変更 | reporter / 直接 / SSA の各モードで実OSRが3回、最終状態一致 |
-| root `repeat(2) × repeat(2)` | 実OSRが4回、最終状態一致 |
-| warp 手続き内の親 `repeat(3)` | 実OSRが3回、最終状態一致 |
-| root 親 `repeat(3)` と IF 制御フレーム | 実OSRが3回、全状態一致 |
-| 親 repeat フラグ OFF | native 移行拒否、Interpreter と同じ結果 |
-| 実行ブロック数 | Interpreter / reporter / 直接 / SSA で **120,000,043** |
-| 文字列・UTF16 引数の強制 GC | 直接 / SSA で各 **1,033回**の GC、最終状態一致 |
+| root `repeat(2) × repeat(2)`                | 実OSRが4回、最終状態一致                                   |
+| warp 手続き内の親 `repeat(3)`               | 実OSRが3回、最終状態一致                                   |
+| root 親 `repeat(3)` と IF 制御フレーム      | 実OSRが3回、全状態一致                                     |
+| 親 repeat フラグ OFF                        | native 移行拒否、Interpreter と同じ結果                    |
+| 実行ブロック数                              | Interpreter / reporter / 直接 / SSA で **120,000,043**     |
+| 文字列・UTF16 引数の強制 GC                 | 直接 / SSA で各 **1,033回**の GC、最終状態一致             |
 
 凍結一貫ビルド:
 

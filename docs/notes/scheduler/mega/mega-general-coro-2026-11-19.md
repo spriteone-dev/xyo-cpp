@@ -30,7 +30,7 @@ Scratch スクリプトは非 warp ループで毎反復 yield するため、Fi
   - `sensing_askandwait` は `xyo_sns_askbegin` + `xyo_yield` に展開。
     回答は `Runtime::emitAnswer` → `resolveWait` が coro を再開する。
   - `motion_glidesecstoxy` / `motion_glideto` は `xyo_mot_glidebegin_*`
-    + `xyo_mot_glidestep`（0=完了 / 1=yield / 2=warp busy）の poll ループ。
+    - `xyo_mot_glidestep`（0=完了 / 1=yield / 2=warp busy）の poll ループ。
   - `looks_sayforsecs` / `looks_thinkforsecs` / `sound_playuntildone` は
     begin（待機登録） + 1 回の suspend。
   - `looks_switchbackdroptoandwait` は `xyo_looks_backdropbegin` +
@@ -60,25 +60,25 @@ Scratch スクリプトは非 warp ループで毎反復 yield するため、Fi
 
 ## 対象になるもの / ならないもの
 
-| スクリプト | 一般 coro |
-|---|---|
-| 緑旗・broadcast 受信・clone 開始ハット | 対象 |
-| 非 warp ループ（repeat/forever/until/while/for_each） | 対象 |
-| `join` などの文字列生成（yield を跨いで生存） | 対象（フレームを GC root として走査） |
-| 自作ブロック呼出し（非 warp） | 対象（融合してから coro 化） |
-| warp 手続き・再帰手続き | **対象外**（warp は candidate が false、再帰は融合失敗で Fiber） |
-| `wait` / `wait until` | 対象（poll ループ + yield へ展開。event 最適化は coro 時にスキップ） |
-| `ask and wait` | 対象（begin + 1 回の suspend） |
-| `glide` | 対象（begin + step の poll ループ） |
-| `switch backdrop and wait` | 対象（begin + step の poll ループ） |
-| `stop this script`（到達可能な yield あり） | 対象（begin + return） |
-| `stop all` | 対象（stopAll + DONE + return。手続き内は呼出し後の unwind） |
-| `delete this clone`（トップレベル） | 対象（begin + 条件付き return） |
-| sound set/change effect/volume | 対象（begin + miscLimits 時のみ suspend） |
-| `say/think for secs` / `play sound until done` | 対象（begin + 1 回の suspend） |
-| `broadcast and wait` | 対象（begin + step の poll ループ） |
-| warp 手続き内ループ | **対象外**（手続き呼出しがあるため） |
-| `--block-count` / `XYO_PROF` / OSR / AOT / WASM | 対象外 |
+| スクリプト                                            | 一般 coro                                                            |
+| ----------------------------------------------------- | -------------------------------------------------------------------- |
+| 緑旗・broadcast 受信・clone 開始ハット                | 対象                                                                 |
+| 非 warp ループ（repeat/forever/until/while/for_each） | 対象                                                                 |
+| `join` などの文字列生成（yield を跨いで生存）         | 対象（フレームを GC root として走査）                                |
+| 自作ブロック呼出し（非 warp）                         | 対象（融合してから coro 化）                                         |
+| warp 手続き・再帰手続き                               | **対象外**（warp は candidate が false、再帰は融合失敗で Fiber）     |
+| `wait` / `wait until`                                 | 対象（poll ループ + yield へ展開。event 最適化は coro 時にスキップ） |
+| `ask and wait`                                        | 対象（begin + 1 回の suspend）                                       |
+| `glide`                                               | 対象（begin + step の poll ループ）                                  |
+| `switch backdrop and wait`                            | 対象（begin + step の poll ループ）                                  |
+| `stop this script`（到達可能な yield あり）           | 対象（begin + return）                                               |
+| `stop all`                                            | 対象（stopAll + DONE + return。手続き内は呼出し後の unwind）         |
+| `delete this clone`（トップレベル）                   | 対象（begin + 条件付き return）                                      |
+| sound set/change effect/volume                        | 対象（begin + miscLimits 時のみ suspend）                            |
+| `say/think for secs` / `play sound until done`        | 対象（begin + 1 回の suspend）                                       |
+| `broadcast and wait`                                  | 対象（begin + step の poll ループ）                                  |
+| warp 手続き内ループ                                   | **対象外**（手続き呼出しがあるため）                                 |
+| `--block-count` / `XYO_PROF` / OSR / AOT / WASM       | 対象外                                                               |
 
 ## 検証
 
@@ -157,7 +157,6 @@ Scratch スクリプトは非 warp ループで毎反復 yield するため、Fi
 2. `wait until` の event 依存を保ったまま coro 化する（arm/poll の状態機械）。
 3. HotSpot / renderer 接続時の Mega 経路。
 
-
 ## 検証の拡張（2026-11-19 追記）
 
 coro 層は各 fixture を **4 経路**（interp / coroutine / Fiber JIT / HotSpot）で
@@ -165,7 +164,6 @@ coro 層は各 fixture を **4 経路**（interp / coroutine / Fiber JIT / HotSp
 コルーチンだけでなく Fiber JIT でも使われるため、Fiber 経路の回帰も
 ここで検出する。`lowered` の期待値は coroutine 経路の trace で判定する。
 `XYO_JIT_CORO_TRACE=1` は `lowered=0` の理由（`[coro-reject]`）も出力する。
-
 
 ## 再帰 warp 手続きの同期バッチ（2026-11-19 追記）
 
@@ -185,7 +183,6 @@ coro 層は各 fixture を **4 経路**（interp / coroutine / Fiber JIT / HotSp
   preset の 5 経路で a=15。`[mega-batch] installed=2 kind=sync`。
 - `general_recursive` — 非 warp 再帰。5 経路一致だがバッチ外（Fiber）。
 
-
 ## 再帰の追加検証と stop all の修正（2026-11-19 追記）
 
 - `general_recursive_mutual` — 相互再帰 `f`/`g`（warp・ループなし）。
@@ -200,7 +197,6 @@ coro 層は各 fixture を **4 経路**（interp / coroutine / Fiber JIT / HotSp
   なので呼出し元へ復帰し、tail が走る（a=103）。
 - `stop all`/`stop this script` は `canElideWarpRecursiveFrames` の
   allowlist 外のため `mayYield=true`（Fiber）のまま。
-
 
 ## warp ループ付き再帰のバッチ参加（2026-11-19 追記）
 
@@ -217,7 +213,6 @@ cooperativeOnly のみ）。
 - 非 warp ループ（`general_loop` + 2 本目の緑旗）は
   `may-yield (sync group)` で従来通り Fiber（`cooperativeOnly=false`）。
 
-
 ## stop を含む再帰のバッチ参加（2026-11-19 追記）
 
 `stop all` / `stop this script` は `xyo_stop_all_begin`（stopped フラグ + DONE）
@@ -232,14 +227,12 @@ cooperativeOnly のみ）。
 - `stopAll` が `Thread::stack` を空にした場合に備え、`Thread::popStack` と
   `xyo_proc_pop` の空スタック no-op は維持（elide されない経路の防御）。
 
-
 ## 実レシーバ付き switch backdrop and wait（2026-11-19 追記）
 
 `general_backdrop_receiver` — ステージに 2 つの背景（SVG アセット付き）を置き、
 `event_whenbackdropswitchesto` のレシーバを実際に起動する。送信側の
 `xyo_looks_backdropbegin/step` がレシーバの完了を待つ join を検証する
 （a=1, b=1、coro lowered=1、5 経路一致）。
-
 
 ## scratch-vm との差分ハーネスによる Mega 検証（2026-11-19 追記）
 
@@ -252,13 +245,11 @@ cooperativeOnly のみ）。
 （この環境の実行時間依存）。JIT 経路が終了しないのはこの fixture の
 タイムアウト設計によるもので、Mega 固有の回帰ではない。
 
-
 ## ネスト手続き内の wait（2026-11-19 追記）
 
 `general_procedure_wait_nested` — `outer` が 2 回 `inner wait` を呼び、内側の
 手続きに `wait 0.001` がある。`mega_goto::fuse` が両方を entry へ融合し、
 コルーチンが内側フレーム内で suspend する（lowered=1、a=2、5 経路一致）。
-
 
 ## マルチレシーバ / クローン同時継続（2026-11-19 追記）
 
@@ -269,26 +260,24 @@ cooperativeOnly のみ）。
   `repeat 5 { wait 0.001; a++ }`（a=15）。クローンごとの JitCtx/コルーチンが
   同時に待機する。clone hat は lowered=1、5 経路一致。
 
-
 ## ステータス・マトリクス（2026-11-19 最終監査）
 
-| スクリプトの形 | 経路 | 検証 |
-|---|---|---|
-| yield なし（自作ブロック含む） | sync バッチ（融合） | 41 fixture / paired |
-| warp 再帰（ループ・stop 含む）、相互再帰 | sync バッチ（out-of-line、yield-free） | fixture + batch trace |
-| 一般ループ / wait / wait until | 一般コルーチン | fixture × 5 経路 |
-| broadcast / broadcast-and-wait（複数レシーバ） | 一般コルーチン（join） | bcast_storm ほか |
-| backdrop-and-wait（実レシーバ） | 一般コルーチン（join） | backdrop_receiver |
-| glide / say / play sound / ask / stop all / stop script / delete clone / sound 設定 | 一般コルーチン（begin + poll/条件 yield） | fixture |
-| clone（生成・待機・停止・削除） | 一般コルーチン（clone ごとの JitCtx） | clone_wait ほか |
-| **非 warp 再帰** | Fiber（Scratch の再帰 yield のため） | general_recursive |
-| async reporter（拡張） | Fiber | 未検証 |
-| renderer 接続 / HotSpot | 対象外（別実行モード） | — |
+| スクリプトの形                                                                      | 経路                                      | 検証                  |
+| ----------------------------------------------------------------------------------- | ----------------------------------------- | --------------------- |
+| yield なし（自作ブロック含む）                                                      | sync バッチ（融合）                       | 41 fixture / paired   |
+| warp 再帰（ループ・stop 含む）、相互再帰                                            | sync バッチ（out-of-line、yield-free）    | fixture + batch trace |
+| 一般ループ / wait / wait until                                                      | 一般コルーチン                            | fixture × 5 経路      |
+| broadcast / broadcast-and-wait（複数レシーバ）                                      | 一般コルーチン（join）                    | bcast_storm ほか      |
+| backdrop-and-wait（実レシーバ）                                                     | 一般コルーチン（join）                    | backdrop_receiver     |
+| glide / say / play sound / ask / stop all / stop script / delete clone / sound 設定 | 一般コルーチン（begin + poll/条件 yield） | fixture               |
+| clone（生成・待機・停止・削除）                                                     | 一般コルーチン（clone ごとの JitCtx）     | clone_wait ほか       |
+| **非 warp 再帰**                                                                    | Fiber（Scratch の再帰 yield のため）      | general_recursive     |
+| async reporter（拡張）                                                              | Fiber                                     | 未検証                |
+| renderer 接続 / HotSpot                                                             | 対象外（別実行モード）                    | —                     |
 
 `xyo test` の既定（Mega プリセット）と差分ハーネス 19 件（scratch-vm と
 3 経路一致）で意味論を確認済み。既知の失敗は MLIR テスト 1 件のみで、
 本作業とは独立（revert 実験で確認）。
-
 
 ## play sound until done のコルーチン検証（2026-11-19 追記）
 
@@ -296,7 +285,6 @@ cooperativeOnly のみ）。
 `sound_playuntildone`。ヘッドレス（オーディオデバイス無し）では
 `xyo_snd_playbegin` の後すぐ解決するが、コルーチンは一度 suspend して
 継続する（lowered=1、a=1、5 経路一致）。
-
 
 ## 実プロジェクトでの検証と既知の JIT 差（2026-11-19）
 
@@ -313,7 +301,6 @@ voxelRenderer_fast / linux / 3D2 / tetrisai）で、まず interpreter を
   `XYO_JIT_MODE=eager`（Mega 無効）でも再現する既存のスケジューラ差で、
   Mega 固有ではない（`--danger` でも interpreter は 19 のまま = warp 予算の
   問題ではない）。最終状態は同じでもフレーム数固定の比較には使えない。
-
 
 ## 非 warp 再帰の手続きコルーチン（2026-11-19）
 
@@ -348,7 +335,6 @@ root）、`general_recursive_stopscript_nonwarp`（stop this script）、
 5 経路で一致（a=1, n=0）。あわせて interpreter の `execute` は
 stop all で retire された直後に残りのブロックを実行しないよう
 `isKilled` を確認する（防御）。
-
 
 ## warp 手続きの再帰もコルーチン化（2026-11-22）
 

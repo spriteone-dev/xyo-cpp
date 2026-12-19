@@ -30,6 +30,7 @@ src/jit/backend_llvm.cpp から同期コンパイル時に呼び出され、完�
 ## 正しさの検証
 
 通常のSB3で、P → Q → Stage変数を1増やすという処理を反復した。
+
 - 20,000回×Qを2回: Stage s=40000（正確）
 - XYO_JIT_INLINE_LIMIT=0での診断:
   [mega-goto] script=hat fused=1 calls=3 estimated_ir=110 remaining=0 reason=fused
@@ -47,15 +48,16 @@ A/B計測: tests/bench/algos/bench_mega_goto.py。
 指標はプロセス総壁時計時間（コンパイル・起動費用を含む）。
 速度比は対応ペアのOFF時間÷ON時間の幾何平均。
 
-| 条件 | OFF中央値 | ON中央値 | ON/OFF速度比 | ON勝利 |
-| --- | ---: | ---: | ---: | ---: |
-| P→Q×2、2万反復、明示inlineを無効 | 28.847ms | 26.594ms | 1.1284x | 7/8 |
-| 同上、従来inline上限220 | 28.479ms | 26.836ms | 1.0876x | 6/8 |
-| Q本体が30命令（強制統合） | 31.367ms | 40.437ms | 0.8055x | 1/8 |
+| 条件                             | OFF中央値 | ON中央値 | ON/OFF速度比 | ON勝利 |
+| -------------------------------- | --------: | -------: | -----------: | -----: |
+| P→Q×2、2万反復、明示inlineを無効 |  28.847ms | 26.594ms |      1.1284x |    7/8 |
+| 同上、従来inline上限220          |  28.479ms | 26.836ms |      1.0876x |    6/8 |
+| Q本体が30命令（強制統合）        |  31.367ms | 40.437ms |      0.8055x |    1/8 |
 
 長い手続きの強制統合は約19%悪化するため、既定のコードサイズ予算を512へ縮小した。
 
 生データ:
+
 - build-scheduler-rewrite-20261111/mega-goto/ab-no-inline/results.json
 - build-scheduler-rewrite-20261111/mega-goto/ab-default-inline/results.json
 - build-scheduler-rewrite-20261111/mega-goto/ab-long-body/results.json
@@ -63,6 +65,7 @@ A/B計測: tests/bench/algos/bench_mega_goto.py。
 ## ScratchBench sched_* 全8項目への効果
 
 6組交互A/Bでの既定上限512のON/OFFスループット比:
+
 - sched_looptick 0.9933x
 - sched_pingpong 1.0112x
 - sched_restart 0.9982x
@@ -72,11 +75,12 @@ A/B計測: tests/bench/algos/bench_mega_goto.py。
 - sched_fanwait 0.9835x
 - sched_waituntil 0.9898x
 
-この条件ではコンパイル対象7件がnot-applicable、残る1つがsize-or-callsiteで、**実際にMega Dispatchを適用したsched_*スクリプトはない**。上記の差を高速化の根拠にしてはいけない。
+この条件ではコンパイル対象7件がnot-applicable、残る1つがsize-or-callsiteで、**実際にMega Dispatchを適用したsched\_\*スクリプトはない**。上記の差を高速化の根拠にしてはいけない。
 
 上限を12000へ引き上げると、script=~Mv は26呼出し、推定IR=8878で統合できた。しかし4組A/Bではsched_clonechurn約0.980x、pingpong約0.993x、fanwait約0.991xで、明確な改善は見られなかった。
 
 生データ:
+
 - build-scheduler-rewrite-20261111/mega-goto/sched-ab/results.json
 - build-scheduler-rewrite-20261111/mega-goto/sched-ab-force/results.json
 

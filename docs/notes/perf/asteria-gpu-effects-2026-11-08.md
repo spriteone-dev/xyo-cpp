@@ -38,7 +38,7 @@ GPU execution time. It is already part of draw_ms.
 
 ## Reproducibility
 
-~~~sh
+```sh
 python3 tests/differential/gl_effects.py build/xyo
 
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy XYO_JIT_MODE=eager \
@@ -47,11 +47,11 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy XYO_JIT_MODE=eager \
 SDL_VIDEODRIVER=offscreen SDL_RENDER_DRIVER=opengl \
 SDL_AUDIODRIVER=dummy XYO_JIT_MODE=eager XYO_PEN_CPU=1 \
   build/tests/xyo-render-tests
-~~~
+```
 
 ASTERIA real-image stress test:
 
-~~~sh
+```sh
 python3 tests/fixtures/gen_asteria_fx_stress.py \
   'debug/projects/【3D】ASTERIA(Ver.1.1).sb3' \
   debug/asteria-fx-stress.sb3 --count 8
@@ -62,20 +62,20 @@ XYO_PLAY_PROFILE=debug/stress-gpu.csv \
   build/xyo play debug/asteria-fx-stress.sb3 --jit=hotspot --fps 30
 
 # Set XYO_FX_CPU=1 for the CPU comparison.
-~~~
+```
 
 ## Validation (Mesa llvmpipe OpenGL, 8 animated effects)
 
 36 frames of 960x720 ASTERIA source imagery. Steady-state timings
 exclude frame zero.
 
-| Metric | CPU effects | OpenGL effects |
-|---|---:|---:|
-| Mean draw_ms, frames 1–35 | 161.46 ms | 16.19 ms |
-| CPU effect bitmap rebuilds | 284 | 0 |
-| GPU effect passes | 0 | 284 |
-| Costume/effect texture uploads | 292 | 8 |
-| Maximum resident memory | 1302.7 MiB | 259.4 MiB |
+| Metric                         | CPU effects | OpenGL effects |
+| ------------------------------ | ----------: | -------------: |
+| Mean draw_ms, frames 1–35      |   161.46 ms |       16.19 ms |
+| CPU effect bitmap rebuilds     |         284 |              0 |
+| GPU effect passes              |           0 |            284 |
+| Costume/effect texture uploads |         292 |              8 |
+| Maximum resident memory        |  1302.7 MiB |      259.4 MiB |
 
 The stress test's screenshot showed at most 1 RGB intensity level
 of discrepancy between GPU and CPU. Forcing a 4 MiB cache and taking

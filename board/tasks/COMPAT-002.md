@@ -17,9 +17,9 @@ LLVM と同一の機能集合にするのではなく、正しさを検証でき
 ## Inventory (2026-11-16 時点)
 
 - [x] 依存自己再帰（warp）: tail / prefix+if / 最小形、数値引数≤2、
-  1024フレーム燃料。超過は `wasm return=1` で Interpreter へ。
+      1024フレーム燃料。超過は `wasm return=1` で Interpreter へ。
 - [x] 3-4戻り先 / 3-4引数の numeric warp 再帰
-  （PC-stack emitter の上限を4へ。ホストは実引数数で frame buffer を確保）
+      （PC-stack emitter の上限を4へ。ホストは実引数数で frame buffer を確保）
 - [x] ループ/待機を含まない非 warp 再帰（warp と同じ bounded 機構。yield を含む再帰は未対応）
 - [x] 非数値引数の再帰は実行時タグ検査で bail（frame に文字列ポインタを残さない）
 - [ ] 文字列/非数値引数を持つ再帰（GC root 付きフレーム）
@@ -229,4 +229,3 @@ Dependencies: RT-001 / IR-001 for general yield continuation.
 - 新規 `tests/differential/wasm_username.py`（26 スイート目）:
   username="" / ="abc" / 文字列順序 / join を4エンジンで比較。
 - 検証: sweep 26 スイート、2123 チェック、native CTest、execute fixtures。
-

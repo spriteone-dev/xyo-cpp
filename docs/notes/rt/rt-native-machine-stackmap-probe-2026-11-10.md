@@ -38,11 +38,12 @@ XYO_RT_MACHINE_STACKMAP_PROBE=1
 最適化後O3の各スクリプトには2つのStackMapが出力された。各StackMapに登録されたoperand数は次のとおり。
 
 | checkpoint | postopt Unknown pointer値 | JitCtx* | 実機stackmap locations |
-| --- | ---: | ---: | ---: |
-| 1 | 3 | 1 | 4 |
-| 2 | 4 | 1 | 5 |
+| ---------- | ------------------------: | ------: | ---------------------: |
+| 1          |                         3 |       1 |                      4 |
+| 2          |                         4 |       1 |                      5 |
 
 生成ログのStackMap ID例：
+
 - xyo_script_0_p0 site1: 18281173708092752603
 - xyo_script_0_p0 site2: 11584227487189984376
 - xyo_script_1_p0 site1: 1743975969463278940
@@ -51,6 +52,7 @@ XYO_RT_MACHINE_STACKMAP_PROBE=1
 ORCが生成した`obj-0.o`（9384B）、`obj-1.o`（9248B）の両方に `.llvm_stackmaps` セクションが出現した。`llvm-readobj --stackmap`では両者とも LLVM StackMap Version 3、1 function、2 callsite records を確認。
 
 実際の機械位置：
+
 - site1: `Register R#3`, `Register R#15`, `Register R#14`, `Indirect [R#6 - 56]`（いずれも8バイト）
 - site2: `Register R#3`, `Register R#14`, `Register R#13`, `Indirect [R#6 - 56]`, `Indirect [R#6 - 120]`（いずれも8バイト）
 
@@ -70,6 +72,7 @@ ORCが生成した`obj-0.o`（9384B）、`obj-1.o`（9248B）の両方に `.llvm
 現時点でStackMapが示すのは、`xyo_rt_capture_llvm_ssa`の**直後**の機械語プログラムカウンター位置における、一部のLLVM SSAポインタ値の格納位置だけである。
 
 GCを安全に実行するには、少なくとも以下が未実装：
+
 1. スケジューラで中断中のFiberが**実際にそのStackMapの機械語位置で停止している**ことの証明／PC対応。
 2. GCが他のFiberに対してstop-the-worldし、各実行スタック／callee-saved registersと、そのStackMapの正確なframe baseを特定する仕組み。
 3. StackMapがカバーする未知ポインタだけでなく、`i64`にboxされたScratch Value/文字列/リスト・ホスト保持値・別の一時値のroot所有権まで含めて**完全性を証明**すること。たとえば最適化後の104個のstack由来候補は今回個別StackMap operandとして公開していない。

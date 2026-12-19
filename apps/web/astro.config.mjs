@@ -1,7 +1,7 @@
 // @ts-check
-import { defineConfig } from 'astro/config';
-import starlight from '@astrojs/starlight';
-import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'astro/config'
+import starlight from '@astrojs/starlight'
+import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   site: 'https://xyo.j9.si',
@@ -17,8 +17,17 @@ export default defineConfig({
       components: { Header: './src/components/DocHeader.astro' },
       head: [
         { tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' } },
-        { tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: 'anonymous' } },
-        { tag: 'link', attrs: { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;550;600;650;700&family=Geist+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;600;700&display=swap' } },
+        {
+          tag: 'link',
+          attrs: { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: 'anonymous' },
+        },
+        {
+          tag: 'link',
+          attrs: {
+            rel: 'stylesheet',
+            href: 'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;550;600;650;700&family=Geist+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;600;700&display=swap',
+          },
+        },
       ],
       defaultLocale: 'root',
       locales: { root: { label: 'English', lang: 'en' } },
@@ -38,7 +47,10 @@ export default defineConfig({
             'vm/reference/running',
           ],
         },
-        { label: '内部構造', items: ['vm/architecture/overview', 'vm/architecture/wasm', 'vm/reference/design'] },
+        {
+          label: '内部構造',
+          items: ['vm/architecture/overview', 'vm/architecture/wasm', 'vm/reference/design'],
+        },
         {
           label: '開発者向け',
           items: [
@@ -56,4 +68,4 @@ export default defineConfig({
       ],
     }),
   ],
-});
+})

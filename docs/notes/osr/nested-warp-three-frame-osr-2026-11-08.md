@@ -42,21 +42,21 @@ XYO_JIT_OSR_TIMING=1 \
 
 新しい `tests/differential/jit_nested_warp_deep_osr.py` では、各モードの全変数が Interpreter と一致することに加え、実際にネイティブへ `depth=3` で移行し、復帰することもログで確認する。
 
-| ケース | 結果 |
-| --- | --- |
-| 2つの warp 手続き + 800万回 repeat、reporter 経由 | PASS、深さ3で移行・復帰 |
-| 同条件、直接引数ブリッジ | PASS、深さ3で移行・復帰 |
-| 同条件、事前 SSA 引数読込 | PASS、深さ3で移行・復帰 |
-| 引数に日本語・絵文字・サロゲートペア | PASS |
-| 内側の未宣言引数参照 | 3方式すべて移行拒否 |
-| 内側が非 warp 手続き | 3方式すべて移行拒否 |
-| DEEP フラグ無効 | 移行拒否 |
-| 実行ブロック数 | Interpreter / 3方式とも **40,000,024** |
-| `XYO_GC_THRESHOLD=1`、GC管理文字列・内外 suffix | 直接/SSAとも **341回 GC**, state完全一致 |
-| 既存2フレーム direct args / GC / block-count | PASS、**368回GC** |
-| 既存2フレーム args preserved | **6/6 PASS** |
-| GUI Scratch parity、全体 | off / hotspot / eager 各 **2,123/2,123** |
-| CTest `xyo-nested-warp-deep-osr` | **1/1 PASS**、36.19秒 |
+| ケース                                            | 結果                                     |
+| ------------------------------------------------- | ---------------------------------------- |
+| 2つの warp 手続き + 800万回 repeat、reporter 経由 | PASS、深さ3で移行・復帰                  |
+| 同条件、直接引数ブリッジ                          | PASS、深さ3で移行・復帰                  |
+| 同条件、事前 SSA 引数読込                         | PASS、深さ3で移行・復帰                  |
+| 引数に日本語・絵文字・サロゲートペア              | PASS                                     |
+| 内側の未宣言引数参照                              | 3方式すべて移行拒否                      |
+| 内側が非 warp 手続き                              | 3方式すべて移行拒否                      |
+| DEEP フラグ無効                                   | 移行拒否                                 |
+| 実行ブロック数                                    | Interpreter / 3方式とも **40,000,024**   |
+| `XYO_GC_THRESHOLD=1`、GC管理文字列・内外 suffix   | 直接/SSAとも **341回 GC**, state完全一致 |
+| 既存2フレーム direct args / GC / block-count      | PASS、**368回GC**                        |
+| 既存2フレーム args preserved                      | **6/6 PASS**                             |
+| GUI Scratch parity、全体                          | off / hotspot / eager 各 **2,123/2,123** |
+| CTest `xyo-nested-warp-deep-osr`                  | **1/1 PASS**、36.19秒                    |
 
 整合ビルド `board/osr-deep-verified-xyo` の SHA-256:
 

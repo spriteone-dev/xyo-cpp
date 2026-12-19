@@ -36,11 +36,11 @@ Frozen full-source binary from the prior RT-001 integration:
 SHA-256:
 `d679da135b4a655d1395c8febc31bea64155dd0a305c91792b973cdde28931a2`.
 
-| Case | Interpreter parity | Accepted | Warp frames | GC before | GC after |
-| --- | --- | --- | ---: | ---: | ---: |
-| nested_loop | PASS | 1 | 4 | 1,049,410 B | 32,130 B |
-| nested_if_loop | PASS | 1 | 5 | 1,049,430 B | 32,366 B |
-| recursive | PASS | 1 | 8 | 1,049,422 B | 32,582 B |
+| Case           | Interpreter parity | Accepted | Warp frames |   GC before | GC after |
+| -------------- | ------------------ | -------- | ----------: | ----------: | -------: |
+| nested_loop    | PASS               | 1        |           4 | 1,049,410 B | 32,130 B |
+| nested_if_loop | PASS               | 1        |           5 | 1,049,430 B | 32,366 B |
+| recursive      | PASS               | 1        |           8 | 1,049,422 B | 32,582 B |
 
 For each case:
 

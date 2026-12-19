@@ -29,12 +29,12 @@ process, with up to 4096 pinned GC objects plus a 32 KiB pointer table.
 collection deferred for measurement, process median elapsed time.
 The GC allocation count is not the same as retained RSS.
 
-| Leaf | Workload | Off time | On time | Off GC alloc | On GC alloc |
-|---|---|---:|---:|---:|---:|
-| UTF-16 | Ten repeated 2-char joins | 20.8ms | 12.5ms | 38.50MB | 19.00MB |
-| Latin-1 | Ten repeated 2-char joins | 17.0ms | 11.9ms | 37.25MB | 18.50MB |
-| UTF-16 | 250k unique 4-char joins | 10.2ms | 16.6ms | 20.50MB | 20.50MB |
-| Latin-1 | 250k unique 4-char joins | 9.0ms | 14.8ms | 19.25MB | 19.25MB |
+| Leaf    | Workload                  | Off time | On time | Off GC alloc | On GC alloc |
+| ------- | ------------------------- | -------: | ------: | -----------: | ----------: |
+| UTF-16  | Ten repeated 2-char joins |   20.8ms |  12.5ms |      38.50MB |     19.00MB |
+| Latin-1 | Ten repeated 2-char joins |   17.0ms |  11.9ms |      37.25MB |     18.50MB |
+| UTF-16  | 250k unique 4-char joins  |   10.2ms |  16.6ms |      20.50MB |     20.50MB |
+| Latin-1 | 250k unique 4-char joins  |    9.0ms |  14.8ms |      19.25MB |     19.25MB |
 
 Thus repeated small results reduce GC allocation bytes by approximately
 50%, with a speed improvement in this native workload. Unique short
@@ -50,12 +50,12 @@ Rope/Flat/Append-log x intern on/off, internal three-timing median,
 work multiplier 8, transient-append optimization disabled.
 Times have about 1ms resolution.
 
-| Workload | Rope off/on | Flat off/on | Append-log off/on |
-|---|---:|---:|---:|
-| Short dynamic join | 19 / 15 | 20 / 15 | 20 / 15 |
-| Long append | 3 / 3 | 35 / 34 | 10 / 10 |
-| Contains during append | 12 / 12 | 12 / 12 | 16 / 15 |
-| Fork and share snapshots | 6 / 5 | 56 / 57 | 284 / 281 |
+| Workload                 | Rope off/on | Flat off/on | Append-log off/on |
+| ------------------------ | ----------: | ----------: | ----------------: |
+| Short dynamic join       |     19 / 15 |     20 / 15 |           20 / 15 |
+| Long append              |       3 / 3 |     35 / 34 |           10 / 10 |
+| Contains during append   |     12 / 12 |     12 / 12 |           16 / 15 |
+| Fork and share snapshots |       6 / 5 |     56 / 57 |         284 / 281 |
 
 Interleaved report: build-list-epoch/short-intern-ab-interleaved/results.json
 with per-run samples. A separate numeric-join batch showed no robust
