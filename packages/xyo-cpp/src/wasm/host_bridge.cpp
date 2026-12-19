@@ -56,8 +56,18 @@ EM_JS(int, xyo___instantiate, (const void* ptr, int len, int optimize), {
       env: {
         memory: mem,
         h: Module['_xyo_wasm_h'],
-        now: Module['_xyo_wasm_now'],
-        mod: Module['_xyo_wasm_mod'],
+        // Keep the hot timer import as a tiny JS builtin trampoline. Calling
+        // the exported runtime function would re-enter the host WASM module
+        // for every sensing/days2000 evaluation; Date.now() is exactly the
+        // millisecond wall clock used by xyo::rt::daysSince2000().
+        now: function() { return (Date.now() - 946684800000) / 86400000; },
+        // xyo::rt::mod is exactly fmod followed by Scratch's sign correction.
+        // Keep it in JS instead of re-entering the host WASM module.
+        mod: function(lhs, rhs) {
+          var r = lhs % rhs;
+          if (r / rhs < 0) r += rhs;
+          return r;
+        },
         mathop: Module['_xyo_wasm_mathop'],
         lettereq: Module['_xyo_wasm_letter_eq'],
         asciicache: Module['_xyo_wasm_ascii_cache'],
