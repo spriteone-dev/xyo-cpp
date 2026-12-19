@@ -35,6 +35,19 @@ export default defineConfig({
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/pnsk-lab/vm' }],
       sidebar: [
         {
+          label: 'xyo-editor',
+          items: [
+            { slug: 'editor', label: 'Overview' },
+            'editor/getting-started',
+            'editor/architecture',
+            'editor/api',
+          ],
+        },
+        {
+          label: 'xyo-fmt',
+          items: [{ slug: 'fmt', label: 'Overview' }, 'fmt/getting-started'],
+        },
+        {
           label: 'xyo-optimizer',
           items: [
             { slug: 'optimizer', label: 'Overview' },

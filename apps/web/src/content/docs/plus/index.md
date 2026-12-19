@@ -46,3 +46,4 @@ Because the optimizer output is a plain `.sb3` file, optimized projects open unc
 - [xyo-blocks](/blocks/) renders Scratch blocks.
 - [xyo-mir](/mir/) turns Scratch scripts into an intermediate representation for analysis.
 - [xyo-optimizer](/optimizer/) makes smaller copies of Scratch projects.
+- [xyo-fmt](/fmt/) previews a tidier layout for Scratch scripts.
