@@ -85,6 +85,9 @@ double xyo_math_ln(xyo::JitCtx*, double);
 double xyo_math_log(xyo::JitCtx*, double);
 double xyo_math_exp(xyo::JitCtx*, double);
 double xyo_math_pow10(xyo::JitCtx*, double);
+const double* xyo_math_ln_table_data();
+const double* xyo_math_exp_table_data();
+const double* xyo_math_pow10_table_data();
 void xyo_varslot_init(xyo::JitCtx*, uint64_t, const char*, const char16_t*,
                       int32_t);
 // 数値として完全に等価な表現（数値そのもの、または正準数値文字列）なら
@@ -1735,9 +1738,40 @@ struct Lowerer {
             return f64IsFinite(v.op->operands[0], depth + 1) &&
                    f64IsFinite(v.op->operands[1], depth + 1);
         }
+        if (n == "xyo.div.f") {
+            if (v.op->operands.size() < 2) return false;
+            const mlir::Value& den = v.op->operands[1];
+            bool denNonZeroConst = false;
+            if (den.op && den.op->name == "xyo.const.f64") {
+                if (const mlir::Attr* a = den.op->attr("d")) {
+                    if (a->isDouble())
+                        denNonZeroConst = std::isfinite(a->d) && a->d != 0.0;
+                    else if (a->isInt())
+                        denNonZeroConst = a->i != 0;
+                }
+            }
+            // 有限非零の除数なら 0/0 と inf/inf は起きない。分子が非 NaN
+            // （inf を含む）なら商が NaN になる経路は残らない。
+            return denNonZeroConst &&
+                   f64IsNonNan(v.op->operands[0], depth + 1);
+        }
         if (n == "xyo.round.f") {
             return !v.op->operands.empty() &&
                    f64IsNonNan(v.op->operands[0], depth + 1);
+        }
+        if (n == "xyo.mathop" || n == "xyo.mathop.f") {
+            if (v.op->operands.empty()) return false;
+            const int64_t fn = v.op->attrInt("op");
+            // abs/floor/ceil/atan は非 NaN（±Inf を含む）から NaN を
+            // 生まない。exp/10^ も非 NaN 入力では overflow が Inf に
+            // なるだけで NaN にならない。型無し mathop は to_num 変換で
+            // 入力 NaN が既に 0 へ潰れている。
+            if (fn == 0 || fn == 1 || fn == 2 || fn == 9 ||
+                fn == 12 || fn == 13) {
+                return n == "xyo.mathop" ||
+                       f64IsNonNan(v.op->operands[0], depth + 1);
+            }
+            return false;
         }
         if (n == "xyo.warp_yield") {
             // 非ハンドオフは operand の pass-through、ハンドオフは to_num

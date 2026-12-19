@@ -495,8 +495,73 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
         } else {
             loadF64Healed(op.operands[0], Xmm::xmm0);
         }
-        e().movRR(Reg::rdi, Reg::rbx);
-        callSym(kSyms[fn]);
+        static const bool logTableOn = [] {
+            const char* v = std::getenv("XYO_JIT_LOG_TABLE");
+            return !v || v[0] != '0';
+        }();
+        static const bool expTableOn = [] {
+            const char* v = std::getenv("XYO_JIT_EXP_TABLE");
+            return !v || v[0] != '0';
+        }();
+        static const bool pow10TableOn = [] {
+            const char* v = std::getenv("XYO_JIT_POW10_TABLE");
+            return !v || v[0] != '0';
+        }();
+        const bool tableFast = !aotMode() &&
+            ((fn == 10 && logTableOn) || (fn == 12 && expTableOn) ||
+             (fn == 13 && pow10TableOn));
+        if (tableFast) {
+            // rt.cpp の helper と同じ格子判定をインライン化し、hit 時は
+            // helper call 自体を省く。table は runtime 初期化時に fallback
+            // と同じ関数で作られるため bit 差は入らない。AOT では process
+            // 内アドレスを埋め込めないので通常の helper call に残す。
+            double lo = 0.0, hi = 0.0, scale = 1.0;
+            const double* table = nullptr;
+            if (fn == 10) {
+                lo = 1.0; hi = 8192.0; scale = 1.0;
+                table = xyo_math_ln_table_data();
+            } else if (fn == 12) {
+                lo = 0.0; hi = 5.0; scale = 10.0;
+                table = xyo_math_exp_table_data();
+            } else {
+                lo = 0.0; hi = 2.5; scale = 20.0;
+                table = xyo_math_pow10_table_data();
+            }
+            Emitter::Label fallback = e().newLabel();
+            Emitter::Label haveResult = e().newLabel();
+            loadDConst(Xmm::xmm1, lo);
+            e().ucomisd(Xmm::xmm0, Xmm::xmm1);
+            e().jcc(Cond::b, fallback); // x < lo（NaN もここ）
+            loadDConst(Xmm::xmm1, hi);
+            e().ucomisd(Xmm::xmm0, Xmm::xmm1);
+            e().jcc(Cond::a, fallback); // x > hi
+            e().movsdRR(Xmm::xmm1, Xmm::xmm0);
+            if (scale != 1.0) {
+                loadDConst(Xmm::xmm2, scale);
+                e().mulsd(Xmm::xmm1, Xmm::xmm2);
+            }
+            // loadDConst は rax を使うので index は r8 に置く。
+            e().cvttsd2si32(Reg::r8, Xmm::xmm1);
+            e().cvtsi2sd32(Xmm::xmm1, Reg::r8);
+            if (scale != 1.0) {
+                loadDConst(Xmm::xmm2, scale);
+                e().divsd(Xmm::xmm1, Xmm::xmm2);
+            }
+            e().ucomisd(Xmm::xmm0, Xmm::xmm1);
+            e().jcc(Cond::ne, fallback);
+            e().movImm64(Reg::rcx,
+                         static_cast<int64_t>(reinterpret_cast<uintptr_t>(table)));
+            e().movMRIdx(Reg::rax, Reg::rcx, Reg::r8, 0);
+            e().movqToXmm(Xmm::xmm0, Reg::rax);
+            e().jmp(haveResult);
+            e().bind(fallback);
+            e().movRR(Reg::rdi, Reg::rbx);
+            callSym(kSyms[fn]);
+            e().bind(haveResult);
+        } else {
+            e().movRR(Reg::rdi, Reg::rbx);
+            callSym(kSyms[fn]);
+        }
         if (n == "xyo.mathop") {
             if (isNonNanNormalizedResult(op.result(0))) {
                 Emitter::Label ok = e().newLabel();
