@@ -18,7 +18,7 @@ function fixture() {
   const binary = path.join(root, 'fake-xyo')
   const project = path.join(root, 'test.sb3')
   const cacheRoot = path.join(root, 'aot-cache')
-  const launcher = path.resolve('tools/xyo-aot-cache.ts')
+  const launcher = path.join(import.meta.dir, 'xyo-aot-cache.ts')
   fs.writeFileSync(project, 'project version 1')
   fs.writeFileSync(
     binary,
