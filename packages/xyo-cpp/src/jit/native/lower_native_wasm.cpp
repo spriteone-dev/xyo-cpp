@@ -808,6 +808,14 @@ private:
         c().localGet(rhs32);
         c().i32RemS();
         c().localSet(rem);
+        c().localGet(left);
+        c().f64Const(0.0);
+        c().f64Gt();
+        c().if_();
+        c().localGet(rem);
+        c().f64ConvertI32S();
+        c().localSet(result);
+        c().else_();
         c().localGet(rem);
         c().i32Const(0);
         c().i32LtS();
@@ -832,6 +840,7 @@ private:
         c().localGet(rem);
         c().f64ConvertI32S();
         c().localSet(result);
+        c().end();
         c().end();
         c().else_();
         c().localGet(left);
@@ -2718,13 +2727,31 @@ private:
 
         if (n == "xyo.list.length" || n == "xyo.list.len" ||
             n == "xyo.list.len.i") {
-            // queryBoundNumericList op 0 (length) は mixed-type list でも
-            // 正確。入力は使わないが ABI 上 scratch[0] を 0 にしておく。
+            usesDirectListAccess_ = true;
+            const uint32_t flags = nextLocal(wasm::ValType::I32);
+            const uint32_t length = nextLocal(wasm::ValType::I32);
+            const uint32_t items = nextLocal(wasm::ValType::I32);
+            const uint32_t result = nextLocal(wasm::ValType::F64);
+            emitListDescriptorLoad(binding, flags, length, items);
+            c().localGet(flags);
+            c().i32Const(static_cast<int32_t>(
+                wasm::list_direct::kFlagContiguous));
+            c().i32And();
+            c().if_();
+            c().localGet(length);
+            c().f64ConvertI32U();
+            c().localSet(result);
+            c().else_();
+            // Sparse journals need the host's exact speculative length. The
+            // input is unused but the legacy ABI expects scratch[0] to exist.
             c().f64Const(0.0);
             c().localSet(numLocal_);
             storeScratchF64(0);
             hostCall(10, static_cast<int32_t>(binding));
             loadScratchF64();
+            c().localSet(result);
+            c().end();
+            c().localGet(result);
             if (resultType == Type::i32()) {
                 c().i32TruncF64U();
             } else if (resultType == Type::value()) {
