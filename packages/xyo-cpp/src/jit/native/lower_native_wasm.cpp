@@ -1388,6 +1388,7 @@ private:
         for (int side = 0; side < 2; ++side) {
             int32_t ch = 0;
             if (!oneChar(op.operands[side], &ch)) continue;
+            if (ch >= 128) continue;
             uint64_t constantBits = 0;
             if (!constBits(op.operands[side], &constantBits)) continue;
             double numeric = 0.0;
@@ -1409,6 +1410,7 @@ private:
         const uint32_t ptr = nextLocal(wasm::ValType::I32);
         const uint32_t length = nextLocal(wasm::ValType::I32);
         const uint32_t flags = nextLocal(wasm::ValType::I32);
+        const uint32_t unit = nextLocal(wasm::ValType::I32);
         const uint32_t result = nextLocal(wasm::ValType::I32);
 
         auto hostCompare = [&] {
@@ -1449,9 +1451,32 @@ private:
         c().if_();
         c().localGet(ptr);
         c().i32Load16U(1, kStrBodyOffset);
-        c().i32Const(punctuation);
+        c().localSet(unit);
+        c().localGet(unit);
+        c().i32Const(128);
+        c().i32LtU();
+        c().if_();
+        c().localGet(unit);
+        c().i32Const('A');
+        c().i32GeU();
+        c().localGet(unit);
+        c().i32Const('Z');
+        c().i32LeU();
+        c().i32And();
+        c().if_();
+        c().localGet(unit);
+        c().i32Const(32);
+        c().i32Add();
+        c().localSet(unit);
+        c().end();
+        c().localGet(unit);
+        c().i32Const(punctuation >= 'A' && punctuation <= 'Z'
+            ? punctuation + 32 : punctuation);
         c().i32Eq();
         c().localSet(result);
+        c().else_();
+        hostCompare();
+        c().end();
         c().else_();
         c().i32Const(0);
         c().localSet(result);
@@ -1773,6 +1798,11 @@ private:
     // nonnumeric-index cases use the exact typed host helper below. Pointer
     // dereferences stay inside the heap-string tag branch so non-string
     // bit patterns can never become speculative memory addresses.
+    static bool caseInvariantAscii(int32_t ch) {
+        return ch >= 0 && ch < 128 &&
+            !(ch >= 'A' && ch <= 'Z') && !(ch >= 'a' && ch <= 'z');
+    }
+
     void emitLetterEqFast(const Value& indexValue, const Value& stringValue,
                           int32_t ch) {
         constexpr uint32_t kStrFlagsOffset = 28;
@@ -1903,7 +1933,7 @@ private:
                     letterResult.op->operands.size() != 2)
                     continue;
                 int32_t ch = 0;
-                if (!oneChar(constant, &ch)) continue;
+                if (!oneChar(constant, &ch) || !caseInvariantAscii(ch)) continue;
                 emitLetterEqFast(letterResult.op->operands[0],
                                  letterResult.op->operands[1], ch);
                 emitted = true;
