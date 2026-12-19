@@ -331,6 +331,21 @@ void testSharedYieldChain() {
 }
 
 void testBroadcastYieldChain() {
+    // この fixture は fiber chain 機構の検証が目的。`repeat{append}` が
+    // GPU 並列ループとして抽出されると gpuProgs 付きスクリプトは
+    // 並列バッチ対象から外れ、chain が構成されないため無効化する。
+    struct GpuOffEnv {
+        bool had = std::getenv("XYO_GPU") != nullptr;
+        std::string prev;
+        GpuOffEnv() {
+            if (had) prev = std::getenv("XYO_GPU");
+            setenv("XYO_GPU", "0", 1);
+        }
+        ~GpuOffEnv() {
+            if (had) setenv("XYO_GPU", prev.c_str(), 1);
+            else unsetenv("XYO_GPU");
+        }
+    } gpuOff;
     Runtime rt;
     std::string stage = target("Stage", "{}", true);
     const auto listAt = stage.find("\"items\":[\"items\",[]]");

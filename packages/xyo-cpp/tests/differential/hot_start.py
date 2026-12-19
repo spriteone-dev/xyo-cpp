@@ -30,7 +30,7 @@ def run(
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.update(
-        XYO_SEED="1618", SDL_VIDEODRIVER="offscreen",
+        XYO_SEED="1618", SDL_VIDEODRIVER=os.environ.get("XYO_TEST_SDL_VIDEODRIVER", "offscreen"),
         SDL_RENDER_DRIVER="opengl", SDL_AUDIODRIVER="dummy",
     )
     if env_extra:
