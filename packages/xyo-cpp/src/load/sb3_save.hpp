@@ -7,12 +7,13 @@
 #include <string>
 #include <vector>
 
+#include "../core/json.hpp"
+
 namespace xyo {
 
 struct Runtime;
 class Blocks;
 class Target;
-struct JsonValue;
 
 struct Sb3SaveResult {
     bool ok = false;

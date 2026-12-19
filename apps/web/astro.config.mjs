@@ -36,7 +36,12 @@ export default defineConfig({
       sidebar: [
         {
           label: 'xyo-mir',
-          items: [{ slug: 'mir', label: 'Overview' }, 'mir/getting-started'],
+          items: [
+            { slug: 'mir', label: 'Overview' },
+            'mir/getting-started',
+            'mir/architecture',
+            'mir/api',
+          ],
         },
         { label: 'はじめに', items: ['vm/getting-started', 'vm/installation', 'vm/benchmarks'] },
         { label: 'Playground', link: '/vm/playground/' },

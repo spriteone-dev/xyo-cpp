@@ -202,6 +202,7 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
         for (SStr* s : keepAlive) g.markPtr(s);
     });
 
+    mlir::ensureRuntimeEvalHooks();
     size_t totalScripts = 0;
     for (Target* t : rt.targets)
         if (t && t->blocks && t->isOriginal)
@@ -246,7 +247,8 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
             mlir::PassStats stats;
             mlir::runStandardPipeline(m, &stats);
             if (!mlir::verify(m, &errors)) continue;
-            for (SStr* s : m.pinnedStrings) keepAlive.push_back(s);
+            for (void* s : m.pinnedStrings)
+                keepAlive.push_back(static_cast<SStr*>(s));
 
             // AOT モード: ExecMem は使わず生コード + relocation を得る。
             ExecMem scratch;

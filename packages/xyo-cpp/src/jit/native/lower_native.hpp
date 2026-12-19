@@ -8,15 +8,7 @@
 
 #include "exec_mem.hpp"
 #include "aot_emit.hpp"
-
-namespace xyo::mlir {
-class Module;
-struct Block;
-struct Op;
-struct Region;
-struct Value;
-struct Type;
-} // namespace xyo::mlir
+#include "../../mlir/ir.hpp" // xyo::mlir::Module 等（xyo-mir dialect への転送）
 
 namespace xyo::native {
 

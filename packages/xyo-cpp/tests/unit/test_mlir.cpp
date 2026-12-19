@@ -52,6 +52,7 @@ mlir::Value makeConst(mlir::Module& m, mlir::Builder& b, double d) {
 }
 
 void testIrAndPasses() {
+    mlir::ensureRuntimeEvalHooks();
     mlir::Module m;
     auto* fn = m.createFunction("test_fn", {mlir::Type::ctx()});
     mlir::Builder b(m);

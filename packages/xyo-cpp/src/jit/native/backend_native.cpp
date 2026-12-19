@@ -47,6 +47,7 @@ public:
     std::unique_ptr<CompiledScript> compile(
         Thread& thread, Runtime& runtime, const Block* top, uint64_t serial,
         const ir::ScratchCompilationUnit&) override {
+        mlir::ensureRuntimeEvalHooks();
         if (!thread.target || !top) return {};
         Blocks* blocks = thread.blockContainer;
         if (!blocks) return {};
@@ -147,7 +148,8 @@ public:
         if (const char* dump = std::getenv("XYO_NATIVE_DUMP");
             dump && dump[0] == '1')
             std::fprintf(stderr, "%s\n", m.print().c_str());
-        for (SStr* s : m.pinnedStrings) pinned.strings.push_back(s);
+        for (void* s : m.pinnedStrings)
+            pinned.strings.push_back(static_cast<SStr*>(s));
 
 #if defined(__EMSCRIPTEN__)
         // Emscripten では x86-64 機械語を実行できないため、native backend
@@ -258,6 +260,7 @@ public:
     std::shared_ptr<wasm::HotCode> compileProcedure(
         Thread& thread, Runtime& runtime, Blocks& blocks,
         const std::string& proccode, uint64_t serial) override {
+        mlir::ensureRuntimeEvalHooks();
 #if !defined(__EMSCRIPTEN__)
         (void)thread; (void)runtime; (void)blocks; (void)proccode; (void)serial;
         return {};
@@ -304,7 +307,8 @@ public:
         mlir::PassStats stats;
         mlir::runStandardPipeline(m, &stats);
         if (!mlir::verify(m, &errors)) return {};
-        for (SStr* s : m.pinnedStrings) pinned.strings.push_back(s);
+        for (void* s : m.pinnedStrings)
+            pinned.strings.push_back(static_cast<SStr*>(s));
         native::NativeWasmLowered optimized =
             native::lowerNativeWasm(m, entryName);
         native::NativeWasmLowered lowered =

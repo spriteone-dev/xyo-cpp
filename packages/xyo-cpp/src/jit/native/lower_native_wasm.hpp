@@ -7,9 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace xyo::mlir {
-class Module;
-}
+#include "../../mlir/ir.hpp" // xyo::mlir::Module（xyo-mir dialect への転送）
 
 namespace xyo::native {
 

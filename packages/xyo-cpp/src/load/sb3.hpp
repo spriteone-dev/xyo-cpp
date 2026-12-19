@@ -5,12 +5,13 @@
 #include <string>
 #include <vector>
 
+#include "../core/json.hpp"
+#include "zip.hpp"
+
 namespace xyo {
 
 struct Runtime;
 struct Target;
-struct JsonValue;
-class ZipReader;
 
 struct Sb3LoadResult {
     bool ok = false;

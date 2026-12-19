@@ -26,6 +26,98 @@
 #include "ir.hpp"
 
 namespace xyo::mlir {
+
+#if defined(XYO_JIT)
+// 実行時ヘルパ（src/jit/rt.cpp / rt_blocks.cpp）。旧 passes.cpp の
+// 定数畳み込みが直接呼んでいたものと同一関数にフックすることで、
+// fold 結果と実行結果を bit 一致させる。
+extern "C" {
+uint64_t xyo_add(uint64_t, uint64_t);
+uint64_t xyo_sub(uint64_t, uint64_t);
+uint64_t xyo_mul(uint64_t, uint64_t);
+uint64_t xyo_div(uint64_t, uint64_t);
+uint64_t xyo_mod(uint64_t, uint64_t);
+int32_t xyo_lt(uint64_t, uint64_t);
+int32_t xyo_gt(uint64_t, uint64_t);
+int32_t xyo_eq(uint64_t, uint64_t);
+int32_t xyo_truthy(uint64_t);
+double xyo_to_num(uint64_t);
+int32_t xyo_int_exact_ok(uint64_t, int32_t);
+uint64_t xyo_num(double);
+double xyo_round(double);
+uint64_t xyo_join(uint64_t, uint64_t);
+}
+#endif
+
+namespace {
+
+// 旧 ir.cpp の intLiteralBits（SStr を読む版）をそのままフック化したもの。
+// xyo-mir の純粋既定実装はヒープ文字列を読めないため、ホスト側で
+// 実ランタイムの文字列表現により正準形まで判定する。
+bool runtimeIntLiteralBits(uint64_t bits, int64_t* out) {
+    if (!out) return false;
+    const xyo::Value v{bits};
+    if (v.isString()) {
+        // 空文字列は asStrPtr() が null を返す。数値 0 だが文字列読みが
+        // 変わる (""/"0") ため対象外。
+        const xyo::SStr* s = v.asStrPtr();
+        if (!s) return false;
+        double d = xyo::cast::toNumberOrNaN(v);
+        if (d != d || d < -2147483648.0 || d > 2147483647.0) return false;
+        if (std::trunc(d) != d) return false;
+        // 正準形のみ（印字して戻るもの）。"1" は可、"1.0" は不可。
+        if (xyo::jsnum::toString16(d) != std::u16string(s->view()))
+            return false;
+        *out = static_cast<int64_t>(d);
+        return true;
+    }
+    double d;
+    std::memcpy(&d, &bits, sizeof(d));
+    // 素の double（タグ域 < kNan）。NaN・非有限・非整数・範囲外を弾く。
+    if (bits >= static_cast<uint64_t>(xyo::val::kNan)) {
+        // kNan そのもの（NaN）は不可。kNan より大きいタグ値は非数値。
+        return false;
+    }
+    if (d != d || d < -2147483648.0 || d > 2147483647.0) return false;
+    if (std::trunc(d) != d) return false;
+    *out = static_cast<int64_t>(d);
+    return true;
+}
+
+} // namespace
+
+void ensureRuntimeEvalHooks() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+#if defined(XYO_JIT)
+        xyo::mir::dialect::EvalHooks hooks;
+        hooks.add = &xyo_add;
+        hooks.sub = &xyo_sub;
+        hooks.mul = &xyo_mul;
+        hooks.div = &xyo_div;
+        hooks.mod = &xyo_mod;
+        hooks.lt = &xyo_lt;
+        hooks.gt = &xyo_gt;
+        hooks.eq = &xyo_eq;
+        hooks.truthy = &xyo_truthy;
+        hooks.to_num = &xyo_to_num;
+        hooks.int_exact_ok = &xyo_int_exact_ok;
+        hooks.num = &xyo_num;
+        hooks.round = &xyo_round;
+        hooks.join = &xyo_join;
+        hooks.int_literal_bits = &runtimeIntLiteralBits;
+        xyo::mir::dialect::setEvalHooks(hooks);
+#else
+        // JIT 無しビルドでは純粋既定フックを保ち、文字列対応の
+        // int_literal_bits だけ差し替える（xyo_* は存在しない）。
+        xyo::mir::dialect::EvalHooks hooks =
+            xyo::mir::dialect::getEvalHooks();
+        hooks.int_literal_bits = &runtimeIntLiteralBits;
+        xyo::mir::dialect::setEvalHooks(hooks);
+#endif
+    });
+}
+
 namespace {
 const xyo::Block* resolveInputBlock(const Blocks& blocks,
                                     const xyo::Block& parent, const char* name) {
@@ -169,6 +261,7 @@ bool blockNumericExpr(const Blocks& tb, const xyo::Block* b,
 /// 変数とリストの「常に数値」を不動点で求める。
 void computeNumericTypes(Runtime& runtime, Target* target, Blocks* blocks,
                          Module& m) {
+    ensureRuntimeEvalHooks();
     static const bool off = [] {
         const char* e = std::getenv("XYO_MLIR_NONUMTYPE");
         return e && e[0] == '1';
@@ -291,6 +384,7 @@ void computeNumericTypes(Runtime& runtime, Target* target, Blocks* blocks,
 
 void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
                            Module& m) {
+    ensureRuntimeEvalHooks();
     static const bool noInt = [] {
         const char* e = std::getenv("XYO_MLIR_NOINT");
         return e && e[0] == '1';
@@ -565,10 +659,12 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
 /// 実体はこのファイルの computeIntEligibility/computeNumericTypes。
 void computeIntEligibilityForBackend(Runtime& runtime, Target* target,
                                      Blocks* blocks, Module& m) {
+    ensureRuntimeEvalHooks();
     computeIntEligibility(runtime, target, blocks, m);
 }
 void computeNumericTypesForBackend(Runtime& runtime, Target* target,
                                    Blocks* blocks, Module& m) {
+    ensureRuntimeEvalHooks();
     computeNumericTypes(runtime, target, blocks, m);
 }
 

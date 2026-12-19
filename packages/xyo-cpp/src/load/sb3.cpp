@@ -20,6 +20,8 @@
 #include "../model/variable.hpp"
 #include "zip.hpp"
 
+#include <xyo_mir/sb3_parser.hpp>
+
 namespace xyo {
 
 namespace {
@@ -851,71 +853,57 @@ void loadMonitor(Runtime& runtime, const JsonValue& monitorData,
 
 /// TurboWarp プロジェクトオプション（` // _twconfig_` で終わる行を
 /// 持つステージ/スプライトのコメント）を Runtime へ適用する。
-/// runtime.js の findProjectOptionsComment/parseStoredProjectOptions
-/// 相当。ターゲットやモニタのロードより先に呼ぶこと。
+/// コメント行の探索・JSON 解釈は xyo-mir の parseSb3Json（tw_options）へ
+/// 委譲し、Runtime への反映規則だけをここに残す（従来どおり最初に
+/// 見つかった設定コメントのみ）。// _twconfig_ を含むコメントが無い
+/// 通常プロジェクトでは mir 側の全プロジェクト解析を行わない。
+/// ターゲットやモニタのロードより先に呼ぶこと。
 void applyTwProjectOptions(Runtime& runtime,
                            const std::vector<const JsonValue*>& targetObjs) {
     static constexpr std::string_view kMagic = " // _twconfig_";
+    bool hasTwComment = false;
     for (const JsonValue* targetObj : targetObjs) {
-        const JsonValue& tobj = *targetObj;
         for (const auto& [cid, comment] :
-                 tobj.get("comments").asObject()) {
-            const std::string& text = comment.get("text").asString();
-            if (text.find(kMagic) == std::string::npos) continue;
-            // マジックで終わる行を探し、その手前を JSON として読む
-            std::string_view jsonText;
-            size_t pos = 0;
-            while (pos <= text.size()) {
-                size_t nl = text.find('\n', pos);
-                size_t end =
-                    nl == std::string::npos ? text.size() : nl;
-                std::string_view line(text.data() + pos, end - pos);
-                if (line.size() >= kMagic.size() &&
-                    line.substr(line.size() - kMagic.size()) == kMagic) {
-                    jsonText =
-                        line.substr(0, line.size() - kMagic.size());
-                    break;
-                }
-                if (nl == std::string::npos) break;
-                pos = nl + 1;
+                 targetObj->get("comments").asObject()) {
+            (void)cid;
+            if (comment.get("text").asString().find(kMagic) !=
+                std::string::npos) {
+                hasTwComment = true;
+                break;
             }
-            JsonValue opt =
-                jsonText.empty() ? JsonValue() : jsonParse(jsonText);
-            if (!opt.isObject()) continue;
-
-            // framerate: setFramerate（>250→250、<0→1、0=垂直同期相当）
-            if (opt.get("framerate").isNumber()) {
-                double f = opt.get("framerate").asNumber();
-                if (f > 250) f = 250;
-                if (f < 0) f = 1;
-                runtime.currentStepTime =
-                    f == 0 ? 1000.0 / 60.0 : 1000.0 / f;
-            }
-            if (opt.get("turbo").asBool()) runtime.turboMode = true;
-            if (opt.get("interpolation").asBool())
-                runtime.interpolationEnabled = true;
-            // runtimeOptions: maxClones/miscLimits/fencing
-            const JsonValue& ro = opt.get("runtimeOptions");
-            if (ro.get("maxClones").isNumber())
-                runtime.maxClones = int(ro.get("maxClones").asNumber());
-            if (ro.get("miscLimits").isBool())
-                runtime.miscLimits = ro.get("miscLimits").asBool();
-            if (ro.get("fencing").isBool())
-                runtime.fencing = ro.get("fencing").asBool();
-            // +parsed.width || stageWidth（0/非数値は既定値のまま）
-            auto optNum = [](const JsonValue& v) -> double {
-                if (v.isNumber()) return v.asNumber();
-                if (v.isString())
-                    return std::strtod(v.asString().c_str(), nullptr);
-                return 0.0;
-            };
-            double w = optNum(opt.get("width"));
-            double h = optNum(opt.get("height"));
-            if (w > 0) runtime.stageWidth = int(w);
-            if (h > 0) runtime.stageHeight = int(h);
-            return;   // TW: 最初に見つかった設定コメントのみ
         }
+        if (hasTwComment) break;
     }
+    if (!hasTwComment) return;
+
+    JsonObject rootObj;
+    JsonArray targets;
+    targets.reserve(targetObjs.size());
+    for (const JsonValue* targetObj : targetObjs)
+        targets.push_back(*targetObj);
+    rootObj["targets"] = JsonValue(std::move(targets));
+    auto project =
+        mir::parseSb3Json(JsonValue(std::move(rootObj)), "project");
+    if (!project) return;
+    const mir::Sb3TwOptions& opt = project->tw_options;
+
+    // framerate: setFramerate（>250→250、<0→1、0=垂直同期相当）
+    if (opt.framerate) {
+        double f = double(*opt.framerate);
+        if (f > 250) f = 250;
+        if (f < 0) f = 1;
+        runtime.currentStepTime = f == 0 ? 1000.0 / 60.0 : 1000.0 / f;
+    }
+    if (opt.turbo && *opt.turbo) runtime.turboMode = true;
+    if (opt.interpolation && *opt.interpolation)
+        runtime.interpolationEnabled = true;
+    // runtimeOptions: maxClones/miscLimits/fencing
+    if (opt.max_clones) runtime.maxClones = int(*opt.max_clones);
+    if (opt.misc_limits) runtime.miscLimits = *opt.misc_limits;
+    if (opt.fencing) runtime.fencing = *opt.fencing;
+    // +parsed.width || stageWidth（0/非数値は既定値のまま、mir 側で判定済み）
+    if (opt.width) runtime.stageWidth = *opt.width;
+    if (opt.height) runtime.stageHeight = *opt.height;
 }
 
 // Both raw-JSON imports and the ZIP entry loader use the same parsed tree.
@@ -1063,21 +1051,17 @@ Sb3LoadResult loadSb3File(Runtime& runtime, const uint8_t* data,
         result.error = "zip open failed";
         return result;
     }
-    const ZipEntry* pj = zip.find("project.json");
-    if (!pj) {
-        result.error = "project.json not found";
+    // project.json の抽出は xyo-mir へ委譲（zip はアセット用に保持）。
+    std::string jsonText;
+    if (!mir::extractProjectJsonFromBytes(data, size, jsonText)) {
+        result.error = !zip.find("project.json")
+                           ? "project.json not found"
+                           : "project.json extract failed";
         return result;
     }
-    std::vector<uint8_t> jsonData;
-    if (!zip.extract(*pj, jsonData)) {
-        result.error = "project.json extract failed";
-        return result;
-    }
-    // Scratch 2.0 (.sb2) は objName+children スキーマ — sb2 ローダへ
-    JsonValue peek = jsonParse(
-        std::string_view(reinterpret_cast<const char*>(jsonData.data()),
-                         jsonData.size()));
-    if (peek.isObject() && peek.has("objName") && !peek.has("targets")) {
+    JsonValue peek = jsonParse(jsonText);
+    // Scratch 2.0 (.sb2) 形式の判定も xyo-mir へ委譲 — sb2 ローダへ
+    if (mir::isSb2Json(peek)) {
         return loadSb2(runtime, peek, &zip);
     }
     return loadSb3Parsed(runtime, peek, &zip, false);

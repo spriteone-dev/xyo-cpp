@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <deque>
 #include <unordered_set>
 
 #include "../core/cast.hpp"
@@ -19,6 +18,8 @@
 #include "../rt/runtime_helpers.hpp"
 #include "sb2_specmap.hpp"
 #include "zip.hpp"
+
+#include <xyo_mir/sb2_parser.hpp>
 
 namespace xyo {
 
@@ -61,62 +62,11 @@ std::string toU8(const JsonValue& v) {
 }
 
 Value toValue(const JsonValue& v) {
-    if (v.isNumber()) return Value::num(v.asNumber());
-    if (v.isBool()) return Value::boolean(v.asBool());
-    return Value::string(SStr::create(toU16(v)));
-}
-
-/// proccode の %n %s %b を走査して inputN 名の arg spec を生成
-/// （JS: procCode.split(/(?=[^\d]%[nbs])/) → trim → '%'始まりのみ）
-std::vector<Sb2ArgSpec> parseProcedureArgMap(const std::string& procCode) {
-    std::vector<Sb2ArgSpec> argMap;
-    argMap.push_back({nullptr, nullptr, nullptr, nullptr, nullptr}); // [0]=op
-    static std::deque<std::string> names;  // c_str 安定性のため deque
-    int inputCount = 0;
-    // split 境界 = [^\d] の直後に %[nbs] が続く位置（lookahead 相当）
-    std::vector<size_t> bounds;
-    for (size_t i = 0; i + 2 < procCode.size(); ++i) {
-        char c = procCode[i];
-        if (!(c >= '0' && c <= '9') && procCode[i + 1] == '%' &&
-            (procCode[i + 2] == 'n' || procCode[i + 2] == 's' ||
-             procCode[i + 2] == 'b')) {
-            bounds.push_back(i);
-        }
-    }
-    for (size_t bi = 0; bi <= bounds.size(); ++bi) {
-        size_t lo = bi == 0 ? 0 : bounds[bi - 1];
-        size_t hi = bi == bounds.size() ? procCode.size() : bounds[bi];
-        std::string part = procCode.substr(lo, hi - lo);
-        size_t a = part.find_first_not_of(" \t\r\n");
-        size_t b = part.find_last_not_of(" \t\r\n");
-        if (a == std::string::npos) continue;
-        part = part.substr(a, b - a + 1);
-        if (part.empty() || part[0] != '%' || part.size() < 2) continue;
-        Sb2ArgSpec arg{};
-        arg.type = "input";
-        names.push_back("input" + std::to_string(inputCount++));
-        arg.inputName = names.back().c_str();
-        char t = part[1];
-        arg.inputOp = t == 'n' ? "math_number"
-                    : t == 's' ? "text"
-                    : t == 'b' ? "boolean" : nullptr;
-        argMap.push_back(arg);
-    }
-    return argMap;
-}
-
-/// argumentids JSON: ["input0","input1",...]
-std::string parseProcedureArgIdsJson(const std::string& procCode) {
-    std::string out = "[";
-    bool first = true;
-    for (const Sb2ArgSpec& a : parseProcedureArgMap(procCode)) {
-        if (!a.inputName) continue;
-        if (!first) out += ',';
-        out += '"'; out += a.inputName; out += '"';
-        first = false;
-    }
-    out += ']';
-    return out;
+    // スカラー判定は xyo-mir の sb2FieldValue へ委譲（非スカラーは空文字列）。
+    const JsonValue fv = mir::sb2FieldValue(v);
+    if (fv.isNumber()) return Value::num(fv.asNumber());
+    if (fv.isBool()) return Value::boolean(fv.asBool());
+    return Value::string(SStr::create(toU16(fv)));
 }
 
 /// JS string[] → JSON.stringify
@@ -241,42 +191,17 @@ bool parseBlock(const JsonValue& sb2block, Sb2Ctx& ctx,
     if (!sb2block.isArray() || sb2block.asArray().empty()) return false;
     const std::string oldOpcode = sb2block.asArray()[0].asString();
 
-    const Sb2BlockSpec* meta = nullptr;
-    Sb2BlockSpec dyn;   // call 用動的 argMap
-    if (oldOpcode == "whenSensorGreaterThan") {
-        // specmap の関数エントリ: センサ名が 'video motion' → videoSensing
-        const JsonValue& sensor = sb2block.asArray().size() > 1
-            ? sb2block.asArray()[1] : JsonValue();
-        if (sensor.asString() == "video motion") {
-            dyn.opcode = "videoSensing_whenMotionGreaterThan";
-            dyn.argMap = {{nullptr, nullptr, nullptr, nullptr, nullptr},
-                          {"input", "math_number", "REFERENCE", nullptr, nullptr}};
-        } else {
-            dyn.opcode = "event_whengreaterthan";
-            dyn.argMap = {
-                {"field", nullptr, nullptr, "WHENGREATERTHANMENU", nullptr},
-                {"input", "math_number", "VALUE", nullptr, nullptr}};
-        }
-        meta = &dyn;
-    } else {
-        auto it = sb2SpecMap().find(oldOpcode);
-        if (it == sb2SpecMap().end()) return false;  // 未知 op はスキップ
-        meta = &it->second;
-    }
+    // opcode 正規化（whenSensorGreaterThan の分岐・call の procCode から
+    // の argMap 動的生成を含む）は xyo-mir の normalizeSb2OpSpec へ委譲。
+    // 未知 op は opcode == nullptr で返り、従来どおりスキップする。
+    Sb2BlockSpec dyn = mir::normalizeSb2OpSpec(oldOpcode, &sb2block);
+    if (!dyn.opcode) return false;
+    const Sb2BlockSpec* meta = &dyn;
 
     out.block.id = uidSeq();
     out.block.opcode = meta->opcode;
 
     const Sb2ArgSpec* parentExpectedArg = st.expectedArg;
-
-    // call は procCode から argMap を動的生成
-    if (oldOpcode == "call") {
-        dyn = *meta;
-        dyn.argMap = parseProcedureArgMap(
-            sb2block.asArray().size() > 1
-                ? sb2block.asArray()[1].asString() : "");
-        meta = &dyn;
-    }
 
     const auto& arr = sb2block.asArray();
     for (size_t i = 0; i < meta->argMap.size(); ++i) {
@@ -463,7 +388,7 @@ bool parseBlock(const JsonValue& sb2block, Sb2Ctx& ctx,
         m.attrs["proccode"] = procCode;
         m.attrs["argumentnames"] =
             arr.size() > 2 ? strArrayJson(arr[2]) : "[]";
-        m.attrs["argumentids"] = parseProcedureArgIdsJson(procCode);
+        m.attrs["argumentids"] = mir::sb2ProcedureArgIdsJson(procCode);
         m.attrs["argumentdefaults"] =
             arr.size() > 3 ? valArrayJson(arr[3]) : "[]";
         bool warp = arr.size() > 4 && arr[4].isBool() && arr[4].asBool();
@@ -475,7 +400,7 @@ bool parseBlock(const JsonValue& sb2block, Sb2Ctx& ctx,
         m.tagName = "mutation";
         m.attrs["proccode"] =
             arr.size() > 1 ? arr[1].asString() : "";
-        m.attrs["argumentids"] = parseProcedureArgIdsJson(
+        m.attrs["argumentids"] = mir::sb2ProcedureArgIdsJson(
             arr.size() > 1 ? arr[1].asString() : "");
         out.block.mutation = std::move(m);
     } else if (oldOpcode == "getParam") {
@@ -514,8 +439,8 @@ void parseMonitorObject(Runtime& rt, const JsonValue& object,
         cmd = "contentsOfList:";
         param = object.get("listName");
     }
-    auto specIt = sb2SpecMap().find(cmd);
-    if (specIt == sb2SpecMap().end()) return;
+    auto specIt = mir::sb2SpecMap().find(cmd);
+    if (specIt == mir::sb2SpecMap().end()) return;
     const std::string opcode = specIt->second.opcode;
     std::string extId;
     {

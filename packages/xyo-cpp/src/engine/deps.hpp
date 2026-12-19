@@ -17,7 +17,10 @@
 #include <cstdint>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+#include <xyo_mir/deps.hpp>
 
 namespace xyo {
 
@@ -139,16 +142,15 @@ VariableUsage analyzeVariableUsage(Runtime& rt);
 // --- 衝突グラフ -----------------------------------------------------------
 
 /// バッチ内スレッドの依存グラフ。ノード = バッチ内 index。
-struct DepGraph {
-    size_t n = 0;
-    std::vector<std::vector<size_t>> adj;    // 無向衝突辺
+/// `n` / `adj` / `groups()` は xyo-mir の ConflictGraph から継承する
+/// （`using DepGraph = ConflictGraph` は sequencer.hpp の
+/// `struct DepGraph;` 前方宣言と衝突するため継承で受ける）。
+/// `edges` / `edgeLabels` は MIR 側に無い DOT 用のエッジ理由で、
+/// 従来 API のまま保持する。
+struct DepGraph : xyo::mir::analysis::ConflictGraph {
     /// エッジ理由（DOT 用）— (i,j) i<j のキー説明リスト
     std::vector<std::pair<size_t, size_t>> edges;
     std::vector<std::string> edgeLabels;
-
-    /// 衝突辺で union-find → 連結成分ごとのスレッド列（バッチ内 index 順）。
-    /// 返り値: グループ配列（各グループはバッチ順 = spawn 順を保持）
-    std::vector<std::vector<size_t>> groups() const;
 };
 
 /// バッチ内スレッド群の衝突グラフを構築（O(n²) ペア判定、n は小さい前提）

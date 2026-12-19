@@ -566,13 +566,14 @@ VariableUsage analyzeVariableUsage(Runtime& rt) {
 
 DepGraph buildDepGraph(const std::vector<const AccessSet*>& sets) {
     DepGraph g;
-    g.n = sets.size();
-    g.adj.resize(g.n);
+    static_cast<xyo::mir::analysis::ConflictGraph&>(g) =
+        xyo::mir::analysis::buildConflictGraph(
+            sets.size(), [&sets](size_t i, size_t j) {
+                return sets[i]->conflicts(*sets[j]);
+            });
     for (size_t i = 0; i < g.n; ++i) {
-        for (size_t j = i + 1; j < g.n; ++j) {
-            if (!sets[i]->conflicts(*sets[j])) continue;
-            g.adj[i].push_back(j);
-            g.adj[j].push_back(i);
+        for (size_t j : g.adj[i]) {
+            if (j <= i) continue;
             g.edges.emplace_back(i, j);
             // 衝突キーの説明（先頭 3 件）
             std::string lbl;
@@ -602,26 +603,8 @@ DepGraph buildDepGraph(const std::vector<const AccessSet*>& sets) {
 std::vector<std::vector<size_t>> buildDepGroups(
     const std::vector<const AccessSet*>& sets) {
     const size_t n = sets.size();
-    std::vector<size_t> parent(n), rank(n, 0);
-    for (size_t i = 0; i < n; ++i) parent[i] = i;
-    auto find = [&](size_t x) {
-        while (parent[x] != x) {
-            parent[x] = parent[parent[x]];
-            x = parent[x];
-        }
-        return x;
-    };
-    auto unite = [&](size_t a, size_t b) {
-        a = find(a);
-        b = find(b);
-        if (a == b) return;
-        if (rank[a] < rank[b]) {
-            parent[a] = b;
-        } else {
-            parent[b] = a;
-            if (rank[a] == rank[b]) ++rank[a];
-        }
-    };
+    xyo::mir::analysis::UnionFind uf(n);
+    auto unite = [&uf](size_t a, size_t b) { uf.unite(a, b); };
 
     // A key with a writer connects all of its writers and readers. One
     // writer anchor therefore preserves the full graph's components without
@@ -641,65 +624,16 @@ std::vector<std::vector<size_t>> buildDepGroups(
         }
     }
 
-    // Stable first-member order, independent of hash iteration/union roots.
-    std::vector<size_t> component(n, n);
-    std::vector<std::vector<size_t>> out;
-    for (size_t i = 0; i < n; ++i) {
-        size_t root = find(i);
-        if (component[root] == n) {
-            component[root] = out.size();
-            out.emplace_back();
-        }
-        out[component[root]].push_back(i);
-    }
-    return out;
-}
-
-std::vector<std::vector<size_t>> DepGraph::groups() const {
-    // union-find
-    std::vector<size_t> par(n);
-    for (size_t i = 0; i < n; ++i) par[i] = i;
-    auto find = [&](size_t x) {
-        while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; }
-        return x;
-    };
-    for (size_t i = 0; i < n; ++i)
-        for (size_t j : adj[i]) {
-            size_t a = find(i), b = find(j);
-            if (a != b) par[a] = b;
-        }
-    // バッチ順を保って成分にまとめる
-    std::unordered_map<size_t, size_t> comp;
-    std::vector<std::vector<size_t>> out;
-    for (size_t i = 0; i < n; ++i) {
-        size_t r = find(i);
-        auto it = comp.find(r);
-        if (it == comp.end()) {
-            comp[r] = out.size();
-            out.push_back({i});
-        } else {
-            out[it->second].push_back(i);
-        }
-    }
-    return out;
+    // Stable first-member order, independent of hash iteration/union roots
+    // (UnionFind::components sorts members and components by first member).
+    return uf.components();
 }
 
 std::string depGraphToDot(const DepGraph& g,
                           const std::vector<std::string>& names) {
-    std::string s = "digraph deps {\n  rankdir=LR;\n";
-    for (size_t i = 0; i < g.n; ++i) {
-        s += "  n" + std::to_string(i) + " [label=\"";
-        s += std::to_string(i) + ": ";
-        for (char c : names[i]) s += (c == '"' || c == '\\') ? ' ' : c;
-        s += "\"];\n";
-    }
-    for (size_t e = 0; e < g.edges.size(); ++e) {
-        auto [a, b] = g.edges[e];
-        s += "  n" + std::to_string(a) + " -> n" + std::to_string(b) +
-             " [dir=none,label=\"" + g.edgeLabels[e] + "\"];\n";
-    }
-    s += "}\n";
-    return s;
+    return xyo::mir::analysis::conflictGraphToLabeledDigraphDot(
+        static_cast<const xyo::mir::analysis::ConflictGraph&>(g), names,
+        g.edges, g.edgeLabels, "deps");
 }
 
 } // namespace xyo

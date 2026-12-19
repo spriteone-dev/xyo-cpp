@@ -83,6 +83,7 @@ bool tryEmitScript(llvm::Module& mod, llvm::LLVMContext& lc,
                    std::vector<std::string>& pendingFnNames,
                    std::map<std::string, std::string>& procNameMap,
                    AotEmit* aot) {
+    ensureRuntimeEvalHooks();
     if (!isEnabled()) return false;
     if (!blocks || !target) return false;
     // ブロック数カウント実行（xyo test の assert 等）は既存 codegen が
@@ -180,7 +181,8 @@ bool tryEmitScript(llvm::Module& mod, llvm::LLVMContext& lc,
     }
 
     // pass がコンパイル時に作った文字列は JIT が使うので GC から守る。
-    for (SStr* s : m.pinnedStrings) pinned.strings.push_back(s);
+    for (void* s : m.pinnedStrings)
+        pinned.strings.push_back(static_cast<SStr*>(s));
 
     const std::string text = m.print();
     if (const char* dump = std::getenv("XYO_MLIR_DUMP"); truthful(dump)) {

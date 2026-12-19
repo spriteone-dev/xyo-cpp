@@ -216,7 +216,7 @@ if(NOT XYO_NUM_TO_STR_DRAGONBOX)
 endif()
 # LLVM 非依存バックエンドでは MLIR の LLVM lowering 層（frontend.cpp /
 # lower_llvm.cpp）をコンパイルしない。frontend_analysis.cpp /
-# scratch_build.cpp / ir.cpp / passes.cpp は LLVM フリーで残る。
+# scratch_build.cpp（および xyo-mir 側の dialect IR/passes）は LLVM フリーで残る。
 if(XYO_JIT AND NOT XYO_JIT_BACKEND STREQUAL "llvm")
   list(REMOVE_ITEM XYO_CORE_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/src/mlir/frontend.cpp"
@@ -339,6 +339,24 @@ if(XYO_WASM_EXT)
   target_compile_definitions(xyo PUBLIC XYO_WASM_EXT=1)
   target_include_directories(xyo PRIVATE third_party/wasm3/source)
 endif()
+
+# --- xyo-mir: 独立パーサー・構造化 IR・最適化・解析ライブラリ（monorepo: packages/xyo-mir）---
+set(XYO_MIR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xyo-mir" CACHE PATH
+    "xyo-mir standalone C++20 library source directory")
+if(NOT EXISTS "${XYO_MIR_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR "xyo-mir package not found at ${XYO_MIR_DIR}")
+endif()
+set(XYO_MIR_BUILD_CLI OFF CACHE BOOL "Build standalone xyo-mir CLI binary" FORCE)
+set(XYO_MIR_BUILD_TESTS OFF CACHE BOOL "Build xyo-mir unit test suite" FORCE)
+set(XYO_MIR_NO_EXCEPTIONS ON CACHE BOOL "Build xyo-mir with -fno-exceptions -fno-rtti" FORCE)
+if(XYO_JSON_YYJSON)
+  set(XYO_MIR_JSON_YYJSON ON CACHE BOOL "Use system yyjson for JSON parsing" FORCE)
+else()
+  set(XYO_MIR_JSON_YYJSON OFF CACHE BOOL "Use system yyjson for JSON parsing" FORCE)
+endif()
+add_subdirectory("${XYO_MIR_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/xyo-mir")
+target_link_libraries(xyo PUBLIC xyo::mir)
+message(STATUS "xyo-mir: enabled (${XYO_MIR_DIR})")
 
 # --- Project SAIKYO FP 解析ライブラリ（monorepo: packages/saikyo-fp）---
 # ヘッダオンリーだが例外を多用するため、-fno-exceptions の xyo 本体とは別に

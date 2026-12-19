@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "ir.hpp" // xyo::mlir::Module（xyo-mir dialect への転送）
+
 namespace llvm {
 class LLVMContext;
 class Module;
@@ -50,8 +52,6 @@ bool tryEmitScript(llvm::Module& mod, llvm::LLVMContext& lc,
 
 /// テスト用: 直近に生成した MLIR テキストを返す。
 std::string lastDump();
-
-class Module;
 
 /// 型推論・整数適格解析（frontend.cpp 内部処理の公開版）。
 /// LLVM 非依存バックエンド（src/jit/native/backend_native.cpp）が使う。
