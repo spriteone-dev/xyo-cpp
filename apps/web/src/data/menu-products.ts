@@ -14,10 +14,12 @@ export interface MenuProduct {
 
 export const menuProducts: MenuProduct[] = [
   { id: 'xyo', label: 'xyo', logo: 'paw', href: '/', mono: true },
+  { id: 'plus', label: 'xyo+', logo: 'xyo-plus', href: '/plus' },
   { id: 'editor', label: 'editor', logo: 'editor' },
   { id: 'cpp', label: 'cpp', logo: 'vm', href: '/vm' },
   { id: 'blocks', label: 'blocks', logo: 'blocks', href: '/blocks' },
   { id: 'mir', label: 'mir', logo: 'analyzer', href: '/mir' },
+  { id: 'optimizer', label: 'optimizer', logo: 'optimizer', href: '/optimizer' },
   { id: 'lint', label: 'lint', logo: 'lint' },
   { id: 'fmt', label: 'fmt', logo: 'xyo-fmt' },
 ]

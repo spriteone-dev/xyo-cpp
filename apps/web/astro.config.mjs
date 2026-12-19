@@ -35,6 +35,20 @@ export default defineConfig({
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/pnsk-lab/vm' }],
       sidebar: [
         {
+          label: 'xyo-optimizer',
+          items: [
+            { slug: 'optimizer', label: 'Overview' },
+            'optimizer/getting-started',
+            'optimizer/passes',
+            'optimizer/api',
+            'optimizer/cli',
+          ],
+        },
+        {
+          label: 'xyo+',
+          items: [{ slug: 'plus', label: 'Overview' }, 'plus/getting-started', 'plus/cli', 'plus/launcher'],
+        },
+        {
           label: 'xyo-mir',
           items: [
             { slug: 'mir', label: 'Overview' },

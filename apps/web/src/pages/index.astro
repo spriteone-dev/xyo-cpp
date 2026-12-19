@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css';
+import { menuProducts } from '../data/menu-products';
 import Header from '../components/Header.astro';
 import ProductVisual from '../components/ProductVisual.astro';
 import ProductLogo from '../components/ProductLogo.astro';
@@ -11,17 +12,19 @@ const layers = [
   { name: 'share', caption: 'Let it grow', symbol: '↗', color: 'text-[#83e7de]', top: 'top-[235px] z-10 bg-[linear-gradient(145deg,#74eddf,#268e9d)]' },
 ];
 const products: { id: string; name: string; title: string; description: string; kind: string; href?: string; github?: string; website?: string; comingSoon?: boolean }[] = [
+  { id: 'xyo-plus', name: 'xyo+', title: 'The Scratch toolchain', description: 'The unified xyo CLI and launcher from packages/plus. Run Scratch projects from the terminal, or launch them in the desktop app.', kind: 'plus', href: '/plus' },
   { id: 'xyo-editor', name: 'xyo-editor', title: 'The next-generation editor', description: 'A new space for your next idea. Bring your Scratch projects to life, one block at a time.', kind: 'editor', github: 'https://github.com/pnsk-lab/xyo-editor' },
   { id: 'xyo-cpp', name: 'xyo-cpp', title: 'The fastest VM in Scratch', description: 'Keep your ideas moving. A virtual machine built around one thing: making Scratch run faster.', kind: 'cpp', href: '/vm', github: 'https://github.com/pnsk-lab/xyo-cpp' },
   { id: 'xyo-blocks', name: 'xyo-blocks', title: 'The Fastest Renderer of Blocks', description: 'Render thousands of Scratch blocks without missing a frame. Built from the ground up for crisp visuals and instant interaction.', kind: 'blocks', href: '/blocks' },
+  { id: 'xyo-mir', name: 'xyo-mir', title: 'Inside a Scratch script', description: 'Turn Scratch blocks into an intermediate representation. Trace control flow, inspect variable access, and see how scripts depend on each other.', kind: 'mir', href: '/mir/' },
+  { id: 'xyo-optimizer', name: 'xyo-optimizer', title: 'Smaller Scratch projects', description: 'Trim unused assets and compact your scripts. Share a smaller .sb3 that still opens in Scratch.', kind: 'optimizer', href: '/optimizer/' },
   { id: 'xyo-lint', name: 'xyo-lint', title: 'The linter for Scratch', description: 'See your projects more clearly. Find the little things that stand between your blocks and your intent.', kind: 'lint', comingSoon: true },
   { id: 'xyo-fmt', name: 'xyo-fmt', title: 'The blazing fast Scratch formatter', description: 'Make room for clarity. Bring a little more order to your Scratch projects, without slowing down.', kind: 'fmt', comingSoon: true },
   { id: 'hikkaku', name: 'Hikkaku', title: 'The Scratch Compiler for AI', description: 'Connect AI and Scratch. Turn generated ideas into projects you can open, explore, and make your own.', kind: 'hikkaku', github: 'https://github.com/pnsk-lab/hikkaku', website: 'https://pnsk-lab.github.io/hikkaku' },
   { id: 'hikkaku-cloud', name: 'Hikkaku Cloud', title: 'The AI-powered Scratch Community', description: 'A place for ideas to meet. Create with AI, share what you make, and discover what comes next together.', kind: 'cloud', comingSoon: true },
 ];
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#9ff7ec]';
-const wordmark = 'whitespace-nowrap text-[32px] leading-none font-[850] tracking-[-.09em]';
-const mark = 'ml-[6px] align-top text-[18px] tracking-normal text-[#a98cff]';
+const homeProduct = menuProducts.find(product => product.id === 'xyo')!;
 const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rounded-lg border border-[#42414b] px-[17px] py-[14px] text-sm font-semibold transition-[transform,border-color,background] duration-200 hover:-translate-y-0.5 hover:border-[#ad99ff] motion-reduce:transition-none';
 ---
 <!doctype html>
@@ -88,7 +91,14 @@ const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rou
           </div>
         </section>
       </main>
-      <footer class="flex h-[110px] items-center justify-between px-10 text-xs text-[#aaa7b2] max-[680px]:gap-[15px] max-[680px]:px-6"><a class={`${wordmark} text-[27px] text-[#f6f5f8] ${focus}`} href="#top">xyo<span class={`${mark} text-[15px]`}>✳</span></a><span class="max-[680px]:hidden">The <XystheisWord variant="inline" /> Scratch Ecosystem</span><a class={focus} href="#top">Back to top ↑</a></footer>
+      <footer class="flex h-[110px] items-center justify-between px-10 text-xs text-[#aaa7b2] max-[680px]:gap-[15px] max-[680px]:px-6">
+        <a class={`inline-flex items-center gap-2 text-[27px] leading-none font-[850] tracking-[-.09em] text-[#f6f5f8] ${focus}`} href="#top">
+          <img src={`/logos/${homeProduct.logo}.svg`} width="28" height="28" alt="" class:list={[homeProduct.mono && 'brightness-0 invert']} />
+          {homeProduct.label}
+        </a>
+        <span class="max-[680px]:hidden">The <XystheisWord variant="inline" /> Scratch Ecosystem</span>
+        <a class={focus} href="#top">Back to top ↑</a>
+      </footer>
     </div>
     <script>
       const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-product-section]'));

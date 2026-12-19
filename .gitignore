@@ -5,6 +5,7 @@ build-*/
 .emcache/
 /.xyo-web-aot/
 .windeps/
+/target
 
 # --- ローカル実行生成物 ---
 .m/

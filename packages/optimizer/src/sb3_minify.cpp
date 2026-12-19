@@ -1,5 +1,5 @@
-// xyo-cpp: sb3 minify 実装。JSON と zip を直接操作する（Runtime 不要）。
-#include "sb3_minify.hpp"
+// xyo-optimizer: sb3 minify 実装。JSON と zip を直接操作する（Runtime 不要）。
+#include "xyo_optimizer/sb3_minify.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -15,16 +16,23 @@
 
 #include <zlib.h>
 
-#include "../core/fileio.hpp"
-#include "../core/json.hpp"
-#include "../engine/deps.hpp"
-#include "../engine/runtime.hpp"
-#include "../model/target.hpp"
-#include "../model/variable.hpp"
-#include "sb3.hpp"
-#include "zip.hpp"
+#include "fileio_shim.hpp"
+#include "xyo_mir/cast.hpp"
+#include "xyo_mir/json.hpp"
+#include "xyo_mir/sb3_parser.hpp"
+#include "xyo_mir/zip.hpp"
 
-namespace xyo {
+namespace xyo::optimizer {
+
+using ::xyo::mir::JsonArray;
+using ::xyo::mir::JsonObject;
+using ::xyo::mir::JsonValue;
+using ::xyo::mir::ZipEntry;
+using ::xyo::mir::ZipReader;
+using ::xyo::mir::ZipWriter;
+using ::xyo::mir::jsonParse;
+using ::xyo::mir::jsonStringify;
+using ::xyo::mir::zipShouldCompress;
 
 namespace {
 
@@ -151,16 +159,304 @@ struct VarUsageHint {
     bool precise = false;
 };
 
-VarUsageHint analyzeUsedVariables(const std::string& projectJson,
-                                  const ZipReader* zip) {
+// ---------------------------------------------------------------------------
+// 変数使用解析（parseSb3Json 上の純粋ウォーカ）
+// ---------------------------------------------------------------------------
+//
+// 対象ターゲット自身 → ステージの順で、まず宣言 id、次に名前+種別で解決する
+// （非生成）。動的参照（sensing_of）を見つけたら precise にはしない。
+struct VarUsageWalker {
+    const ::xyo::mir::Sb3Project& proj;
+    const ::xyo::mir::Sb3Target* stage = nullptr;
+    std::set<std::string> used;
+    bool dynamic = false;
+    std::set<std::string> seenProcs;
+    std::map<std::string, std::string> procDefByCode;
+
+    explicit VarUsageWalker(const ::xyo::mir::Sb3Project& p) : proj(p) {
+        for (const auto& t : proj.targets)
+            if (t.is_stage) { stage = &t; break; }
+    }
+
+    static bool parentEmpty(const ::xyo::mir::Sb3Block& b) {
+        return !b.parent.has_value() || b.parent->empty();
+    }
+    static bool startsWith(const std::string& s, const char* p) {
+        return s.rfind(p, 0) == 0;
+    }
+    static bool isStructOp(const std::string& op) {
+        return op == "control_if" || op == "control_if_else" ||
+               op == "control_repeat" || op == "control_forever" ||
+               op == "control_while" || op == "control_repeat_until" ||
+               op == "control_for_each" || op == "control_all_at_once" ||
+               op == "control_start_as_clone";
+    }
+    static bool isPureOp(const std::string& op) {
+        if (startsWith(op, "operator_")) return true;
+        if (startsWith(op, "argument_")) return true;
+        return op == "procedures_definition" ||
+               op == "procedures_prototype" ||
+               op == "procedures_declaration";
+    }
+    static bool isListReadWriteOp(const std::string& op) {
+        return op == "data_addtolist" || op == "data_deleteoflist" ||
+               op == "data_deletealloflist" || op == "data_insertatlist" ||
+               op == "data_replaceitemoflist" || op == "data_itemoflist" ||
+               op == "data_itemnumoflist" || op == "data_lengthoflist" ||
+               op == "data_listcontainsitem" || op == "data_listcontents";
+    }
+
+    const std::string* lookupByIdIn(const ::xyo::mir::Sb3Target& t,
+                                    const std::string& id) const {
+        if (id.empty()) return nullptr;
+        for (const auto& v : t.variables)
+            if (v.id == id) return &v.id;
+        for (const auto& l : t.lists)
+            if (l.id == id) return &l.id;
+        return nullptr;
+    }
+    const std::string* lookupByNameIn(const ::xyo::mir::Sb3Target& t,
+                                      const std::string& name,
+                                      bool isList) const {
+        if (name.empty()) return nullptr;
+        if (isList) {
+            for (const auto& l : t.lists)
+                if (l.name == name) return &l.id;
+        } else {
+            for (const auto& v : t.variables)
+                if (v.name == name) return &v.id;
+        }
+        return nullptr;
+    }
+    // 自ターゲット → ステージの順で id 一致、次に名前+種別一致。
+    const std::string* resolveField(const ::xyo::mir::Sb3Target& t,
+                                    const JsonValue* f, bool isList) const {
+        if (!f || !f->isArray()) return nullptr;
+        std::string id, name;
+        if (f->size() > 1 && f->at(1).isString()) id = f->at(1).asString();
+        if (f->size() > 0 && f->at(0).isString()) name = f->at(0).asString();
+        if (!id.empty()) {
+            if (const std::string* r = lookupByIdIn(t, id)) return r;
+            if (stage && stage != &t)
+                if (const std::string* r = lookupByIdIn(*stage, id)) return r;
+        }
+        if (!name.empty()) {
+            if (const std::string* r = lookupByNameIn(t, name, isList)) return r;
+            if (stage && stage != &t)
+                if (const std::string* r = lookupByNameIn(*stage, name, isList))
+                    return r;
+        }
+        return nullptr;
+    }
+    void markId(const std::string* id) {
+        if (id) used.insert(*id);
+    }
+    void markField(const ::xyo::mir::Sb3Target& t,
+                   const ::xyo::mir::Sb3Block& b, const char* fieldName,
+                   bool isList) {
+        auto it = b.fields.find(fieldName);
+        if (it == b.fields.end()) return;
+        markId(resolveField(t, &it->second, isList));
+    }
+    void markPrim(const ::xyo::mir::Sb3Target& t, const JsonValue& prim,
+                  bool isList) {
+        JsonArray f;
+        if (prim.size() > 1) f.push_back(prim.at(1));
+        if (prim.size() > 2) f.push_back(prim.at(2));
+        const JsonValue fv(std::move(f));
+        markId(resolveField(t, &fv, isList));
+    }
+    void handlePrim(const ::xyo::mir::Sb3Target& t, const JsonValue& prim) {
+        if (!prim.isArray() || prim.size() < 1 || !prim.at(0).isNumber())
+            return;
+        const int type = int(prim.at(0).asNumber());
+        if (type == 12) markPrim(t, prim, false);
+        else if (type == 13) markPrim(t, prim, true);
+    }
+
+    void reporterBlock(const ::xyo::mir::Sb3Target& t,
+                       const ::xyo::mir::Sb3Block& blk, int depth) {
+        if (blk.opcode == "data_variable") {
+            markField(t, blk, "VARIABLE", false);
+            return;
+        }
+        if (blk.opcode == "sensing_of") dynamic = true;
+        if (blk.shadow) return;
+        block(t, blk, depth + 1);
+    }
+
+    void reporterInput(const ::xyo::mir::Sb3Target& t, const JsonValue& in,
+                       int depth) {
+        if (depth > 4096) return;
+        if (!in.isArray() || in.size() < 2) return;
+        const JsonValue& cand = in.at(1);
+        if (cand.isArray()) { handlePrim(t, cand); return; }
+        if (cand.isString() && !cand.asString().empty()) {
+            auto it = t.blocks.find(cand.asString());
+            if (it != t.blocks.end()) reporterBlock(t, it->second, depth);
+            return;
+        }
+        if (in.size() > 2) {
+            const JsonValue& sh = in.at(2);
+            if (sh.isArray()) { handlePrim(t, sh); return; }
+            if (sh.isString() && !sh.asString().empty()) {
+                auto it = t.blocks.find(sh.asString());
+                if (it != t.blocks.end()) reporterBlock(t, it->second, depth);
+            }
+        }
+    }
+
+    void chain(const ::xyo::mir::Sb3Target& t, const std::string& firstId,
+               int depth) {
+        std::set<std::string> seenChain;
+        std::string id = firstId;
+        while (!id.empty()) {
+            if (!seenChain.insert(id).second) break;
+            auto it = t.blocks.find(id);
+            if (it == t.blocks.end()) break;
+            block(t, it->second, depth);
+            id = it->second.next.has_value() ? *it->second.next : std::string();
+        }
+    }
+
+    void callProc(const ::xyo::mir::Sb3Target& t,
+                  const ::xyo::mir::Sb3Block& blk, int depth) {
+        if (!blk.mutation) return;
+        const std::string& pc = blk.mutation->proccode;
+        if (pc.empty()) return;
+        auto dit = procDefByCode.find(pc);
+        if (dit == procDefByCode.end()) return;   // 未定義手続きは no-op
+        if (!seenProcs.insert(dit->second).second) return;
+        auto it = t.blocks.find(dit->second);
+        if (it == t.blocks.end()) return;
+        if (it->second.next.has_value())
+            chain(t, *it->second.next, depth + 1);
+    }
+
+    void block(const ::xyo::mir::Sb3Target& t,
+               const ::xyo::mir::Sb3Block& blk, int depth) {
+        if (depth > 4096) return;
+        const std::string& op = blk.opcode;
+        if (op == "sensing_of") dynamic = true;
+        for (const auto& [name, in] : blk.inputs) {
+            if (startsWith(name, "SUBSTACK")) continue;
+            reporterInput(t, in, depth);
+        }
+        if (op == "procedures_call") { callProc(t, blk, depth); return; }
+        if (isStructOp(op) || isPureOp(op)) {
+            for (const auto& [name, in] : blk.inputs) {
+                if (!startsWith(name, "SUBSTACK")) continue;
+                if (!in.isArray() || in.size() < 2 || !in.at(1).isString() ||
+                    in.at(1).asString().empty())
+                    continue;
+                chain(t, in.at(1).asString(), depth + 1);
+            }
+            if (op == "control_for_each")
+                markField(t, blk, "VARIABLE", false);
+            return;
+        }
+        if (op == "data_variable" || op == "data_setvariableto" ||
+            op == "data_changevariableby") {
+            markField(t, blk, "VARIABLE", false);
+        } else if (isListReadWriteOp(op)) {
+            markField(t, blk, "LIST", true);
+        }
+        // data_showvariable/hidevariable/showlist/hidelist は
+        // 変数を使用済みにはしない。
+    }
+
+    void buildProcMap(const ::xyo::mir::Sb3Target& t) {
+        procDefByCode.clear();
+        for (const auto& [bid, b] : t.blocks) {
+            (void)bid;
+            if (b.opcode != "procedures_definition") continue;
+            auto cit = b.inputs.find("custom_block");
+            if (cit == b.inputs.end()) continue;
+            const JsonValue& cb = cit->second;
+            if (!cb.isArray() || cb.size() < 2 || !cb.at(1).isString())
+                continue;
+            auto pit = t.blocks.find(cb.at(1).asString());
+            if (pit == t.blocks.end() || !pit->second.mutation) continue;
+            const std::string& code = pit->second.mutation->proccode;
+            if (!code.empty()) procDefByCode.emplace(code, bid);
+        }
+    }
+
+    void run() {
+        for (const auto& t : proj.targets) {
+            seenProcs.clear();
+            buildProcMap(t);
+            for (const auto& [bid, b] : t.blocks) {
+                (void)bid;
+                if (!b.top_level || !parentEmpty(b)) continue;
+                if (b.opcode == "sensing_of") dynamic = true;
+                if (b.next.has_value() && !b.next->empty())
+                    chain(t, *b.next, 0);
+            }
+            for (const auto& [bid, b] : t.blocks) {
+                (void)bid;
+                if (b.opcode != "data_variable" &&
+                    b.opcode != "data_listcontents")
+                    continue;
+                if (!b.top_level && !parentEmpty(b)) continue;
+                const bool isList = b.opcode == "data_listcontents";
+                markField(t, b, isList ? "LIST" : "VARIABLE", isList);
+            }
+        }
+        for (const JsonValue& mon : proj.monitors) {
+            if (!mon.isObject()) continue;
+            const std::string opcode = mon.get("opcode").asString();
+            const std::string spriteName = mon.get("spriteName").asString();
+            const ::xyo::mir::Sb3Target* t = nullptr;
+            if (!spriteName.empty()) {
+                for (const auto& cand : proj.targets)
+                    if (cand.name == spriteName) { t = &cand; break; }
+            }
+            if (!t) t = stage;
+            if (!t) continue;
+            if (opcode == "sensing_of") dynamic = true;
+            if (opcode == "data_variable" || opcode == "data_listcontents") {
+                const std::string& mid = mon.get("id").asString();
+                if (!mid.empty()) {
+                    if (const std::string* r = lookupByIdIn(*t, mid))
+                        used.insert(*r);
+                    else if (stage && stage != t)
+                        if (const std::string* r = lookupByIdIn(*stage, mid))
+                            used.insert(*r);
+                }
+            }
+            auto markParam = [&](const char* key, bool isList) {
+                const JsonValue& params = mon.get("params");
+                if (!params.isObject()) return;
+                const JsonValue& v = params.get(key);
+                std::string name;
+                if (v.isString()) name = v.asString();
+                else if (v.isNumber())
+                    name = ::xyo::mir::cast::numberToString(v.asNumber());
+                else if (v.isBool()) name = v.asBool() ? "true" : "false";
+                else return;
+                if (name.empty()) return;
+                if (const std::string* r = lookupByNameIn(*t, name, isList))
+                    used.insert(*r);
+                else if (stage && stage != t)
+                    if (const std::string* r =
+                            lookupByNameIn(*stage, name, isList))
+                        used.insert(*r);
+            };
+            markParam("VARIABLE", false);
+            markParam("LIST", true);
+        }
+    }
+};
+
+VarUsageHint analyzeUsedVariables(const JsonValue& root) {
     VarUsageHint hint;
-    Runtime rt;
-    Sb3LoadResult lr = loadSb3(rt, projectJson, zip);
-    if (!lr.ok) return hint;
-    const VariableUsage usage = analyzeVariableUsage(rt);
-    if (!usage.ok || usage.dynamic) return hint;
-    for (const Variable* v : usage.used)
-        if (v) hint.usedIds.insert(v->id);
+    auto proj = ::xyo::mir::parseSb3Json(root);
+    if (!proj) return hint;
+    VarUsageWalker walker(*proj);
+    walker.run();
+    if (walker.dynamic) return hint;
+    hint.usedIds = std::move(walker.used);
     hint.precise = true;
     return hint;
 }
@@ -544,9 +840,7 @@ Sb3MinifyResult minifySb3(const uint8_t* data, size_t size,
     if (opt.level > 9) opt.level = 9;
     VarUsageHint varUsage;
     if (opt.dropUnusedVariables) {
-        const std::string projectText(
-            reinterpret_cast<const char*>(jsonData.data()), jsonData.size());
-        varUsage = analyzeUsedVariables(projectText, &zip);
+        varUsage = analyzeUsedVariables(root);
     }
     if (!optimizeProject(root, opt, result.stats, varUsage)) {
         result.error = "not an sb3 project.json (no targets array)";
@@ -649,4 +943,4 @@ Sb3MinifyResult minifySb3File(const char* inPath, const char* outPath,
     return result;
 }
 
-} // namespace xyo
+} // namespace xyo::optimizer

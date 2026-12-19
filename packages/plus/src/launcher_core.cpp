@@ -21,9 +21,9 @@
 #include "load/sb3.hpp"
 #include "model/target.hpp"
 #include "model/variable.hpp"
-#include "../../third_party/stb_image.h"
-#include "../../third_party/nanosvg.h"
-#include "../../third_party/nanosvgrast.h"
+#include "../../xyo-cpp/third_party/stb_image.h"
+#include "../../xyo-cpp/third_party/nanosvg.h"
+#include "../../xyo-cpp/third_party/nanosvgrast.h"
 
 namespace xyo {
 

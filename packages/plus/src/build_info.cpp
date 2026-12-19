@@ -11,7 +11,7 @@
 #include <thread>
 
 #ifdef XYO_JIT
-#include "../jit/jit.hpp"
+#include "jit/jit.hpp"
 #endif
 
 #if defined(XYO_HAVE_SDL2) && defined(XYO_PEN_GL)
@@ -26,7 +26,7 @@
 #endif
 
 #if defined(XYO_GPU_VULKAN)
-#include "../gpu/gpu_vulkan.hpp"
+#include "gpu/gpu_vulkan.hpp"
 #endif
 
 namespace xyo {

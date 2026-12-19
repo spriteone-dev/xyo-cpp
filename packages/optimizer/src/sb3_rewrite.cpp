@@ -1,11 +1,16 @@
-// xyo-cpp: sb3 の機械的な書き換え（意味を変えない範囲）。
-#include "load/sb3_rewrite.hpp"
+// xyo-optimizer: sb3 の機械的な書き換え（意味を変えない範囲）。
+#include "xyo_optimizer/sb3_rewrite.hpp"
+#include "xyo_optimizer/sb3_minify.hpp"
 
+#include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 #include <algorithm>
@@ -13,21 +18,310 @@
 #include <set>
 #include <utility>
 
-#include "core/cast.hpp"
-#include "core/fileio.hpp"
-#include "core/jsnum.hpp"
-#include "core/json.hpp"
-#include "core/sstr.hpp"
-#include "core/value.hpp"
-#include "load/sb3_minify.hpp"
-#include "load/zip.hpp"
-#include "model/blocks.hpp"   // utf8ToU16
-#include "rt/runtime_helpers.hpp"
+#include "fileio_shim.hpp"
+#include "xyo_mir/cast.hpp"
+#include "xyo_mir/json.hpp"
+#include "xyo_mir/zip.hpp"
 
-namespace xyo {
+namespace xyo::optimizer {
+
+using ::xyo::mir::JsonArray;
+using ::xyo::mir::JsonObject;
+using ::xyo::mir::JsonValue;
+using ::xyo::mir::ZipEntry;
+using ::xyo::mir::ZipReader;
+using ::xyo::mir::ZipWriter;
+using ::xyo::mir::jsonParse;
+using ::xyo::mir::jsonStringify;
+using ::xyo::mir::zipShouldCompress;
 namespace {
 
 const std::string& str(const JsonValue& v) { return v.asString(); }
+
+// ---- ローカル値変換 --------------------------------------------------------
+
+std::u16string utf8ToU16(std::string_view utf8) {
+    std::u16string out;
+    size_t i = 0;
+    while (i < utf8.size()) {
+        unsigned char c = utf8[i];
+        uint32_t cp;
+        size_t n;
+        if (c < 0x80) { cp = c; n = 1; }
+        else if ((c >> 5) == 0x6) { cp = c & 0x1F; n = 2; }
+        else if ((c >> 4) == 0xE) { cp = c & 0x0F; n = 3; }
+        else if ((c >> 3) == 0x1E) { cp = c & 0x07; n = 4; }
+        else { cp = 0xFFFD; n = 1; }
+        if (i + n <= utf8.size()) {
+            for (size_t k = 1; k < n; ++k)
+                cp = (cp << 6) | (utf8[i + k] & 0x3F);
+        }
+        i += n;
+        if (cp <= 0xFFFF) {
+            out.push_back(char16_t(cp));
+        } else {
+            cp -= 0x10000;
+            out.push_back(char16_t(0xD800 + (cp >> 10)));
+            out.push_back(char16_t(0xDC00 + (cp & 0x3FF)));
+        }
+    }
+    return out;
+}
+
+void appendUtf8Opt(std::string& out, uint32_t cp) {
+    if (cp < 0x80) {
+        out.push_back(char(cp));
+    } else if (cp < 0x800) {
+        out.push_back(char(0xC0 | (cp >> 6)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(char(0xE0 | (cp >> 12)));
+        out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(char(0xF0 | (cp >> 18)));
+        out.push_back(char(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(char(0x80 | (cp & 0x3F)));
+    }
+}
+
+/// UTF-16 → UTF-8。孤立サロゲートは WTF-8 的にそのまま符号化する。
+std::string u16ToUtf8(std::u16string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (size_t i = 0; i < sv.size(); ++i) {
+        char16_t c = sv[i];
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < sv.size()) {
+            char16_t lo = sv[i + 1];
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                appendUtf8Opt(out, 0x10000 + ((uint32_t(c - 0xD800) << 10) +
+                                              uint32_t(lo - 0xDC00)));
+                ++i;
+                continue;
+            }
+        }
+        appendUtf8Opt(out, c);
+    }
+    return out;
+}
+
+uint32_t lowerCpOpt(uint32_t cp, uint32_t* extra) {
+    *extra = 0;
+    if (cp >= u'A' && cp <= u'Z') return cp + 32;
+    if (cp == 0x0130) { *extra = 0x0307; return u'i'; }
+    if (cp >= 0x00C0 && cp <= 0x00D6) return cp + 32;
+    if (cp >= 0x00D8 && cp <= 0x00DE) return cp + 32;
+    if (cp >= 0x0100 && cp <= 0x012E && (cp % 2) == 0) return cp + 1;
+    if (cp >= 0x0132 && cp <= 0x0136 && (cp % 2) == 0) return cp + 1;
+    if (cp >= 0x0139 && cp <= 0x0148 && (cp % 2) == 1) return cp + 1;
+    if (cp >= 0x014A && cp <= 0x017E && (cp % 2) == 0) return cp + 1;
+    if (cp >= 0x01CD && cp <= 0x01DC && (cp % 2) == 1) return cp + 1;
+    if (cp >= 0x01DE && cp <= 0x01EE && (cp % 2) == 0) return cp + 1;
+    if (cp == 0x01F1) return 0x01F3;
+    if (cp == 0x01F4) return 0x01F5;
+    if (cp >= 0x0391 && cp <= 0x03A1) return cp + 32;
+    if (cp >= 0x03A3 && cp <= 0x03AB) return cp + 32;
+    if (cp >= 0x0400 && cp <= 0x040F) return cp + 0x50;
+    if (cp >= 0x0410 && cp <= 0x042F) return cp + 32;
+    if (cp >= 0x0460 && cp <= 0x0481 && (cp % 2) == 0) return cp + 1;
+    if (cp == 0x048A || cp == 0x048C) return cp + 1;
+    if (cp >= 0x0531 && cp <= 0x0556) return cp + 48;
+    if (cp >= 0x10A0 && cp <= 0x10C5) return cp + 48;
+    if (cp >= 0xFF21 && cp <= 0xFF3A) return cp + 32;
+    if (cp >= 0x10400 && cp <= 0x10427) return cp + 40;
+    if (cp >= 0x104B0 && cp <= 0x104D3) return cp + 40;
+    if (cp >= 0x118A0 && cp <= 0x118DF) return cp + 32;
+    if (cp >= 0x16E40 && cp <= 0x16E5F) return cp + 32;
+    if (cp >= 0x1E900 && cp <= 0x1E921) return cp + 34;
+    return cp;
+}
+
+bool isCasedOpt(uint32_t cp) {
+    uint32_t extra = 0;
+    if (lowerCpOpt(cp, &extra) != cp || extra != 0) return true;
+    if (cp >= u'a' && cp <= u'z') return true;
+    if (cp >= 0x00DF && cp <= 0x00FF && cp != 0x00F7) return true;
+    if (cp >= 0x03B1 && cp <= 0x03CB) return true;
+    if (cp >= 0x0430 && cp <= 0x044F) return true;
+    if (cp >= 0x0561 && cp <= 0x0586) return true;
+    if (cp >= 0x10D0 && cp <= 0x10FA) return true;
+    if (cp >= 0xFF41 && cp <= 0xFF5A) return true;
+    return false;
+}
+
+bool isCaseIgnorableOpt(uint32_t cp) {
+    return (cp >= 0x0300 && cp <= 0x036F) || cp == 0x0027 || cp == 0x2019 ||
+           cp == 0x00B7 || cp == 0x0387 || cp == 0x05F3 || cp == 0xFF07 ||
+           cp == 0x02B9;
+}
+
+void appendCpOpt(std::u16string& out, uint32_t cp) {
+    if (cp <= 0xFFFF) {
+        out.push_back(static_cast<char16_t>(cp));
+    } else {
+        const uint32_t v = cp - 0x10000u;
+        out.push_back(static_cast<char16_t>(0xD800 + (v >> 10)));
+        out.push_back(static_cast<char16_t>(0xDC00 + (v & 0x3FF)));
+    }
+}
+
+std::u16string u16ToLowerOpt(std::u16string_view sv) {
+    std::vector<uint32_t> cps;
+    cps.reserve(sv.size());
+    for (size_t i = 0; i < sv.size();) {
+        const char16_t c = sv[i];
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < sv.size()) {
+            const char16_t d = sv[i + 1];
+            if (d >= 0xDC00 && d <= 0xDFFF) {
+                cps.push_back(0x10000u +
+                    ((uint32_t(c - 0xD800) << 10) + uint32_t(d - 0xDC00)));
+                i += 2;
+                continue;
+            }
+        }
+        cps.push_back(c);
+        ++i;
+    }
+    std::u16string out;
+    out.reserve(sv.size());
+    for (size_t i = 0; i < cps.size(); ++i) {
+        const uint32_t cp = cps[i];
+        uint32_t extra = 0;
+        uint32_t l = lowerCpOpt(cp, &extra);
+        if (cp == 0x03A3) {
+            bool casedBefore = false, casedAfter = false;
+            for (size_t j = i; j-- > 0;) {
+                if (isCaseIgnorableOpt(cps[j])) continue;
+                casedBefore = isCasedOpt(cps[j]);
+                break;
+            }
+            for (size_t j = i + 1; j < cps.size(); ++j) {
+                if (isCaseIgnorableOpt(cps[j])) continue;
+                casedAfter = isCasedOpt(cps[j]);
+                break;
+            }
+            if (casedBefore && !casedAfter) l = 0x03C2;
+        }
+        appendCpOpt(out, l);
+        if (extra) appendCpOpt(out, extra);
+    }
+    return out;
+}
+
+struct OptVal {
+    std::variant<double, bool, std::u16string> v;
+    static OptVal num(double d) { return OptVal{d}; }
+    static OptVal boolean(bool b) { return OptVal{b}; }
+    static OptVal str(std::u16string s) { return OptVal{std::move(s)}; }
+    bool isNumber() const { return std::holds_alternative<double>(v); }
+    bool isBool() const { return std::holds_alternative<bool>(v); }
+    bool isString() const { return std::holds_alternative<std::u16string>(v); }
+    double asNumber() const {
+        return isNumber() ? std::get<double>(v) : 0.0;
+    }
+    bool asBool() const { return isBool() ? std::get<bool>(v) : false; }
+    const std::u16string& asString() const {
+        static const std::u16string kEmpty;
+        return isString() ? std::get<std::u16string>(v) : kEmpty;
+    }
+};
+
+::xyo::mir::cast::ScratchVal optToScratch(const OptVal& v) {
+    if (v.isBool()) return ::xyo::mir::cast::ScratchVal::boolean(v.asBool());
+    if (v.isString())
+        return ::xyo::mir::cast::ScratchVal::string(u16ToUtf8(v.asString()));
+    return ::xyo::mir::cast::ScratchVal::number(v.asNumber());
+}
+
+double optToNumber(const OptVal& v) {
+    return ::xyo::mir::cast::toNumber(optToScratch(v));
+}
+
+bool optToBoolean(const OptVal& v) {
+    return ::xyo::mir::cast::toBoolean(optToScratch(v));
+}
+
+std::u16string optToStringU16(const OptVal& v) {
+    if (v.isString()) return v.asString();
+    if (v.isBool()) return v.asBool() ? u"true" : u"false";
+    return utf8ToU16(::xyo::mir::cast::numberToString(v.asNumber()));
+}
+
+OptVal optJoin(const OptVal& a, const OptVal& b) {
+    return OptVal::str(optToStringU16(a) + optToStringU16(b));
+}
+
+OptVal optLetterOf(const OptVal& letter, const OptVal& strv) {
+    double index = optToNumber(letter) - 1;
+    if (std::isnan(index)) index = 0;
+    const std::u16string s = optToStringU16(strv);
+    if (index < 0 || index >= double(s.size()))
+        return OptVal::str(std::u16string());
+    return OptVal::str(std::u16string(1, s[size_t(index)]));
+}
+
+double optStrLength(const OptVal& v) {
+    return double(optToStringU16(v).size());
+}
+
+bool optStrContains(const OptVal& hay, const OptVal& needle) {
+    const std::u16string h = u16ToLowerOpt(optToStringU16(hay));
+    const std::u16string n = u16ToLowerOpt(optToStringU16(needle));
+    return h.find(n) != std::u16string::npos;
+}
+
+bool optIsEsWhitespace(uint32_t cp) {
+    switch (cp) {
+    case 0x0009: case 0x000A: case 0x000B: case 0x000C: case 0x000D:
+    case 0x0020: case 0x00A0: case 0x1680:
+    case 0x2000: case 0x2001: case 0x2002: case 0x2003: case 0x2004:
+    case 0x2005: case 0x2006: case 0x2007: case 0x2008: case 0x2009:
+    case 0x200A: case 0x2028: case 0x2029: case 0x202F: case 0x205F:
+    case 0x3000: case 0xFEFF:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool optIsWhitespaceOnly(const std::u16string& s) {
+    for (char16_t c : s)
+        if (!optIsEsWhitespace(c)) return false;
+    return true;
+}
+
+bool optNumericOperand(const OptVal& v, double& n) {
+    if (v.isNumber()) {
+        n = v.asNumber();
+        return !std::isnan(n);
+    }
+    if (v.isBool()) {
+        n = v.asBool() ? 1.0 : 0.0;
+        return true;
+    }
+    if (!v.isString()) return false;
+    if (optIsWhitespaceOnly(v.asString())) return false;
+    n = ::xyo::mir::cast::parseEsNumber(u16ToUtf8(v.asString()));
+    return !std::isnan(n);
+}
+
+/// Scratch の比較。両方が数値解釈可能（空白のみ文字列は数値でない）なら
+/// 数値比較、そうでなければ小文字化した文字列の辞書比較。
+double optCompare(const OptVal& a, const OptVal& b) {
+    double n1 = 0.0, n2 = 0.0;
+    const bool num1 = optNumericOperand(a, n1);
+    const bool num2 = optNumericOperand(b, n2);
+    if (num1 && num2) {
+        if (n1 == n2) return 0.0;
+        return n1 < n2 ? -1.0 : 1.0;
+    }
+    const std::u16string s1 = u16ToLowerOpt(optToStringU16(a));
+    const std::u16string s2 = u16ToLowerOpt(optToStringU16(b));
+    if (s1 < s2) return -1.0;
+    if (s1 > s2) return 1.0;
+    return 0.0;
+}
 
 bool isLoopOp(const std::string& op) {
     return op == "control_forever" || op == "control_repeat" ||
@@ -228,7 +522,7 @@ bool mutationWarp(const JsonValue& mut) {
 }
 
 /// sb3 の入力プリミティブ `[4, "10"]` `[10, "abc"]` などを Value にする。
-bool primitiveLiteralValue(const JsonValue& prim, Value& out) {
+bool primitiveLiteralValue(const JsonValue& prim, OptVal& out) {
     if (!prim.isArray()) return false;
     const JsonArray& a = prim.asArray();
     if (a.size() < 2 || !a[0].isNumber()) return false;
@@ -237,18 +531,18 @@ bool primitiveLiteralValue(const JsonValue& prim, Value& out) {
     if (!((type >= 4 && type <= 8) || type == 10)) return false;
     const JsonValue& v = a[1];
     if (v.isString())
-        out = Value::string(SStr::create(utf8ToU16(v.asString())));
+        out = OptVal::str(utf8ToU16(v.asString()));
     else if (v.isNumber())
-        out = Value::num(v.asNumber());
+        out = OptVal::num(v.asNumber());
     else if (v.isBool())
-        out = Value::boolean(v.asBool());
+        out = OptVal::boolean(v.asBool());
     else
         return false;
     return true;
 }
 
 /// リテラルブロック（math_number / text など）のフィールド値を読む。
-bool literalBlockValue(const JsonValue& b, Value& out) {
+bool literalBlockValue(const JsonValue& b, OptVal& out) {
     const std::string op = str(b.get("opcode"));
     const char* fname = nullptr;
     if (op == "math_number" || op == "math_positive_number" ||
@@ -264,11 +558,11 @@ bool literalBlockValue(const JsonValue& b, Value& out) {
     if (!f.isArray() || f.size() < 1) return false;
     const JsonValue& v = f.at(0);
     if (v.isString())
-        out = Value::string(SStr::create(utf8ToU16(v.asString())));
+        out = OptVal::str(utf8ToU16(v.asString()));
     else if (v.isNumber())
-        out = Value::num(v.asNumber());
+        out = OptVal::num(v.asNumber());
     else if (v.isBool())
-        out = Value::boolean(v.asBool());
+        out = OptVal::boolean(v.asBool());
     else
         return false;
     return true;
@@ -276,7 +570,7 @@ bool literalBlockValue(const JsonValue& b, Value& out) {
 
 /// ブロックの入力をリテラルとして評価できるなら Value を返す。
 bool inputLiteralValue(const JsonObject& blocks, const JsonValue& b,
-                       const char* inputName, Value& out) {
+                       const char* inputName, OptVal& out) {
     const JsonValue& in = b.get("inputs").get(inputName);
     if (!in.isArray() || in.size() < 2) return false;
     const JsonValue& v = in.at(1);
@@ -305,14 +599,14 @@ bool isTruthyInputContext(const std::string& op, const std::string& input) {
 /// 演算子ブロックが全てリテラルなら Scratch 意味論で計算する。
 /// 意味論は blocks/core.cpp の共有実装（cast / rt / jsnum）を呼ぶ。
 bool evalConstantOpcode(const std::string& op, const JsonObject& blocks,
-                        const JsonValue& b, Value& out) {
+                        const JsonValue& b, OptVal& out) {
     auto getNum = [&](const char* n, double& d) -> bool {
-        Value v;
+        OptVal v;
         if (!inputLiteralValue(blocks, b, n, v)) return false;
-        d = cast::toNumber(v);
+        d = optToNumber(v);
         return true;
     };
-    auto getVal = [&](const char* n, Value& v) -> bool {
+    auto getVal = [&](const char* n, OptVal& v) -> bool {
         return inputLiteralValue(blocks, b, n, v);
     };
     if (op == "operator_add" || op == "operator_subtract" ||
@@ -322,81 +616,80 @@ bool evalConstantOpcode(const std::string& op, const JsonObject& blocks,
         double r = op == "operator_add" ? a + c
                  : op == "operator_subtract" ? a - c
                  : op == "operator_multiply" ? a * c : a / c;
-        out = Value::num(r);
+        out = OptVal::num(r);
         return true;
     }
     if (op == "operator_mod") {
         double a = 0, c = 0;
         if (!getNum("NUM1", a) || !getNum("NUM2", c)) return false;
-        out = Value::num(rt::mod(a, c));
+        out = OptVal::num(::xyo::mir::cast::scratchMod(a, c));
         return true;
     }
     if (op == "operator_round") {
         double a = 0;
         if (!getNum("NUM", a)) return false;
-        out = Value::num(jsnum::jsRound(a));
+        out = OptVal::num(::xyo::mir::cast::jsRound(a));
         return true;
     }
     if (op == "operator_lt" || op == "operator_gt" ||
         op == "operator_equals") {
-        Value a, c;
+        OptVal a, c;
         if (!getVal("OPERAND1", a) || !getVal("OPERAND2", c)) return false;
-        const double cmp = cast::compare(a, c);
+        const double cmp = optCompare(a, c);
         const bool r = op == "operator_lt" ? cmp < 0
                      : op == "operator_gt" ? cmp > 0 : cmp == 0;
-        out = Value::boolean(r);
+        out = OptVal::boolean(r);
         return true;
     }
     if (op == "operator_and" || op == "operator_or") {
-        Value a, c;
+        OptVal a, c;
         if (!getVal("OPERAND1", a) || !getVal("OPERAND2", c)) return false;
         const bool r = op == "operator_and"
-            ? (cast::toBoolean(a) && cast::toBoolean(c))
-            : (cast::toBoolean(a) || cast::toBoolean(c));
-        out = Value::boolean(r);
+            ? (optToBoolean(a) && optToBoolean(c))
+            : (optToBoolean(a) || optToBoolean(c));
+        out = OptVal::boolean(r);
         return true;
     }
     if (op == "operator_not") {
-        Value a;
+        OptVal a;
         if (!getVal("OPERAND", a)) return false;
-        out = Value::boolean(!cast::toBoolean(a));
+        out = OptVal::boolean(!optToBoolean(a));
         return true;
     }
     if (op == "operator_join") {
-        Value a, c;
+        OptVal a, c;
         if (!getVal("STRING1", a) || !getVal("STRING2", c)) return false;
-        out = rt::join(a, c);
+        out = optJoin(a, c);
         return true;
     }
     if (op == "operator_letter_of") {
-        Value a, c;
+        OptVal a, c;
         if (!getVal("LETTER", a) || !getVal("STRING", c)) return false;
-        out = rt::letterOf(a, c);
+        out = optLetterOf(a, c);
         return true;
     }
     if (op == "operator_length") {
-        Value a;
+        OptVal a;
         if (!getVal("STRING", a)) return false;
-        out = Value::num(rt::strLength(a));
+        out = OptVal::num(optStrLength(a));
         return true;
     }
     if (op == "operator_contains") {
-        Value a, c;
+        OptVal a, c;
         if (!getVal("STRING1", a) || !getVal("STRING2", c)) return false;
-        out = Value::boolean(rt::strContains(a, c));
+        out = OptVal::boolean(optStrContains(a, c));
         return true;
     }
     return false;
 }
 
 /// 畳み込み結果を sb3 の入力プリミティブへ。型が観測できない形だけ許可する。
-bool foldResultPrimitive(const Value& v, const std::string& parentOp,
+bool foldResultPrimitive(const OptVal& v, const std::string& parentOp,
                          const std::string& inputName, JsonValue& out) {
     if (v.isString()) {
-        SStr* s = v.asStrPtr();
         JsonArray a;
         a.push_back(JsonValue(10.0));
-        a.push_back(JsonValue(s ? SStr::toUtf8(s->view()) : std::string()));
+        a.push_back(JsonValue(u16ToUtf8(v.asString())));
         out = JsonValue(std::move(a));
         return true;
     }
@@ -411,7 +704,7 @@ bool foldResultPrimitive(const Value& v, const std::string& parentOp,
         return true;
     }
     if (v.isNumber()) {
-        const double d = v.asNumberUnchecked();
+        const double d = v.asNumber();
         // 整数だけを畳む（小数の数値→文字列化は say 等の表示で型差が出る）。
         if (!std::isfinite(d) || d != std::floor(d) ||
             (d == 0.0 && std::signbit(d)) ||
@@ -419,7 +712,7 @@ bool foldResultPrimitive(const Value& v, const std::string& parentOp,
             return false;
         JsonArray a;
         a.push_back(JsonValue(4.0));
-        a.push_back(JsonValue(jsnum::toString(d)));
+        a.push_back(JsonValue(::xyo::mir::cast::numberToString(d)));
         out = JsonValue(std::move(a));
         return true;
     }
@@ -1035,7 +1328,7 @@ void foldConstantsPass(JsonObject& blocks, Sb3RewriteStats& stats) {
             if (it->second.get("next").isString()) continue;
             const std::string op = str(it->second.get("opcode"));
             if (op == "operator_random" || op == "operator_mathop") continue;
-            Value val;
+            OptVal val;
             if (!evalConstantOpcode(op, blocks, it->second, val)) continue;
             std::string parentId, parentOp, inputName;
             if (!parentInputOf(blocks, id, parentId, parentOp, inputName))
@@ -1086,11 +1379,11 @@ void unrollLoopsPass(JsonObject& blocks, Sb3RewriteStats& stats,
         if (it == blocks.end()) continue;
         if (str(it->second.get("opcode")) != "control_repeat") continue;
         if (hasNestedLoop[loopId]) continue;
-        Value timesVal;
+        OptVal timesVal;
         if (!inputLiteralValue(blocks, it->second, "TIMES", timesVal))
             continue;
-        const double raw = cast::toNumber(timesVal);
-        const double rounded = jsnum::jsRound(raw);
+        const double raw = optToNumber(timesVal);
+        const double rounded = ::xyo::mir::cast::jsRound(raw);
         if (!std::isfinite(rounded) || rounded < 0 ||
             rounded > double(opt.unrollLimit))
             continue;
@@ -1137,7 +1430,7 @@ void unrollLoopsPass(JsonObject& blocks, Sb3RewriteStats& stats,
     }
 }
 
-#include "load/sb3_recurrence.inc"
+#include "sb3_recurrence.inc"
 
 } // namespace
 
@@ -1434,4 +1727,4 @@ Sb3RewriteResult rewriteSb3File(const char* inPath, const char* outPath,
     return result;
 }
 
-} // namespace xyo
+} // namespace xyo::optimizer

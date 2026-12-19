@@ -3,7 +3,7 @@
 :root {
   --sl-font: 'Geist', 'Noto Sans JP', sans-serif;
   --sl-font-mono: 'Geist Mono', monospace;
-  --sl-content-width: 46rem;
+  --sl-content-width: 50rem;
   --sl-sidebar-width: 17rem;
   --sl-nav-height: 83px;
   --sl-line-height: 1.85;
@@ -25,6 +25,7 @@
   --sl-color-text-invert: #0a0a0a;
   --sl-color-hairline: #262626;
   --sl-color-hairline-light: #262626;
+  --sl-color-hairline-shade: #262626;
   --geo-surface: #111;
   --geo-line: #262626;
   --geo-grid: #161616;
@@ -51,6 +52,7 @@
   --sl-color-text-invert: #fff;
   --sl-color-hairline: #eaeaea;
   --sl-color-hairline-light: #eaeaea;
+  --sl-color-hairline-shade: #eaeaea;
   --geo-surface: #fafafa;
   --geo-line: #eaeaea;
   --geo-grid: #f4f4f4;
@@ -97,10 +99,21 @@ site-search dialog {
   padding-top: 2rem;
 }
 @media (min-width: 72rem) {
+  .right-sidebar-container {
+    width: var(--sl-sidebar-width);
+    flex-shrink: 0;
+  }
   .right-sidebar {
     top: var(--sl-nav-height);
     padding-top: 0;
+    width: var(--sl-sidebar-width);
     height: calc(100vh - var(--sl-nav-height));
+  }
+  [data-has-sidebar][data-has-toc] .main-pane {
+    --sl-content-margin-inline: auto;
+    flex: 1;
+    min-width: 0;
+    width: auto;
   }
 }
 .right-sidebar-panel {
@@ -130,6 +143,18 @@ site-search dialog {
 .content-panel {
   border-color: var(--geo-line);
   padding-block: 2.5rem;
+}
+.content-panel + .content-panel {
+  border-top: 0;
+  padding-top: 0;
+}
+.content-panel:has(#_top) {
+  padding-bottom: 0;
+}
+.content-panel:has(#_top) > .sl-container {
+  padding-bottom: 1.75rem;
+  border-bottom: 1px solid var(--geo-line);
+  margin-bottom: 2rem;
 }
 h1,
 h2,

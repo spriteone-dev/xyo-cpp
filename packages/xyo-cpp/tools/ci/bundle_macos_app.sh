@@ -22,7 +22,7 @@ APP="$2"
 QMLDIR="$3"
 VERSION="${4:-0.0.0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PLIST_IN="$ROOT/src/shell/Info.plist.in"
+PLIST_IN="$ROOT/../plus/src/Info.plist.in"
 
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"

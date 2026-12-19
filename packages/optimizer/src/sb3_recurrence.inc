@@ -266,9 +266,9 @@ bool recParseBlockRef(RecParseCtx& c, const std::string& blockId,
         prim.push_back(JsonValue(double(typeCode)));
         prim.push_back(f.at(0));
         out.rawLiteral = JsonValue(std::move(prim));
-        Value val;
+        OptVal val;
         if (!primitiveLiteralValue(out.rawLiteral, val)) return false;
-        const double d = cast::toNumber(val);
+        const double d = optToNumber(val);
         if (!std::isfinite(d) || d != std::floor(d) ||
             std::fabs(d) > double(kRecCoeffLimit))
             return false;
@@ -356,9 +356,9 @@ bool recParseInput(RecParseCtx& c, const JsonValue& inputArr, RecVal& out,
         return true;
     }
     if ((type >= 4 && type <= 8) || type == 10) {
-        Value val;
+        OptVal val;
         if (!primitiveLiteralValue(v, val)) return false;
-        const double d = cast::toNumber(val);
+        const double d = optToNumber(val);
         if (!std::isfinite(d) || d != std::floor(d) ||
             std::fabs(d) > double(kRecCoeffLimit))
             return false;
@@ -589,7 +589,7 @@ void recLink(JsonObject& blocks, const std::vector<std::string>& ids,
     blocks[ids.back()].objectRef()["next"] = JsonValue();
 }
 
-std::string recIf(RecGen& g, const RecInputFn& cond,
+[[maybe_unused]] std::string recIf(RecGen& g, const RecInputFn& cond,
                   const std::vector<std::string>& body) {
     const std::string id = g.addShell("control_if", "");
     JsonObject in;
@@ -750,9 +750,9 @@ bool recExtractModDivisor(const JsonObject& blocks, const JsonValue& inputArr,
     if (!inputArr.isArray() || inputArr.size() < 2) return false;
     const JsonValue& v = inputArr.at(1);
     auto fromPrim = [&](const JsonValue& prim) -> bool {
-        Value val;
+        OptVal val;
         if (!primitiveLiteralValue(prim, val)) return false;
-        const double d = cast::toNumber(val);
+        const double d = optToNumber(val);
         if (!std::isfinite(d) || d != std::floor(d) || d <= 0 ||
             d > double(kRecCoeffLimit))
             return false;
