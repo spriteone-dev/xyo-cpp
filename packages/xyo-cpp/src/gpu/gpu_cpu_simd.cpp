@@ -17,6 +17,14 @@
 
 #include "../core/jsnum.hpp"
 #include "../core/v8math.hpp"
+
+// M_PI/M_LN10 は ISO 標準ではない（mingw の <cmath> では未定義）
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+#ifndef M_LN10
+#define M_LN10 2.30258509299404568402
+#endif
 #include "../rt/runtime_helpers.hpp"
 
 #if (defined(__x86_64__) || defined(_M_X64)) && defined(__GNUC__)

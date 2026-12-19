@@ -2453,6 +2453,11 @@ void test_random_numeric_precision() {
 int test_parallel_gpu() {
     // ヘルパ内部の static 初期化より先に最小レーン閾値を下げる
     setenv("XYO_GPU_MIN", "1", 0);
+    // このファイルは renderer/GL/Vulkan dispatch 経路の検証が目的。
+    // AVX2 CPU executor が straight-line program を横取りすると
+    // renderer へ dispatch されず lanes/calls を観測できないため無効化する。
+    // CPU executor 自体の検証は gpu-cpu-simd ユニットテスト側で行う。
+    setenv("XYO_GPU_AVX", "0", 0);
     test_order();
     test_random_numeric_precision();
     test_cfg_locals();

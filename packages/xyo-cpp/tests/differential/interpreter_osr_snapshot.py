@@ -61,6 +61,11 @@ def main():
         "XYO_EXIT_FRAMES": "4",
         "XYO_PAR": "0",
         "XYO_INTERP_OSR_SNAPSHOT": "1",
+        # 閉形式/行列累乗が `repeat(1e9){change}` を即時評価するとフレーム
+        # 境界の yield 自体が消え、snapshot 対象の機構が動かない。
+        # このテストはその機構の検証が目的なので両方を無効化する。
+        "XYO_SAIKYO": "0",
+        "XYO_MATPOW": "0",
     })
     completed = subprocess.run(
         [str(args.native.resolve()), "play", str(source.resolve())],

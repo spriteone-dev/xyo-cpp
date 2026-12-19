@@ -518,6 +518,21 @@ static int runLoaded(Runtime& rt, const Sb3LoadResult* r, int maxFrames,
         const auto t0 = std::chrono::steady_clock::now();
         rt.step();
         executedFrames = step + 1;
+        if (startupTiming && step == 0)
+            std::fprintf(stderr, "[startup] first-step       %.3fms\n",
+                std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - startupT0).count());
+        if (g_printList) flushList(list, printed);
+        if (g_hotSave && g_hotSaveFrame > 0 &&
+            step + 1 == g_hotSaveFrame) {
+            std::string why;
+            if (!saveHotStart(rt, g_hotSave, g_hotFingerprint, &why)) {
+                std::fprintf(stderr, "hot-save: %s\n", why.c_str());
+                return 1;
+            }
+            std::fprintf(stderr, "hot-save: %s\n", g_hotSave);
+            return 0;
+        }
         if (fps > 0) {
             const auto dt = std::chrono::steady_clock::now() - t0;
             if (dt < frameDur)
