@@ -1,3 +1,8 @@
+# 単体ヘッダ smoke test は xyo にリンクせず xyo-cpp の内部ヘッダを直接
+# include する。core/json.hpp は monorepo 移行後に xyo-mir 側ヘッダを
+# 参照するため、コンパイル時だけ include path を揃える。
+include_directories("${XYO_MIR_DIR}/include")
+
 # Hand-written integer formatter is opt-in and target-specific. Validate
 # its standalone i64 ABI (including INT64_MIN and 2-digit boundaries).
 if(XYO_ASM_NUM_TO_STR)
