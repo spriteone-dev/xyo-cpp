@@ -130,7 +130,7 @@ jobs:
           cmake -S packages/plus -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
-            -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
+            -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON -DZLIB_USE_STATIC_LIBS=ON \
             -DXYO_SDL2=OFF -DXYO_BUILD_TESTS=OFF
           cmake --build build-static -j"$(nproc)"
           strip build-static/xyo
@@ -147,9 +147,7 @@ jobs:
       matrix:
         include:
           - triple: darwin-arm64
-            runner: macos-14
-          - triple: darwin-x64
-            runner: macos-15-intel
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -217,9 +215,7 @@ jobs:
           - triple: linux-x64-gnu
             runner: ubuntu-24.04
           - triple: darwin-arm64
-            runner: macos-14
-          - triple: darwin-x64
-            runner: macos-15-intel
+            runner: macos-15
           - triple: win32-x64
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
@@ -257,9 +253,10 @@ jobs:
             mkdir -p .node-headers
             curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-headers.tar.gz" | tar -xz -C .node-headers --strip-components=1
             curl -fsSL "https://nodejs.org/dist/${NODE_VER}/win-x64/node.lib" -o .node-headers/node.lib
-            echo "include_dir=$(pwd)/.node-headers/include/node" >> "$GITHUB_OUTPUT"
-            echo "node_lib=$(pwd)/.node-headers/node.lib" >> "$GITHUB_OUTPUT"
-            echo "cmake_extra=-DCMAKE_PREFIX_PATH=/clang64 -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DZLIB_USE_STATIC_LIBS=ON" >> "$GITHUB_OUTPUT"
+            WIN_PWD="$(pwd -W)"
+            echo "include_dir=${WIN_PWD}/.node-headers/include/node" >> "$GITHUB_OUTPUT"
+            echo "node_lib=${WIN_PWD}/.node-headers/node.lib" >> "$GITHUB_OUTPUT"
+            echo "cmake_extra=-DCMAKE_PREFIX_PATH=C:/msys64/clang64 -DCMAKE_C_COMPILER=C:/msys64/clang64/bin/clang.exe -DCMAKE_CXX_COMPILER=C:/msys64/clang64/bin/clang++.exe -DZLIB_USE_STATIC_LIBS=ON" >> "$GITHUB_OUTPUT"
           else
             echo "include_dir=${NODE_DIR}/include/node" >> "$GITHUB_OUTPUT"
             echo "node_lib=" >> "$GITHUB_OUTPUT"
