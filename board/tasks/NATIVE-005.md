@@ -1,7 +1,7 @@
 ---
 id: NATIVE-005
 title: native backend の scratch-bench LLVM 差を縮める
-status: review
+status: done
 owner: agent-devin-0008828d
 priority: P1
 updated: 2026-12-19
