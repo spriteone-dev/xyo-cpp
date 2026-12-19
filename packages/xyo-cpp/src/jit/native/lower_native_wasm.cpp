@@ -3871,7 +3871,6 @@ private:
         const uint32_t safeCount = nextLocal(wasm::ValType::F64);
         const uint32_t tripF = nextLocal(wasm::ValType::F64);
         const uint32_t trip = nextLocal(wasm::ValType::I64);
-        const uint32_t trip32 = nextLocal(wasm::ValType::I32);
         const uint32_t init = nextLocal(wasm::ValType::F64);
         const uint32_t usable = nextLocal(wasm::ValType::I32);
         emitNumber(op.operands[0]);
@@ -3944,19 +3943,18 @@ private:
         c().localGet(usable);
         c().if_();
 
-        // Charge the whole batch once instead of paying global fuel traffic
-        // in every append iteration. The same total iteration budget remains.
-        c().localGet(trip);
-        c().i32WrapI64();
-        c().localSet(trip32);
+        // A par-for batch is one bounded primitive in the same sense as the
+        // closed-form loop rewrites: its trip is already capped at 1e6, and
+        // the enclosing structured loop still consumes normal iteration fuel.
+        // Charging every element would make large optimized batches deopt
+        // precisely when they become fast, so charge the batch once.
         c().globalGet(fuelGlobal_);
-        c().localGet(trip32);
-        c().i32LtU();
+        c().i32Eqz();
         c().if_();
         bail();
         c().end();
         c().globalGet(fuelGlobal_);
-        c().localGet(trip32);
+        c().i32Const(1);
         c().i32Sub();
         c().globalSet(fuelGlobal_);
 
