@@ -127,7 +127,7 @@ jobs:
           extra: libzstd-dev libxml2-dev libncurses-dev
       - name: Build static headless xyo
         run: |
-          cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S packages/plus -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
             -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
@@ -159,7 +159,7 @@ jobs:
       - name: Build headless xyo
         run: |
           LLVM_PREFIX="$(brew --prefix llvm@${LLVM_STATIC})"
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S packages/plus -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="${LLVM_PREFIX}/bin/llvm-config" \
             -DXYO_STATIC_LLVM=ON -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF
@@ -193,7 +193,7 @@ jobs:
             mingw-w64-clang-x86_64-zstd
       - name: Build static headless xyo.exe
         run: |
-          cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S packages/plus -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
             -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF
@@ -235,6 +235,18 @@ jobs:
       - name: Install build tools (macOS)
         if: runner.os == 'macOS'
         run: brew install cmake ninja
+      - name: Set up MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: false
+          install: >-
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-zlib
       - name: Locate Node-API headers (and node.lib on Windows)
         id: node_api
         shell: bash
@@ -247,16 +259,21 @@ jobs:
             curl -fsSL "https://nodejs.org/dist/${NODE_VER}/win-x64/node.lib" -o .node-headers/node.lib
             echo "include_dir=$(pwd)/.node-headers/include/node" >> "$GITHUB_OUTPUT"
             echo "node_lib=$(pwd)/.node-headers/node.lib" >> "$GITHUB_OUTPUT"
+            echo "cmake_extra=-DCMAKE_PREFIX_PATH=/clang64 -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DZLIB_USE_STATIC_LIBS=ON" >> "$GITHUB_OUTPUT"
           else
             echo "include_dir=${NODE_DIR}/include/node" >> "$GITHUB_OUTPUT"
             echo "node_lib=" >> "$GITHUB_OUTPUT"
+            echo "cmake_extra=" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build xyo-fmt N-API addon
         if: needs.plan.outputs.run_fmt == 'true'
         shell: bash
         run: |
-          EXTRA_ARGS=()
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            export PATH="/c/msys64/clang64/bin:${PATH}"
+          fi
+          EXTRA_ARGS=(${{ steps.node_api.outputs.cmake_extra }})
           if [ -n "${{ steps.node_api.outputs.node_lib }}" ]; then
             EXTRA_ARGS+=(-DXYO_NODE_API_LIB="${{ steps.node_api.outputs.node_lib }}")
           fi
@@ -270,7 +287,10 @@ jobs:
         if: needs.plan.outputs.run_optimizer == 'true'
         shell: bash
         run: |
-          EXTRA_ARGS=()
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            export PATH="/c/msys64/clang64/bin:${PATH}"
+          fi
+          EXTRA_ARGS=(${{ steps.node_api.outputs.cmake_extra }})
           if [ -n "${{ steps.node_api.outputs.node_lib }}" ]; then
             EXTRA_ARGS+=(-DXYO_NODE_API_LIB="${{ steps.node_api.outputs.node_lib }}")
           fi
