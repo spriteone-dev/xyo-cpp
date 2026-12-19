@@ -1,0 +1,847 @@
+@import "tailwindcss";
+@source "./**/*.{svelte,ts}";
+
+@layer base {
+  button:enabled {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Icon-button contract shared by BitmapEditor and PaintToolbarOverflow:
+   * BitmapEditor defines `.toolbar-icon` in its scoped `<style>`, which
+   * never reaches the overflow component, so inline More-list buttons
+   * collapsed to their 20px SVG content. One global rule keeps every
+   *  toolbar icon a 32px target (>=24px WCAG minimum) at all widths. */
+  .toolbar-icon {
+    display: inline-flex;
+    height: 2rem;
+    width: 2rem;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--app-page);
+  color: var(--app-text);
+  font-family:
+    "Helvetica Neue", Helvetica, Arial, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --app-page: #f2f2f2;
+  --app-surface: #ffffff;
+  --app-surface-raised: #f8fafc;
+  --app-surface-soft: #eef4fb;
+  --app-surface-accent: #dce9f8;
+  --app-border: #c8d2e0;
+  --app-border-strong: #9fb0c5;
+  --app-text: #172b4d;
+  --app-text-muted: #575e75;
+  --app-text-soft: #68758a;
+  --app-hover: #eef2f7;
+  --app-primary: #8d5de8;
+  --app-primary-soft: #eee9fb;
+  --scratch-blocks-toolbox-width: 72px;
+  --scratch-blocks-flyout-width: 294px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --app-page: #0b1120;
+  --app-surface: #111827;
+  --app-surface-raised: #172033;
+  --app-surface-soft: #152033;
+  --app-surface-accent: #0f1a2b;
+  --app-border: #334155;
+  --app-border-strong: #475569;
+  --app-text: #e5edf7;
+  --app-text-muted: #cbd5e1;
+  --app-text-soft: #94a3b8;
+  --app-hover: #1f2937;
+  --app-primary: #b794f6;
+  --app-primary-soft: #31254a;
+}
+
+#app {
+  height: 100%;
+  overflow: hidden;
+}
+
+@media (width < 1024px) {
+  .editor-shell > [data-testid='editor-workspace'],
+  .stage-drawer {
+    grid-area: 1 / 1;
+  }
+
+  .editor-shell:has(> .stage-drawer.stage-open:not(.hidden)) > [data-testid='editor-workspace'] {
+    visibility: hidden;
+  }
+
+  .stage-drawer {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    transform: translateY(100%);
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .stage-drawer.stage-open {
+    transform: translateY(0);
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .stage-drawer > section:first-child {
+    width: min(100%, 540px);
+    margin-inline: auto;
+  }
+
+  .stage-drawer > section:last-child {
+    min-height: 26rem;
+  }
+}
+
+@media (width < 1024px) and (prefers-reduced-motion: no-preference) {
+  .editor-shell:has(> .stage-drawer.stage-open:not(.hidden)) > [data-testid='editor-workspace'] {
+    transition: visibility 0s linear 180ms;
+  }
+
+  .stage-drawer {
+    transition: transform 180ms ease-in, visibility 0s linear 180ms;
+  }
+
+  .stage-drawer.stage-open {
+    transition: transform 180ms ease-out, visibility 0s linear 0s;
+  }
+}
+
+@media (min-width: 1024px) {
+  .editor-shell {
+    grid-template-columns: minmax(420px, 1fr) 8px var(--stage-pane-width, 540px);
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+    overscroll-behavior-y: auto;
+    scrollbar-gutter: auto;
+  }
+
+  [data-testid='editor-workspace'] {
+    min-height: 0;
+  }
+
+  [data-testid='stage-pane'] {
+    overflow: hidden;
+  }
+}
+
+/* Responsive paint layout (narrow <640px, e.g. 390px phones).
+ * Layout-only overrides: the 145px costume rail + 132px two-column tool rail
+ * left ~98px for the canvas at 390px. Below 640px the costume rail narrows
+ * to an icon strip (thumbnails + selected number stay visible, rename stays
+ * reachable but compact) and the tool rail collapses to one compact column,
+ * returning ~150px to the canvas (>=240px at 390px). Desktop (>=640px, in
+ * particular the 1104px goal) is untouched: every rule below is scoped to
+ * `max-width: 639px`. No paint/vector/drag logic is affected.
+ */
+@media (max-width: 639px) {
+  /* Costume/sound rail: 145px -> 68px icon strip. */
+  [data-testid='editor-workspace'] > div > aside {
+    width: 4.25rem !important;
+  }
+  [data-testid^='costume-card-'],
+  [data-testid^='sound-card-'] {
+    padding: 0.25rem !important;
+  }
+  /* Thumbnail stays clearly tappable (40px) with the selected number above. */
+  [data-testid^='costume-card-'] > button[aria-label^='Select'],
+  [data-testid^='sound-card-'] > button[aria-label^='Select'] {
+    height: 2.5rem !important;
+  }
+  /* Rename stays available but compact; size line hides to save height. */
+  [data-testid^='costume-card-'] > input,
+  [data-testid^='sound-card-'] > input {
+    font-size: 0.625rem !important;
+    padding: 0 0.15rem !important;
+  }
+  [data-testid^='costume-card-'] > p,
+  [data-testid^='sound-card-'] > p {
+    display: none !important;
+  }
+  /* Keep the delete badge and quick-add badge inside the narrow strip. */
+  [data-testid^='costume-card-'] > button[aria-label^='Delete'],
+  [data-testid^='sound-card-'] > button[aria-label^='Delete'] {
+    height: 1.5rem !important;
+    width: 1.5rem !important;
+    right: 0 !important;
+    top: 0 !important;
+  }
+  /* The quick-add "+" badge is 21.6px by default: keep every narrow touch
+   * target >=24px (WCAG 2.2 minimum). */
+  [data-testid='editor-workspace'] > div > aside .asset-add-quick {
+    height: 1.5rem !important;
+    width: 1.5rem !important;
+    right: -0.25rem !important;
+    top: -0.25rem !important;
+  }
+
+  /* Tool rail: 132px two-column -> 56px one compact column. Buttons stay
+   * 40px (>=24px WCAG target) and the rail scrolls instead of clipping. */
+  [data-testid='paint-tool-rail'] {
+    width: 3.5rem !important;
+    grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
+    column-gap: 0 !important;
+    row-gap: 0.5rem !important;
+    padding: 0.5rem !important;
+    justify-items: center !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain !important;
+  }
+  [data-testid='paint-tool-rail'] > button {
+    height: 2.5rem !important;
+    width: 2.5rem !important;
+  }
+
+  /* Toolbar/footer breathing room at 390px: less side padding, wrap. */
+  [data-testid='paint-toolbar'] {
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+  }
+  [data-testid='paint-footer'] {
+    flex-wrap: wrap !important;
+    row-gap: 0.5rem !important;
+    padding-top: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+  }
+}
+
+.stage-pane-resizer {
+  display: none;
+  touch-action: none;
+}
+
+@media (min-width: 1024px) {
+  .stage-pane-resizer {
+    display: block;
+  }
+}
+
+.stage-pane-resizer.stage-pane-resizer--hidden {
+  display: none;
+}
+
+.stage-pane-resizer::before {
+  content: "";
+  display: block;
+  width: 2px;
+  height: 44px;
+  margin: calc(50vh - 22px) auto 0;
+  border-radius: 999px;
+  background: #7d96b8;
+}
+
+body.is-resizing-stage-pane,
+body.is-resizing-stage-pane * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+.blocklyMainBackground {
+  fill: #f9f9f9;
+  stroke: transparent;
+}
+
+.blocklySvg {
+  background: #f9f9f9;
+}
+
+.blocklyToolbox,
+.blocklyToolboxDiv {
+  box-sizing: border-box;
+  width: var(--scratch-blocks-toolbox-width);
+  min-width: var(--scratch-blocks-toolbox-width);
+  max-width: var(--scratch-blocks-toolbox-width);
+  background: var(--app-surface);
+  border-right: 1px solid var(--app-border);
+  color: var(--app-text-muted);
+  padding: 9px 0 56px;
+  scrollbar-width: thin;
+  scrollbar-color: #cfcfd2 transparent;
+}
+
+.blocklyToolboxCategoryContainer,
+.blocklyTreeRow {
+  box-sizing: border-box;
+  position: relative;
+  width: calc(var(--scratch-blocks-toolbox-width) - 1px);
+  min-width: calc(var(--scratch-blocks-toolbox-width) - 1px);
+  max-width: calc(var(--scratch-blocks-toolbox-width) - 1px);
+  height: 60px;
+  line-height: 1;
+  margin: 0;
+  padding: 0 !important;
+  transition: background-color 120ms ease;
+}
+
+.blocklyToolboxCategory,
+.blocklyTreeRowContentContainer {
+  align-items: center;
+  display: flex !important;
+  flex-direction: column;
+  gap: 0;
+  justify-content: flex-start;
+  width: 100%;
+  height: 100%;
+}
+
+.blocklyToolboxCategory {
+  background: transparent !important;
+  border-left: 0 !important;
+  box-sizing: border-box;
+  padding-top: 33px !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+.blocklyToolboxCategoryContainer::before,
+.blocklyTreeRow::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  display: block;
+  width: 20px;
+  height: 20px;
+  background-color: var(--hikkaku-category-color, currentColor) !important;
+  border: 1px solid var(--hikkaku-category-border, rgb(0 0 0 / 0.14));
+  border-radius: 999px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.blocklyToolboxCategoryIcon {
+  display: none !important;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(1) {
+  --hikkaku-category-color: #4c97ff;
+  --hikkaku-category-border: #3373cc;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(2) {
+  --hikkaku-category-color: #9966ff;
+  --hikkaku-category-border: #774dcb;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(3) {
+  --hikkaku-category-color: #cf63cf;
+  --hikkaku-category-border: #bd42bd;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(4) {
+  --hikkaku-category-color: #ffbf00;
+  --hikkaku-category-border: #cc9900;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(5) {
+  --hikkaku-category-color: #ffab19;
+  --hikkaku-category-border: #cf8b17;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(6) {
+  --hikkaku-category-color: #5cb1d6;
+  --hikkaku-category-border: #2e8eb8;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(7) {
+  --hikkaku-category-color: #59c059;
+  --hikkaku-category-border: #389438;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(8) {
+  --hikkaku-category-color: #ff8c1a;
+  --hikkaku-category-border: #db6e00;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(9) {
+  --hikkaku-category-color: #ff6680;
+  --hikkaku-category-border: #ff3355;
+}
+
+.blocklyToolboxCategoryContainer:nth-child(n + 10) {
+  --hikkaku-category-color: #0fbd8c;
+  --hikkaku-category-border: #0b8e69;
+}
+
+.blocklyToolboxCategoryContainer:hover .blocklyToolboxCategoryLabel,
+.blocklyTreeRow:hover .blocklyTreeLabel {
+  color: #4c97ff !important;
+}
+
+.blocklyToolboxSelected,
+.blocklyToolboxCategoryContainer:has(.blocklyToolboxSelected),
+.blocklyTreeSelected {
+  background-color: #e9eef2 !important;
+}
+
+:root[data-theme='dark'] .blocklyToolboxSelected,
+:root[data-theme='dark'] .blocklyToolboxCategoryContainer:has(.blocklyToolboxSelected),
+:root[data-theme='dark'] .blocklyTreeSelected {
+  background-color: var(--app-hover) !important;
+}
+
+.blocklyToolboxCategoryLabel,
+.blocklyTreeLabel {
+  color: var(--app-text-muted) !important;
+  display: block;
+  font-family: "Helvetica Neue", Helvetica, sans-serif;
+  font-size: 0.65rem;
+  font-weight: 500;
+  line-height: 13px;
+  max-height: 26px;
+  max-width: 64px;
+  min-height: 13px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: normal;
+  word-break: keep-all;
+}
+
+.blocklyToolboxSelected .blocklyToolboxCategoryLabel,
+.blocklyTreeSelected .blocklyTreeLabel {
+  color: var(--app-text) !important;
+}
+
+.blocklyToolboxCategoryIcon,
+.blocklyTreeIcon {
+  font-size: 0;
+}
+
+.blocklyFlyout {
+  filter: drop-shadow(1px 0 1px rgb(0 0 0 / 0.12));
+}
+
+.blocklyToolboxFlyout {
+  max-width: var(--scratch-blocks-flyout-width);
+  min-width: var(--scratch-blocks-flyout-width);
+  overflow: hidden;
+  width: var(--scratch-blocks-flyout-width) !important;
+  clip-path: inset(0 round 0 8px 8px 0);
+}
+
+.blocklyFlyoutBackground {
+  fill: var(--app-surface-raised);
+  fill-opacity: 1;
+  stroke: var(--app-border);
+  stroke-width: 1;
+}
+
+.hikkakuFlyoutCategoryLabel .blocklyFlyoutLabelText {
+  fill: var(--app-text-muted) !important;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.hikkakuFlyoutCategoryLabel .blocklyFlyoutLabelBackground {
+  opacity: 0;
+}
+
+.blocklyText,
+.blocklyHtmlInput,
+.blocklyTreeLabel {
+  font-family: "Helvetica Neue", Helvetica, sans-serif !important;
+  letter-spacing: 0;
+}
+
+.blocklyText {
+  font-weight: 500;
+}
+
+.blocklyPath {
+  stroke-width: 1;
+}
+
+.blocklyPathLight {
+  display: none;
+}
+
+.blocklyBlockCanvas .blocklyDraggable {
+  filter: none;
+}
+
+.blocklySelected > .blocklyPath.blocklyPathSelected {
+  display: none;
+}
+
+.blocklySelected > .blocklyPathLight {
+  display: block;
+}
+
+.blocklyHighlighted > .blocklyPath {
+  filter: var(--blocklySelectedGlowFilter);
+}
+
+.blocklyHighlighted > .blocklyPathLight {
+  display: none;
+}
+
+.blocklyEditableText > rect {
+  fill: #ffffff;
+  fill-opacity: 1;
+  stroke: rgb(0 0 0 / 0.1);
+  stroke-width: 1;
+  rx: 12;
+  ry: 12;
+}
+
+.blocklyFieldDropdown > rect,
+.blocklyDropdownField > rect {
+  fill: rgb(0 0 0 / 0.16);
+  fill-opacity: 1;
+  stroke: rgb(0 0 0 / 0.08);
+  stroke-width: 1;
+  rx: 12;
+  ry: 12;
+}
+
+.blocklyEditableText > text {
+  fill: #575e75 !important;
+  font-weight: 500;
+}
+
+.blocklyFieldDropdown > text,
+.blocklyDropdownField > text {
+  fill: #ffffff !important;
+  font-weight: 500;
+}
+
+/* Blockly rewrites the inline transform when the flyout content changes. */
+.blocklyFlyoutScrollbar.palette-scrollbar {
+  transform: var(--palette-scrollbar-position) !important;
+}
+
+.blocklyScrollbarHandle {
+  fill: var(--app-border-strong);
+  rx: 6;
+  ry: 6;
+}
+
+.blocklyScrollbarBackground {
+  fill: transparent;
+}
+
+.blocklyFlyoutScrollbar .blocklyScrollbarHandle {
+  fill: var(--app-border-strong);
+}
+
+.blocklyZoom > image,
+.blocklyTrash image {
+  opacity: 0.85;
+}
+
+.blocklyZoom,
+.blocklyTrash {
+  display: none;
+}
+
+.blocklyWidgetDiv .blocklyMenu {
+  border: 1px solid var(--app-border);
+  border-radius: 4px;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.16);
+  background: var(--app-surface);
+  color: var(--app-text-muted);
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+:root[data-theme='dark'] .blocklyMainBackground {
+  fill: #111827;
+}
+
+:root[data-theme='dark'] .blocklySvg {
+  background: #111827;
+}
+
+:root[data-theme='dark'] .blocklyWidgetDiv,
+:root[data-theme='dark'] .blocklyDropDownDiv {
+  background-color: var(--app-surface-raised);
+  color: var(--app-text);
+}
+
+.valueReportBox {
+  min-width: 50px;
+  max-width: 300px;
+  max-height: 200px;
+  overflow: auto;
+  word-wrap: break-word;
+  text-align: center;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 0.8em;
+  color: var(--app-text-muted, #575e75);
+}
+
+/* Blockly supplies the menu colour from the block; do not obscure it in dark mode. */
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItem {
+  background-color: transparent;
+  color: #fff;
+  font-weight: 700;
+}
+
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItemSelected {
+  background-color: rgb(0 0 0 / 0.16);
+}
+
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItemHighlight,
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItem:hover {
+  background-color: rgb(0 0 0 / 0.25);
+}
+
+/* Avoid relying on Blockly's external sprite sheet for the selected mark. */
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItemSelected .blocklyMenuItemCheckbox {
+  background: none;
+  color: #fff;
+}
+
+.blocklyDropDownDiv .blocklyDropdownMenu .blocklyMenuItemSelected .blocklyMenuItemCheckbox::before {
+  content: '✓';
+}
+
+:root[data-theme='dark'] .blocklyWidgetDiv .blocklyMenuItem {
+  color: var(--app-text);
+}
+
+:root[data-theme='dark'] .blocklyEditableText > rect {
+  fill: #ffffff;
+}
+
+:root[data-theme='dark'] .blocklyInputField > .blocklyText {
+  fill: #575e75 !important;
+}
+
+:root[data-theme='dark'] .blocklyFlyout {
+  filter: drop-shadow(1px 0 1px rgb(0 0 0 / 0.32));
+}
+
+:root[data-theme='dark'] .blocklyText {
+  fill: #f8fafc !important;
+}
+
+:root[data-theme='dark'] .blocklyEditableText > rect,
+:root[data-theme='dark'] .blocklyFieldDropdown > rect,
+:root[data-theme='dark'] .blocklyDropdownField > rect {
+  stroke: rgb(255 255 255 / 0.16);
+}
+
+:root[data-theme='dark'] input:not([type='color']):not([type='range']):not([class*='bg-']),
+:root[data-theme='dark'] select:not([class*='bg-']),
+:root[data-theme='dark'] textarea:not([class*='bg-']) {
+  background-color: var(--app-surface);
+  color: var(--app-text);
+  border-color: var(--app-border-strong);
+}
+
+:root[data-theme='dark'] input::placeholder,
+:root[data-theme='dark'] textarea::placeholder {
+  color: #94a3b8;
+}
+
+:root[data-theme='dark'] .bg-white:not(canvas):not(.stage-preview-frame),
+:root[data-theme='dark'] [class*='bg-[#ffffff]'] {
+  background-color: var(--app-surface) !important;
+}
+
+:root[data-theme='dark'] .bg-slate-50,
+:root[data-theme='dark'] .bg-slate-100,
+:root[data-theme='dark'] [class*='bg-[#f4f8fd]'],
+:root[data-theme='dark'] [class*='bg-[#f7f7f7]'],
+:root[data-theme='dark'] [class*='bg-[#edf3fb]'],
+:root[data-theme='dark'] [class*='bg-[#e8f1fc]'],
+:root[data-theme='dark'] [class*='bg-[#dfe8f6]'],
+:root[data-theme='dark'] [class*='bg-[#dce9f8]'],
+:root[data-theme='dark'] [class*='bg-[#d3dfef]'],
+:root[data-theme='dark'] [class*='bg-[#e7eff9]'] {
+  background-color: var(--app-surface-soft) !important;
+}
+
+:root[data-theme='dark'] [class*='bg-[#f5f7fb]'],
+:root[data-theme='dark'] [class*='bg-[#f2f2f2]'] {
+  background-color: var(--app-page) !important;
+}
+
+:root[data-theme='dark'] [class*='bg-[#eee9fb]'],
+:root[data-theme='dark'] [class*='bg-[#fbf7ff]'],
+:root[data-theme='dark'] [class*='bg-[#fbf2ff]'],
+:root[data-theme='dark'] [class*='bg-[#f7e8f7]'],
+:root[data-theme='dark'] .bg-blue-50,
+:root[data-theme='dark'] .bg-blue-100 {
+  background-color: var(--app-primary-soft) !important;
+}
+
+:root[data-theme='dark'] .bg-amber-50 {
+  background-color: #2f2511 !important;
+}
+
+:root[data-theme='dark'] .bg-red-50,
+:root[data-theme='dark'] .bg-rose-50 {
+  background-color: #3b1118 !important;
+}
+
+:root[data-theme='dark'] .text-slate-800,
+:root[data-theme='dark'] .text-slate-700,
+:root[data-theme='dark'] .text-slate-600,
+:root[data-theme='dark'] [class*='text-[#575e75]'] {
+  color: var(--app-text-muted) !important;
+}
+
+:root[data-theme='dark'] [class*='text-[#26364d]'],
+:root[data-theme='dark'] [class*='text-[#3f4d63]'],
+:root[data-theme='dark'] [class*='text-[#4b5870]'],
+:root[data-theme='dark'] [class*='text-[#777c90]'],
+:root[data-theme='dark'] [class*='text-[#222]'] {
+  color: var(--app-text-muted) !important;
+}
+
+:root[data-theme='dark'] .text-slate-500,
+:root[data-theme='dark'] .text-slate-400,
+:root[data-theme='dark'] [class*='text-[#68758a]'],
+:root[data-theme='dark'] [class*='text-[#9aa0ab]'],
+:root[data-theme='dark'] [class*='text-[#b5b9c2]'] {
+  color: var(--app-text-soft) !important;
+}
+
+:root[data-theme='dark'] [class*='text-[#855cd6]'],
+:root[data-theme='dark'] [class*='text-[#8d5de8]'],
+:root[data-theme='dark'] .text-blue-700 {
+  color: var(--app-primary) !important;
+}
+
+:root[data-theme='dark'] .border-slate-100,
+:root[data-theme='dark'] .border-slate-200,
+:root[data-theme='dark'] .border-slate-300,
+:root[data-theme='dark'] [class*='border-[#b8c6d8]'],
+:root[data-theme='dark'] [class*='border-[#c6d2e2]'],
+:root[data-theme='dark'] [class*='border-[#c8c8d0]'],
+:root[data-theme='dark'] [class*='border-[#c9d7e8]'],
+:root[data-theme='dark'] [class*='border-[#d8e2ef]'],
+:root[data-theme='dark'] [class*='border-[#dddde3]'],
+:root[data-theme='dark'] [class*='border-[#d9d9d9]'],
+:root[data-theme='dark'] [class*='border-[#c7c7c7]'] {
+  border-color: var(--app-border) !important;
+}
+
+:root[data-theme='dark'] [class*='border-[#98a8ba]'],
+:root[data-theme='dark'] [class*='border-[#dac9df]'],
+:root[data-theme='dark'] [class*='border-[#d7c8ec]'],
+:root[data-theme='dark'] [class*='border-[#c8c8c8]'] {
+  border-color: var(--app-border) !important;
+}
+
+:root[data-theme='dark'] .text-white {
+  color: #ffffff !important;
+}
+
+:root[data-theme='dark'] .hover\:bg-slate-50:hover,
+:root[data-theme='dark'] [class*='hover:bg-[#f2f2f2]']:hover {
+  background-color: var(--app-hover) !important;
+}
+
+:root[data-theme='dark'] .shadow-sm,
+:root[data-theme='dark'] .shadow-md,
+:root[data-theme='dark'] .shadow-lg,
+:root[data-theme='dark'] .shadow-xl,
+:root[data-theme='dark'] .shadow-2xl {
+  --tw-shadow-color: rgb(0 0 0 / 0.45);
+}
+
+:root[data-theme='dark'] .asset-add-menu-item {
+  color: var(--app-text-muted);
+}
+
+:root[data-theme='dark'] .asset-add-menu-item:hover,
+:root[data-theme='dark'] .asset-add-menu-item:focus-visible {
+  background: var(--app-primary-soft);
+  color: var(--app-primary);
+}
+
+:root[data-theme='dark'] .asset-add-quick,
+:root[data-theme='dark'] .asset-add-quick:hover {
+  box-shadow: 0 0 0 2px var(--app-surface);
+}
+
+:root[data-theme='dark'] .sound-top-tool,
+:root[data-theme='dark'] .sound-effect-tool {
+  background: var(--app-surface);
+  border-color: #3f2f55;
+  color: var(--app-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
+}
+
+:root[data-theme='dark'] .sound-top-tool:not(:disabled):hover,
+:root[data-theme='dark'] .sound-effect-tool:not(:disabled):hover,
+:root[data-theme='dark'] .sound-icon-button:not(:disabled):hover {
+  background: var(--app-primary-soft);
+  border-color: var(--app-primary);
+  color: #d8c4ff;
+}
+
+:root[data-theme='dark'] .sound-effect-tool.danger {
+  border-color: #7f1d1d;
+  color: #fb7185;
+}
+
+:root[data-theme='dark'] .sound-effect-tool.danger:not(:disabled):hover {
+  background: #3b1118;
+  border-color: #fb7185;
+  color: #fda4af;
+}
+
+.plugin-toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(24rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.plugin-toast {
+  padding: 10px 14px;
+  border: 1px solid var(--app-border);
+  border-left: 4px solid var(--app-primary);
+  border-radius: 8px;
+  background: var(--app-surface);
+  color: var(--app-text);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 0.22);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  animation: plugin-toast-enter 140ms ease-out both;
+}
+
+.plugin-toast[data-kind='success'] { border-left-color: #16a34a; }
+.plugin-toast[data-kind='warning'] { border-left-color: #d97706; }
+.plugin-toast[data-kind='error'] { border-left-color: #dc2626; }
+
+@keyframes plugin-toast-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plugin-toast { animation: none; }
+}

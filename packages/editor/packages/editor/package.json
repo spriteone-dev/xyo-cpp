@@ -1,0 +1,58 @@
+{
+  "name": "xyo-editor",
+  "private": false,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "module": "./dist/editor.js",
+  "types": "./dist/editor.d.ts",
+  "files": [
+    "dist",
+    "LICENSE",
+    "THIRD-PARTY.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js",
+      "default": "./dist/editor.js"
+    },
+    "./style.css": {
+      "default": "./dist/style.css"
+    }
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && vp pack && cp src/lib/runtime.worker.ts dist/runtime.worker.ts",
+    "pack": "vp pack",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
+    "pack:xyo-cpp": "bun scripts/pack-xyo-cpp.mjs",
+    "test:unit": "bun scripts/run-unit-tests.ts",
+    "test:browser": "pnpm build && bun test test/editor-conformance.test.ts test/plugin-editor.browser.test.ts",
+    "test:paint": "bun scripts/run-paint-browser-tests.ts",
+    "test:paint:smoke": "bun scripts/run-paint-browser-tests.ts --select smoke",
+    "test:visual": "pnpm build && bun test test/editor-conformance.test.ts"
+  },
+  "dependencies": {
+    "blockly": "^12.5.1",
+    "dompurify": "^3.4.17",
+    "paper": "^0.12.18"
+  },
+  "devDependencies": {
+    "@hikkaku/vm": "workspace:*",
+    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@tailwindcss/vite": "^4.3.0",
+    "@tsconfig/svelte": "^5.0.8",
+    "@tsdown/css": "0.22.0",
+    "@types/node": "^24.12.3",
+    "fflate": "^0.8.2",
+    "lucide-svelte": "^1.0.1",
+    "playwright-core": "^1.60.0",
+    "svelte": "^5.55.5",
+    "svelte-check": "^4.4.8",
+    "tailwindcss": "^4.3.0",
+    "typescript": "~6.0.2",
+    "vite": "^8.0.12"
+  }
+}
