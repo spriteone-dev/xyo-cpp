@@ -282,6 +282,7 @@ private:
     std::map<Key, uint32_t> locals_;
     std::map<Key, wasm::ValType> localTypes_;
     std::map<const Op*, uint32_t> repeatRemaining_;
+    std::map<const Op*, uint32_t> numericResultLocals_;
     std::vector<uint32_t> copyTempsI64_;
     std::vector<uint32_t> copyTempsF64_;
     std::vector<uint32_t> copyTempsI32_;
@@ -903,6 +904,12 @@ private:
             return;
         }
         if (guaranteedNumericValue(v)) {
+            if (const auto raw = numericResultLocals_.find(v.op);
+                raw != numericResultLocals_.end()) {
+                c().localGet(raw->second);
+                nanToZero();
+                return;
+            }
             emitValue(v);
             c().f64ReinterpretI64();
             nanToZero();
@@ -1082,12 +1089,16 @@ private:
             c().i64Const(0);
             return;
         }
+        const uint32_t raw = nextLocal(wasm::ValType::F64);
         emitNumber(op.operands[0]);
         emitNumber(op.operands[1]);
         if (op.name == "xyo.add") c().f64Add();
         else if (op.name == "xyo.sub") c().f64Sub();
         else if (op.name == "xyo.mul") c().f64Mul();
         else c().f64Div();
+        c().localSet(raw);
+        numericResultLocals_[&op] = raw;
+        c().localGet(raw);
         canonicalBoxedFromF64();
     }
 
@@ -2879,6 +2890,7 @@ private:
         uint32_t bits = 0;
         uint32_t number = 0;
         bool written = false;
+        bool read = false;
     };
     struct LoopVarCacheFrame {
         std::unordered_map<uint32_t, LoopVarCacheEntry> entries;
@@ -2896,7 +2908,9 @@ private:
             for (const auto& [slot, entry] : active.entries)
                 if (entry.written) return false;
         LoopVarCacheFrame frame;
-        for (const std::string& id : uses.reads) {
+        std::set<std::string> cachedIds = uses.reads;
+        cachedIds.insert(uses.writes.begin(), uses.writes.end());
+        for (const std::string& id : cachedIds) {
             auto slotIt = slotIndex_.find(id);
             if (slotIt == slotIndex_.end()) continue;
             if (frame.entries.size() >= 64) break;
@@ -2909,12 +2923,20 @@ private:
                 emitRawSlotLoad(slotIt->second);
             }
             c().localSet(bits);
-            c().localGet(bits);
-            c().localSet(bitsLocal_);
-            emitImmediateToNumber();
+            const bool read = uses.reads.count(id) != 0;
+            if (read) {
+                c().localGet(bits);
+                c().localSet(bitsLocal_);
+                emitImmediateToNumber();
+            } else {
+                // Write-only slots still need their final tagged bits for the
+                // exit flush, but no numeric interpretation is observable in
+                // the loop. Avoid rejecting a write-only string/object here.
+                c().f64Const(0.0);
+            }
             c().localSet(number);
             frame.entries[slotIt->second] = {
-                bits, number, uses.writes.count(id) != 0};
+                bits, number, uses.writes.count(id) != 0, read};
         }
         if (frame.entries.empty()) return false;
         loopVarCaches_.push_back(std::move(frame));
@@ -3357,8 +3379,10 @@ private:
                 if (cached != frame->entries.end()) {
                     c().localGet(bitsLocal_);
                     c().localSet(cached->second.bits);
-                    emitImmediateToNumber();
-                    c().localSet(cached->second.number);
+                    if (cached->second.read) {
+                        emitNumber(op.operands[0]);
+                        c().localSet(cached->second.number);
+                    }
                     return;
                 }
             }
