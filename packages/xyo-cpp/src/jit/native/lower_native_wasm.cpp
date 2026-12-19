@@ -349,6 +349,42 @@ private:
         c().globalSet(fuelGlobal_);
     }
 
+    // Dynamic while/until trip counts are unknown, but loop fuel is only an
+    // implementation bound inside one atomic transaction. Prepay a small
+    // batch into a local countdown and refund the unused portion at the
+    // normal loop exit. This keeps exact net fuel accounting while moving
+    // the hot per-iteration counter update out of mutable wasm globals.
+    void consumeBatchedLoopFuel(uint32_t countdown) {
+        constexpr int32_t kBatch = 32;
+        c().localGet(countdown);
+        c().i32Eqz();
+        c().if_();
+        c().globalGet(fuelGlobal_);
+        c().i32Const(kBatch);
+        c().i32LtU();
+        c().if_();
+        bail();
+        c().end();
+        c().globalGet(fuelGlobal_);
+        c().i32Const(kBatch);
+        c().i32Sub();
+        c().globalSet(fuelGlobal_);
+        c().i32Const(kBatch);
+        c().localSet(countdown);
+        c().end();
+        c().localGet(countdown);
+        c().i32Const(1);
+        c().i32Sub();
+        c().localSet(countdown);
+    }
+
+    void refundBatchedLoopFuel(uint32_t countdown) {
+        c().globalGet(fuelGlobal_);
+        c().localGet(countdown);
+        c().i32Add();
+        c().globalSet(fuelGlobal_);
+    }
+
     // A repeat's iteration count is known before the loop starts. Charge its
     // worst-case fuel once instead of executing a global read/update in every
     // iteration. Oversized or non-finite counts conservatively bail out; the
@@ -1384,6 +1420,292 @@ private:
         c().localGet(bitsLocal);
         c().i64Const(static_cast<int64_t>(val::kNan));
         c().i64LeS();
+    }
+
+    // Runtime haystack + short constant ASCII needle. Use the immutable
+    // string's already materialized UTF-16 body (append/rope snapshots publish
+    // it after the first host access) and scan eight candidate positions per
+    // SIMD iteration. Any representation or Unicode case-fold complication
+    // falls back to the exact host comparator.
+    bool emitConstNeedleContainsFast(const Op& op) {
+        if (op.operands.size() < 2) return false;
+        uint64_t constantBits = 0;
+        if (!constBits(op.operands[1], &constantBits)) return false;
+        const xyo::Value constant{constantBits};
+        if (!constant.isString()) return false;
+        const SStr* needleStr = constant.asStrPtr();
+        if (!needleStr) {
+            // A null SStr pointer is Scratch's empty string; contains(x, "")
+            // is always true before any coercion can matter.
+            c().i32Const(1);
+            return true;
+        }
+        if (needleStr->len == 0) {
+            c().i32Const(1);
+            return true;
+        }
+        if (needleStr->len > 3) return false;
+        const uint32_t needleLen = needleStr->len;
+        int32_t needleUnits[3] = {};
+        bool foldNeedle[3] = {};
+        for (uint32_t i = 0; i < needleLen; ++i) {
+            const char16_t unit = needleStr->unitAt(i);
+            if (unit >= 128) return false;
+            int32_t ch = static_cast<int32_t>(unit);
+            if (ch >= 'A' && ch <= 'Z') ch += 32;
+            foldNeedle[i] = ch >= 'a' && ch <= 'z';
+            needleUnits[i] = ch;
+        }
+
+        constexpr uint32_t kStrFlagsOffset = 28;
+        constexpr uint32_t kStrBodyPtrOffset = 40;
+        constexpr uint32_t kStrInlineBodyOffset = 48;
+        constexpr uint32_t kCompositeMask =
+            SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
+        const uint32_t hayBits = nextLocal(wasm::ValType::I64);
+        const uint32_t needleBits = nextLocal(wasm::ValType::I64);
+        const uint32_t ptr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t flags = nextLocal(wasm::ValType::I32);
+        const uint32_t dataPtr = nextLocal(wasm::ValType::I32);
+        const uint32_t cached = nextLocal(wasm::ValType::I32);
+        const uint32_t direct = nextLocal(wasm::ValType::I32);
+        const uint32_t valid = nextLocal(wasm::ValType::I32);
+        const uint32_t index = nextLocal(wasm::ValType::I32);
+        const uint32_t end = nextLocal(wasm::ValType::I32);
+        const uint32_t vectorEnd = nextLocal(wasm::ValType::I32);
+        const uint32_t unit = nextLocal(wasm::ValType::I32);
+        const uint32_t mask = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::I32);
+        emitTagged(op.operands[0]);
+        c().localSet(hayBits);
+        emitTagged(op.operands[1]);
+        c().localSet(needleBits);
+
+        auto hostContains = [&] {
+            storeScratchBits(0, hayBits);
+            storeScratchBits(1, needleBits);
+            hostCall(20, 0);
+            loadScratchF64();
+            c().f64Const(0.0);
+            c().f64Ne();
+            c().localSet(result);
+        };
+        auto loadUnitAt = [&](uint32_t position, int32_t add = 0) {
+            c().localGet(dataPtr);
+            c().localGet(position);
+            if (add) {
+                c().i32Const(add);
+                c().i32Add();
+            }
+            c().i32Const(1);
+            c().i32Shl();
+            c().i32Add();
+            c().i32Load16U(1, 0);
+        };
+        auto scalarMatchAt = [&](int32_t add, int32_t needle, bool fold) {
+            loadUnitAt(index, add);
+            if (fold) {
+                c().i32Const(32);
+                c().i32Or();
+            }
+            c().i32Const(needle);
+            c().i32Eq();
+        };
+        auto simdMatchLanes = [&](int32_t add, int32_t needle, bool fold) {
+            c().localGet(dataPtr);
+            c().localGet(index);
+            if (add) {
+                c().i32Const(add);
+                c().i32Add();
+            }
+            c().i32Const(1);
+            c().i32Shl();
+            c().i32Add();
+            c().v128Load(0, 0);
+            if (fold) {
+                c().i32Const(32);
+                c().i16x8Splat();
+                c().v128Or();
+            }
+            c().i32Const(needle);
+            c().i16x8Splat();
+            c().i16x8Eq();
+        };
+
+        c().i32Const(0);
+        c().localSet(result);
+        c().i32Const(0);
+        c().localSet(direct);
+
+        // Resolve a contiguous UTF-16 view without materializing it. Flat
+        // strings use the inline body; immutable append/rope/Latin-1 values
+        // may already have a published materialized body pointer.
+        c().localGet(hayBits);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        c().localGet(hayBits);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(ptr);
+        c().localGet(ptr);
+        c().i32Load(2, 0);
+        c().localSet(length);
+        c().localGet(ptr);
+        c().i32Load(2, kStrFlagsOffset);
+        c().localSet(flags);
+        c().localGet(flags);
+        c().i32Const(static_cast<int32_t>(kCompositeMask));
+        c().i32And();
+        c().i32Eqz();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Const(static_cast<int32_t>(kStrInlineBodyOffset));
+        c().i32Add();
+        c().localSet(dataPtr);
+        c().i32Const(1);
+        c().localSet(direct);
+        c().else_();
+        c().localGet(ptr);
+        c().i32Load(2, kStrBodyPtrOffset);
+        c().localSet(cached);
+        c().localGet(cached);
+        c().if_();
+        c().localGet(cached);
+        c().localSet(dataPtr);
+        c().i32Const(1);
+        c().localSet(direct);
+        c().end();
+        c().end();
+        c().end();
+
+        c().localGet(direct);
+        c().if_();
+        // ASCII classification is cached in SStr flags for the hot append/rope
+        // strings. Uncached strings get one conservative validation pass.
+        c().localGet(flags);
+        c().i32Const(static_cast<int32_t>(SStr::kAsciiKnown));
+        c().i32And();
+        c().if_();
+        c().localGet(flags);
+        c().i32Const(static_cast<int32_t>(SStr::kAsciiValue));
+        c().i32And();
+        c().localSet(valid);
+        c().else_();
+        c().i32Const(1);
+        c().localSet(valid);
+        c().i32Const(0);
+        c().localSet(index);
+        c().block();
+        c().loop();
+        c().localGet(index);
+        c().localGet(length);
+        c().i32GeU();
+        c().brIf(1);
+        loadUnitAt(index);
+        c().localSet(unit);
+        c().localGet(valid);
+        c().localGet(unit);
+        c().i32Const(128);
+        c().i32LtU();
+        c().i32And();
+        c().localSet(valid);
+        c().localGet(index);
+        c().i32Const(1);
+        c().i32Add();
+        c().localSet(index);
+        c().br(0);
+        c().end();
+        c().end();
+        c().end();
+
+        c().localGet(valid);
+        c().if_();
+        c().localGet(length);
+        c().i32Const(static_cast<int32_t>(needleLen));
+        c().i32GeU();
+        c().if_();
+        c().i32Const(0);
+        c().localSet(index);
+        // vectorEnd is the first start index where an 8-lane group would read
+        // beyond the last UTF-16 unit needed by the shifted needle vectors.
+        c().localGet(length);
+        c().i32Const(static_cast<int32_t>(needleLen + 6));
+        c().i32Sub();
+        c().localSet(vectorEnd);
+
+        c().block();
+        c().loop();
+        c().localGet(index);
+        c().localGet(vectorEnd);
+        c().i32GeS();
+        c().brIf(1);
+        simdMatchLanes(0, needleUnits[0], foldNeedle[0]);
+        for (uint32_t lane = 1; lane < needleLen; ++lane) {
+            simdMatchLanes(static_cast<int32_t>(lane), needleUnits[lane],
+                           foldNeedle[lane]);
+            c().v128And();
+        }
+        c().i16x8Bitmask();
+        c().localSet(mask);
+        c().localGet(mask);
+        c().if_();
+        c().i32Const(1);
+        c().localSet(result);
+        c().br(2);
+        c().end();
+        c().localGet(index);
+        c().i32Const(8);
+        c().i32Add();
+        c().localSet(index);
+        c().br(0);
+        c().end();
+        c().end();
+
+        // Scalar tail. `index` continues exactly where vector scanning stopped.
+        c().localGet(length);
+        c().i32Const(static_cast<int32_t>(needleLen));
+        c().i32Sub();
+        c().i32Const(1);
+        c().i32Add();
+        c().localSet(end);
+        c().block();
+        c().loop();
+        c().localGet(index);
+        c().localGet(end);
+        c().i32GeS();
+        c().brIf(1);
+        scalarMatchAt(0, needleUnits[0], foldNeedle[0]);
+        for (uint32_t lane = 1; lane < needleLen; ++lane) {
+            scalarMatchAt(static_cast<int32_t>(lane), needleUnits[lane],
+                          foldNeedle[lane]);
+            c().i32And();
+        }
+        c().if_();
+        c().i32Const(1);
+        c().localSet(result);
+        c().br(2);
+        c().end();
+        c().localGet(index);
+        c().i32Const(1);
+        c().i32Add();
+        c().localSet(index);
+        c().br(0);
+        c().end();
+        c().end();
+        c().end();
+        c().else_();
+        hostContains();
+        c().end();
+        c().else_();
+        hostContains();
+        c().end();
+        c().localGet(result);
+        return true;
     }
 
     // contains(<small constant ASCII set>, <dynamic one-character string>) is
@@ -2652,7 +2974,6 @@ private:
         c().localGet(possible);
         c().if_();
         c().localGet(indexNum);
-        c().f64Floor();
         c().i32TruncF64U();
         c().i32Const(1);
         c().i32Sub();
@@ -2906,7 +3227,6 @@ private:
         c().localGet(possible);
         c().if_();
         c().localGet(indexNum);
-        c().f64Floor();
         c().i32TruncF64U();
         c().i32Const(1);
         c().i32Sub();
@@ -3777,6 +4097,9 @@ private:
 
         parallelCopy(op.operands, before->args);
         const bool varCache = installLoopVarCache({before, body});
+        const uint32_t fuelCountdown = nextLocal(wasm::ValType::I32);
+        c().i32Const(0);
+        c().localSet(fuelCountdown);
         c().block();
         c().loop();
         lowerNonTerminatorOps(*before);
@@ -3797,7 +4120,7 @@ private:
 
         // 1 回の body 実行だけを atomic に進める。fuel を超える total
         // loop/call work は rollback し、interpreter が正確にやり直す。
-        consumeFuel();
+        consumeBatchedLoopFuel(fuelCountdown);
         std::vector<Value> forwarded;
         for (size_t i = 1; i < condTerm->operands.size(); ++i)
             forwarded.push_back(condTerm->operands[i]);
@@ -3812,6 +4135,7 @@ private:
         c().br(0);
         c().end();
         c().end();
+        refundBatchedLoopFuel(fuelCountdown);
         flushLoopVarCache();
         popLoopVarCache(varCache);
 
@@ -4297,7 +4621,8 @@ private:
             return;
         }
         if (n == "xyo.strcontains") {
-            if (!emitConstAsciiContainsFast(op)) {
+            if (!emitConstAsciiContainsFast(op) &&
+                !emitConstNeedleContainsFast(op)) {
                 emitTaggedBinaryHost(op, 20, 0, true);
                 // env.h adapter は bool を f64 0/1 で返す。MLIR 側は tagged
                 // Scratch boolean を期待するので exact tag へ戻す。

@@ -176,11 +176,15 @@ public:
         w.uleb(alignLog2);
         w.uleb(offset);
     }
+    void i16x8Splat() { simdOp(0x10); }
     void f64x2Splat() { simdOp(0x14); }
+    void i16x8Eq() { simdOp(0x2d); }
     void f64x2Eq() { simdOp(0x47); }
     void f64x2Ne() { simdOp(0x48); }
+    void v128And() { simdOp(0x4e); }
     void v128Or() { simdOp(0x50); }
     void v128AnyTrue() { simdOp(0x53); }
+    void i16x8Bitmask() { simdOp(132); }
     void memoryGrow() { op(0x40); w.uleb(0); }
 
     // --- 定数 ---
