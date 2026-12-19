@@ -1910,19 +1910,7 @@ private:
         // Numeric NaN and ±0 need the exact host comparator. Every other
         // numeric needle has a unique bit representation.
         c().localGet(possible);
-        // Value::isNumber(): tag-space bits are non-numbers except kNan.
-        c().localGet(needleBits);
-        c().i64Const(48);
-        c().i64ShrU();
-        c().i64Const(0xFFF8);
-        c().i64And();
-        c().i64Const(0x7FF8);
-        c().i64Eq();
-        c().i32Eqz();
-        c().localGet(needleBits);
-        c().i64Const(static_cast<int64_t>(val::kNan));
-        c().i64Eq();
-        c().i32Or();
+        emitIsNumberBits(needleBits);
         c().i32And();
         c().localGet(needleNum);
         c().localGet(needleNum);
@@ -2029,16 +2017,8 @@ private:
         // strings in particular). Rescan through the host rather than
         // duplicating Unicode/numeric coercion in the generated module.
         c().localGet(scanBits);
-        c().i64Const(48);
-        c().i64ShrU();
-        c().i64Const(0xFFF8);
-        c().i64And();
-        c().i64Const(0x7FF8);
-        c().i64Eq();
-        c().localGet(scanBits);
         c().i64Const(static_cast<int64_t>(val::kNan));
-        c().i64Ne();
-        c().i32And();
+        c().i64GtS();
         c().if_();
         c().i32Const(1);
         c().localSet(tagged);
@@ -2119,18 +2099,7 @@ private:
         // possible &= Value::isNumber(indexBits)
         if (!rawNumericIndex) {
             c().localGet(possible);
-            c().localGet(indexBits);
-            c().i64Const(48);
-            c().i64ShrU();
-            c().i64Const(0xFFF8);
-            c().i64And();
-            c().i64Const(0x7FF8);
-            c().i64Eq();
-            c().i32Eqz();
-            c().localGet(indexBits);
-            c().i64Const(static_cast<int64_t>(val::kNan));
-            c().i64Eq();
-            c().i32Or();
+            emitIsNumberBits(indexBits);
             c().i32And();
         } else {
             c().localGet(possible);
@@ -2375,18 +2344,7 @@ private:
 
         if (!rawNumericIndex) {
             c().localGet(possible);
-            c().localGet(indexBits);
-            c().i64Const(48);
-            c().i64ShrU();
-            c().i64Const(0xFFF8);
-            c().i64And();
-            c().i64Const(0x7FF8);
-            c().i64Eq();
-            c().i32Eqz();
-            c().localGet(indexBits);
-            c().i64Const(static_cast<int64_t>(val::kNan));
-            c().i64Eq();
-            c().i32Or();
+            emitIsNumberBits(indexBits);
             c().i32And();
         } else {
             c().localGet(possible);
@@ -3627,18 +3585,7 @@ private:
             } else {
                 emitTagged(op.operands[0]);
                 c().localSet(bitsLocal_);
-                c().localGet(bitsLocal_);
-                c().i64Const(48);
-                c().i64ShrU();
-                c().i64Const(0xFFF8);
-                c().i64And();
-                c().i64Const(0x7FF8);
-                c().i64Eq();
-                c().i32Eqz();
-                c().localGet(bitsLocal_);
-                c().i64Const(static_cast<int64_t>(val::kNan));
-                c().i64Eq();
-                c().i32Or();
+                emitIsNumberBits(bitsLocal_);
             }
             storeResult(op.result(0));
             return;
