@@ -27,6 +27,11 @@
 #include "aot_native.hpp"
 #include "../../wasm/host_bridge.hpp"
 #include "../../wasm/hot_jit.hpp"
+#include "../../wasm/binaryen_backend.hpp"
+#include "../../wasm/binaryen_c_api.hpp"
+#include "../../ir/cfg_lower_wasm.hpp"
+#include "../../ir/scratch_numeric_kernel.hpp"
+#include "../../ir/execution_abi.hpp"
 
 namespace xyo {
 namespace {
@@ -345,6 +350,68 @@ public:
                          proccode.c_str(), lowered.bytes.size(),
                          lowered.procedureArgCount, optimized.ok ? 1 : 0);
         return hot;
+#endif
+    }
+
+    // Shared resumable numeric CFG used by the experimental scheduler path.
+    // The wasm backend already implements this exact typed CFG contract;
+    // native WASM uses the same implementation rather than translating x86
+    // coroutine machine code.
+    std::shared_ptr<NumericJitCode> compileNumeric(
+        std::shared_ptr<const ir::ScratchNumericKernel> kernel,
+        uint64_t) override {
+#if !defined(__EMSCRIPTEN__)
+        (void)kernel;
+        return {};
+#else
+        if (!kernel || !kernel->executable.resumable ||
+            !kernel->executable.externalValueSlots ||
+            kernel->executable.yieldBoundaries.empty() ||
+            kernel->executable.yieldBoundaries.size() > 16 ||
+            !ir::verifyExecutable(kernel->executable)) return {};
+
+        wasm::Module module;
+        module.importMemory("env", "memory", 1);
+        const uint32_t type = module.type(
+            {wasm::ValType::I32, wasm::ValType::I32},
+            {wasm::ValType::I64});
+        const uint32_t function = module.addFunc(type);
+        module.exportFunc("f", function);
+        auto& body = module.code(function);
+        ir::WasmCfgBackend compiler(body, 2);
+        if (!ir::lowerExecutable(kernel->executable, compiler)) return {};
+        body.end();
+        std::vector<uint8_t> bytes = module.finish();
+
+        const auto selection = wasm::selectHotWasmBackend(
+            std::getenv("XYO_WASM_HOT_EMITTER"),
+            wasm::hasBinaryenCAPI(), wasm::hasHostOptimizer());
+        if (!selection.valid()) return {};
+        auto emitted = wasm::optimizeWasmWithBackend(
+            std::move(bytes), selection.emitter, 1);
+        if (!emitted.error.empty() || emitted.bytes.empty() ||
+            emitted.bytes.size() > 4 * 1024 * 1024) return {};
+        const int handle = wasm::instantiate(
+            emitted.bytes.data(), static_cast<int>(emitted.bytes.size()),
+            selection.hostOptimize);
+        if (handle < 0) return {};
+        auto lifetime = std::shared_ptr<int>(new int(handle), [](int* p) {
+            wasm::release(*p);
+            delete p;
+        });
+        auto result = std::make_shared<NumericJitCode>();
+        result->kernel = std::move(kernel);
+        result->run = [lifetime](uint64_t* slots, uint64_t* frame) {
+            return wasm::invokeNumeric(*lifetime,
+                static_cast<int>(reinterpret_cast<uintptr_t>(slots)),
+                static_cast<int>(reinterpret_cast<uintptr_t>(frame)));
+        };
+        if (std::getenv("XYO_JIT_VERBOSE"))
+            std::fprintf(stderr,
+                "[native-wasm] compiled shared CFG bytes=%zu emitter=%s\n",
+                emitted.bytes.size(),
+                selection.usesBinaryen() ? "binaryen" : "builtin");
+        return result;
 #endif
     }
 
