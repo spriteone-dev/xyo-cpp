@@ -1,0 +1,5 @@
+build/
+build-wasm/
+node_modules/
+*.o
+*.a

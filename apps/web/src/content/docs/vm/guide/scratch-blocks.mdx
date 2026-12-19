@@ -122,6 +122,12 @@ import ScratchScript from '../../../../components/ScratchScript.astro';
 
 輪郭と文字はライト／ダークのテーマに追従します。塗りつぶしや背景色で線を消す処理は使いません。ブラウザでは文字と入れ子の実寸から輪郭を描き、JavaScriptが無効な場合は静的な輪郭を表示します。
 
+## `@xyo/render`（C++20 / WASM・`scratchblocks` 完全互換）
+
+テキスト構文（[`scratchblocks`](https://github.com/scratchblocks/scratchblocks) 互換）から直接 SVG を生成したい場合や、Scratch 3 / Scratch 3 High Contrast / Scratch 2 / `xyo` モノクロの 4 スタイル・80 言語（MIT / BSD-3-Clause）を扱いたい場合は、モノレポ内の C++20 / WebAssembly レンダラ `@xyo/render`（`packages/render`）を使用できます。既存の `ScratchBlock` / `ScratchScript` / `scratchGeometry` とも完全互換です。
+
+詳しくは [xyo-blocks ドキュメント](/blocks/getting-started/)・[アーキテクチャ概要](/blocks/overview/)・[API リファレンス](/blocks/api/) を参照してください。
+
 <style>{`
   .block-demo { display: flex; justify-content: center; max-width: 100%; margin-block: 1.5rem; padding: 2rem 1rem; border: 1px solid var(--geo-line); border-radius: 1rem; }
   .block-samples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-block: 1.5rem; }

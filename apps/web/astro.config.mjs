@@ -15,6 +15,7 @@ export default defineConfig({
       description: 'Scratch 3 ランタイム（C++20 / LLVM JIT）',
       customCss: ['./src/styles/geometric.css', './src/styles/motion.css'],
       components: { Header: './src/components/DocHeader.astro' },
+      routeMiddleware: './src/routeData.ts',
       head: [
         { tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' } },
         {
@@ -64,6 +65,10 @@ export default defineConfig({
           label: '研究・実験記録',
           collapsed: true,
           items: [{ autogenerate: { directory: 'vm/research' } }],
+        },
+        {
+          label: 'xyo-blocks',
+          items: ['blocks/getting-started', 'blocks/overview', 'blocks/api'],
         },
       ],
     }),

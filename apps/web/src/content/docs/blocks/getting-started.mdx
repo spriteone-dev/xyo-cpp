@@ -1,0 +1,260 @@
+---
+title: Getting Started
+description: Get started with @xyo/render (packages/render) — the C++20/WASM scratchblocks-compatible and Astro-compatible Scratch block renderer.
+---
+
+import ScratchBlocks from '@xyo/render/astro/ScratchBlocks.astro'
+
+**xyo-blocks** (`@xyo/render`, located at `packages/render`) is a zero-dependency **C++20** Scratch block parser and SVG renderer compiled to **WebAssembly**, designed to be:
+
+- **100% compatible with [`scratchblocks/scratchblocks`](https://github.com/scratchblocks/scratchblocks)** — full text syntax, AST (`Document` / `Script` / `Block` / `Input` / `Label` / `Icon` / `Comment` / `Glow`), `stringify()`, multi-language `translate()`, all 233 built-in commands, and 79 bundled BSD-3-Clause locales (80 languages including built-in English).
+- **Compatible with the existing Astro monochrome renderer** — exact `blockPath()` / `translatePath()` parity with `apps/web/src/components/scratchGeometry.ts`, drop-in Astro components (`ScratchBlock.astro`, `ScratchScript.astro`, `ScratchBlock3D.astro`), plus a dedicated `xyo` monochrome outline SVG style.
+- **Native + WASM** — usable as a C++20 static library, native CLI (`xyo-render`), browser/Node/Bun WebAssembly module, or Astro SSR component without requiring a DOM.
+
+## Live Style Preview
+
+All examples below are rendered at build time through the C++/WASM engine (`<ScratchBlocks />`) from the exact same `scratchblocks` snippet:
+
+```text
+when flag clicked
+repeat (10)
+  if <touching [edge v]?> then
+    turn right (15) degrees // bounce
+  else
+    move (10) steps
+  end
+end
+stop [all v]
+```
+
+<div class="xyo-style-grid">
+  <figure>
+    <figcaption><code>scratch3</code></figcaption>
+    <div class="xyo-style-stage">
+      <ScratchBlocks
+        style="scratch3"
+        scale={0.75}
+        a11y="Scratch 3 style block script"
+        code={`when flag clicked
+repeat (10)
+  if <touching [edge v]?> then
+    turn right (15) degrees // bounce
+  else
+    move (10) steps
+  end
+end
+stop [all v]`}
+      />
+    </div>
+  </figure>
+  <figure>
+    <figcaption><code>scratch3-high-contrast</code></figcaption>
+    <div class="xyo-style-stage">
+      <ScratchBlocks
+        style="scratch3-high-contrast"
+        scale={0.75}
+        a11y="Scratch 3 high contrast style block script"
+        code={`when flag clicked
+repeat (10)
+  if <touching [edge v]?> then
+    turn right (15) degrees // bounce
+  else
+    move (10) steps
+  end
+end
+stop [all v]`}
+      />
+    </div>
+  </figure>
+  <figure>
+    <figcaption><code>scratch2</code></figcaption>
+    <div class="xyo-style-stage">
+      <ScratchBlocks
+        style="scratch2"
+        scale={1}
+        a11y="Scratch 2 style block script"
+        code={`when flag clicked
+repeat (10)
+  if <touching [edge v]?> then
+    turn right (15) degrees // bounce
+  else
+    move (10) steps
+  end
+end
+stop [all v]`}
+      />
+    </div>
+  </figure>
+  <figure>
+    <figcaption><code>xyo</code> (Astro monochrome)</figcaption>
+    <div class="xyo-style-stage">
+      <ScratchBlocks
+        style="xyo"
+        scale={0.85}
+        a11y="xyo monochrome outline style block script"
+        code={`when flag clicked
+repeat (10)
+  if <touching [edge v]?> then
+    turn right (15) degrees // bounce
+  else
+    move (10) steps
+  end
+end
+stop [all v]`}
+      />
+    </div>
+  </figure>
+</div>
+
+## Multi-Language Support
+
+All 79 bundled Scratch locales (`@xyo/render/locales/*.json`, extracted from the BSD-3-Clause release `scratch-l10n@4.0.46`) plus built-in English give 80 languages out of the box without any copyleft dependency. Pass `languages` to parse and render blocks in Japanese, German, Arabic (RTL), Korean, and more:
+
+<div class="xyo-style-grid xyo-style-grid--single">
+  <figure>
+    <figcaption><code>{"languages={['en', 'ja']}"}</code></figcaption>
+    <div class="xyo-style-stage">
+      <ScratchBlocks
+        style="scratch3"
+        scale={0.8}
+        languages={['en', 'ja']}
+        a11y="Japanese Scratch script"
+        code={`緑の旗が押されたとき
+(10) 回繰り返す
+  (10) 歩動かす
+end
+[すべてを止める v]`}
+      />
+    </div>
+  </figure>
+</div>
+
+## Building from Source
+
+The package lives in `packages/render` inside the monorepo.
+
+### Native C++20 Library & CLI
+
+```sh
+cd packages/render
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+This produces `build/libxyo_render.a`, the unit test binary `build/test_xyo_render`, and the CLI `build/xyo-render`.
+
+### WebAssembly Module (Emscripten)
+
+```sh
+cd packages/render
+bash scripts/build-wasm.sh
+```
+
+`build-wasm.sh` uses `em++` directly if installed, or automatically falls back to `nix-shell -p emscripten`. It outputs:
+
+- `packages/render/dist/xyo_render.mjs` — modular ES6 loader
+- `packages/render/dist/xyo_render.wasm` — compiled C++20 engine (~624 KB)
+
+### TypeScript & Parity Tests
+
+```sh
+cd packages/render
+bun test tests/ts
+```
+
+## Quick Usage
+
+### TypeScript / JavaScript (`scratchblocks` API)
+
+```ts
+import scratchblocks, { init, loadLanguages, renderSVGString } from '@xyo/render'
+import ja from '@xyo/render/locales/ja.json'
+
+loadLanguages({ ja })
+await init()
+
+const doc = scratchblocks.parse(`when flag clicked
+repeat (10)
+  move (10) steps
+end`)
+
+// SSR / Node / Bun / Astro (no DOM required)
+const { svg, width, height } = renderSVGString(doc, {
+  style: 'scratch3',
+  scale: 1,
+})
+
+// Translate AST to Japanese and stringify back to text
+doc.translate(scratchblocks.allLanguages.ja)
+console.log(doc.stringify())
+```
+
+In a browser, you can also use the classic DOM APIs (`render`, `newView`, `renderMatching`, `appendStyles`):
+
+```ts
+import scratchblocks, { init } from '@xyo/render'
+
+await init()
+scratchblocks.appendStyles()
+scratchblocks.renderMatching('pre.blocks', {
+  style: 'scratch3',
+  languages: ['en'],
+  scale: 1,
+})
+```
+
+### Astro Components
+
+Use `@xyo/render/astro/ScratchBlocks.astro` for direct `scratchblocks` text rendering at SSR time, or use the drop-in slot-based components (`ScratchBlock.astro`, `ScratchScript.astro`, `ScratchBlock3D.astro`):
+
+```astro
+---
+import ScratchBlocks from '@xyo/render/astro/ScratchBlocks.astro'
+import ScratchScript from '@xyo/render/astro/ScratchScript.astro'
+import ScratchBlock from '@xyo/render/astro/ScratchBlock.astro'
+---
+
+<ScratchBlocks style="xyo" code={`
+when flag clicked
+repeat (10)
+  change [counter v] by (1)
+end
+`} />
+
+<ScratchScript a11y="Repeat 10 times">
+  <ScratchBlock kind="hat" label="when flag clicked" />
+  <ScratchBlock kind="c">
+    repeat <ScratchBlock kind="field" label="10" />
+    <ScratchScript slot="body">
+      <ScratchBlock>change counter by <ScratchBlock kind="field" label="1" /></ScratchBlock>
+    </ScratchScript>
+  </ScratchBlock>
+</ScratchScript>
+```
+
+### Native CLI
+
+```sh
+echo "when flag clicked
+move (10) steps" | ./packages/render/build/xyo-render --style scratch3 > out.svg
+
+# Translate English blocks to Japanese text
+echo "when flag clicked" | ./packages/render/build/xyo-render \
+  --lang ja packages/render/locales/ja.json \
+  --translate ja --stringify
+```
+
+## Next Steps
+
+- [Architecture Overview](/blocks/overview/)
+- [API Reference](/blocks/api/)
+
+<style>{`
+  .xyo-style-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-block: 1.5rem; }
+  .xyo-style-grid--single { grid-template-columns: minmax(0, 1fr); }
+  .xyo-style-grid figure { display: flex; flex-direction: column; gap: .75rem; min-width: 0; margin: 0; padding: 1.25rem 1rem; border: 1px solid var(--geo-line); border-radius: .75rem; background: var(--geo-surface); }
+  .xyo-style-grid figcaption { margin: 0; font-size: .8125rem; color: var(--sl-color-gray-2); }
+  .xyo-style-stage { display: flex; justify-content: center; align-items: center; overflow-x: auto; padding: .5rem 0; }
+  @media (max-width: 720px) { .xyo-style-grid { grid-template-columns: 1fr; } }
+`}</style>
