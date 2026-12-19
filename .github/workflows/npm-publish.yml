@@ -153,13 +153,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install dependencies
-        run: brew install cmake ninja llvm@${LLVM_STATIC}
+        run: brew install cmake ninja llvm@${LLVM_STATIC} zstd
       - name: Build headless xyo
         run: |
           LLVM_PREFIX="$(brew --prefix llvm@${LLVM_STATIC})"
+          ZSTD_PREFIX="$(brew --prefix zstd)"
           cmake -S packages/plus -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="${LLVM_PREFIX}/bin/llvm-config" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L${ZSTD_PREFIX}/lib" \
             -DXYO_STATIC_LLVM=ON -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF
           cmake --build build -j"$(sysctl -n hw.ncpu)"
           strip build/xyo
@@ -290,6 +292,7 @@ jobs:
             mingw-w64-clang-x86_64-lld
             mingw-w64-clang-x86_64-zlib
       - name: Download Node-API headers and node.lib
+        shell: bash
         run: |
           NODE_VER="$(node -v)"
           mkdir -p .node-headers
