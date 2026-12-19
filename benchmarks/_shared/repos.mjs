@@ -33,6 +33,11 @@ export const REPO_REGISTRY = {
     branch: "develop",
     description: "Official Scratch VM (runtime benchmarks)",
   },
+  "scratchblocks": {
+    url: "https://github.com/scratchblocks/scratchblocks.git",
+    branch: "main",
+    description: "Official scratchblocks (Scratch blocks text parser and SVG renderer)",
+  },
 };
 
 function git(args, cwd) {

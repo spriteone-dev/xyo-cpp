@@ -1,0 +1,380 @@
+{
+  "benchmark": "blocks",
+  "style": "scratch3",
+  "mode": "both",
+  "runs": 7,
+  "env": {
+    "os": "linux 7.3.8 (x64)",
+    "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+    "cores": 16,
+    "node": "v26.14.0",
+    "timestamp": "2026-12-19T16:32:32.122Z"
+  },
+  "repos": {
+    "scratchblocks": {
+      "url": "https://github.com/scratchblocks/scratchblocks.git",
+      "sha": "7c197bfaa52d107a9c3b19c21e2f27bbba8a2adc",
+      "shortSha": "7c197bfaa5",
+      "date": "2026-11-30T10:03:29+09:00",
+      "version": "3.7.2"
+    }
+  },
+  "workloads": [
+    {
+      "name": "small",
+      "scripts": 8,
+      "blockCount": 133,
+      "lines": 86,
+      "bytes": 2061
+    },
+    {
+      "name": "medium",
+      "scripts": 35,
+      "blockCount": 650,
+      "lines": 414,
+      "bytes": 10177
+    },
+    {
+      "name": "large",
+      "scripts": 120,
+      "blockCount": 2484,
+      "lines": 1536,
+      "bytes": 38987
+    },
+    {
+      "name": "xlarge",
+      "scripts": 300,
+      "blockCount": 6420,
+      "lines": 3880,
+      "bytes": 98967
+    }
+  ],
+  "headless": {
+    "small": {
+      "xyoWasmRender": {
+        "runs": 7,
+        "minMs": 1.657,
+        "medianMs": 1.709,
+        "meanMs": 1.743,
+        "p95Ms": 1.973,
+        "maxMs": 1.973
+      },
+      "xyoCliRender": {
+        "runs": 7,
+        "minMs": 2.886,
+        "medianMs": 3.763,
+        "meanMs": 3.764,
+        "p95Ms": 4.653,
+        "maxMs": 4.653
+      },
+      "xyoWasmParse": {
+        "runs": 7,
+        "minMs": 0.607,
+        "medianMs": 0.687,
+        "meanMs": 0.688,
+        "p95Ms": 0.832,
+        "maxMs": 0.832
+      },
+      "scratchblocksParse": {
+        "runs": 7,
+        "minMs": 0.294,
+        "medianMs": 0.308,
+        "meanMs": 0.32,
+        "p95Ms": 0.391,
+        "maxMs": 0.391
+      }
+    },
+    "medium": {
+      "xyoWasmRender": {
+        "runs": 7,
+        "minMs": 5.76,
+        "medianMs": 6.007,
+        "meanMs": 6.097,
+        "p95Ms": 6.687,
+        "maxMs": 6.687
+      },
+      "xyoCliRender": {
+        "runs": 7,
+        "minMs": 8.61,
+        "medianMs": 9.291,
+        "meanMs": 9.374,
+        "p95Ms": 10.113,
+        "maxMs": 10.113
+      },
+      "xyoWasmParse": {
+        "runs": 7,
+        "minMs": 3.057,
+        "medianMs": 3.162,
+        "meanMs": 3.469,
+        "p95Ms": 4.39,
+        "maxMs": 4.39
+      },
+      "scratchblocksParse": {
+        "runs": 7,
+        "minMs": 1.449,
+        "medianMs": 2.233,
+        "meanMs": 2.114,
+        "p95Ms": 2.64,
+        "maxMs": 2.64
+      }
+    },
+    "large": {
+      "xyoWasmRender": {
+        "runs": 7,
+        "minMs": 24.058,
+        "medianMs": 26.497,
+        "meanMs": 26.372,
+        "p95Ms": 28.26,
+        "maxMs": 28.26
+      },
+      "xyoCliRender": {
+        "runs": 7,
+        "minMs": 31.155,
+        "medianMs": 32.133,
+        "meanMs": 32.684,
+        "p95Ms": 35.669,
+        "maxMs": 35.669
+      },
+      "xyoWasmParse": {
+        "runs": 7,
+        "minMs": 11.843,
+        "medianMs": 12.233,
+        "meanMs": 12.452,
+        "p95Ms": 13.289,
+        "maxMs": 13.289
+      },
+      "scratchblocksParse": {
+        "runs": 7,
+        "minMs": 5.202,
+        "medianMs": 5.353,
+        "meanMs": 5.37,
+        "p95Ms": 5.671,
+        "maxMs": 5.671
+      }
+    },
+    "xlarge": {
+      "xyoWasmRender": {
+        "runs": 7,
+        "minMs": 69.147,
+        "medianMs": 70.133,
+        "meanMs": 70.321,
+        "p95Ms": 73.036,
+        "maxMs": 73.036
+      },
+      "xyoCliRender": {
+        "runs": 7,
+        "minMs": 82.914,
+        "medianMs": 86.394,
+        "meanMs": 86.941,
+        "p95Ms": 94.346,
+        "maxMs": 94.346
+      },
+      "xyoWasmParse": {
+        "runs": 7,
+        "minMs": 37.903,
+        "medianMs": 38.626,
+        "meanMs": 38.635,
+        "p95Ms": 39.292,
+        "maxMs": 39.292
+      },
+      "scratchblocksParse": {
+        "runs": 7,
+        "minMs": 15.679,
+        "medianMs": 16.014,
+        "meanMs": 17.576,
+        "p95Ms": 24.206,
+        "maxMs": 24.206
+      }
+    }
+  },
+  "browser": {
+    "version": "Google Chrome 158.0.8127.107",
+    "headless": true,
+    "results": {
+      "small": {
+        "xyoWasmSvg": {
+          "runs": 7,
+          "minMs": 1.7,
+          "medianMs": 2.3,
+          "meanMs": 2.471,
+          "p95Ms": 3.9,
+          "maxMs": 3.9
+        },
+        "xyoWasmDom": {
+          "runs": 7,
+          "minMs": 5.4,
+          "medianMs": 5.7,
+          "meanMs": 5.743,
+          "p95Ms": 6.2,
+          "maxMs": 6.2
+        },
+        "scratchblocksDom": {
+          "runs": 7,
+          "minMs": 2.3,
+          "medianMs": 3,
+          "meanMs": 3.014,
+          "p95Ms": 3.5,
+          "maxMs": 3.5
+        },
+        "scratchblocksSvg": {
+          "runs": 7,
+          "minMs": 2.6,
+          "medianMs": 3,
+          "meanMs": 3.1,
+          "p95Ms": 3.9,
+          "maxMs": 3.9
+        },
+        "sanity": {
+          "xyo": {
+            "bytes": 113736,
+            "width": 537.0078125,
+            "height": 4334
+          },
+          "scratchblocks": {
+            "bytes": 122519,
+            "width": 537.0078125,
+            "height": 4334
+          }
+        }
+      },
+      "medium": {
+        "xyoWasmSvg": {
+          "runs": 7,
+          "minMs": 6.3,
+          "medianMs": 6.4,
+          "meanMs": 6.686,
+          "p95Ms": 8.2,
+          "maxMs": 8.2
+        },
+        "xyoWasmDom": {
+          "runs": 7,
+          "minMs": 23.4,
+          "medianMs": 25.5,
+          "meanMs": 26.286,
+          "p95Ms": 29.9,
+          "maxMs": 29.9
+        },
+        "scratchblocksDom": {
+          "runs": 7,
+          "minMs": 10.3,
+          "medianMs": 12.1,
+          "meanMs": 12.043,
+          "p95Ms": 13.8,
+          "maxMs": 13.8
+        },
+        "scratchblocksSvg": {
+          "runs": 7,
+          "minMs": 12.6,
+          "medianMs": 15.1,
+          "meanMs": 14.286,
+          "p95Ms": 15.3,
+          "maxMs": 15.3
+        },
+        "sanity": {
+          "xyo": {
+            "bytes": 448490,
+            "width": 819.7578125,
+            "height": 20902
+          },
+          "scratchblocks": {
+            "bytes": 487328,
+            "width": 819.7578125,
+            "height": 20902
+          }
+        }
+      },
+      "large": {
+        "xyoWasmSvg": {
+          "runs": 7,
+          "minMs": 26.4,
+          "medianMs": 27.4,
+          "meanMs": 27.814,
+          "p95Ms": 29.6,
+          "maxMs": 29.6
+        },
+        "xyoWasmDom": {
+          "runs": 7,
+          "minMs": 91.7,
+          "medianMs": 98.8,
+          "meanMs": 99.243,
+          "p95Ms": 109,
+          "maxMs": 109
+        },
+        "scratchblocksDom": {
+          "runs": 7,
+          "minMs": 40.9,
+          "medianMs": 44.8,
+          "meanMs": 44.543,
+          "p95Ms": 49.9,
+          "maxMs": 49.9
+        },
+        "scratchblocksSvg": {
+          "runs": 7,
+          "minMs": 48.6,
+          "medianMs": 53.5,
+          "meanMs": 52.386,
+          "p95Ms": 56.2,
+          "maxMs": 56.2
+        },
+        "sanity": {
+          "xyo": {
+            "bytes": 1639709,
+            "width": 1137.3671875,
+            "height": 77370
+          },
+          "scratchblocks": {
+            "bytes": 1784194,
+            "width": 1137.3671875,
+            "height": 77370
+          }
+        }
+      },
+      "xlarge": {
+        "xyoWasmSvg": {
+          "runs": 7,
+          "minMs": 73.2,
+          "medianMs": 74.9,
+          "meanMs": 76.686,
+          "p95Ms": 87.1,
+          "maxMs": 87.1
+        },
+        "xyoWasmDom": {
+          "runs": 7,
+          "minMs": 244.7,
+          "medianMs": 246.7,
+          "meanMs": 248.557,
+          "p95Ms": 255.7,
+          "maxMs": 255.7
+        },
+        "scratchblocksDom": {
+          "runs": 7,
+          "minMs": 108.4,
+          "medianMs": 113.7,
+          "meanMs": 112.786,
+          "p95Ms": 117.5,
+          "maxMs": 117.5
+        },
+        "scratchblocksSvg": {
+          "runs": 7,
+          "minMs": 131.9,
+          "medianMs": 138.9,
+          "meanMs": 137.114,
+          "p95Ms": 141,
+          "maxMs": 141
+        },
+        "sanity": {
+          "xyo": {
+            "bytes": 4109891,
+            "width": 1270.0078125,
+            "height": 195298
+          },
+          "scratchblocks": {
+            "bytes": 4474003,
+            "width": 1270.0078125,
+            "height": 195298
+          }
+        }
+      }
+    }
+  }
+}

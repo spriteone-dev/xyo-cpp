@@ -6,10 +6,11 @@ on:
       suite:
         description: "Benchmark suite to run"
         type: choice
-        default: clean-up
+        default: all
         options:
-          - clean-up
           - all
+          - blocks
+          - clean-up
       mode:
         description: "Execution mode"
         type: choice
@@ -43,10 +44,18 @@ jobs:
           node-version: "22"
 
       - name: Build xyo-fmt
+        if: inputs.suite == 'clean-up' || inputs.suite == 'all'
         run: |
           cmake -S packages/formatter -B packages/formatter/build -DCMAKE_BUILD_TYPE=Release
           cmake --build packages/formatter/build -j
           ctest --test-dir packages/formatter/build --output-on-failure
+
+      - name: Build xyo-render
+        if: inputs.suite == 'blocks' || inputs.suite == 'all'
+        run: |
+          cmake -S packages/render -B packages/render/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build packages/render/build -j
+          ctest --test-dir packages/render/build --output-on-failure
 
       - name: Run clean-up benchmark
         if: inputs.suite == 'clean-up' || inputs.suite == 'all'
@@ -55,16 +64,31 @@ jobs:
             --mode "${{ inputs.mode }}" \
             --runs "${{ inputs.runs }}"
 
-      - name: Publish summary
-        if: inputs.suite == 'clean-up' || inputs.suite == 'all'
+      - name: Run blocks benchmark
+        if: inputs.suite == 'blocks' || inputs.suite == 'all'
         run: |
-          cat benchmarks/clean-up/results.md >> "$GITHUB_STEP_SUMMARY"
+          node benchmarks/blocks/run.mjs \
+            --mode "${{ inputs.mode }}" \
+            --runs "${{ inputs.runs }}"
+
+      - name: Publish summary
+        run: |
+          if [ "${{ inputs.suite }}" = "clean-up" ] || [ "${{ inputs.suite }}" = "all" ]; then
+            cat benchmarks/clean-up/results.md >> "$GITHUB_STEP_SUMMARY"
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "${{ inputs.suite }}" = "blocks" ] || [ "${{ inputs.suite }}" = "all" ]; then
+            cat benchmarks/blocks/results.md >> "$GITHUB_STEP_SUMMARY"
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload benchmark artifacts
         uses: actions/upload-artifact@v4
         with:
           name: benchmark-results-${{ inputs.suite }}-${{ inputs.mode }}
           path: |
+            benchmarks/blocks/results.json
+            benchmarks/blocks/results.md
             benchmarks/clean-up/results.json
             benchmarks/clean-up/results.md
 
@@ -73,8 +97,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add benchmarks/clean-up/results.json benchmarks/clean-up/results.md
+          git add \
+            benchmarks/blocks/results.json benchmarks/blocks/results.md \
+            benchmarks/clean-up/results.json benchmarks/clean-up/results.md
           if ! git diff --cached --quiet; then
-            git commit -m "bench(clean-up): update benchmark results"
+            git commit -m "bench(${{ inputs.suite }}): update benchmark results"
             git push
           fi

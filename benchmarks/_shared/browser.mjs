@@ -42,6 +42,7 @@ class CdpClient {
     this.wsUrl = wsUrl;
     this.nextId = 1;
     this.pending = new Map();
+    this.eventListeners = new Map();
     this.ws = null;
   }
 
@@ -58,9 +59,41 @@ class CdpClient {
           this.pending.delete(msg.id);
           if (msg.error) rej(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
           else res(msg.result);
+        } else if (msg.method && this.eventListeners.has(msg.method)) {
+          const handlers = [...this.eventListeners.get(msg.method)];
+          for (const handler of handlers) handler(msg.params);
         }
       });
     });
+  }
+
+  once(method, timeoutMs = 30000) {
+    return new Promise((resolve, reject) => {
+      let set = this.eventListeners.get(method);
+      if (!set) {
+        set = new Set();
+        this.eventListeners.set(method, set);
+      }
+      const timer = setTimeout(() => {
+        set.delete(handler);
+        reject(new Error(`Timed out waiting for CDP event ${method}`));
+      }, timeoutMs);
+      const handler = (params) => {
+        clearTimeout(timer);
+        set.delete(handler);
+        resolve(params);
+      };
+      set.add(handler);
+    });
+  }
+
+  async navigate(url, timeoutMs = 30000) {
+    const loaded = this.once("Page.loadEventFired", timeoutMs);
+    const res = await this.send("Page.navigate", { url });
+    if (res.errorText) {
+      throw new Error(`Navigation to ${url} failed: ${res.errorText}`);
+    }
+    await loaded;
   }
 
   send(method, params = {}) {
