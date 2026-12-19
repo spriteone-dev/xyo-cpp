@@ -89,6 +89,10 @@ static bool opHasHotCall(const mlir::Op& op) {
            // hot call に数えない。
            n == "xyo.int_exact_ok" || n == "xyo.direct" ||
            n == "xyo.direct.get" || n == "xyo.mathop" ||
+           // 型付き mathop.f でも transcendental (sin/cos/ln/exp 系) は
+           // 無条件に helper を呼ぶ。abs/floor/ceil/sqrt は SSE inline
+           // なので hot call に数えない。
+           (n == "xyo.mathop.f" && op.attrInt("op") >= 4) ||
            n == "xyo.parfor.try" || n == "xyo.matpow.try";
 }
 // ブロック列（inline 展開を透過して）hot call を含むか。適格 call は
@@ -168,10 +172,10 @@ void computeXmmAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         const int total = allU.count(k) ? allU[k] : 0;
         const int outside = total - inside;
         if (outside != 0) return;
-        // 1 使用でも ldD のロードが movsd reg,reg に化け、write-through
-        // のストアと合わせて load+store が store のみになる。SSA 値の
-        // 生存はループ内に閉じているので reg 確保のコストは無い。
-        if (inside < 1) return;
+        // 1 使用の一時値まで割り付けると、write-through の store に加えて
+        // def/use 両側の reg-reg copy が乗り、store forwarding 済みの
+        // メモリ経由より逆に高い。2 回以上読まれる値だけを候補にする。
+        if (inside < 2) return;
         cands.push_back({k, inside});
     };
     for (const mlir::Value& v : phis) consider(v, true);

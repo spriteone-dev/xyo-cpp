@@ -777,12 +777,91 @@ double xyo_math_acos(JitCtx*, double x) {
 double xyo_math_atan(JitCtx*, double x) {
     return v8math::atan(x) * 180.0 / kPiDeg;
 }
-double xyo_math_ln(JitCtx*, double x) { return jsnum::jsLog(x); }
+const std::vector<double>& mathLogIntegerTable() {
+    // jsLog そのもので実行時初期化するので、bit 値は通常経路と一致する。
+    static const std::vector<double>* const table = [] {
+        auto* values = new std::vector<double>();
+        values->reserve(8193);
+        values->push_back(0.0);
+        for (uint32_t n = 1; n <= 8192; ++n)
+            values->push_back(jsnum::jsLog(static_cast<double>(n)));
+        return values;
+    }();
+    return *table;
+}
+const std::vector<double>& mathExpTenthsTable() {
+    static const std::vector<double>* const table = [] {
+        auto* values = new std::vector<double>();
+        values->reserve(51);
+        for (uint32_t n = 0; n <= 50; ++n)
+            values->push_back(v8math::exp(static_cast<double>(n) / 10.0));
+        return values;
+    }();
+    return *table;
+}
+const std::vector<double>& mathPow10TwentiethsTable() {
+    static const std::vector<double>* const table = [] {
+        auto* values = new std::vector<double>();
+        values->reserve(51);
+        for (uint32_t n = 0; n <= 50; ++n)
+            values->push_back(std::pow(10.0, static_cast<double>(n) / 20.0));
+        return values;
+    }();
+    return *table;
+}
+const double* xyo_math_ln_table_data() {
+    return mathLogIntegerTable().data();
+}
+const double* xyo_math_exp_table_data() {
+    return mathExpTenthsTable().data();
+}
+const double* xyo_math_pow10_table_data() {
+    return mathPow10TwentiethsTable().data();
+}
+double xyo_math_ln(JitCtx*, double x) {
+    // MATH-008 と同じ整数格子 table。NaN は範囲比較で fallback へ行く。
+    static const bool tableOn = [] {
+        const char* v = std::getenv("XYO_JIT_LOG_TABLE");
+        return !v || v[0] != '0';
+    }();
+    if (tableOn && x >= 1.0 && x <= 8192.0) {
+        const uint32_t index = static_cast<uint32_t>(x);
+        if (x == static_cast<double>(index))
+            return mathLogIntegerTable()[index];
+    }
+    return jsnum::jsLog(x);
+}
 double xyo_math_log(JitCtx*, double x) {
     return jsnum::jsLog(x) / 2.302585092994046;
 }
-double xyo_math_exp(JitCtx*, double x) { return v8math::exp(x); }
-double xyo_math_pow10(JitCtx*, double x) { return std::pow(10.0, x); }
+double xyo_math_exp(JitCtx*, double x) {
+    // numeric_repeat_float_ssa.inc の tenths table と同じ判定。table 値も
+    // fallback と同じ v8math::exp で作るので bit 差は入らない。
+    static const bool tableOn = [] {
+        const char* v = std::getenv("XYO_JIT_EXP_TABLE");
+        return !v || v[0] != '0';
+    }();
+    if (tableOn && x >= 0.0 && x <= 5.0) {
+        const double scaled = x * 10.0;
+        const uint32_t index = static_cast<uint32_t>(scaled);
+        if (x == static_cast<double>(index) / 10.0)
+            return mathExpTenthsTable()[index];
+    }
+    return v8math::exp(x);
+}
+double xyo_math_pow10(JitCtx*, double x) {
+    static const bool tableOn = [] {
+        const char* v = std::getenv("XYO_JIT_POW10_TABLE");
+        return !v || v[0] != '0';
+    }();
+    if (tableOn && x >= 0.0 && x <= 2.5) {
+        const double scaled = x * 20.0;
+        const uint32_t index = static_cast<uint32_t>(scaled);
+        if (x == static_cast<double>(index) / 20.0)
+            return mathPow10TwentiethsTable()[index];
+    }
+    return std::pow(10.0, x);
+}
 
 double xyo_round(double x) {
     XYO_RT_PROF(kArith);
