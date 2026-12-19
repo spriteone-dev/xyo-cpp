@@ -1288,9 +1288,19 @@ private:
         const uint32_t input = nextLocal(wasm::ValType::F64);
         emitNumber(op.operands[0]);
         c().localSet(input);
-        c().i32Const(static_cast<int32_t>(fn));
-        c().localGet(input);
-        c().call(mathopHelper_);
+        // abs/floor/ceil/sqrt are exact IEEE operations shared with the x86
+        // intrinsic lowering. Keep libm/domain-special functions on the host.
+        if (fn >= 0 && fn <= 3) {
+            c().localGet(input);
+            if (fn == 0) c().f64Abs();
+            else if (fn == 1) c().f64Floor();
+            else if (fn == 2) c().f64Ceil();
+            else c().f64Sqrt();
+        } else {
+            c().i32Const(static_cast<int32_t>(fn));
+            c().localGet(input);
+            c().call(mathopHelper_);
+        }
         if (boxed) canonicalBoxedFromF64();
         else canonicalF64();
     }
