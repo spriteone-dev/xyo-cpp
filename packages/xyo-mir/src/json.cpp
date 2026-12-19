@@ -22,11 +22,13 @@ JsonValue fromYyjson(const yyjson_val* value) {
     if (yyjson_is_raw(value)) {
         const char* begin = yyjson_get_raw(value);
         const size_t length = yyjson_get_len(value);
+#if !(defined(__APPLE__) && defined(_LIBCPP_VERSION))
         double number = 0.0;
         const auto parsed = std::from_chars(
             begin, begin + length, number, std::chars_format::general);
         if (parsed.ec == std::errc() && parsed.ptr == begin + length)
             return number;
+#endif
         return std::strtod(std::string(begin, length).c_str(), nullptr);
     }
     if (yyjson_is_num(value)) return yyjson_get_num(value);

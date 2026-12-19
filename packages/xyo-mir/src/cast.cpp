@@ -155,7 +155,7 @@ double parseEsNumber(std::string_view s) {
     }
     if (i != n) return std::numeric_limits<double>::quiet_NaN();
 
-#if !defined(__APPLE__)
+#if !(defined(__APPLE__) && defined(_LIBCPP_VERSION))
     std::string_view body = t;
     if (!body.empty() && body[0] == '+') body.remove_prefix(1);
     // Apple libc++ still lacks floating-point std::from_chars; use the

@@ -11,6 +11,10 @@ option(XYO_FMT_NO_EXCEPTIONS "Build xyo-fmt with -fno-exceptions -fno-rtti" ON)
 option(XYO_FMT_BUILD_NAPI "Build Node-API native addon (.node)" OFF)
 option(XYO_FMT_BUILD_WASM "Build Emscripten WASM module (.mjs + .wasm)" OFF)
 
+if(XYO_FMT_BUILD_NAPI)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 if(NOT TARGET xyo::mir)
   set(XYO_MIR_BUILD_CLI OFF CACHE BOOL "" FORCE)
   set(XYO_MIR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -58,7 +62,6 @@ if(XYO_FMT_BUILD_TESTS)
 endif()
 
 if(XYO_FMT_BUILD_NAPI)
-  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
   set(XYO_NODE_API_INCLUDE_DIR "" CACHE PATH "Path to directory containing node_api.h")
   if(NOT XYO_NODE_API_INCLUDE_DIR)
     find_path(XYO_NODE_API_INCLUDE_DIR node_api.h
