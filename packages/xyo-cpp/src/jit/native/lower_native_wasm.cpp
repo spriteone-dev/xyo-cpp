@@ -936,8 +936,40 @@ private:
             return;
         }
         const uint32_t scratch = scratchOffset();
+        const uint32_t result = nextLocal(wasm::ValType::I32);
         emitTagged(v);
         c().localSet(bitsLocal_);
+        // Scratch boolean literals and numbers cover nearly every hot
+        // conditional. Resolve them locally and reserve the host Truthy
+        // cascade for strings, colors, and other objects.
+        c().localGet(bitsLocal_);
+        c().i64Const(static_cast<int64_t>(val::kTrue));
+        c().i64Eq();
+        c().if_();
+        c().i32Const(1);
+        c().localSet(result);
+        c().else_();
+        c().localGet(bitsLocal_);
+        c().i64Const(static_cast<int64_t>(val::kFalse));
+        c().i64Eq();
+        c().if_();
+        c().i32Const(0);
+        c().localSet(result);
+        c().else_();
+        emitIsNumberBits(bitsLocal_);
+        c().if_();
+        c().localGet(bitsLocal_);
+        c().f64ReinterpretI64();
+        c().localSet(numLocal_);
+        c().localGet(numLocal_);
+        c().f64Const(0.0);
+        c().f64Ne();
+        c().localGet(numLocal_);
+        c().localGet(numLocal_);
+        c().f64Eq();
+        c().i32And();
+        c().localSet(result);
+        c().else_();
         c().localGet(0);
         c().localGet(bitsLocal_);
         c().i64Store(3, scratch);
@@ -946,6 +978,11 @@ private:
         c().f64Load(3, scratch);
         c().f64Const(0.0);
         c().f64Ne();
+        c().localSet(result);
+        c().end();
+        c().end();
+        c().end();
+        c().localGet(result);
     }
 
     void emitRawSlotLoad(uint32_t slot) {
