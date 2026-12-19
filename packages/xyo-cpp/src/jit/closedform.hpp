@@ -54,6 +54,19 @@ struct ClosedFormPlan {
     /// 書き戻す変数ごとの証明書 blob（index は vars の添字、
     /// 未書き込みは空）。emit は blob を定数グローバルに埋め込む。
     std::vector<std::vector<uint8_t>> blobs;
+    /// blobs[i] を一度だけパースした結果（`xyo_saikyo_parse` の戻り値）。
+    /// インタプリタ経路がループ再突入ごとのパースコストを省くために
+    /// 使う。所有はこのプラン（デストラクタで `xyo_saikyo_parsed_free`）。
+    /// JIT emit 側は blob を定数グローバルへ埋め込むので使わない。
+    std::vector<void*> parsed;
+    ClosedFormPlan() = default;
+    ClosedFormPlan(const ClosedFormPlan&) = delete;
+    ClosedFormPlan& operator=(const ClosedFormPlan&) = delete;
+    ClosedFormPlan(ClosedFormPlan&& o) noexcept;
+    ClosedFormPlan& operator=(ClosedFormPlan&&) = delete;
+    ~ClosedFormPlan();
+    /// blobs 確定後に各 blob をパースして parsed を埋める（1回だけ）。
+    void prepareParsed();
 };
 
 /// `loop` が SAIKYO で閉形式化できる `control_repeat` なら plan を返す。

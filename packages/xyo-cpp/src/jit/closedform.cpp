@@ -354,8 +354,41 @@ std::optional<ClosedFormPlan> analyzeClosedForm(Blocks& blocks,
     an.plan.constTimes = constTimes < 0 ? 0 : constTimes;
     an.plan.boundVar = an.wIndex;
 
+    an.plan.prepareParsed();
     if (why) why->clear();
-    return an.plan;
+    return std::move(an.plan);
+}
+
+ClosedFormPlan::ClosedFormPlan(ClosedFormPlan&& o) noexcept
+    : loop(o.loop),
+      vars(std::move(o.vars)),
+      written(std::move(o.written)),
+      postSrc(std::move(o.postSrc)),
+      boundVar(o.boundVar),
+      constTimes(o.constTimes),
+      blobs(std::move(o.blobs)),
+      parsed(std::move(o.parsed)) {
+    o.parsed.clear();   // 所有権の移譲 — move 元は解放しない
+}
+
+ClosedFormPlan::~ClosedFormPlan() {
+#ifdef XYO_SAIKYO
+    for (void* p : parsed) {
+        if (p) saikyo::xyo_saikyo_parsed_free(p);
+    }
+#endif
+}
+
+void ClosedFormPlan::prepareParsed() {
+#ifdef XYO_SAIKYO
+    if (!parsed.empty()) return;
+    parsed.resize(blobs.size(), nullptr);
+    for (size_t i = 0; i < blobs.size(); ++i) {
+        if (blobs[i].empty()) continue;
+        parsed[i] = saikyo::xyo_saikyo_parse(blobs[i].data(),
+                                             int64_t(blobs[i].size()));
+    }
+#endif
 }
 
 }  // namespace xyo::jit

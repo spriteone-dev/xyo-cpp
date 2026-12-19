@@ -622,9 +622,17 @@ static bool tryInterpClosedForm(double times, BlockUtility& u) {
         if (blob.empty()) return false;
         any = true;
         double out[1] = {0};
-        const int ret = jit::saikyo::xyo_saikyo_eval(
-            nullptr, blob.data(), int64_t(blob.size()), vars, k,
-            int64_t(plan->boundVar), trip, writ, post, out);
+        // パース済み証明書があればそれを使う（blob パースを反復ごとに
+        // 払わない。bench では同じループへ秒数十万回再突入する）。
+        const void* parsed = size_t(i) < plan->parsed.size()
+            ? plan->parsed[size_t(i)] : nullptr;
+        const int ret = parsed
+            ? jit::saikyo::xyo_saikyo_eval_parsed(
+                  parsed, vars, k, int64_t(plan->boundVar), trip,
+                  writ, post, out)
+            : jit::saikyo::xyo_saikyo_eval(
+                  nullptr, blob.data(), int64_t(blob.size()), vars, k,
+                  int64_t(plan->boundVar), trip, writ, post, out);
         if (ret == 0) {
             ++xyo_saikyo_interp_rejects;
             return false;   // ドメイン外 — 逐次ループへ

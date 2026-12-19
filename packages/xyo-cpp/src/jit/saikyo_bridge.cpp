@@ -282,43 +282,61 @@ I128 chooseI(uint64_t n, unsigned j) {
 
 } // namespace
 
-extern "C" int xyo_saikyo_eval(void* /*ctx*/, const uint8_t* blob,
-                               int64_t blobLen,
-                               const xyo::Value* const* vars, int64_t k,
-                               int64_t wSlot, int64_t trip,
-                               const uint8_t* written,
-                               const int32_t* postSrc, double* out) {
-    if (!blob || blobLen < 16 || !vars || !written || !postSrc || !out ||
-        k <= 0 || k > 4 || wSlot < -1 || wSlot >= k || trip < 0)
-        return 0;
+namespace {
+
+/// パース済み証明書。blob 形式の validity は parse 時に一度だけ検査し、
+/// 評価側は構造体の不変条件を信頼する。JIT は blob から毎回評価するが
+/// （コンパイル済みコードに blob しか埋め込めないため）、インタプリタは
+/// これをプランに保持してパースコストを反復ごとに払わない。
+struct ParsedCert {
+    uint64_t maxIter = 0;
+    DomainFact dom[4];
+    Poly count;
+    std::vector<Poly> newton;
+};
+
+bool parseBlob(const uint8_t* blob, int64_t blobLen, ParsedCert& pc) {
+    if (!blob || blobLen < 16) return false;
     Reader r{blob, blob + blobLen};
-    if (r.u32() != 0x4b594353u || r.u32() != 1u) return 0;
+    if (r.u32() != 0x4b594353u || r.u32() != 1u) return false;
     const uint32_t nIn = r.u32();
     const uint32_t nOut = r.u32();
-    if (nIn != 4 || nOut != 1) return 0;
-    const uint64_t maxIter = r.u64();
-    DomainFact dom[4];
+    if (nIn != 4 || nOut != 1) return false;
+    pc.maxIter = r.u64();
     for (int i = 0; i < 4; ++i) {
-        dom[i].lo = r.i64();
-        dom[i].hi = r.i64();
-        dom[i].residue = r.i64();
-        dom[i].modulus = r.i64();
-        if (dom[i].lo > dom[i].hi || dom[i].modulus < 0) return 0;
+        pc.dom[i].lo = r.i64();
+        pc.dom[i].hi = r.i64();
+        pc.dom[i].residue = r.i64();
+        pc.dom[i].modulus = r.i64();
+        if (pc.dom[i].lo > pc.dom[i].hi || pc.dom[i].modulus < 0) return false;
     }
-    Poly count;
-    if (!readPoly(r, count)) return 0;
-    const uint32_t varIndex = r.u32();
+    if (!readPoly(r, pc.count)) return false;
+    (void)r.u32();   // varIndex（0xff 擬似フィールド）
     const uint32_t nNewt = r.u32();
-    if (nNewt > 32 || !r.ok()) return 0;
-    std::vector<Poly> newton;
-    newton.reserve(nNewt);
+    if (nNewt > 32 || !r.ok()) return false;
+    pc.newton.reserve(nNewt);
     for (uint32_t j = 0; j < nNewt; ++j) {
         Poly p;
-        if (!readPoly(r, p)) return 0;
-        newton.push_back(std::move(p));
+        if (!readPoly(r, p)) return false;
+        pc.newton.push_back(std::move(p));
     }
-    if (r.p != r.end) return 0;   // trailing data は拒否
+    return r.p == r.end;   // trailing data は拒否
+}
 
+// XYO_SAIKYO_DEBUG の参照を起動時 1 回に固定する（getenv は線形探索で
+// ~80ns/回。warp ループのホットパスからは外す）。起動後に環境を変えても
+// 効かないが、他の XYO_* デバッグフラグと同じ扱い。
+bool debugEnabled() {
+    static const bool on = std::getenv("XYO_SAIKYO_DEBUG") != nullptr;
+    return on;
+}
+
+/// パース済み証明書の評価本体。戻り値は xyo_saikyo_eval と同じ。
+int evalCore(const ParsedCert& pc,
+             const xyo::Value* const* vars, int64_t k,
+             int64_t wSlot, int64_t trip,
+             const uint8_t* written,
+             const int32_t* postSrc, double* out) {
     // 反復回数 = 0 なら書き込み無しで即 return。
     if (trip <= 0) return 2;
 
@@ -346,7 +364,7 @@ extern "C" int xyo_saikyo_eval(void* /*ctx*/, const uint8_t* blob,
         if (val == 0.0 && std::signbit(val)) return 0;
         if (val > 4.5e15 || val < -4.5e15) return 0;
         const int64_t iv = int64_t(val);
-        if (!dom[size_t(i)].contains(iv)) return 0;
+        if (!pc.dom[size_t(i)].contains(iv)) return 0;
         v[size_t(i)] = I128(iv);
     }
 
@@ -379,14 +397,14 @@ extern "C" int xyo_saikyo_eval(void* /*ctx*/, const uint8_t* blob,
 
     // count 多項式で反復回数を再検査（証明は n = count(v) について成立）。
     I128 cval = 0;
-    if (!evalPoly(count, v, cval)) return 0;
-    if (cval < 0 || uint64_t(cval) > maxIter || I128(trip) != cval) return 0;
+    if (!evalPoly(pc.count, v, cval)) return 0;
+    if (cval < 0 || uint64_t(cval) > pc.maxIter || I128(trip) != cval) return 0;
 
     // Newton 出力: result = Σ_j output[j]·C(n,j)。
     I128 res = 0;
-    for (size_t j = 0; j < newton.size(); ++j) {
+    for (size_t j = 0; j < pc.newton.size(); ++j) {
         I128 pj = 0;
-        if (!evalPoly(newton[j], v, pj)) return 0;
+        if (!evalPoly(pc.newton[j], v, pj)) return 0;
         const I128 b = chooseI(uint64_t(trip), unsigned(j));
         pj *= b;
         if (pj < -(I128(1) << 60) || pj > (I128(1) << 60)) return 0;
@@ -395,11 +413,54 @@ extern "C" int xyo_saikyo_eval(void* /*ctx*/, const uint8_t* blob,
     }
     if (res < -(I128(1) << 53) || res > (I128(1) << 53)) return 0;
     out[0] = double(int64_t(res));
-    if (std::getenv("XYO_SAIKYO_DEBUG"))
+    if (debugEnabled())
         std::fprintf(stderr, "xyo-saikyo: closed form trip=%lld out=%.0f\n",
                      (long long)trip, out[0]);
-    (void)varIndex;
     return 1;
+}
+
+} // namespace
+
+extern "C" int xyo_saikyo_eval(void* /*ctx*/, const uint8_t* blob,
+                               int64_t blobLen,
+                               const xyo::Value* const* vars, int64_t k,
+                               int64_t wSlot, int64_t trip,
+                               const uint8_t* written,
+                               const int32_t* postSrc, double* out) {
+    if (!vars || !written || !postSrc || !out ||
+        k <= 0 || k > 4 || wSlot < -1 || wSlot >= k || trip < 0)
+        return 0;
+    ParsedCert pc;
+    if (!parseBlob(blob, blobLen, pc)) return 0;
+    if (trip <= 0) return 2;
+    return evalCore(pc, vars, k, wSlot, trip, written, postSrc, out);
+}
+
+extern "C" void* xyo_saikyo_parse(const uint8_t* blob, int64_t blobLen) {
+    auto* pc = new (std::nothrow) ParsedCert();
+    if (!pc) return nullptr;
+    if (!parseBlob(blob, blobLen, *pc)) {
+        delete pc;
+        return nullptr;
+    }
+    return pc;
+}
+
+extern "C" void xyo_saikyo_parsed_free(void* parsed) {
+    delete static_cast<ParsedCert*>(parsed);
+}
+
+extern "C" int xyo_saikyo_eval_parsed(const void* parsed,
+                                      const xyo::Value* const* vars, int64_t k,
+                                      int64_t wSlot, int64_t trip,
+                                      const uint8_t* written,
+                                      const int32_t* postSrc, double* out) {
+    if (!parsed || !vars || !written || !postSrc || !out ||
+        k <= 0 || k > 4 || wSlot < -1 || wSlot >= k || trip < 0)
+        return 0;
+    if (trip <= 0) return 2;
+    return evalCore(*static_cast<const ParsedCert*>(parsed),
+                    vars, k, wSlot, trip, written, postSrc, out);
 }
 
 } // namespace xyo::jit::saikyo
