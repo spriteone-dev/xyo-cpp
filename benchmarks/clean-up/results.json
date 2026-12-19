@@ -1,0 +1,276 @@
+{
+  "benchmark": "clean-up",
+  "mode": "both",
+  "runs": 7,
+  "env": {
+    "os": "linux 7.3.8 (x64)",
+    "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+    "cores": 16,
+    "node": "v26.14.0",
+    "timestamp": "2026-12-19T15:41:57.089Z"
+  },
+  "repos": {
+    "turbowarp-gui": {
+      "url": "https://github.com/TurboWarp/scratch-gui.git",
+      "sha": "3f6dae284e1a76b640af88d011da01f5630fdf6b",
+      "shortSha": "3f6dae284e",
+      "date": "2026-12-19T02:44:32-06:00"
+    },
+    "scratch-blocks": {
+      "url": "https://github.com/scratchfoundation/scratch-blocks.git",
+      "sha": "36be1c7fc01df0ec308b9c72522234b897779b75",
+      "shortSha": "36be1c7fc0",
+      "date": "2026-12-19T11:52:27Z"
+    }
+  },
+  "workloads": [
+    {
+      "name": "small",
+      "scripts": 10,
+      "blockCount": 60,
+      "comments": 2,
+      "jsonBytes": 9488,
+      "sb3Bytes": 1617
+    },
+    {
+      "name": "medium",
+      "scripts": 80,
+      "blockCount": 488,
+      "comments": 15,
+      "jsonBytes": 71623,
+      "sb3Bytes": 7630
+    },
+    {
+      "name": "large",
+      "scripts": 300,
+      "blockCount": 2111,
+      "comments": 50,
+      "jsonBytes": 309127,
+      "sb3Bytes": 29249
+    },
+    {
+      "name": "xlarge",
+      "scripts": 1000,
+      "blockCount": 6920,
+      "comments": 150,
+      "jsonBytes": 1018481,
+      "sb3Bytes": 92597
+    }
+  ],
+  "headless": {
+    "small": {
+      "xyoFmtJson": {
+        "runs": 7,
+        "minMs": 1.329,
+        "medianMs": 1.774,
+        "meanMs": 1.958,
+        "p95Ms": 2.963,
+        "maxMs": 2.963
+      },
+      "xyoFmtSb3": {
+        "runs": 7,
+        "minMs": 1.585,
+        "medianMs": 2.098,
+        "meanMs": 2.046,
+        "p95Ms": 2.339,
+        "maxMs": 2.339
+      },
+      "turbowarpNode": {
+        "runs": 7,
+        "minMs": 0.067,
+        "medianMs": 0.107,
+        "meanMs": 0.111,
+        "p95Ms": 0.189,
+        "maxMs": 0.189
+      },
+      "scratchNode": {
+        "runs": 7,
+        "minMs": 0.062,
+        "medianMs": 0.065,
+        "meanMs": 0.067,
+        "p95Ms": 0.073,
+        "maxMs": 0.073
+      }
+    },
+    "medium": {
+      "xyoFmtJson": {
+        "runs": 7,
+        "minMs": 2.009,
+        "medianMs": 2.767,
+        "meanMs": 2.611,
+        "p95Ms": 3.031,
+        "maxMs": 3.031
+      },
+      "xyoFmtSb3": {
+        "runs": 7,
+        "minMs": 3.69,
+        "medianMs": 4.77,
+        "meanMs": 4.909,
+        "p95Ms": 6.359,
+        "maxMs": 6.359
+      },
+      "turbowarpNode": {
+        "runs": 7,
+        "minMs": 0.668,
+        "medianMs": 1.147,
+        "meanMs": 1.238,
+        "p95Ms": 1.85,
+        "maxMs": 1.85
+      },
+      "scratchNode": {
+        "runs": 7,
+        "minMs": 0.607,
+        "medianMs": 0.865,
+        "meanMs": 0.876,
+        "p95Ms": 1.269,
+        "maxMs": 1.269
+      }
+    },
+    "large": {
+      "xyoFmtJson": {
+        "runs": 7,
+        "minMs": 3.196,
+        "medianMs": 3.849,
+        "meanMs": 3.832,
+        "p95Ms": 4.716,
+        "maxMs": 4.716
+      },
+      "xyoFmtSb3": {
+        "runs": 7,
+        "minMs": 5.052,
+        "medianMs": 5.907,
+        "meanMs": 6.101,
+        "p95Ms": 7.101,
+        "maxMs": 7.101
+      },
+      "turbowarpNode": {
+        "runs": 7,
+        "minMs": 2.712,
+        "medianMs": 3.126,
+        "meanMs": 3.1,
+        "p95Ms": 3.439,
+        "maxMs": 3.439
+      },
+      "scratchNode": {
+        "runs": 7,
+        "minMs": 2.717,
+        "medianMs": 3.433,
+        "meanMs": 3.702,
+        "p95Ms": 5.971,
+        "maxMs": 5.971
+      }
+    },
+    "xlarge": {
+      "xyoFmtJson": {
+        "runs": 7,
+        "minMs": 6.976,
+        "medianMs": 7.423,
+        "meanMs": 7.281,
+        "p95Ms": 7.561,
+        "maxMs": 7.561
+      },
+      "xyoFmtSb3": {
+        "runs": 7,
+        "minMs": 13.752,
+        "medianMs": 14.256,
+        "meanMs": 14.945,
+        "p95Ms": 16.432,
+        "maxMs": 16.432
+      },
+      "turbowarpNode": {
+        "runs": 7,
+        "minMs": 11.593,
+        "medianMs": 12.622,
+        "meanMs": 12.873,
+        "p95Ms": 15.801,
+        "maxMs": 15.801
+      },
+      "scratchNode": {
+        "runs": 7,
+        "minMs": 9.414,
+        "medianMs": 11.748,
+        "meanMs": 11.526,
+        "p95Ms": 13.806,
+        "maxMs": 13.806
+      }
+    }
+  },
+  "browser": {
+    "version": "Google Chrome 158.0.8127.107",
+    "headless": true,
+    "results": {
+      "small": {
+        "turbowarpBrowser": {
+          "runs": 7,
+          "minMs": 0,
+          "medianMs": 0.1,
+          "meanMs": 0.086,
+          "p95Ms": 0.1,
+          "maxMs": 0.1
+        },
+        "scratchBrowser": {
+          "runs": 7,
+          "minMs": 0,
+          "medianMs": 0.1,
+          "meanMs": 0.071,
+          "p95Ms": 0.2,
+          "maxMs": 0.2
+        }
+      },
+      "medium": {
+        "turbowarpBrowser": {
+          "runs": 7,
+          "minMs": 0.6,
+          "medianMs": 0.7,
+          "meanMs": 0.743,
+          "p95Ms": 0.9,
+          "maxMs": 0.9
+        },
+        "scratchBrowser": {
+          "runs": 7,
+          "minMs": 0.6,
+          "medianMs": 0.8,
+          "meanMs": 0.814,
+          "p95Ms": 1.1,
+          "maxMs": 1.1
+        }
+      },
+      "large": {
+        "turbowarpBrowser": {
+          "runs": 7,
+          "minMs": 4.6,
+          "medianMs": 5.2,
+          "meanMs": 5.071,
+          "p95Ms": 5.4,
+          "maxMs": 5.4
+        },
+        "scratchBrowser": {
+          "runs": 7,
+          "minMs": 4.6,
+          "medianMs": 5.1,
+          "meanMs": 5.486,
+          "p95Ms": 7.1,
+          "maxMs": 7.1
+        }
+      },
+      "xlarge": {
+        "turbowarpBrowser": {
+          "runs": 7,
+          "minMs": 35,
+          "medianMs": 38.7,
+          "meanMs": 40.443,
+          "p95Ms": 48.7,
+          "maxMs": 48.7
+        },
+        "scratchBrowser": {
+          "runs": 7,
+          "minMs": 37.9,
+          "medianMs": 40.9,
+          "meanMs": 41.314,
+          "p95Ms": 46.1,
+          "maxMs": 46.1
+        }
+      }
+    }
+  }
+}

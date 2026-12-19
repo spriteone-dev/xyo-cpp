@@ -57,6 +57,10 @@ tests/bench/algos/v8out/
 # 独立した実験用 Git チェックアウト（本リポジトリには含めない）
 /scratch-bench/
 
+# Benchmarks: cloned upstream repos and temporary fixture workspaces
+/benchmarks/.repos/
+/benchmarks/.work/
+
 # Multi-agent board
 # タスク・連絡（board/tasks, board/messages）は追跡対象。
 # 以下は再生成可能な作業用成果物なので追跡しない。

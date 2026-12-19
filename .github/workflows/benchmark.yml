@@ -1,0 +1,80 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Benchmark suite to run"
+        type: choice
+        default: clean-up
+        options:
+          - clean-up
+          - all
+      mode:
+        description: "Execution mode"
+        type: choice
+        default: both
+        options:
+          - both
+          - headless
+          - browser
+      runs:
+        description: "Measured iterations per workload"
+        type: string
+        default: "7"
+      commit_results:
+        description: "Commit updated results.md / results.json back to the branch"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build xyo-fmt
+        run: |
+          cmake -S packages/formatter -B packages/formatter/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build packages/formatter/build -j
+          ctest --test-dir packages/formatter/build --output-on-failure
+
+      - name: Run clean-up benchmark
+        if: inputs.suite == 'clean-up' || inputs.suite == 'all'
+        run: |
+          node benchmarks/clean-up/run.mjs \
+            --mode "${{ inputs.mode }}" \
+            --runs "${{ inputs.runs }}"
+
+      - name: Publish summary
+        if: inputs.suite == 'clean-up' || inputs.suite == 'all'
+        run: |
+          cat benchmarks/clean-up/results.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results-${{ inputs.suite }}-${{ inputs.mode }}
+          path: |
+            benchmarks/clean-up/results.json
+            benchmarks/clean-up/results.md
+
+      - name: Commit benchmark results
+        if: inputs.commit_results == true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add benchmarks/clean-up/results.json benchmarks/clean-up/results.md
+          if ! git diff --cached --quiet; then
+            git commit -m "bench(clean-up): update benchmark results"
+            git push
+          fi
