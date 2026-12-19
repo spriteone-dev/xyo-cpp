@@ -227,10 +227,9 @@ if(XYO_JIT)
   list(REMOVE_ITEM XYO_JIT_SOURCES
        ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/nojit_stub.cpp
        ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/saikyo_bridge.cpp
-       ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/closedform.cpp)
-  # closedform.cpp はインタプリタ（ctlRepeat の SAIKYO 閉形式経路）からも
-  # 呼ばれるので XYO_JIT の有無に関わらずコアへ入れる。LLVM/JIT 非依存。
-  list(APPEND XYO_CORE_SOURCES src/jit/closedform.cpp)
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/closedform.cpp
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/matpow.cpp
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/matpow_rt.cpp)
   if(XYO_JIT_BACKEND STREQUAL "llvm")
     list(REMOVE_ITEM XYO_JIT_SOURCES
          ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/backend_none.cpp
@@ -265,6 +264,15 @@ else()
   # Existing interpreter-only build without JIT runtime helpers.
   list(APPEND XYO_CORE_SOURCES src/jit/nojit_stub.cpp)
 endif()
+
+# closedform.cpp / matpow.cpp / matpow_rt.cpp はインタプリタ
+# （ctlRepeat/ctlRepeatUntil/ctlRepeatWhile の行列累乗・SAIKYO 閉形式
+# 経路）からも呼ばれるので XYO_JIT の有無に関わらずコアへ入れる。
+# LLVM/JIT 非依存（matpow_rt.cpp は jit.hpp を include しない）。
+list(APPEND XYO_CORE_SOURCES
+     src/jit/closedform.cpp
+     src/jit/matpow.cpp
+     src/jit/matpow_rt.cpp)
 
 # LLVM-free native x86-64 JIT backend primitives: pure machine-code encoder
 # and executable-memory management. These are dependency-free and must build

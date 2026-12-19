@@ -349,6 +349,14 @@ struct BlockCached {
     // 実行時の初期値に依存するので毎回試す（eval はドメイン外で逐次へ）。
     mutable bool saikyoChecked = false;
     mutable std::shared_ptr<void> saikyoPlan;
+    // 型消去した jit::MatPowPlan のキャッシュ。インタプリタが warp 中の
+    // control_repeat / repeat_until / while を行列累乗で直接評価する
+    // 経路で使う。saikyoPlan と同じライフタイム・無効化意味論。
+    mutable bool matpowChecked = false;
+    mutable std::shared_ptr<void> matpowPlan;
+    // 空本体 repeat の判定キャッシュ（-1 = 未判定）。インタプリタの warp
+    // repeat で観測可能な効果が無い反復を丸ごと飛ばすためだけに使う。
+    mutable std::atomic<int8_t> emptyRepeatBody{-1};
     // True only for a side-effect-free wait-until CONDITION. False for
     // timers, sensors, random, procedure calls and unknown extension blocks.
     bool eventWaitPure = false;

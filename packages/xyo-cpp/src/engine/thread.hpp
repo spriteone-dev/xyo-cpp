@@ -92,6 +92,10 @@ struct ExecContext {
     double loopCounter = 0;
     bool hasIndex = false;
     double index = 0;
+    /// インタプリタ matpow 経路: このループ活性化で一度だけ試行済みか。
+    /// ExecContext はループ活性化ごとに新規なので、ループ再突入では
+    /// 自動的にリセットされる。
+    bool matpowTried = false;
     /// motion_glidesecstoxy
     double startX = 0, startY = 0, endX = 0, endY = 0;
 

@@ -10,6 +10,7 @@
 #include "../ir/commit_once_effects.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <ctime>
 #include <limits>
 #include <mutex>
@@ -38,6 +39,7 @@
 #include "../jit/closedform.hpp"
 #include "../jit/saikyo_bridge.hpp"
 #endif
+#include "../jit/matpow.hpp"
 #include "../model/target.hpp"
 #include "../rt/runtime_helpers.hpp"
 
@@ -656,23 +658,151 @@ static bool tryInterpClosedForm(double times, BlockUtility& u) {
 }
 #endif // XYO_SAIKYO
 
+extern "C" int xyo_matpow(void*, double n, const Value* const* vars,
+                          int64_t k, const int64_t* mat, int64_t dim,
+                          int64_t stmtBound, double* out,
+                          const int32_t* postSrc, const uint8_t* writ,
+                          int32_t flags, int32_t condKind, int32_t cmpKind,
+                          const int64_t* diff);
+
+/// warp 中の repeat / repeat_until / while / for_each を matpow（行列累乗）で
+/// 直接評価する。mode: 0 = counted repeat、1 = 条件付きループ
+/// (repeat_until / while)、2 = control_for_each。成功なら結果を書き戻して
+/// true（呼び出し側はループを終了扱いにする）。false なら何も変更していない。
+static bool tryInterpMatPow(int mode, double times, BlockUtility& u) {
+    Target* target = u.target();
+    if (!target || !target->blocks || !u.op) return false;
+    Runtime* rt = u.runtime();
+    if (!rt || rt->blockCountEnabled) return false;
+
+    const BlockCached* op = u.op;
+    const Block* source = target->blocks->getBlock(op->id);
+    if (!source) return false;
+
+    // 解析は1回だけ（クローンやワーカースレッドと共有）。
+    static std::mutex matpowMutex;
+    const jit::MatPowPlan* plan = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(matpowMutex);
+        if (!op->matpowChecked) {
+            std::string why;
+            if (auto analyzed = jit::analyzeMatPow(*target->blocks, source, &why)) {
+                op->matpowPlan =
+                    std::make_shared<jit::MatPowPlan>(std::move(*analyzed));
+            }
+            op->matpowChecked = true;
+        }
+        plan = static_cast<const jit::MatPowPlan*>(op->matpowPlan.get());
+    }
+    if (!plan) return false;
+    const bool planCond = plan->condKind == 1 || plan->condKind == 2;
+    const bool planForEach = plan->condKind == 3;
+    if ((mode == 1) != planCond || (mode == 2) != planForEach) return false;
+
+    const int64_t k = int64_t(plan->vars.size());
+    if (k <= 0 || k > 32) return false;
+
+    Variable* vslot[32];
+    const Value* vars[32];
+    // for_each のループ変数はモデル上「反復中に見える値 - 1」なので、
+    // 入力は実変数ではなく 0 を渡す（本体の読みは affine 式に +1 済み）。
+    Value forEachZero = Value::num(0.0);
+    for (int64_t i = 0; i < k; ++i) {
+        const BlockField& f = *plan->vars[size_t(i)];
+        // ホットパスは id 引きだけで解決する（通常は既存変数）。
+        Variable* var = target->lookupVariableById(f.id);
+        if (!var) {
+            std::u16string varName(cast::toString(f.value)->view());
+            var = target->lookupOrCreateVariable(f.id, varName);
+        }
+        if (!var) return false;
+        vslot[i] = var;
+        vars[i] = (mode == 2 && i == plan->forEachVar) ? &forEachZero
+                                                       : &var->value;
+    }
+
+    uint8_t writ[32];
+    int32_t post[32];
+    double out[32];
+    for (int64_t i = 0; i < k; ++i) {
+        writ[i] = uint8_t(plan->written[size_t(i)]);
+        post[i] = plan->postSrc[size_t(i)];
+        out[i] = 0.0;
+    }
+    const int ret = xyo_matpow(
+        nullptr, times, vars, k, plan->mat.data(), k + 1, plan->stmtBound,
+        out, post, writ, plan->needsNonnegState ? 1 : 0, plan->condKind,
+        plan->cmpKind, planCond ? plan->diff.data() : nullptr);
+    if (ret == 0) return false;   // ドメイン外 — 逐次ループへ
+    if (ret == 2) return true;    // 0 反復: 書き込みなしで終了
+    for (int64_t i = 0; i < k; ++i) {
+        if (!plan->written[size_t(i)]) continue;
+        Variable* var = vslot[i];
+        // 数値結果と、型保持が必要な初期文字列コピーの生 bits の両方が
+        // out に来る（JIT の emitMatPowPlan と同じ raw bitcast）。
+        uint64_t bits;
+        std::memcpy(&bits, &out[i], sizeof bits);
+        var->value = Value{bits};
+        rt->notifyWaitVariableWrite(*var);
+        if (jitMode() == JitMode::HotSpot)
+            var->observeValueType(var->value);
+    }
+    return true;
+}
+
+/// warp 中の空本体 repeat は観測可能な効果が無いので丸ごと飛ばす。
+/// JIT では LLVM が空ループを消すため同じ結果になる。判定結果は
+/// BlockCached にキャッシュする（ソース編集で BlockCached ごと破棄される）。
+static bool interpEmptyRepeatBody(BlockUtility& u) {
+    Target* target = u.target();
+    if (!target || !target->blocks || !u.op) return false;
+    const BlockCached* op = u.op;
+    int8_t cached = op->emptyRepeatBody.load(std::memory_order_relaxed);
+    if (cached < 0) {
+        const Block* source = target->blocks->getBlock(op->id);
+        bool empty = false;
+        if (source) {
+            const BlockInput* sub = source->inputs.find("SUBSTACK");
+            empty = !sub || sub->block.empty() ||
+                    !target->blocks->getBlock(sub->block);
+        }
+        cached = empty ? 1 : 0;
+        op->emptyRepeatBody.store(cached, std::memory_order_relaxed);
+    }
+    return cached == 1;
+}
+
 Value ctlRepeat(const ArgValues& a, BlockUtility& u) {
     double times = jsnum::jsRound(num(a, "TIMES"));
     ExecContext& sf = u.stackFrame();
     if (!sf.hasLoopCounter) {
         sf.loopCounter = times;
         sf.hasLoopCounter = true;
-#ifdef XYO_SAIKYO
-        // 閉形式ループ（warp 中のみ）: 本体が純粋多項式の repeat は
-        // SAIKYO の証明付き閉形式で最終値へ直接進める。評価は実行時に
-        // 初期値・反復回数が証明ドメイン内か再検査し、外なら逐次へ落ちる
-        // （JIT の emitClosedFormPlan と同じ安全構造）。
         StackFrame* sfFrame = u.thread ? u.thread->peekStackFrame() : nullptr;
-        if (sfFrame && sfFrame->warpMode &&
-            tryInterpClosedForm(times, u))
-            sf.loopCounter = 0;
+        if (sfFrame && sfFrame->warpMode) {
+            // 閉形式ループ（warp 中のみ）: 本体が純粋多項式の repeat は
+            // SAIKYO の証明付き閉形式で最終値へ直接進める。評価は実行時に
+            // 初期値・反復回数が証明ドメイン内か再検査し、外なら逐次へ落ちる
+            // （JIT の emitClosedFormPlan と同じ安全構造）。
+            Runtime* rt = u.runtime();
+            if (rt && rt->blockCountEnabled) {
+                // ブロック数計測時は反復を数える必要があるため最適化しない。
+            } else if (interpEmptyRepeatBody(u)) {
+                sf.loopCounter = 0;
+            }
+#ifdef XYO_SAIKYO
+            else if (tryInterpClosedForm(times, u)) {
+                sf.loopCounter = 0;
+            }
 #endif
+            // 線形漸化式（set/change の affine 更新のみ。内側 repeat の
+            // 定数回数は畳み込み可）は matpow で行列累乗へ置き換える。
+            else if (tryInterpMatPow(0, times, u)) {
+                sf.loopCounter = 0;
+            }
+        }
 #ifdef __EMSCRIPTEN__
+        if (sf.loopCounter != 0) {
         // The LLVM JIT emits the same delegation around counted warp loops.
         // Browser WASM HotSpot modules cannot yet lower GPU bytecode themselves,
         // so let the interpreter make the first iteration decision as well.
@@ -712,6 +842,7 @@ Value ctlRepeat(const ArgValues& a, BlockUtility& u) {
                 }
             }
         }
+        }
 #endif
     }
     sf.loopCounter--;
@@ -720,10 +851,24 @@ Value ctlRepeat(const ArgValues& a, BlockUtility& u) {
 }
 
 Value ctlRepeatUntil(const ArgValues& a, BlockUtility& u) {
+    ExecContext& sf = u.stackFrame();
+    if (!sf.matpowTried) {
+        sf.matpowTried = true;
+        StackFrame* sfFrame = u.thread ? u.thread->peekStackFrame() : nullptr;
+        if (sfFrame && sfFrame->warpMode && tryInterpMatPow(1, 0.0, u))
+            return Value::undefined();
+    }
     if (!truth(a, "CONDITION")) u.startBranch(1, true);
     return Value::undefined();
 }
 Value ctlRepeatWhile(const ArgValues& a, BlockUtility& u) {
+    ExecContext& sf = u.stackFrame();
+    if (!sf.matpowTried) {
+        sf.matpowTried = true;
+        StackFrame* sfFrame = u.thread ? u.thread->peekStackFrame() : nullptr;
+        if (sfFrame && sfFrame->warpMode && tryInterpMatPow(1, 0.0, u))
+            return Value::undefined();
+    }
     if (truth(a, "CONDITION")) u.startBranch(1, true);
     return Value::undefined();
 }
@@ -735,6 +880,13 @@ Value ctlForEach(const ArgValues& a, BlockUtility& u) {
     }
     ExecContext& sf = u.stackFrame();
     if (!sf.hasIndex) { sf.index = 0; sf.hasIndex = true; }
+    if (!sf.matpowTried) {
+        sf.matpowTried = true;
+        StackFrame* sfFrame = u.thread ? u.thread->peekStackFrame() : nullptr;
+        if (sfFrame && sfFrame->warpMode &&
+            tryInterpMatPow(2, cast::toNumber(v(a, "VALUE")), u))
+            return Value::undefined();
+    }
     if (sf.index < cast::toNumber(v(a, "VALUE"))) {
         sf.index++;
         if (var) {

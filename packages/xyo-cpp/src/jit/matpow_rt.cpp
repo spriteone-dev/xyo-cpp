@@ -28,7 +28,6 @@
 #include "../core/cast.hpp"
 #include "../core/sstr.hpp"
 #include "../core/value.hpp"
-#include "jit.hpp"
 
 extern "C" {
 
@@ -179,10 +178,66 @@ int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
         return true;
     };
 
-    if (condKind != 0) {
+    // ノード行列（変数×変数のブロック）が恒等なら各変数は反復ごとに定数
+    // step だけ増える（x_e = x0 + e·step）。停止反復数・範囲証明・最終値が
+    // すべて O(k) で済むので、カウントループ（change x by 定数）の大半は
+    // この高速路を通る。行列累乗・二分探索は不要。
+    bool constAdd = true;
+    for (int64_t r = 0; r < d - 1 && constAdd; ++r)
+        for (int64_t c = 0; c < d - 1; ++c)
+            if (mat[r * d + c] != (r == c ? 1 : 0)) {
+                constAdd = false;
+                break;
+            }
+    std::vector<i128> step(size_t(d), 0);
+    if (constAdd) {
+        // x_e = x0 + e·step。定数座標（最後）は 1 のままなので step は 0。
+        for (int64_t r = 0; r < d - 1; ++r)
+            step[size_t(r)] = i128(mat[r * d + (d - 1)]);
+    }
+
+    if (condKind == 1 || condKind == 2) {
         if (!diff) return 0;
         constexpr int64_t kMaxTrip = int64_t(1) << 40;
+        bool needSearch = true;
+        if (constAdd) {
+            // D(e) = diff·(x0 + e·step) = D0 + e·S。停止条件は
+            // A + B·e > 0（strict）または >= 0 の形に直せる。
+            i128 D0 = 0, S = 0;
+            for (int64_t c = 0; c < d; ++c) {
+                D0 += i128(diff[c]) * x0[size_t(c)];
+                S += i128(diff[c]) * step[size_t(c)];
+            }
+            const bool strict = condKind == 1;
+            const bool negate = (condKind == 1) == (cmpKind == 0);
+            const i128 A = negate ? -D0 : D0;
+            const i128 B = negate ? -S : S;
+            if (B > 0) {
+                i128 t = 0;
+                const bool at0 = strict ? (A > 0) : (A >= 0);
+                if (!at0) {
+                    const i128 num = -A;
+                    t = strict ? (num / B) + 1 : (num + B - 1) / B;
+                }
+                if (t <= 0) return 2;
+                if (t > i128(kMaxTrip)) return 0;
+                // 検算: t で停止・t-1 で継続を確認する。
+                const i128 Dt = D0 + S * t;
+                const i128 Dprev = D0 + S * (t - 1);
+                auto stopAtD = [&](i128 D) {
+                    const bool pred = cmpKind == 0 ? (D < 0) : (D > 0);
+                    return condKind == 1 ? pred : !pred;
+                };
+                if (!stopAtD(Dt) || stopAtD(Dprev) ||
+                    D0 < -i128(kEntryLim) || D0 > i128(kEntryLim) ||
+                    Dt < -i128(kEntryLim) || Dt > i128(kEntryLim))
+                    return 0;
+                trip = int64_t(t);
+                needSearch = false;
+            }
+        }
         constexpr int kMaxLevels = 41;
+        if (needSearch) {
         std::vector<std::vector<i128>> sPow(static_cast<size_t>(kMaxLevels));
         sPow[0] = sA;
         // 行列要素が上限を超えたらそこで打ち切る（その先の反復数は
@@ -254,10 +309,19 @@ int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
             else lo = mid;
         }
         trip = hi;
+        }
         if (trip <= 0) return 2;
         if (dbg)
             std::fprintf(stderr, "xyo-matpow: cond trip=%lld\n",
                          (long long)trip);
+    } else if (condKind == 3) {
+        // control_for_each: 逐次の `index < toNumber(VALUE)` は
+        // 反復回数 ceil(n)（n <= 0 / NaN は 0 回、+Inf は逐次へ）。
+        if (std::isnan(n) || n <= 0.0) return 2;
+        if (!(n < 4.5e18)) return 0;
+        const double fl = std::floor(n);
+        trip = int64_t(fl) + (fl < n ? 1 : 0);
+        if (trip <= 0) return 2;
     } else {
         if (!(n > 0.4)) return 2;
         if (!(n < 4.5e18)) return 0;
@@ -357,15 +421,9 @@ int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
         }
     }
 
-    // --- pass 2: 範囲証明（|A| の最大値ラダー） ---------------------------
-    // 逐次実行の全中間値を押さえるには、全 e ≤ trip について
-    //   |v_e| = |A^e·x0| ≤ |A|^e·|x0| ≤ W(trip) = max_{e≤trip} |A|^e·|x0|
-    // が必要。|A| は非負なので W は次の再帰で **厳密に**（上界として）計算できる:
-    //   W(0) = |x0|
-    //   W(2t)     = max(W(t), |A|^t · W(t))      … e ≤ 2t を t 以下と t+1..2t に分割
-    //   W(2t+1)   = max(W(2t), |A|^(2t) · |A|·|x0|)
-    // これは A の符号に依存しない（負の係数・引き算・カウントダウンも可）。
-    // A が非負なら上界は厳密値に一致する。
+    // --- pass 2: 範囲証明 --------------------------------------------------
+    // 定数加算なら x_e = x0 + e·step で各変数は単調に動くだけなので、
+    // 中間状態の絶対値は両端（e=0 と e=trip）の大きい方で押さえられる。
     const i128 cap = i128(kEntryLim);
     auto mul = [&](const std::vector<i128>& A, const std::vector<i128>& B,
                    std::vector<i128>& C) -> bool {
@@ -392,6 +450,26 @@ int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
         return true;
     };
 
+    std::vector<i128> W(size_t(d), 0);
+    std::vector<i128> P;   // 一般 affine の最終状態（constAdd では未使用）
+    if (constAdd) {
+        for (int64_t i = 0; i < k; ++i) {
+            const i128 end = x0[size_t(i)] + i128(trip) * step[size_t(i)];
+            const i128 a0 = x0[size_t(i)] < 0 ? -x0[size_t(i)] : x0[size_t(i)];
+            const i128 ae = end < 0 ? -end : end;
+            W[size_t(i)] = a0 > ae ? a0 : ae;
+            if (W[size_t(i)] > i128(kVarLim)) return rejectBound();
+        }
+        W[size_t(d - 1)] = 1;
+    } else {
+    // 一般 affine: 全 e ≤ trip について
+    //   |v_e| = |A^e·x0| ≤ |A|^e·|x0| ≤ W(trip) = max_{e≤trip} |A|^e·|x0|
+    // が必要。|A| は非負なので W は次の再帰で **厳密に**（上界として）計算できる:
+    //   W(0) = |x0|
+    //   W(2t)     = max(W(t), |A|^t · W(t))      … e ≤ 2t を t 以下と t+1..2t に分割
+    //   W(2t+1)   = max(W(2t), |A|^(2t) · |A|·|x0|)
+    // これは A の符号に依存しない（負の係数・引き算・カウントダウンも可）。
+    // A が非負なら上界は厳密値に一致する。
     std::vector<i128> absA(size_t(d) * d, 0);
     for (int i = 0; i < d * d; ++i) {
         const i128 v = i128(mat[i]);
@@ -424,8 +502,10 @@ int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
         return o;
     }();
 
-    std::vector<i128> P(size_t(d) * d, 0), Pabs(size_t(d) * d, 0),
-        tmp(size_t(d) * d), sq(size_t(d) * d), W = absX, Wt(size_t(d), 0);
+    P.assign(size_t(d) * d, 0);
+    std::vector<i128> Pabs(size_t(d) * d, 0),
+        tmp(size_t(d) * d), sq(size_t(d) * d), Wt(size_t(d), 0);
+    W = absX;
     for (int i = 0; i < d; ++i) {
         P[size_t(i) * d + i] = 1;
         Pabs[size_t(i) * d + i] = 1;
@@ -454,6 +534,7 @@ int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
         for (int i = 0; i < d; ++i)
             if (W[size_t(i)] > i128(int64_t(kVarLim))) return rejectBound();
     }
+    }   // !constAdd
 
     // --- pass 3: 総合範囲証明 --------------------------------------------
     // 文中間値（部分和）は各文の L1 ノルム × その時点の |v| 以下。文ノルム
@@ -466,10 +547,15 @@ int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
                      (long long)Wmax, (long long)stmtBound, double(bound));
     if (bound > kExactLim) return rejectBound();
 
-    // --- pass 4: r = P · x0 -----------------------------------------------
+    // --- pass 4: r = A^trip · x0 ------------------------------------------
     {
         std::vector<i128> r(size_t(d), 0);
-        if (!mulVec(P, x0, r)) return rejectBound();
+        if (constAdd) {
+            for (int64_t i = 0; i < k; ++i)
+                r[size_t(i)] = x0[size_t(i)] + i128(trip) * step[size_t(i)];
+        } else if (!mulVec(P, x0, r)) {
+            return rejectBound();
+        }
         for (int64_t i = 0; i < k; ++i) {
             if (r[size_t(i)] < -i128(int64_t(kVarLim)) ||
                 r[size_t(i)] > i128(int64_t(kVarLim)))

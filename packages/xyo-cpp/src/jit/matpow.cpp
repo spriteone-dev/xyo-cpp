@@ -68,6 +68,10 @@ struct Analyzer {
     int depth = 0;
     /// pass 0 では新規変数を登録、pass 1 では未登録変数を拒否する。
     bool collect = true;
+    /// control_for_each のループ変数の添字（-1 = 通常の repeat/until/while）。
+    /// モデルでは「反復中に見える値 - 1」を状態として持ち、data_variable の
+    /// 読みを +1 の affine 式として扱う。
+    int forEachVar = -1;
 
     int k() const { return int(plan.vars.size()); }
 
@@ -227,7 +231,9 @@ struct Analyzer {
             if (i < 0) return bad("unregistered variable");
             out.c.assign(size_t(k()), i128(0));
             out.c[size_t(i)] = 1;
-            out.k = 0;
+            // for_each のループ変数はモデルでは「見える値 - 1」なので、
+            // 本体から見た値は u + 1（反復 t で u = t-1 → 見える値 = t）。
+            out.k = (i == forEachVar) ? i128(1) : i128(0);
             notePeak(out);
             return true;
         }
@@ -403,6 +409,8 @@ struct Analyzer {
                     return bad("set/change without VARIABLE");
                 const int j = varIndex(it->second);
                 if (j < 0) return bad("unregistered variable");
+                if (j == forEachVar)
+                    return bad("for_each writes its loop variable");
                 Aff aff;
                 const BlockInput* vin = s->inputs.find("VALUE");
                 if (!vin) return bad("set/change without VALUE");
@@ -602,13 +610,28 @@ struct Analyzer {
                     for (size_t i = 0; i < plan.written.size(); ++i)
                         plan.written[i] =
                             char(savedWritten[i] || innerWritten[i]);
-                    // 文ノルム積: 内側ループ分は innerBound の t 乗
-                    i128 f = 1;
-                    for (int64_t i = 0; i < t; ++i) {
-                        f *= innerBound < 1 ? 1 : innerBound;
-                        if (f > i128(kBoundCap)) {
-                            f = i128(kBoundCap);
-                            break;
+                    // 文ノルム積: 内側ループ分は通常 innerBound の t 乗。
+                    // ただし Mi == I（定数加算のみ）なら各変数は反復数に
+                    // ついて線形かつ単調に動くだけで、中間状態は内側ループ
+                    // 前後の状態の凸結合になる。両端は外側ループの境界状態
+                    // なので実行時の Wmax で既に押さえられており、文ノルム
+                    // 積は 1 回分（innerBound）で足りる。t 乗すると、
+                    // `change v by 1` を 140 回繰り返すだけでも 2^140 に
+                    // 飽和して範囲証明（stmtBound·Wmax < 2^52）を潰す。
+                    bool innerConstAdd = true;
+                    for (int r = 0; r < kv && innerConstAdd; ++r)
+                        for (int c = 0; c < kv; ++c)
+                            if (Mi[size_t(r) * kv + c] != (r == c ? 1 : 0))
+                                innerConstAdd = false;
+                    i128 f = innerBound < 1 ? 1 : innerBound;
+                    if (!innerConstAdd) {
+                        f = 1;
+                        for (int64_t i = 0; i < t; ++i) {
+                            f *= innerBound < 1 ? 1 : innerBound;
+                            if (f > i128(kBoundCap)) {
+                                f = i128(kBoundCap);
+                                break;
+                            }
                         }
                     }
                     if (!growBound(f)) return bad("statement bound overflow");
@@ -635,7 +658,8 @@ std::optional<MatPowPlan> analyzeMatPow(Blocks& blocks, const Block* loop,
     const bool isRepeat = loop->opcode == "control_repeat";
     const bool isUntil = loop->opcode == "control_repeat_until";
     const bool isWhile = loop->opcode == "control_while";
-    if (!isRepeat && !isUntil && !isWhile)
+    const bool isForEach = loop->opcode == "control_for_each";
+    if (!isRepeat && !isUntil && !isWhile && !isForEach)
         return reject("not a counted/conditional repeat");
     const BlockInput* sub = loop->inputs.find("SUBSTACK");
     if (!sub || sub->block.empty()) return reject("empty body");
@@ -643,6 +667,17 @@ std::optional<MatPowPlan> analyzeMatPow(Blocks& blocks, const Block* loop,
     if (!head) return reject("body head missing");
 
     Analyzer an{blocks, {}, {}, {}, 1, {}, 0, true};
+
+    // for_each のループ変数は本体で参照されなくても常に状態変数として
+    // 登録する（本体の読みは affine 式に +1 として織り込まれる）。
+    if (isForEach) {
+        auto vit = loop->fields.find("VARIABLE");
+        if (vit == loop->fields.end())
+            return reject("for_each without VARIABLE");
+        an.forEachVar = an.varIndex(vit->second);
+        if (an.forEachVar < 0)
+            return reject("for_each variable unregistered");
+    }
 
     // pass 0: 全変数を登録して k を固定
     an.collectChain(head);
@@ -658,6 +693,19 @@ std::optional<MatPowPlan> analyzeMatPow(Blocks& blocks, const Block* loop,
     if (!an.analyzeChain(head, M, bv, nStmts))
         return reject(an.why);
 
+    if (isForEach) {
+        // ループ機構が反復ごとにループ変数を 1 ずつ進める。モデル変数 u は
+        // 「その反復で本体から見える値 - 1」なので、移行は u' = u + 1。
+        // 本体はループ変数を書かない（analyzeChain が拒否済み）。
+        const int lv = an.forEachVar;
+        for (int c = 0; c < kv; ++c)
+            M[size_t(lv) * kv + c] = (c == lv ? 1 : 0);
+        bv[size_t(lv)] = 1;
+        // ループ終了後の実変数 = trip（数値）。0 反復（ret 2）なら未変更。
+        an.plan.written[size_t(lv)] = 1;
+        an.plan.postSrc[size_t(lv)] = -1;
+    }
+
     // (kv)x(kv) + affine 列 → (kv+1)²（int64）
     const int dim = kv + 1;
     an.plan.loop = loop;
@@ -671,17 +719,38 @@ std::optional<MatPowPlan> analyzeMatPow(Blocks& blocks, const Block* loop,
     an.plan.mat[size_t(kv) * dim + kv] = 1;
     an.plan.stmtBound = int64_t(an.stmtBound);
 
+    if (isForEach) {
+        an.plan.condKind = 3;
+        an.plan.forEachVar = an.forEachVar;
+    }
+
     // --- 条件付きループ: 条件が単調な affine 比較なら反復回数を二分探索 ---
-    if (!isRepeat) {
+    if (!isRepeat && !isForEach) {
         const BlockInput* cin = loop->inputs.find("CONDITION");
         const Block* cb =
             cin ? (!cin->block.empty() ? blocks.getBlock(cin->block)
                                        : blocks.getBlock(cin->shadow))
                 : nullptr;
         if (!cb) return reject("missing CONDITION");
-        const std::string& cop = cb->opcode;
+        // `x >= y` は SB3 では operator_not(operator_lt(x, y)) になる。
+        // until/while の否定は、停止条件を反転させずに until↔while を
+        // 入れ替えるのと同値: until not(C) ≡ while C、while not(C) ≡ until C。
+        // 2 重否定もループで自然に畳める。
+        bool effNegated = false;
+        std::string cop;
+        for (;;) {
+            cop = cb->opcode;
+            if (cop != "operator_not") break;
+            const BlockInput* oin = cb->inputs.find("OPERAND");
+            if (!oin) return reject("negation without OPERAND");
+            const Block* ob = an.inputBlock(*oin);
+            if (!ob) return reject("negation operand missing");
+            cb = ob;
+            effNegated = !effNegated;
+        }
         if (cop != "operator_lt" && cop != "operator_gt")
             return reject("condition op: " + cop);
+        const bool effUntil = effNegated ? isWhile : isUntil;
         Aff L, R;
         if (!an.affineInput(cb, "OPERAND1", L) ||
             !an.affineInput(cb, "OPERAND2", R))
@@ -730,10 +799,10 @@ std::optional<MatPowPlan> analyzeMatPow(Blocks& blocks, const Block* loop,
         //   until + >   → D が非減少
         //   while + <   → D が非減少
         //   while + >   → D が非増加
-        const int want = isUntil ? (cop == "operator_lt" ? -1 : 1)
-                                 : (cop == "operator_lt" ? 1 : -1);
+        const int want = effUntil ? (cop == "operator_lt" ? -1 : 1)
+                                  : (cop == "operator_lt" ? 1 : -1);
         if (mono != want) return reject("condition monotonicity mismatch");
-        an.plan.condKind = isUntil ? 1 : 2;
+        an.plan.condKind = effUntil ? 1 : 2;
         an.plan.cmpKind = cop == "operator_lt" ? 0 : 1;
         an.plan.diff.resize(size_t(dim));
         for (int j = 0; j < dim; ++j)

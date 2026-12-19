@@ -308,12 +308,17 @@ std::optional<ClosedFormPlan> analyzeClosedForm(Blocks& blocks,
     an.plan.blobs.resize(size_t(an.k()));
 
     // (状態ビット, boundビット) の候補。bound は定数なら箱が点なので
-    // 状態だけを絞る。
+    // 状態だけを絞る。**広い箱から試す**: 証明書は「入力が箱に入って
+    // いれば厳密」であり、箱が狭いほど実行時に reject（逐次へ）が増える。
+    // 例: 外側ループが状態変数を増やし続けると、狭い箱の証明書は数反復で
+    // ドメイン外になる（nested の k_acc など）。広い箱で証明できれば
+    // 実行時 accept 範囲が最大になる。広い箱で溢れるループ（y+=x*x 等）
+    // は下の狭い構成へ落ちる。
     struct Cfg { int stateBits; int boundBits; };
     static const Cfg kCfgs[] = {
-        {8, 16}, {12, 16}, {16, 16}, {20, 16},
-        {8, 20}, {12, 20}, {16, 20}, {20, 20},
-        {24, 20}, {24, 24}, {28, 24}, {32, 24},
+        {32, 24}, {28, 24}, {24, 24}, {24, 20},
+        {20, 20}, {16, 20}, {12, 20}, {8, 20},
+        {20, 16}, {16, 16}, {12, 16}, {8, 16},
     };
     bool proved = false;
     std::string lastReason;

@@ -71,13 +71,18 @@ struct MatPowPlan {
     bool needsNonnegState = false;
 
     // --- 条件付きループ（repeat until / while）---------------------------
-    /// 0 = repeat（TIMES 回）、1 = repeat until、2 = repeat while。
+    /// 0 = repeat（TIMES 回）、1 = repeat until、2 = repeat while、
+    /// 3 = control_for_each（VALUE を ceil した回数、VARIABLE は 1..trip）。
     int32_t condKind = 0;
     /// 0 = `<`、1 = `>`（条件は affine 同士の比較のみ）。
     int32_t cmpKind = 0;
     /// 条件の差 L-R（長さ dim、末尾が定数）。反復ごとに 1 行の affine で、
     /// 単調性（係数行列の性質から証明済み）で最初に真になる反復を二分探索する。
     std::vector<int64_t> diff;
+    /// control_for_each のループ変数の添字（condKind == 3 のとき）。
+    /// 行列モデルでは変数は「反復中に見える値 - 1」を表し、実行時は
+    /// 初期値 0 を渡す（本体の読みは affine 式に +1 として織り込まれる）。
+    int32_t forEachVar = -1;
 };
 
 /// `loop` が行列累乗できる `control_repeat` なら plan を返す。
