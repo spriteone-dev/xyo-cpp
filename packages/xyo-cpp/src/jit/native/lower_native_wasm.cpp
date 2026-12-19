@@ -348,6 +348,48 @@ private:
         c().globalSet(fuelGlobal_);
     }
 
+    // A repeat's iteration count is known before the loop starts. Charge its
+    // worst-case fuel once instead of executing a global read/update in every
+    // iteration. Oversized or non-finite counts conservatively bail out; the
+    // transactional interpreter fallback preserves exact Scratch behavior.
+    void consumeRepeatFuel(uint32_t remaining) {
+        const uint32_t count = nextLocal(wasm::ValType::F64);
+        const uint32_t amount = nextLocal(wasm::ValType::I32);
+        c().localGet(remaining);
+        c().f64Const(0.5);
+        c().f64Add();
+        c().f64Floor();
+        c().f64Const(0.0);
+        c().f64Max();
+        c().localSet(count);
+
+        c().localGet(count);
+        c().localGet(count);
+        c().f64Eq();
+        c().localGet(count);
+        c().f64Const(static_cast<double>(maxWarpIterations()));
+        c().f64Le();
+        c().i32And();
+        c().i32Eqz();
+        c().if_();
+        bail();
+        c().end();
+
+        c().localGet(count);
+        c().i32TruncF64U();
+        c().localSet(amount);
+        c().globalGet(fuelGlobal_);
+        c().localGet(amount);
+        c().i32LtU();
+        c().if_();
+        bail();
+        c().end();
+        c().globalGet(fuelGlobal_);
+        c().localGet(amount);
+        c().i32Sub();
+        c().globalSet(fuelGlobal_);
+    }
+
     void emitFunction(FuncInfo& info) {
         current_ = &info;
         code_ = &out_.code(info.wasmIndex);
@@ -2694,6 +2736,7 @@ private:
         }
         emitNumber(op.operands[0]);
         c().localSet(remaining);
+        consumeRepeatFuel(remaining);
 
         std::vector<Value> initial;
         for (size_t i = 1; i < op.operands.size(); ++i)
@@ -2707,8 +2750,6 @@ private:
         c().f64Const(0.5);
         c().f64Lt();
         c().brIf(1);
-
-        consumeFuel();
 
         lowerBlock(*body);
         Op* term = body->lastOp();
@@ -2760,6 +2801,7 @@ private:
         const uint32_t index = nextLocal(wasm::ValType::F64);
         emitNumber(op.operands[0]);
         c().localSet(count);
+        consumeRepeatFuel(count);
         c().f64Const(1.0);
         c().localSet(index);
         const uint32_t variable = slotFor(op);
@@ -2772,7 +2814,6 @@ private:
         c().localGet(count);
         c().f64Ge();
         c().brIf(1);
-        consumeFuel();
         // index は有限正整数なので raw f64 bits が exact tagged number。
         c().localGet(index);
         c().i64ReinterpretF64();
