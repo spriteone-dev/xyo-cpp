@@ -1,0 +1,422 @@
+name: Publish npm Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 'Target package to publish'
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - xyo-plus
+          - xyo-fmt
+          - xyo-optimizer
+      bump:
+        description: 'Semver bump level (computed from latest GitHub Release tag)'
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      dry_run:
+        description: 'Build and stage packages without publishing to npm or GitHub Releases'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  LLVM_STATIC: '18'
+
+jobs:
+  plan:
+    name: Resolve next versions from GitHub Releases
+    runs-on: ubuntu-24.04
+    outputs:
+      run_plus: ${{ steps.calc.outputs.run_plus }}
+      run_fmt: ${{ steps.calc.outputs.run_fmt }}
+      run_optimizer: ${{ steps.calc.outputs.run_optimizer }}
+      ver_plus: ${{ steps.calc.outputs.ver_plus }}
+      ver_fmt: ${{ steps.calc.outputs.ver_fmt }}
+      ver_optimizer: ${{ steps.calc.outputs.ver_optimizer }}
+    steps:
+      - name: Calculate next semver versions
+        id: calc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_PKG: ${{ inputs.package }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          node <<'EOF'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          const target = process.env.TARGET_PKG;
+          const bump = process.env.BUMP;
+          const repo = process.env.GITHUB_REPOSITORY;
+
+          const raw = execFileSync(
+            'gh',
+            ['api', '--paginate', `repos/${repo}/releases`, '--jq', '.[].tag_name'],
+            { encoding: 'utf8' }
+          );
+          const tags = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+
+          function parseSemver(v) {
+            const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v);
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+          }
+
+          function cmp(a, b) {
+            for (let i = 0; i < 3; i++) {
+              if (a[i] !== b[i]) return a[i] - b[i];
+            }
+            return 0;
+          }
+
+          function nextVersion(prefix) {
+            let latest = [0, 0, 0];
+            for (const t of tags) {
+              if (!t.startsWith(`${prefix}@`)) continue;
+              const sv = parseSemver(t.slice(prefix.length + 1));
+              if (sv && cmp(sv, latest) > 0) latest = sv;
+            }
+            let [maj, min, pat] = latest;
+            if (bump === 'major') { maj += 1; min = 0; pat = 0; }
+            else if (bump === 'minor') { min += 1; pat = 0; }
+            else { pat += 1; }
+            return `${maj}.${min}.${pat}`;
+          }
+
+          const runPlus = target === 'all' || target === 'xyo-plus';
+          const runFmt = target === 'all' || target === 'xyo-fmt';
+          const runOpt = target === 'all' || target === 'xyo-optimizer';
+
+          const out = [
+            `run_plus=${runPlus}`,
+            `run_fmt=${runFmt}`,
+            `run_optimizer=${runOpt}`,
+            `ver_plus=${runPlus ? nextVersion('xyo-plus') : ''}`,
+            `ver_fmt=${runFmt ? nextVersion('xyo-fmt') : ''}`,
+            `ver_optimizer=${runOpt ? nextVersion('xyo-optimizer') : ''}`,
+          ].join('\n') + '\n';
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, out);
+          console.log(out);
+          EOF
+
+  # ---------------------------------------------------------------------------
+  # 1. xyo-plus (@spriteone-dev/xyo) native CLI binaries
+  # ---------------------------------------------------------------------------
+  build-plus-linux:
+    if: needs.plan.outputs.run_plus == 'true'
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/linux-deps
+        with:
+          llvm: ${{ env.LLVM_STATIC }}
+          extra: libzstd-dev libxml2-dev libncurses-dev
+      - name: Build static headless xyo
+        run: |
+          cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_LLVM_MODE=llvm-config \
+            -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
+            -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
+            -DXYO_SDL2=OFF -DXYO_BUILD_TESTS=OFF
+          cmake --build build-static -j"$(nproc)"
+          strip build-static/xyo
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xyo-plus-linux-x64-gnu
+          path: build-static/xyo
+
+  build-plus-macos:
+    if: needs.plan.outputs.run_plus == 'true'
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple: darwin-arm64
+            runner: macos-14
+          - triple: darwin-x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: brew install cmake ninja llvm@${LLVM_STATIC}
+      - name: Build headless xyo
+        run: |
+          LLVM_PREFIX="$(brew --prefix llvm@${LLVM_STATIC})"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_LLVM_MODE=llvm-config \
+            -DLLVM_CONFIG="${LLVM_PREFIX}/bin/llvm-config" \
+            -DXYO_STATIC_LLVM=ON -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
+          strip build/xyo
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xyo-plus-${{ matrix.triple }}
+          path: build/xyo
+
+  build-plus-windows:
+    if: needs.plan.outputs.run_plus == 'true'
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: false
+          install: >-
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-llvm
+            mingw-w64-clang-x86_64-zstd
+      - name: Build static headless xyo.exe
+        run: |
+          cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
+            -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF
+          cmake --build build-static -j"$(nproc)"
+          strip build-static/xyo.exe
+      - uses: actions/upload-artifact@v5
+        with:
+          name: xyo-plus-win32-x64
+          path: build-static/xyo.exe
+
+  # ---------------------------------------------------------------------------
+  # 2. xyo-fmt & xyo-optimizer N-API native addons
+  # ---------------------------------------------------------------------------
+  build-napi:
+    if: needs.plan.outputs.run_fmt == 'true' || needs.plan.outputs.run_optimizer == 'true'
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple: linux-x64-gnu
+            runner: ubuntu-24.04
+          - triple: darwin-arm64
+            runner: macos-14
+          - triple: darwin-x64
+            runner: macos-15-intel
+          - triple: win32-x64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake ninja-build zlib1g-dev
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja
+      - name: Locate Node-API headers (and node.lib on Windows)
+        id: node_api
+        shell: bash
+        run: |
+          NODE_DIR="$(dirname "$(dirname "$(which node)")")"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            NODE_VER="$(node -v)"
+            mkdir -p .node-headers
+            curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-headers.tar.gz" | tar -xz -C .node-headers --strip-components=1
+            curl -fsSL "https://nodejs.org/dist/${NODE_VER}/win-x64/node.lib" -o .node-headers/node.lib
+            echo "include_dir=$(pwd)/.node-headers/include/node" >> "$GITHUB_OUTPUT"
+            echo "node_lib=$(pwd)/.node-headers/node.lib" >> "$GITHUB_OUTPUT"
+          else
+            echo "include_dir=${NODE_DIR}/include/node" >> "$GITHUB_OUTPUT"
+            echo "node_lib=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build xyo-fmt N-API addon
+        if: needs.plan.outputs.run_fmt == 'true'
+        shell: bash
+        run: |
+          EXTRA_ARGS=()
+          if [ -n "${{ steps.node_api.outputs.node_lib }}" ]; then
+            EXTRA_ARGS+=(-DXYO_NODE_API_LIB="${{ steps.node_api.outputs.node_lib }}")
+          fi
+          cmake -S packages/formatter -B build-fmt-napi -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_FMT_BUILD_CLI=OFF -DXYO_FMT_BUILD_TESTS=OFF -DXYO_FMT_BUILD_NAPI=ON \
+            -DXYO_NODE_API_INCLUDE_DIR="${{ steps.node_api.outputs.include_dir }}" \
+            "${EXTRA_ARGS[@]}"
+          cmake --build build-fmt-napi --target xyo_fmt_napi -j
+
+      - name: Build xyo-optimizer N-API addon
+        if: needs.plan.outputs.run_optimizer == 'true'
+        shell: bash
+        run: |
+          EXTRA_ARGS=()
+          if [ -n "${{ steps.node_api.outputs.node_lib }}" ]; then
+            EXTRA_ARGS+=(-DXYO_NODE_API_LIB="${{ steps.node_api.outputs.node_lib }}")
+          fi
+          cmake -S packages/optimizer -B build-opt-napi -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_OPTIMIZER_BUILD_CLI=OFF -DXYO_OPTIMIZER_BUILD_TESTS=OFF -DXYO_OPTIMIZER_BUILD_NAPI=ON \
+            -DXYO_NODE_API_INCLUDE_DIR="${{ steps.node_api.outputs.include_dir }}" \
+            "${EXTRA_ARGS[@]}"
+          cmake --build build-opt-napi --target xyo_optimizer_napi -j
+
+      - uses: actions/upload-artifact@v5
+        if: needs.plan.outputs.run_fmt == 'true'
+        with:
+          name: xyo-fmt-${{ matrix.triple }}
+          path: build-fmt-napi/xyo_fmt.node
+
+      - uses: actions/upload-artifact@v5
+        if: needs.plan.outputs.run_optimizer == 'true'
+        with:
+          name: xyo-optimizer-${{ matrix.triple }}
+          path: build-opt-napi/xyo_optimizer.node
+
+  # ---------------------------------------------------------------------------
+  # 3. xyo-fmt & xyo-optimizer WASM builds (Emscripten)
+  # ---------------------------------------------------------------------------
+  build-wasm:
+    if: needs.plan.outputs.run_fmt == 'true' || needs.plan.outputs.run_optimizer == 'true'
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake ninja-build
+
+      - name: Build xyo-fmt WASM
+        if: needs.plan.outputs.run_fmt == 'true'
+        run: |
+          emcmake cmake -S packages/formatter -B build-fmt-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_FMT_BUILD_CLI=OFF -DXYO_FMT_BUILD_TESTS=OFF -DXYO_FMT_BUILD_WASM=ON
+          cmake --build build-fmt-wasm --target xyo_fmt_wasm -j
+
+      - name: Build xyo-optimizer WASM
+        if: needs.plan.outputs.run_optimizer == 'true'
+        run: |
+          emcmake cmake -S packages/optimizer -B build-opt-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_OPTIMIZER_BUILD_CLI=OFF -DXYO_OPTIMIZER_BUILD_TESTS=OFF -DXYO_OPTIMIZER_BUILD_WASM=ON
+          cmake --build build-opt-wasm --target xyo_optimizer_wasm -j
+
+      - uses: actions/upload-artifact@v5
+        if: needs.plan.outputs.run_fmt == 'true'
+        with:
+          name: xyo-fmt-wasm
+          path: |
+            build-fmt-wasm/xyo_fmt_wasm.mjs
+            build-fmt-wasm/xyo_fmt_wasm.wasm
+
+      - uses: actions/upload-artifact@v5
+        if: needs.plan.outputs.run_optimizer == 'true'
+        with:
+          name: xyo-optimizer-wasm
+          path: |
+            build-opt-wasm/xyo_optimizer_wasm.mjs
+            build-opt-wasm/xyo_optimizer_wasm.wasm
+
+  # ---------------------------------------------------------------------------
+  # 4. Stage, Publish to npm (Trusted Publishing / OIDC), and create GitHub Releases
+  # ---------------------------------------------------------------------------
+  publish:
+    name: Publish to npm & GitHub Releases
+    if: always() && (needs.plan.outputs.run_plus == 'true' || needs.plan.outputs.run_fmt == 'true' || needs.plan.outputs.run_optimizer == 'true')
+    needs:
+      - plan
+      - build-plus-linux
+      - build-plus-macos
+      - build-plus-windows
+      - build-napi
+      - build-wasm
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Ensure npm >= 11.5.1 for Trusted Publishing (OIDC)
+        run: npm install -g npm@latest
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: artifacts
+
+      - name: Stage and publish selected packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RUN_PLUS: ${{ needs.plan.outputs.run_plus }}
+          RUN_FMT: ${{ needs.plan.outputs.run_fmt }}
+          RUN_OPT: ${{ needs.plan.outputs.run_optimizer }}
+          VER_PLUS: ${{ needs.plan.outputs.ver_plus }}
+          VER_FMT: ${{ needs.plan.outputs.ver_fmt }}
+          VER_OPT: ${{ needs.plan.outputs.ver_optimizer }}
+        run: |
+          set -euo pipefail
+
+          publish_one() {
+            local key="$1"
+            local ver="$2"
+            local out="staged/${key}"
+
+            node tools/npm/stage-packages.mjs \
+              --package "$key" \
+              --version "$ver" \
+              --artifacts artifacts \
+              --out "$out"
+
+            mapfile -t dirs < <(node -e "for (const d of JSON.parse(require('fs').readFileSync('${out}/publish-order.json','utf8'))) console.log(d)")
+            for d in "${dirs[@]}"; do
+              echo "=== Publishing ${d} ==="
+              if [ "${DRY_RUN}" = "true" ]; then
+                (cd "$d" && npm pack --dry-run)
+              else
+                (cd "$d" && npm publish --provenance --access public)
+              fi
+            done
+
+            local tag="${key}@${ver}"
+            if [ "${DRY_RUN}" = "true" ]; then
+              echo "[dry-run] would create GitHub Release ${tag}"
+            else
+              gh release create "${tag}" \
+                --title "${tag}" \
+                --generate-notes
+            fi
+          }
+
+          if [ "${RUN_PLUS}" = "true" ]; then
+            publish_one "xyo-plus" "${VER_PLUS}"
+          fi
+          if [ "${RUN_FMT}" = "true" ]; then
+            publish_one "xyo-fmt" "${VER_FMT}"
+          fi
+          if [ "${RUN_OPT}" = "true" ]; then
+            publish_one "xyo-optimizer" "${VER_OPT}"
+          fi

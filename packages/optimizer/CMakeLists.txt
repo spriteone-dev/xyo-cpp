@@ -8,6 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(XYO_OPTIMIZER_BUILD_CLI "Build standalone xyo-optimizer CLI binary" ON)
 option(XYO_OPTIMIZER_BUILD_TESTS "Build xyo-optimizer unit test suite" ON)
 option(XYO_OPTIMIZER_NO_EXCEPTIONS "Build xyo-optimizer with -fno-exceptions -fno-rtti" ON)
+option(XYO_OPTIMIZER_BUILD_NAPI "Build Node-API native addon (.node)" OFF)
+option(XYO_OPTIMIZER_BUILD_WASM "Build Emscripten WASM module (.mjs + .wasm)" OFF)
 
 if(NOT TARGET xyo::mir)
   set(XYO_MIR_BUILD_CLI OFF CACHE BOOL "" FORCE)
@@ -54,4 +56,61 @@ if(XYO_OPTIMIZER_BUILD_TESTS)
     endif()
   endif()
   add_test(NAME xyo-optimizer-unit COMMAND xyo-optimizer-tests)
+endif()
+
+if(XYO_OPTIMIZER_BUILD_NAPI)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+  set(XYO_NODE_API_INCLUDE_DIR "" CACHE PATH "Path to directory containing node_api.h")
+  if(NOT XYO_NODE_API_INCLUDE_DIR)
+    find_path(XYO_NODE_API_INCLUDE_DIR node_api.h
+      HINTS /usr/include/node /usr/local/include/node /opt/homebrew/include/node)
+  endif()
+  if(NOT XYO_NODE_API_INCLUDE_DIR)
+    message(FATAL_ERROR "node_api.h not found. Set -DXYO_NODE_API_INCLUDE_DIR=<path>")
+  endif()
+
+  add_library(xyo_optimizer_napi MODULE bindings/napi/xyo_optimizer_napi.cpp)
+  target_include_directories(xyo_optimizer_napi PRIVATE "${XYO_NODE_API_INCLUDE_DIR}")
+  target_link_libraries(xyo_optimizer_napi PRIVATE xyo::optimizer)
+  set_target_properties(xyo_optimizer_napi PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "xyo_optimizer"
+    SUFFIX ".node")
+  if(XYO_OPTIMIZER_NO_EXCEPTIONS)
+    if(MSVC)
+      target_compile_options(xyo_optimizer_napi PRIVATE /EHs-c- /GR-)
+    else()
+      target_compile_options(xyo_optimizer_napi PRIVATE -fno-exceptions -fno-rtti)
+    endif()
+  endif()
+  if(APPLE)
+    target_link_options(xyo_optimizer_napi PRIVATE -undefined dynamic_lookup)
+  elseif(WIN32)
+    set(XYO_NODE_API_LIB "" CACHE FILEPATH "Path to node.lib for Windows N-API builds")
+    if(XYO_NODE_API_LIB)
+      target_link_libraries(xyo_optimizer_napi PRIVATE "${XYO_NODE_API_LIB}")
+    endif()
+  endif()
+endif()
+
+if(XYO_OPTIMIZER_BUILD_WASM)
+  if(NOT EMSCRIPTEN)
+    message(FATAL_ERROR "XYO_OPTIMIZER_BUILD_WASM requires Emscripten (emcmake cmake ...)")
+  endif()
+  add_executable(xyo_optimizer_wasm bindings/wasm/xyo_optimizer_wasm.cpp)
+  target_link_libraries(xyo_optimizer_wasm PRIVATE xyo::optimizer)
+  set_target_properties(xyo_optimizer_wasm PROPERTIES
+    OUTPUT_NAME "xyo_optimizer_wasm"
+    SUFFIX ".mjs")
+  if(XYO_OPTIMIZER_NO_EXCEPTIONS)
+    target_compile_options(xyo_optimizer_wasm PRIVATE -fno-exceptions -fno-rtti)
+  endif()
+  target_link_options(xyo_optimizer_wasm PRIVATE
+    -sMODULARIZE=1
+    -sEXPORT_ES6=1
+    -sEXPORT_NAME=createXyoOptimizerWasm
+    -sALLOW_MEMORY_GROWTH=1
+    -sSTACK_SIZE=2097152
+    -sENVIRONMENT=web,worker,node
+    "-sEXPORTED_RUNTIME_METHODS=HEAPU8")
 endif()

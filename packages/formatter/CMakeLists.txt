@@ -8,6 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(XYO_FMT_BUILD_CLI "Build standalone xyo-fmt CLI binary" ON)
 option(XYO_FMT_BUILD_TESTS "Build xyo-fmt unit test suite" ON)
 option(XYO_FMT_NO_EXCEPTIONS "Build xyo-fmt with -fno-exceptions -fno-rtti" ON)
+option(XYO_FMT_BUILD_NAPI "Build Node-API native addon (.node)" OFF)
+option(XYO_FMT_BUILD_WASM "Build Emscripten WASM module (.mjs + .wasm)" OFF)
 
 if(NOT TARGET xyo::mir)
   set(XYO_MIR_BUILD_CLI OFF CACHE BOOL "" FORCE)
@@ -53,4 +55,61 @@ if(XYO_FMT_BUILD_TESTS)
     endif()
   endif()
   add_test(NAME xyo-fmt-unit COMMAND xyo-fmt-tests)
+endif()
+
+if(XYO_FMT_BUILD_NAPI)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+  set(XYO_NODE_API_INCLUDE_DIR "" CACHE PATH "Path to directory containing node_api.h")
+  if(NOT XYO_NODE_API_INCLUDE_DIR)
+    find_path(XYO_NODE_API_INCLUDE_DIR node_api.h
+      HINTS /usr/include/node /usr/local/include/node /opt/homebrew/include/node)
+  endif()
+  if(NOT XYO_NODE_API_INCLUDE_DIR)
+    message(FATAL_ERROR "node_api.h not found. Set -DXYO_NODE_API_INCLUDE_DIR=<path>")
+  endif()
+
+  add_library(xyo_fmt_napi MODULE bindings/napi/xyo_fmt_napi.cpp)
+  target_include_directories(xyo_fmt_napi PRIVATE "${XYO_NODE_API_INCLUDE_DIR}")
+  target_link_libraries(xyo_fmt_napi PRIVATE xyo::fmt)
+  set_target_properties(xyo_fmt_napi PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "xyo_fmt"
+    SUFFIX ".node")
+  if(XYO_FMT_NO_EXCEPTIONS)
+    if(MSVC)
+      target_compile_options(xyo_fmt_napi PRIVATE /EHs-c- /GR-)
+    else()
+      target_compile_options(xyo_fmt_napi PRIVATE -fno-exceptions -fno-rtti)
+    endif()
+  endif()
+  if(APPLE)
+    target_link_options(xyo_fmt_napi PRIVATE -undefined dynamic_lookup)
+  elseif(WIN32)
+    set(XYO_NODE_API_LIB "" CACHE FILEPATH "Path to node.lib for Windows N-API builds")
+    if(XYO_NODE_API_LIB)
+      target_link_libraries(xyo_fmt_napi PRIVATE "${XYO_NODE_API_LIB}")
+    endif()
+  endif()
+endif()
+
+if(XYO_FMT_BUILD_WASM)
+  if(NOT EMSCRIPTEN)
+    message(FATAL_ERROR "XYO_FMT_BUILD_WASM requires Emscripten (emcmake cmake ...)")
+  endif()
+  add_executable(xyo_fmt_wasm bindings/wasm/xyo_fmt_wasm.cpp)
+  target_link_libraries(xyo_fmt_wasm PRIVATE xyo::fmt)
+  set_target_properties(xyo_fmt_wasm PROPERTIES
+    OUTPUT_NAME "xyo_fmt_wasm"
+    SUFFIX ".mjs")
+  if(XYO_FMT_NO_EXCEPTIONS)
+    target_compile_options(xyo_fmt_wasm PRIVATE -fno-exceptions -fno-rtti)
+  endif()
+  target_link_options(xyo_fmt_wasm PRIVATE
+    -sMODULARIZE=1
+    -sEXPORT_ES6=1
+    -sEXPORT_NAME=createXyoFmtWasm
+    -sALLOW_MEMORY_GROWTH=1
+    -sSTACK_SIZE=2097152
+    -sENVIRONMENT=web,worker,node
+    "-sEXPORTED_RUNTIME_METHODS=HEAPU8")
 endif()

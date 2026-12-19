@@ -1,0 +1,50 @@
+{
+  "name": "@spriteone-dev/xyo-optimizer",
+  "version": "0.0.0",
+  "description": "Static Scratch/TurboWarp SB3 optimizer, rewriter, and minifier (N-API + WASM).",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/spriteone-dev/xyo-cpp.git",
+    "directory": "packages/optimizer/npm"
+  },
+  "homepage": "https://github.com/spriteone-dev/xyo-cpp",
+  "bugs": {
+    "url": "https://github.com/spriteone-dev/xyo-cpp/issues"
+  },
+  "keywords": [
+    "scratch",
+    "turbowarp",
+    "sb3",
+    "optimizer",
+    "minifier",
+    "wasm",
+    "napi",
+    "xyo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "wasm/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "optionalDependencies": {
+    "@spriteone-dev/xyo-optimizer-linux-x64-gnu": "0.0.0",
+    "@spriteone-dev/xyo-optimizer-darwin-arm64": "0.0.0",
+    "@spriteone-dev/xyo-optimizer-darwin-x64": "0.0.0",
+    "@spriteone-dev/xyo-optimizer-win32-x64": "0.0.0"
+  }
+}
