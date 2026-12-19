@@ -216,8 +216,6 @@ jobs:
             runner: ubuntu-24.04
           - triple: darwin-arm64
             runner: macos-15
-          - triple: win32-x64
-            runner: windows-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -231,70 +229,29 @@ jobs:
       - name: Install build tools (macOS)
         if: runner.os == 'macOS'
         run: brew install cmake ninja
-      - name: Set up MSYS2 (Windows)
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: CLANG64
-          update: false
-          install: >-
-            mingw-w64-clang-x86_64-cmake
-            mingw-w64-clang-x86_64-ninja
-            mingw-w64-clang-x86_64-clang
-            mingw-w64-clang-x86_64-lld
-            mingw-w64-clang-x86_64-zlib
-      - name: Locate Node-API headers (and node.lib on Windows)
+      - name: Locate Node-API headers
         id: node_api
         shell: bash
         run: |
           NODE_DIR="$(dirname "$(dirname "$(which node)")")"
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            NODE_VER="$(node -v)"
-            mkdir -p .node-headers
-            curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-headers.tar.gz" | tar -xz -C .node-headers --strip-components=1
-            curl -fsSL "https://nodejs.org/dist/${NODE_VER}/win-x64/node.lib" -o .node-headers/node.lib
-            WIN_PWD="$(pwd -W)"
-            echo "include_dir=${WIN_PWD}/.node-headers/include/node" >> "$GITHUB_OUTPUT"
-            echo "node_lib=${WIN_PWD}/.node-headers/node.lib" >> "$GITHUB_OUTPUT"
-            echo "cmake_extra=-DCMAKE_PREFIX_PATH=C:/msys64/clang64 -DCMAKE_C_COMPILER=C:/msys64/clang64/bin/clang.exe -DCMAKE_CXX_COMPILER=C:/msys64/clang64/bin/clang++.exe -DZLIB_USE_STATIC_LIBS=ON" >> "$GITHUB_OUTPUT"
-          else
-            echo "include_dir=${NODE_DIR}/include/node" >> "$GITHUB_OUTPUT"
-            echo "node_lib=" >> "$GITHUB_OUTPUT"
-            echo "cmake_extra=" >> "$GITHUB_OUTPUT"
-          fi
+          echo "include_dir=${NODE_DIR}/include/node" >> "$GITHUB_OUTPUT"
 
       - name: Build xyo-fmt N-API addon
         if: needs.plan.outputs.run_fmt == 'true'
         shell: bash
         run: |
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            export PATH="/c/msys64/clang64/bin:${PATH}"
-          fi
-          EXTRA_ARGS=(${{ steps.node_api.outputs.cmake_extra }})
-          if [ -n "${{ steps.node_api.outputs.node_lib }}" ]; then
-            EXTRA_ARGS+=(-DXYO_NODE_API_LIB="${{ steps.node_api.outputs.node_lib }}")
-          fi
           cmake -S packages/formatter -B build-fmt-napi -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DXYO_FMT_BUILD_CLI=OFF -DXYO_FMT_BUILD_TESTS=OFF -DXYO_FMT_BUILD_NAPI=ON \
-            -DXYO_NODE_API_INCLUDE_DIR="${{ steps.node_api.outputs.include_dir }}" \
-            "${EXTRA_ARGS[@]}"
+            -DXYO_NODE_API_INCLUDE_DIR="${{ steps.node_api.outputs.include_dir }}"
           cmake --build build-fmt-napi --target xyo_fmt_napi -j
 
       - name: Build xyo-optimizer N-API addon
         if: needs.plan.outputs.run_optimizer == 'true'
         shell: bash
         run: |
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            export PATH="/c/msys64/clang64/bin:${PATH}"
-          fi
-          EXTRA_ARGS=(${{ steps.node_api.outputs.cmake_extra }})
-          if [ -n "${{ steps.node_api.outputs.node_lib }}" ]; then
-            EXTRA_ARGS+=(-DXYO_NODE_API_LIB="${{ steps.node_api.outputs.node_lib }}")
-          fi
           cmake -S packages/optimizer -B build-opt-napi -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DXYO_OPTIMIZER_BUILD_CLI=OFF -DXYO_OPTIMIZER_BUILD_TESTS=OFF -DXYO_OPTIMIZER_BUILD_NAPI=ON \
-            -DXYO_NODE_API_INCLUDE_DIR="${{ steps.node_api.outputs.include_dir }}" \
-            "${EXTRA_ARGS[@]}"
+            -DXYO_NODE_API_INCLUDE_DIR="${{ steps.node_api.outputs.include_dir }}"
           cmake --build build-opt-napi --target xyo_optimizer_napi -j
 
       - uses: actions/upload-artifact@v5
@@ -307,6 +264,66 @@ jobs:
         if: needs.plan.outputs.run_optimizer == 'true'
         with:
           name: xyo-optimizer-${{ matrix.triple }}
+          path: build-opt-napi/xyo_optimizer.node
+
+  build-napi-windows:
+    if: needs.plan.outputs.run_fmt == 'true' || needs.plan.outputs.run_optimizer == 'true'
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: false
+          install: >-
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-zlib
+      - name: Download Node-API headers and node.lib
+        run: |
+          NODE_VER="$(node -v)"
+          mkdir -p .node-headers
+          curl -fsSL "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-headers.tar.gz" | tar -xz -C .node-headers --strip-components=1
+          curl -fsSL "https://nodejs.org/dist/${NODE_VER}/win-x64/node.lib" -o .node-headers/node.lib
+      - name: Build xyo-fmt N-API addon (Windows)
+        if: needs.plan.outputs.run_fmt == 'true'
+        run: |
+          cmake -S packages/formatter -B build-fmt-napi -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DZLIB_USE_STATIC_LIBS=ON \
+            -DXYO_FMT_BUILD_CLI=OFF -DXYO_FMT_BUILD_TESTS=OFF -DXYO_FMT_BUILD_NAPI=ON \
+            -DXYO_NODE_API_INCLUDE_DIR="$(pwd)/.node-headers/include/node" \
+            -DXYO_NODE_API_LIB="$(pwd)/.node-headers/node.lib"
+          cmake --build build-fmt-napi --target xyo_fmt_napi -j"$(nproc)"
+      - name: Build xyo-optimizer N-API addon (Windows)
+        if: needs.plan.outputs.run_optimizer == 'true'
+        run: |
+          cmake -S packages/optimizer -B build-opt-napi -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DZLIB_USE_STATIC_LIBS=ON \
+            -DXYO_OPTIMIZER_BUILD_CLI=OFF -DXYO_OPTIMIZER_BUILD_TESTS=OFF -DXYO_OPTIMIZER_BUILD_NAPI=ON \
+            -DXYO_NODE_API_INCLUDE_DIR="$(pwd)/.node-headers/include/node" \
+            -DXYO_NODE_API_LIB="$(pwd)/.node-headers/node.lib"
+          cmake --build build-opt-napi --target xyo_optimizer_napi -j"$(nproc)"
+      - uses: actions/upload-artifact@v5
+        if: needs.plan.outputs.run_fmt == 'true'
+        with:
+          name: xyo-fmt-win32-x64
+          path: build-fmt-napi/xyo_fmt.node
+      - uses: actions/upload-artifact@v5
+        if: needs.plan.outputs.run_optimizer == 'true'
+        with:
+          name: xyo-optimizer-win32-x64
           path: build-opt-napi/xyo_optimizer.node
 
   # ---------------------------------------------------------------------------
@@ -371,6 +388,7 @@ jobs:
       - build-plus-macos
       - build-plus-windows
       - build-napi
+      - build-napi-windows
       - build-wasm
     runs-on: ubuntu-24.04
     steps:

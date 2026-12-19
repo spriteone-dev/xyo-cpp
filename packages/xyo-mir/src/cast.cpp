@@ -155,6 +155,7 @@ double parseEsNumber(std::string_view s) {
     }
     if (i != n) return std::numeric_limits<double>::quiet_NaN();
 
+#if !(defined(__APPLE__) && defined(_LIBCPP_VERSION))
     std::string_view body = t;
     if (!body.empty() && body[0] == '+') body.remove_prefix(1);
     double result = 0.0;
@@ -164,6 +165,7 @@ double parseEsNumber(std::string_view s) {
         // from_chars already applied a leading '-'; a stripped '+' needs none.
         return result;
     }
+#endif
     // Fallback (overflow/underflow, or forms from_chars rejects such as "5.").
     std::string tmp(t);
     char* endp = nullptr;
