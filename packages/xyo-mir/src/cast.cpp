@@ -155,8 +155,11 @@ double parseEsNumber(std::string_view s) {
     }
     if (i != n) return std::numeric_limits<double>::quiet_NaN();
 
+#if !defined(__APPLE__)
     std::string_view body = t;
     if (!body.empty() && body[0] == '+') body.remove_prefix(1);
+    // Apple libc++ still lacks floating-point std::from_chars; use the
+    // validated strtod fallback below there.
     double result = 0.0;
     auto parsed = std::from_chars(body.data(), body.data() + body.size(), result,
                                   std::chars_format::general);
@@ -164,6 +167,7 @@ double parseEsNumber(std::string_view s) {
         // from_chars already applied a leading '-'; a stripped '+' needs none.
         return result;
     }
+#endif
     // Fallback (overflow/underflow, or forms from_chars rejects such as "5.").
     std::string tmp(t);
     char* endp = nullptr;

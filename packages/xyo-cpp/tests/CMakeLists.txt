@@ -157,6 +157,7 @@ add_test(NAME xyo-numeric-ir-smoke COMMAND xyo-numeric-ir-smoke)
 # Portable procedure continuation frame layout, nested calls, yield,
 # rollback, stale-commit rejection. Can be compiled for native and WASM.
 add_executable(xyo-call-frame-abi-smoke platform/call_frame_abi_smoke.cpp)
+target_link_libraries(xyo-call-frame-abi-smoke PRIVATE xyo::mir)
 target_compile_options(xyo-call-frame-abi-smoke PRIVATE -fno-exceptions -fno-rtti)
 if(NOT EMSCRIPTEN)
   add_test(NAME xyo-call-frame-abi-smoke COMMAND xyo-call-frame-abi-smoke)
