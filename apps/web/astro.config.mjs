@@ -4,7 +4,7 @@ import starlight from '@astrojs/starlight';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  site: 'https://pnsk-lab.github.io',
+  site: 'https://xyo.j9.si',
   base: '/',
   vite: {
     plugins: [tailwindcss()],

@@ -5,7 +5,7 @@
   --sl-font-mono: 'Geist Mono', monospace;
   --sl-content-width: 46rem;
   --sl-sidebar-width: 17rem;
-  --sl-nav-height: 4rem;
+  --sl-nav-height: 83px;
   --sl-line-height: 1.85;
   --sl-color-white: #ededed;
   --sl-color-gray-1: #d4d4d4;
@@ -66,6 +66,14 @@ a, button, select { -webkit-tap-highlight-color: transparent; }
 site-search button[data-open-modal] { background: var(--geo-surface); border: 1px solid var(--geo-line); border-radius: 6px; box-shadow: none; }
 site-search dialog { border: 1px solid var(--geo-line); border-radius: 12px; }
 .sidebar-content { padding-top: 2rem; }
+@media (min-width: 72rem) {
+  .right-sidebar {
+    top: var(--sl-nav-height);
+    padding-top: 0;
+    height: calc(100vh - var(--sl-nav-height));
+  }
+}
+.right-sidebar-panel { padding-top: 2rem; }
 .sidebar-content .top-level > li + li { margin-top: 1.5rem; }
 .sidebar-content .top-level > li > details > summary .large { font-size: .8125rem; font-weight: 600; }
 .sidebar-content a { border-radius: 5px; padding-block: .5rem; }
@@ -179,6 +187,7 @@ body:has(.doc-home) .sl-markdown-content { border-inline: 1px solid var(--geo-li
 .home-bottom { display: flex; justify-content: space-between; padding: 1.5rem 2rem; border-top: 1px solid var(--geo-line); color: var(--sl-color-gray-3); font-size: .6875rem; }
 body:has(.doc-home) footer { margin-top: 0; padding: 0; }
 @media (min-width: 50rem) { :root { --sl-content-pad-x: 2rem; } }
+@media (max-width: 680px) { :root { --sl-nav-height: 71px; } }
 @media (max-width: 64rem) {
   .path-card { padding: 1.5rem; }
   .home-terminal { padding: 2.5rem 2rem; gap: 2rem; }
