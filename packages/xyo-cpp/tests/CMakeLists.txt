@@ -1,3 +1,8 @@
+# 単体ヘッダ smoke test は xyo にリンクせず xyo-cpp の内部ヘッダを直接
+# include する。core/json.hpp は monorepo 移行後に xyo-mir 側ヘッダを
+# 参照するため、コンパイル時だけ include path を揃える。
+include_directories("${XYO_MIR_DIR}/include")
+
 # Hand-written integer formatter is opt-in and target-specific. Validate
 # its standalone i64 ABI (including INT64_MIN and 2-digit boundaries).
 if(XYO_ASM_NUM_TO_STR)
@@ -157,6 +162,7 @@ add_test(NAME xyo-numeric-ir-smoke COMMAND xyo-numeric-ir-smoke)
 # Portable procedure continuation frame layout, nested calls, yield,
 # rollback, stale-commit rejection. Can be compiled for native and WASM.
 add_executable(xyo-call-frame-abi-smoke platform/call_frame_abi_smoke.cpp)
+target_link_libraries(xyo-call-frame-abi-smoke PRIVATE xyo::mir)
 target_compile_options(xyo-call-frame-abi-smoke PRIVATE -fno-exceptions -fno-rtti)
 if(NOT EMSCRIPTEN)
   add_test(NAME xyo-call-frame-abi-smoke COMMAND xyo-call-frame-abi-smoke)

@@ -172,10 +172,11 @@ void computeXmmAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         const int total = allU.count(k) ? allU[k] : 0;
         const int outside = total - inside;
         if (outside != 0) return;
-        // 1 使用の一時値まで割り付けると、write-through の store に加えて
-        // def/use 両側の reg-reg copy が乗り、store forwarding 済みの
-        // メモリ経由より逆に高い。2 回以上読まれる値だけを候補にする。
-        if (inside < 2) return;
+        // write-through xmm は def 側の reg-reg copy が確実に増える一方、
+        // use 側も多くは xmm0/xmm1 への copy が要るため、メモリロードとの
+        // 差は小さい。2〜3 回程度の使用では store forwarding 済みのメモリ
+        // 経由より逆に遅いため、十分に読まれる値だけを候補にする。
+        if (inside < 4) return;
         cands.push_back({k, inside});
     };
     for (const mlir::Value& v : phis) consider(v, true);

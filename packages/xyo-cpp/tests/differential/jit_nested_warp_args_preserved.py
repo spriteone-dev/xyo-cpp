@@ -86,6 +86,11 @@ def execute(
         "XYO_DUMPVARS": "json",
         "XYO_PAR": "0",
         "XYO_PARFOR": "0",
+        # This test needs a real interpreted counted loop so the async JIT
+        # can promote it through nested OSR. matpow/SAIKYO can otherwise
+        # collapse the affine sum loop before the OSR path is exercised.
+        "XYO_MATPOW": "0",
+        "XYO_SAIKYO": "0",
         "XYO_GPU": "0",
     })
     proc = subprocess.run(

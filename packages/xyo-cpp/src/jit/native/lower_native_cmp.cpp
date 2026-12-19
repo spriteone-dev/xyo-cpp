@@ -240,12 +240,15 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
                     e().jcc(Cond::ge, slow);
                 }
             }
+            // cmp.guarded の影は bits に対応する numeric shadow。box.f は
+            // NaN を kNan タグへ分けるので、bits 側が plain-number fast
+            // path に入った時点で影は非 NaN。再 heal は不要。
             if (!f.x0) {
                 if (f.s0) {
                     ldBitsConstNumeric(op.operands[0], Reg::rax);
                     e().movqToXmm(Xmm::xmm0, Reg::rax);
                 } else {
-                    loadF64Healed(op.operands[2], Xmm::xmm0);
+                    ldD(op.operands[2], Xmm::xmm0);
                 }
             }
             if (!f.x1) {
@@ -253,7 +256,7 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
                     ldBitsConstNumeric(op.operands[1], Reg::rax);
                     e().movqToXmm(Xmm::xmm1, Reg::rax);
                 } else {
-                    loadF64Healed(op.operands[3], Xmm::xmm1);
+                    ldD(op.operands[3], Xmm::xmm1);
                 }
             }
             e().ucomisd(Xmm::xmm0, Xmm::xmm1);
@@ -335,9 +338,10 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
                     e().jcc(Cond::ge, checkNum);
                 }
             }
-            // fast: 影 f64 を直接比較。入力は toNumber 意味で非 NaN。
-            loadF64Healed(op.operands[2], Xmm::xmm0);
-            loadF64Healed(op.operands[3], Xmm::xmm1);
+            // fast: 影 f64 を直接比較。入力は bits との対応関係で非 NaN
+            // （slow/checkNum 側はこのロードを通らず numericDone へ戻る）。
+            ldD(op.operands[2], Xmm::xmm0);
+            ldD(op.operands[3], Xmm::xmm1);
         }
         e().bind(numericDone);
         e().ucomisd(Xmm::xmm0, Xmm::xmm1);
