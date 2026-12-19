@@ -489,20 +489,14 @@ private:
     }
 
     void emitNumericBitsGuard() {
-        // bitsLocal_ が Scratch number であること。kNan も数値。
-        c().localGet(bitsLocal_);
-        c().i64Const(48);
-        c().i64ShrU();
-        c().i64Const(0xFFF8);
-        c().i64And();
-        c().i64Const(0x7FF8);
-        c().i64Eq();
-        c().i32Eqz();
+        // NaN-box bits are signed-ordered: every canonical Scratch number,
+        // including negative doubles, is <= kNan; immediate/heap tags are
+        // larger positive values. This is the same fast classifier as the
+        // native runtime helper. Non-canonical NaN bit patterns are outside
+        // the Value representation invariant.
         c().localGet(bitsLocal_);
         c().i64Const(static_cast<int64_t>(val::kNan));
-        c().i64Eq();
-        c().i32Or();
-        c().i32Eqz();
+        c().i64GtS();
         c().if_();
         bail();
         c().end();
@@ -522,35 +516,25 @@ private:
     // f64 入力を 1 つ消費し、canonical NaN に正規化した tagged bits を返す。
     void canonicalBoxedFromF64() {
         c().localSet(tmpLocal_);
+        c().i64Const(static_cast<int64_t>(val::kNan));
+        c().localGet(tmpLocal_);
+        c().i64ReinterpretF64();
         c().localGet(tmpLocal_);
         c().localGet(tmpLocal_);
         c().f64Ne();
-        c().if_();
-        c().i64Const(static_cast<int64_t>(val::kNan));
-        c().localSet(bitsLocal_);
-        c().else_();
-        c().localGet(tmpLocal_);
-        c().i64ReinterpretF64();
-        c().localSet(bitsLocal_);
-        c().end();
-        c().localGet(bitsLocal_);
+        c().select();
     }
 
     // f64 入力を 1 つ消費し、canonical NaN へ揃えた f64 を返す。
     void canonicalF64() {
         c().localSet(tmpLocal_);
+        c().i64Const(static_cast<int64_t>(val::kNan));
+        c().f64ReinterpretI64();
+        c().localGet(tmpLocal_);
         c().localGet(tmpLocal_);
         c().localGet(tmpLocal_);
         c().f64Ne();
-        c().if_();
-        c().i64Const(static_cast<int64_t>(val::kNan));
-        c().f64ReinterpretI64();
-        c().localSet(numLocal_);
-        c().else_();
-        c().localGet(tmpLocal_);
-        c().localSet(numLocal_);
-        c().end();
-        c().localGet(numLocal_);
+        c().select();
     }
 
     // bitsLocal_ の tagged value を Scratch ToNumber する。heap string は
@@ -559,17 +543,8 @@ private:
         // Hot Scratch arithmetic is numeric. Test the NaN-boxed numeric
         // representation before the long string/bool/color cascade.
         c().localGet(bitsLocal_);
-        c().i64Const(48);
-        c().i64ShrU();
-        c().i64Const(0xFFF8);
-        c().i64And();
-        c().i64Const(0x7FF8);
-        c().i64Eq();
-        c().i32Eqz();
-        c().localGet(bitsLocal_);
         c().i64Const(static_cast<int64_t>(val::kNan));
-        c().i64Eq();
-        c().i32Or();
+        c().i64LeS();
         c().if_();
         c().localGet(bitsLocal_);
         c().f64ReinterpretI64();
@@ -724,6 +699,84 @@ private:
         c().i32Eqz();
         c().if_();
         // rem==0 must preserve copysign(0, lhs), including -0.
+        c().localGet(left);
+        c().i64ReinterpretF64();
+        c().i64Const(63);
+        c().i64ShrU();
+        c().i64Const(63);
+        c().i64Shl();
+        c().f64ReinterpretI64();
+        c().localSet(result);
+        c().else_();
+        c().localGet(rem);
+        c().f64ConvertI32S();
+        c().localSet(result);
+        c().end();
+        c().else_();
+        c().localGet(left);
+        c().localGet(right);
+        c().call(modHelper_);
+        c().localSet(result);
+        c().end();
+        c().localGet(result);
+    }
+
+    // Positive-integer dynamic divisors use the same exact i32 remainder fast
+    // path as constant divisors. Fractional, negative, zero, or out-of-range
+    // operands retain the host floor-modulo implementation.
+    void emitDynamicModuloLocals(uint32_t left, uint32_t right) {
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+        const uint32_t lhs32 = nextLocal(wasm::ValType::I32);
+        const uint32_t rhs32 = nextLocal(wasm::ValType::I32);
+        const uint32_t rem = nextLocal(wasm::ValType::I32);
+        const auto emitI32Range = [&](uint32_t value) {
+            c().localGet(value);
+            c().localGet(value);
+            c().f64Trunc();
+            c().f64Eq();
+            c().localGet(value);
+            c().f64Const(-2147483648.0);
+            c().f64Ge();
+            c().i32And();
+            c().localGet(value);
+            c().f64Const(2147483647.0);
+            c().f64Le();
+            c().i32And();
+        };
+        emitI32Range(left);
+        emitI32Range(right);
+        c().i32And();
+        c().localGet(right);
+        c().f64Const(1.0);
+        c().f64Ge();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(left);
+        c().i32TruncF64S();
+        c().localSet(lhs32);
+        c().localGet(right);
+        c().i32TruncF64S();
+        c().localSet(rhs32);
+        c().localGet(lhs32);
+        c().localGet(rhs32);
+        c().i32RemS();
+        c().localSet(rem);
+        c().localGet(rem);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().localGet(rem);
+        c().localGet(rhs32);
+        c().i32Add();
+        c().localSet(rem);
+        c().end();
+        c().localGet(rem);
+        c().i32Eqz();
+        c().if_();
         c().localGet(left);
         c().i64ReinterpretF64();
         c().i64Const(63);
@@ -989,11 +1042,7 @@ private:
         double rightConst = 0.0;
         const bool hasRightConst = constF64(op.operands[1], &rightConst);
         if (hasRightConst) emitModuloLocals(left, right, rightConst);
-        else {
-            c().localGet(left);
-            c().localGet(right);
-            c().call(modHelper_);
-        }
+        else emitDynamicModuloLocals(left, right);
         canonicalBoxedFromF64();
     }
 
@@ -1089,17 +1138,8 @@ private:
     // Leave Value::isNumber(bitsLocal) on the wasm stack.
     void emitIsNumberBits(uint32_t bitsLocal) {
         c().localGet(bitsLocal);
-        c().i64Const(48);
-        c().i64ShrU();
-        c().i64Const(0xFFF8);
-        c().i64And();
-        c().i64Const(0x7FF8);
-        c().i64Eq();
-        c().i32Eqz();
-        c().localGet(bitsLocal);
         c().i64Const(static_cast<int64_t>(val::kNan));
-        c().i64Eq();
-        c().i32Or();
+        c().i64LeS();
     }
 
     void emitCompare(const Op& op) {
@@ -1121,31 +1161,63 @@ private:
         c().localSet(leftBits);
         emitTagged(op.operands[1]);
         c().localSet(rightBits);
-        c().localGet(leftBits);
-        c().f64ReinterpretI64();
+
+        // Scratch literal shadows are often strings such as "2". They are
+        // not numeric NaN-box bits, but Cast.compare still treats a numeric
+        // string as a numeric operand. Classifying that immutable constant at
+        // compile time keeps the overwhelmingly common `x < 2` recursive
+        // procedure out of the host compare helper.
+        double leftConst = 0.0, rightConst = 0.0;
+        bool leftKnownNumeric = false, rightKnownNumeric = false;
+        uint64_t bits = 0;
+        if (constBits(op.operands[0], &bits))
+            leftKnownNumeric =
+                cast::numericCompareOperand(xyo::Value{bits}, leftConst);
+        if (constBits(op.operands[1], &bits))
+            rightKnownNumeric =
+                cast::numericCompareOperand(xyo::Value{bits}, rightConst);
+
+        if (leftKnownNumeric) c().f64Const(leftConst);
+        else {
+            c().localGet(leftBits);
+            c().f64ReinterpretI64();
+        }
         c().localSet(leftNum);
-        c().localGet(rightBits);
-        c().f64ReinterpretI64();
+        if (rightKnownNumeric) c().f64Const(rightConst);
+        else {
+            c().localGet(rightBits);
+            c().f64ReinterpretI64();
+        }
         c().localSet(rightNum);
 
-        emitIsNumberBits(leftBits);
-        emitIsNumberBits(rightBits);
-        c().i32And();
+        bool havePossible = false;
+        const auto andPossible = [&](const auto& emit) {
+            emit();
+            if (havePossible) c().i32And();
+            havePossible = true;
+        };
+        if (!leftKnownNumeric)
+            andPossible([&] { emitIsNumberBits(leftBits); });
+        if (!rightKnownNumeric)
+            andPossible([&] { emitIsNumberBits(rightBits); });
         // compareLessThan fast path rejects NaN on the right, greaterThan on
         // the left, and equality on both. NaN inputs use the exact string/
         // coercion host path instead of wasm's always-false f64 comparison.
-        if (mode == 0 || mode == 2) {
-            c().localGet(rightNum);
-            c().localGet(rightNum);
-            c().f64Eq();
-            c().i32And();
+        if ((mode == 0 || mode == 2) && !rightKnownNumeric) {
+            andPossible([&] {
+                c().localGet(rightNum);
+                c().localGet(rightNum);
+                c().f64Eq();
+            });
         }
-        if (mode == 1 || mode == 2) {
-            c().localGet(leftNum);
-            c().localGet(leftNum);
-            c().f64Eq();
-            c().i32And();
+        if ((mode == 1 || mode == 2) && !leftKnownNumeric) {
+            andPossible([&] {
+                c().localGet(leftNum);
+                c().localGet(leftNum);
+                c().f64Eq();
+            });
         }
+        if (!havePossible) c().i32Const(1);
         c().localSet(possible);
 
         c().localGet(possible);
@@ -1527,17 +1599,37 @@ private:
         emitNumber(op.operands[3]);
         c().localSet(rightNum);
 
-        emitIsNumberBits(leftBits);
-        emitIsNumberBits(rightBits);
-        c().i32And();
-        c().localGet(leftNum);
-        c().localGet(leftNum);
-        c().f64Eq();
-        c().i32And();
-        c().localGet(rightNum);
-        c().localGet(rightNum);
-        c().f64Eq();
-        c().i32And();
+        const auto knownNumericCompareOperand = [&](const Value& v) {
+            if (guaranteedNumericValue(v)) return true;
+            uint64_t constantBits = 0;
+            if (!constBits(v, &constantBits)) return false;
+            double number = 0.0;
+            return cast::numericCompareOperand(
+                xyo::Value{constantBits}, number);
+        };
+        const bool leftKnownNumeric = knownNumericCompareOperand(op.operands[0]);
+        const bool rightKnownNumeric = knownNumericCompareOperand(op.operands[1]);
+        bool havePossible = false;
+        const auto andPossible = [&](const auto& emit) {
+            emit();
+            if (havePossible) c().i32And();
+            havePossible = true;
+        };
+        if (!leftKnownNumeric)
+            andPossible([&] { emitIsNumberBits(leftBits); });
+        if (!rightKnownNumeric)
+            andPossible([&] { emitIsNumberBits(rightBits); });
+        andPossible([&] {
+            c().localGet(leftNum);
+            c().localGet(leftNum);
+            c().f64Eq();
+        });
+        andPossible([&] {
+            c().localGet(rightNum);
+            c().localGet(rightNum);
+            c().f64Eq();
+        });
+        if (!havePossible) c().i32Const(1);
         c().localSet(possible);
 
         c().localGet(possible);
@@ -3310,11 +3402,7 @@ private:
                 double rightConst = 0.0;
                 const bool hasRightConst = constF64(op.operands[1], &rightConst);
                 if (hasRightConst) emitModuloLocals(left, right, rightConst);
-                else {
-                    c().localGet(left);
-                    c().localGet(right);
-                    c().call(modHelper_);
-                }
+                else emitDynamicModuloLocals(left, right);
                 canonicalF64();
             }
             storeResult(op.result(0));

@@ -169,7 +169,8 @@ public:
         }
         const int handle = wasm::instantiate(
             wasmLowered.bytes.data(),
-            static_cast<int>(wasmLowered.bytes.size()), false);
+            static_cast<int>(wasmLowered.bytes.size()),
+            wasm::hasHostOptimizer());
         if (handle < 0) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
                 dbg && dbg[0] == '1')
@@ -302,7 +303,8 @@ public:
             return {};
         }
         const int handle = wasm::instantiate(
-            lowered.bytes.data(), static_cast<int>(lowered.bytes.size()), false);
+            lowered.bytes.data(), static_cast<int>(lowered.bytes.size()),
+            wasm::hasHostOptimizer());
         if (handle < 0) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
                 dbg && dbg[0] == '1')
