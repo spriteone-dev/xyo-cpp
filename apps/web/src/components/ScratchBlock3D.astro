@@ -18,9 +18,9 @@ const initialWidth = 170;
 const initialHeight = 54;
 ---
 <scratch-block-3d class="b3d" aria-hidden="true" data-kind={kind} data-depth="18">
-  <div class="b3d-face b3d-face--front"><ScratchBlock kind={kind} label={label} /></div>
   <div class="b3d-shadow"></div>
   <div class="b3d-float"><div class="b3d-tilt"><div class="b3d-pose"><div class="b3d-body">
+    <div class="b3d-face b3d-face--front"><ScratchBlock kind={kind} label={label} /></div>
     {steps.map(offset => <svg class="b3d-slice" style={`transform: translateZ(${offset}px)`} viewBox={`0 0 ${initialWidth} ${initialHeight}`} preserveAspectRatio="none" focusable="false"><path d={blockPath(kind, initialWidth, initialHeight)} /></svg>)}
     <div class="b3d-face b3d-face--back"><ScratchBlock kind={kind} label={label} /></div>
   </div></div></div></div>
@@ -41,13 +41,16 @@ const initialHeight = 54;
       if (!front) return;
       const draw = () => {
         if (!this.active) return;
-        const { width, height } = front.getBoundingClientRect();
+        const width = front.offsetWidth;
+        const height = front.offsetHeight;
         if (width <= 0 || height <= 0) return;
         const kind = this.dataset.kind as BlockKind;
         const d = blockPath(kind, width, height);
         const box = `0 0 ${width} ${height}`;
-        this.querySelectorAll('svg.b3d-slice').forEach(svg => {
+        this.querySelectorAll<SVGSVGElement>('svg.b3d-slice').forEach(svg => {
           svg.setAttribute('viewBox', box);
+          svg.style.width = `${width}px`;
+          svg.style.height = `${height}px`;
           svg.querySelector('path')?.setAttribute('d', d);
         });
         this.dataset.ready = 'true';
@@ -80,18 +83,16 @@ const initialHeight = 54;
     pointer-events: none;
     user-select: none;
   }
-  /* The front face lives in the layout plane, so its on-screen position is
-     identical to the original flat block no matter how the body tilts. */
-  .b3d-face--front { position: absolute; inset: 0; display: grid; place-items: center; }
+  .b3d-face--front { position: absolute; inset: 0; display: grid; place-items: center; transform: translateZ(16px); }
   .b3d-float, .b3d-tilt, .b3d-pose, .b3d-body { position: relative; transform-style: preserve-3d; }
   .b3d-float, .b3d-tilt { position: absolute; inset: 0; }
   .b3d-pose { height: 100%; transform: rotateX(-14deg) rotateY(-24deg); }
   .b3d-tilt { transform: rotateX(var(--pointer-x, 0deg)) rotateY(var(--pointer-y, 0deg)); transition: transform .45s cubic-bezier(.22, 1, .36, 1); }
   .b3d-body { position: absolute; inset: 0; display: grid; place-items: center; }
   .b3d-face--back { position: absolute; inset: 0; display: grid; place-items: center; }
-  .b3d-face--back .sb { transform: translateZ(calc(var(--b3d-depth) * -1)) rotateY(180deg); backface-visibility: hidden; }
+  .b3d-face--back .sb { transform: translateZ(-2px) rotateY(180deg); backface-visibility: hidden; }
   /* Slice outlines form the extrusion wall; per-slice translateZ is inline. */
-  .b3d-slice { position: absolute; inset: 0; overflow: visible; }
+  .b3d-slice { position: absolute; overflow: visible; }
   .b3d-slice path { fill: none; stroke: var(--b3d-line); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; opacity: .8; }
   .b3d-shadow {
     position: absolute;

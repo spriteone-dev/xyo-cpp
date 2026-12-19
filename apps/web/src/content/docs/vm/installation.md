@@ -19,4 +19,4 @@ cmake --build build --target xyo -j
 
 SDL2 を使用しない場合は `-DXYO_SDL2=OFF` を指定してください。構成により LLVM / GUI の依存パッケージが必要です。エラーが発生したら `CMakeLists.txt` の依存条件を確認してください。
 
-WebAssembly 用の手順は [WASM](/xyo-cpp/architecture/wasm/) にあります。
+WebAssembly 用の手順は [WASM](/vm/architecture/wasm/) にあります。

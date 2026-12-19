@@ -24,4 +24,4 @@ XYO_JIT_TIMING=1 ./xyo run project.sb3 --jit=hotspot
 ./xyo run project.sb3 --jit=hotspot --jit-lazy=off
 ```
 
-詳細な閾値と制約は [実行手順](/xyo-cpp/reference/running/) および [設計書](/xyo-cpp/reference/design/) を参照してください。
+詳細な閾値と制約は [実行手順](/vm/reference/running/) および [設計書](/vm/reference/design/) を参照してください。

@@ -79,8 +79,8 @@ const player = createXyoPlayer({
   canvas,
   gpuTrace: params.get('gpuTrace') === '1',
   validateWebgpu: params.get('validateWebgpu') === '1',
-  // Pages では /xyo-cpp/llvm-assets/ にリリースアセットからコピーされる。
-  assetBase: import.meta.env?.BASE_URL ? import.meta.env.BASE_URL + 'llvm-assets/' : '/xyo-cpp/llvm-assets/',
+  // Pages では /llvm-assets/ にリリースアセットからコピーされる。
+  assetBase: import.meta.env?.BASE_URL ? import.meta.env.BASE_URL + 'llvm-assets/' : '/llvm-assets/',
   onStatus: message => { status.textContent = message; },
   onVariables: text => { variablePanel.textContent = text; },
   onFrame: text => { frame.textContent = text; },

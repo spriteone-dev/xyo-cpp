@@ -16,4 +16,4 @@ SB3 → Loader → Blocks → IR
                                Render / Audio
 ```
 
-独立したスクリプトを依存解析により並列実行する仕組みも備えます。詳しくは[設計書](/xyo-cpp/reference/design/)を参照してください。
+独立したスクリプトを依存解析により並列実行する仕組みも備えます。詳しくは[設計書](/vm/reference/design/)を参照してください。

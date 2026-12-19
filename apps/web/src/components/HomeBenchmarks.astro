@@ -1,6 +1,6 @@
 ---
 import data from '../data/bench.json';
-const base = import.meta.env.BASE_URL;
+const base = `${import.meta.env.BASE_URL}vm/`;
 type Mode = { median_ms: number; valid: boolean };
 const results = data.results as Record<string, { n: number; modes: Record<string, Mode> }>;
 // Keep these workloads fixed: a list operation, recursion, and hashing.
