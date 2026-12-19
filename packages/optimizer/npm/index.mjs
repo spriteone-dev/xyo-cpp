@@ -1,8 +1,8 @@
 const NAPI_TARGETS = {
-  'linux-x64': '@spriteone-dev/xyo-optimizer-linux-x64-gnu/xyo_optimizer.node',
-  'darwin-arm64': '@spriteone-dev/xyo-optimizer-darwin-arm64/xyo_optimizer.node',
-  'darwin-x64': '@spriteone-dev/xyo-optimizer-darwin-x64/xyo_optimizer.node',
-  'win32-x64': '@spriteone-dev/xyo-optimizer-win32-x64/xyo_optimizer.node',
+  'linux-x64': '@spriteone/xyo-optimizer-linux-x64-gnu/xyo_optimizer.node',
+  'darwin-arm64': '@spriteone/xyo-optimizer-darwin-arm64/xyo_optimizer.node',
+  'darwin-x64': '@spriteone/xyo-optimizer-darwin-x64/xyo_optimizer.node',
+  'win32-x64': '@spriteone/xyo-optimizer-win32-x64/xyo_optimizer.node',
 };
 
 const DEFAULT_REWRITE_OPTIONS = {
@@ -187,7 +187,7 @@ export async function init(options = {}) {
     if (addon) return 'napi';
     if (prefer === 'napi') {
       throw new Error(
-        'Native N-API addon for @spriteone-dev/xyo-optimizer is not available on this platform.'
+        'Native N-API addon for @spriteone/xyo-optimizer is not available on this platform.'
       );
     }
   }

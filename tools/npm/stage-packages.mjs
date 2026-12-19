@@ -16,20 +16,20 @@ const PLATFORMS = {
 
 const PACKAGE_DEFS = {
   'xyo-plus': {
-    npmName: '@spriteone-dev/xyo',
+    npmName: '@spriteone/xyo',
     srcDir: 'packages/plus/npm',
     kind: 'cli',
     binName: 'xyo',
   },
   'xyo-fmt': {
-    npmName: '@spriteone-dev/xyo-fmt',
+    npmName: '@spriteone/xyo-fmt',
     srcDir: 'packages/formatter/npm',
     kind: 'napi-wasm',
     addonName: 'xyo_fmt.node',
     wasmPrefix: 'xyo_fmt_wasm',
   },
   'xyo-optimizer': {
-    npmName: '@spriteone-dev/xyo-optimizer',
+    npmName: '@spriteone/xyo-optimizer',
     srcDir: 'packages/optimizer/npm',
     kind: 'napi-wasm',
     addonName: 'xyo_optimizer.node',

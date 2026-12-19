@@ -3,10 +3,10 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
 const TARGETS = {
-  'linux-x64': { pkg: '@spriteone-dev/xyo-linux-x64-gnu', bin: 'bin/xyo' },
-  'darwin-arm64': { pkg: '@spriteone-dev/xyo-darwin-arm64', bin: 'bin/xyo' },
-  'darwin-x64': { pkg: '@spriteone-dev/xyo-darwin-x64', bin: 'bin/xyo' },
-  'win32-x64': { pkg: '@spriteone-dev/xyo-win32-x64', bin: 'bin/xyo.exe' },
+  'linux-x64': { pkg: '@spriteone/xyo-linux-x64-gnu', bin: 'bin/xyo' },
+  'darwin-arm64': { pkg: '@spriteone/xyo-darwin-arm64', bin: 'bin/xyo' },
+  'darwin-x64': { pkg: '@spriteone/xyo-darwin-x64', bin: 'bin/xyo' },
+  'win32-x64': { pkg: '@spriteone/xyo-win32-x64', bin: 'bin/xyo.exe' },
 };
 
 export function getTargetKey(platform = process.platform, arch = process.arch) {
@@ -22,7 +22,7 @@ export function resolveBinaryPath(platform = process.platform, arch = process.ar
   const target = TARGETS[key];
   if (!target) {
     throw new Error(
-      `Unsupported platform for @spriteone-dev/xyo: ${key}. ` +
+      `Unsupported platform for @spriteone/xyo: ${key}. ` +
         `Supported targets: ${Object.keys(TARGETS).join(', ')}. ` +
         `You can override the binary path with XYO_BINARY_PATH.`
     );
@@ -33,7 +33,7 @@ export function resolveBinaryPath(platform = process.platform, arch = process.ar
   } catch (err) {
     throw new Error(
       `Failed to locate native binary package "${target.pkg}" for ${key}. ` +
-        `Ensure optionalDependencies are enabled when installing @spriteone-dev/xyo.\n` +
+        `Ensure optionalDependencies are enabled when installing @spriteone/xyo.\n` +
         `Original error: ${err instanceof Error ? err.message : String(err)}`
     );
   }

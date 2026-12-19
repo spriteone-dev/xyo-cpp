@@ -1,4 +1,4 @@
-// Node-API (N-API) binding for @spriteone-dev/xyo-fmt.
+// Node-API (N-API) binding for @spriteone/xyo-fmt.
 // Built without C++ exceptions or RTTI (-fno-exceptions -fno-rtti).
 #include "xyo_fmt/sb3_format.hpp"
 

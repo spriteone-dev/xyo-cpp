@@ -1,4 +1,4 @@
-// Emscripten / WASM C ABI binding for @spriteone-dev/xyo-optimizer.
+// Emscripten / WASM C ABI binding for @spriteone/xyo-optimizer.
 #include "xyo_optimizer/sb3_minify.hpp"
 #include "xyo_optimizer/sb3_rewrite.hpp"
 

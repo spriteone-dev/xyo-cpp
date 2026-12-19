@@ -1,4 +1,4 @@
-// Emscripten / WASM C ABI binding for @spriteone-dev/xyo-fmt.
+// Emscripten / WASM C ABI binding for @spriteone/xyo-fmt.
 #include "xyo_fmt/sb3_format.hpp"
 
 #include <emscripten/emscripten.h>

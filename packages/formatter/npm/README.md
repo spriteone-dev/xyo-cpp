@@ -1,4 +1,4 @@
-# @spriteone-dev/xyo-fmt
+# @spriteone/xyo-fmt
 
 Fast Scratch/TurboWarp SB3 and `project.json` block formatter powered by C++ (`xyo-fmt`), distributed as a hybrid **N-API + WebAssembly** package.
 
@@ -8,7 +8,7 @@ Fast Scratch/TurboWarp SB3 and `project.json` block formatter powered by C++ (`x
 ## Usage
 
 ```js
-import { formatProjectJson, formatSb3 } from '@spriteone-dev/xyo-fmt';
+import { formatProjectJson, formatSb3 } from '@spriteone/xyo-fmt';
 
 const res = await formatProjectJson(projectJsonString, { mode: 'columns' });
 if (res.ok) {

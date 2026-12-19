@@ -1,5 +1,5 @@
 {
-  "name": "@spriteone-dev/xyo-optimizer",
+  "name": "@spriteone/xyo-optimizer",
   "version": "0.0.0",
   "description": "Static Scratch/TurboWarp SB3 optimizer, rewriter, and minifier (N-API + WASM).",
   "license": "MIT",
@@ -42,9 +42,9 @@
     "access": "public"
   },
   "optionalDependencies": {
-    "@spriteone-dev/xyo-optimizer-linux-x64-gnu": "0.0.0",
-    "@spriteone-dev/xyo-optimizer-darwin-arm64": "0.0.0",
-    "@spriteone-dev/xyo-optimizer-darwin-x64": "0.0.0",
-    "@spriteone-dev/xyo-optimizer-win32-x64": "0.0.0"
+    "@spriteone/xyo-optimizer-linux-x64-gnu": "0.0.0",
+    "@spriteone/xyo-optimizer-darwin-arm64": "0.0.0",
+    "@spriteone/xyo-optimizer-darwin-x64": "0.0.0",
+    "@spriteone/xyo-optimizer-win32-x64": "0.0.0"
   }
 }

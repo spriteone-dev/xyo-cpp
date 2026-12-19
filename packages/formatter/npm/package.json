@@ -1,5 +1,5 @@
 {
-  "name": "@spriteone-dev/xyo-fmt",
+  "name": "@spriteone/xyo-fmt",
   "version": "0.0.0",
   "description": "Fast Scratch/TurboWarp SB3 and project.json block formatter (N-API + WASM).",
   "license": "MIT",
@@ -41,9 +41,9 @@
     "access": "public"
   },
   "optionalDependencies": {
-    "@spriteone-dev/xyo-fmt-linux-x64-gnu": "0.0.0",
-    "@spriteone-dev/xyo-fmt-darwin-arm64": "0.0.0",
-    "@spriteone-dev/xyo-fmt-darwin-x64": "0.0.0",
-    "@spriteone-dev/xyo-fmt-win32-x64": "0.0.0"
+    "@spriteone/xyo-fmt-linux-x64-gnu": "0.0.0",
+    "@spriteone/xyo-fmt-darwin-arm64": "0.0.0",
+    "@spriteone/xyo-fmt-darwin-x64": "0.0.0",
+    "@spriteone/xyo-fmt-win32-x64": "0.0.0"
   }
 }

@@ -1,4 +1,4 @@
-# @spriteone-dev/xyo-optimizer
+# @spriteone/xyo-optimizer
 
 Static Scratch/TurboWarp SB3 optimizer, rewriter, and minifier powered by C++ (`xyo-optimizer`), distributed as a hybrid **N-API + WebAssembly** package.
 
@@ -8,7 +8,7 @@ Static Scratch/TurboWarp SB3 optimizer, rewriter, and minifier powered by C++ (`
 ## Usage
 
 ```js
-import { optimizeSb3, rewriteSb3, minifySb3 } from '@spriteone-dev/xyo-optimizer';
+import { optimizeSb3, rewriteSb3, minifySb3 } from '@spriteone/xyo-optimizer';
 
 const opt = await optimizeSb3(sb3Bytes);
 const min = await minifySb3(sb3Bytes, { dropUnusedVariables: true });

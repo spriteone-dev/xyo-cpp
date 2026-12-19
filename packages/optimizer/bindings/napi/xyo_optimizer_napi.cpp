@@ -1,4 +1,4 @@
-// Node-API (N-API) binding for @spriteone-dev/xyo-optimizer.
+// Node-API (N-API) binding for @spriteone/xyo-optimizer.
 // Built without C++ exceptions or RTTI (-fno-exceptions -fno-rtti).
 #include "xyo_optimizer/sb3_minify.hpp"
 #include "xyo_optimizer/sb3_rewrite.hpp"

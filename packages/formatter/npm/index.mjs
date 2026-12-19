@@ -1,8 +1,8 @@
 const NAPI_TARGETS = {
-  'linux-x64': '@spriteone-dev/xyo-fmt-linux-x64-gnu/xyo_fmt.node',
-  'darwin-arm64': '@spriteone-dev/xyo-fmt-darwin-arm64/xyo_fmt.node',
-  'darwin-x64': '@spriteone-dev/xyo-fmt-darwin-x64/xyo_fmt.node',
-  'win32-x64': '@spriteone-dev/xyo-fmt-win32-x64/xyo_fmt.node',
+  'linux-x64': '@spriteone/xyo-fmt-linux-x64-gnu/xyo_fmt.node',
+  'darwin-arm64': '@spriteone/xyo-fmt-darwin-arm64/xyo_fmt.node',
+  'darwin-x64': '@spriteone/xyo-fmt-darwin-x64/xyo_fmt.node',
+  'win32-x64': '@spriteone/xyo-fmt-win32-x64/xyo_fmt.node',
 };
 
 const DEFAULT_OPTIONS = {
@@ -180,7 +180,7 @@ export async function init(options = {}) {
     const addon = await tryLoadNative();
     if (addon) return 'napi';
     if (prefer === 'napi') {
-      throw new Error('Native N-API addon for @spriteone-dev/xyo-fmt is not available on this platform.');
+      throw new Error('Native N-API addon for @spriteone/xyo-fmt is not available on this platform.');
     }
   }
   await loadWasm(options.wasm);

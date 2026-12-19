@@ -112,7 +112,7 @@ jobs:
           EOF
 
   # ---------------------------------------------------------------------------
-  # 1. xyo-plus (@spriteone-dev/xyo) native CLI binaries
+  # 1. xyo-plus (@spriteone/xyo) native CLI binaries
   # ---------------------------------------------------------------------------
   build-plus-linux:
     if: needs.plan.outputs.run_plus == 'true'
@@ -343,7 +343,11 @@ jobs:
   # ---------------------------------------------------------------------------
   publish:
     name: Publish to npm & GitHub Releases
-    if: always() && (needs.plan.outputs.run_plus == 'true' || needs.plan.outputs.run_fmt == 'true' || needs.plan.outputs.run_optimizer == 'true')
+    if: >-
+      always() &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled') &&
+      (needs.plan.outputs.run_plus == 'true' || needs.plan.outputs.run_fmt == 'true' || needs.plan.outputs.run_optimizer == 'true')
     needs:
       - plan
       - build-plus-linux
