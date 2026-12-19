@@ -3,6 +3,7 @@ import '../styles/global.css';
 import Header from '../components/Header.astro';
 import ProductVisual from '../components/ProductVisual.astro';
 import ProductLogo from '../components/ProductLogo.astro';
+import XystheisWord from '../components/XystheisWord.astro';
 
 const layers = [
   { name: 'create', caption: 'Make an idea tangible', symbol: '✳', color: 'text-[#f48ab9]', top: 'top-[10px] z-30 bg-[linear-gradient(145deg,#bba9ff,#7558ca)]' },
@@ -37,7 +38,7 @@ const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rou
       <main>
         <section class="grid min-h-[630px] grid-cols-2 border-b border-[#35343e] max-[680px]:grid-cols-1" aria-labelledby="hero-title">
           <div class="flex flex-col px-10 pt-[123px] pb-[37px] max-[850px]:px-[30px] max-[850px]:pt-20 max-[850px]:pb-8 max-[680px]:min-h-[560px] max-[680px]:px-6 max-[680px]:pt-[75px] max-[680px]:pb-[30px]">
-            <h1 class="mt-[27px] mb-6 text-[clamp(50px,5.2vw,82px)] leading-[1.025] font-semibold tracking-[-.072em] max-[850px]:text-[clamp(46px,5.5vw,62px)] max-[680px]:text-[clamp(50px,11vw,72px)]" id="hero-title">The <span class="text-[#ad99ff]">ξυσθείς</span><br />Scratch<br />Ecosystem<span class="text-[#ad99ff]">.</span></h1>
+            <h1 class="mt-[27px] mb-6 text-[clamp(50px,5.2vw,82px)] leading-[1.025] font-semibold tracking-[-.072em] max-[850px]:text-[clamp(46px,5.5vw,62px)] max-[680px]:text-[clamp(50px,11vw,72px)]" id="hero-title">The <XystheisWord class="text-[#ad99ff]" /><br />Scratch<br />Ecosystem<span class="text-[#ad99ff]">.</span></h1>
             <p class="m-0 max-w-[490px] text-lg leading-[1.6] text-[#b6b4bf]">A place for ideas to take shape, find connections, and become something more.</p>
             <div class="mt-[42px] flex flex-wrap gap-3">
               <a class={`${button} border-[#ede9ff] bg-[#ede9ff] text-[#17131f] hover:bg-[#cbbdff] ${focus}`} href="#ecosystem">Explore the ecosystem <span aria-hidden="true">↗</span></a>
@@ -86,7 +87,7 @@ const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rou
           </div>
         </section>
       </main>
-      <footer class="flex h-[110px] items-center justify-between px-10 text-xs text-[#aaa7b2] max-[680px]:gap-[15px] max-[680px]:px-6"><a class={`${wordmark} text-[27px] text-[#f6f5f8] ${focus}`} href="#top">xyo<span class={`${mark} text-[15px]`}>✳</span></a><span class="max-[680px]:hidden">The ξυσθείς Scratch Ecosystem</span><a class={focus} href="#top">Back to top ↑</a></footer>
+      <footer class="flex h-[110px] items-center justify-between px-10 text-xs text-[#aaa7b2] max-[680px]:gap-[15px] max-[680px]:px-6"><a class={`${wordmark} text-[27px] text-[#f6f5f8] ${focus}`} href="#top">xyo<span class={`${mark} text-[15px]`}>✳</span></a><span class="max-[680px]:hidden">The <XystheisWord variant="inline" /> Scratch Ecosystem</span><a class={focus} href="#top">Back to top ↑</a></footer>
     </div>
     <script>
       const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-product-section]'));
