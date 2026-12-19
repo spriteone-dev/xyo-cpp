@@ -2635,6 +2635,7 @@ private:
         c().br(0);
         c().end();
         c().end();
+        flushLoopVarCache();
         popLoopVarCache(varCache);
 
         // 最適化済み IR では repeat 自身が loop-carried 値を返す。
@@ -2721,13 +2722,15 @@ private:
             if (op->name == "xyo.getvar") {
                 const std::string id(op->attrStr("id"));
                 if (!id.empty()) uses.reads.insert(id);
-            } else if (op->name == "xyo.setvar" ||
-                       op->name == "xyo.for_each") {
+            } else if (op->name == "xyo.setvar") {
                 const std::string id(op->attrStr("id"));
                 if (!id.empty()) uses.writes.insert(id);
-            } else if (op->name == "xyo.parfor.try") {
-                const std::string id(op->attrStr("counter"));
-                if (!id.empty()) uses.writes.insert(id);
+            } else if (op->name == "xyo.for_each" ||
+                       op->name == "xyo.parfor.try") {
+                // These composite loops write their induction/counter slots
+                // internally rather than through xyo.setvar. Keep the memory
+                // cache conservative instead of serving stale cached bits.
+                uses.opaqueCall = true;
             } else if (op->name == "xyo.call" ||
                        op->name == "xyo.matpow.try") {
                 // A callee can write any scalar slot. Within one atomic wasm
@@ -2743,6 +2746,7 @@ private:
     struct LoopVarCacheEntry {
         uint32_t bits = 0;
         uint32_t number = 0;
+        bool written = false;
     };
     struct LoopVarCacheFrame {
         std::unordered_map<uint32_t, LoopVarCacheEntry> entries;
@@ -2753,25 +2757,46 @@ private:
         LoopVarUses uses;
         for (Block* block : blocks) scanLoopVarUses(block, uses);
         if (uses.opaqueCall) return false;
+        // A writable outer cache owns the memory state until its exit flush.
+        // Do not let a nested cache snapshot or flush across that ownership;
+        // the outer cache already serves accesses inside nested loops.
+        for (const LoopVarCacheFrame& active : loopVarCaches_)
+            for (const auto& [slot, entry] : active.entries)
+                if (entry.written) return false;
         LoopVarCacheFrame frame;
         for (const std::string& id : uses.reads) {
-            if (uses.writes.count(id)) continue;
             auto slotIt = slotIndex_.find(id);
             if (slotIt == slotIndex_.end()) continue;
             if (frame.entries.size() >= 64) break;
             const uint32_t bits = nextLocal(wasm::ValType::I64);
             const uint32_t number = nextLocal(wasm::ValType::F64);
-            emitRawSlotLoad(slotIt->second);
+            if (const LoopVarCacheEntry* inherited =
+                    findLoopVarCache(slotIt->second)) {
+                c().localGet(inherited->bits);
+            } else {
+                emitRawSlotLoad(slotIt->second);
+            }
             c().localSet(bits);
             c().localGet(bits);
             c().localSet(bitsLocal_);
             emitImmediateToNumber();
             c().localSet(number);
-            frame.entries[slotIt->second] = {bits, number};
+            frame.entries[slotIt->second] = {
+                bits, number, uses.writes.count(id) != 0};
         }
         if (frame.entries.empty()) return false;
         loopVarCaches_.push_back(std::move(frame));
         return true;
+    }
+
+    void flushLoopVarCache() {
+        if (loopVarCaches_.empty()) return;
+        for (const auto& [slot, entry] : loopVarCaches_.back().entries) {
+            if (!entry.written) continue;
+            c().localGet(entry.bits);
+            c().localSet(bitsLocal_);
+            emitRawSlotStore(slot);
+        }
     }
 
     void popLoopVarCache(bool installed) {
@@ -3110,6 +3135,7 @@ private:
         c().br(0);
         c().end();
         c().end();
+        flushLoopVarCache();
         popLoopVarCache(varCache);
 
         std::vector<Value> results;
@@ -3179,9 +3205,21 @@ private:
                 fail(op, "setvar needs one operand");
                 return;
             }
+            const uint32_t slot = slotFor(op);
             emitTagged(op.operands[0]);
             c().localSet(bitsLocal_);
-            emitRawSlotStore(slotFor(op));
+            if (LoopVarCacheFrame* frame =
+                    loopVarCaches_.empty() ? nullptr : &loopVarCaches_.back()) {
+                auto cached = frame->entries.find(slot);
+                if (cached != frame->entries.end()) {
+                    c().localGet(bitsLocal_);
+                    c().localSet(cached->second.bits);
+                    emitImmediateToNumber();
+                    c().localSet(cached->second.number);
+                    return;
+                }
+            }
+            emitRawSlotStore(slot);
             return;
         }
         if (n == "xyo.hostarg") {
