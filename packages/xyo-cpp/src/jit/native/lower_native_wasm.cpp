@@ -22,9 +22,11 @@
 #include <utility>
 
 #include "../../core/cast.hpp"
+#include "../../core/sstr.hpp"
 #include "../../core/value.hpp"
 #include "../../mlir/ir.hpp"
 #include "../../wasm/wasm_emit.hpp"
+#include "../../wasm/list_direct_abi.hpp"
 
 namespace xyo::native {
 namespace {
@@ -59,6 +61,11 @@ struct Scan {
     std::set<uint32_t> written;
     uint32_t procedureArgCount = 0;
     bool procedureReporter = false;
+    bool usesDays2000 = false;
+    bool usesMod = false;
+    bool usesMathop = false;
+    bool usesLetterEq = false;
+    bool usesAsciiCache = false;
 
     void variable(const Op& op, bool write) {
         const std::string id(op.attrStr("id"));
@@ -91,6 +98,15 @@ struct Scan {
             // xyo.setvar op in the loop body.
             else if (op->name == "xyo.for_each") variable(*op, true);
             else if (op->name == "xyo.list.ptr") list(*op);
+            else if (op->name == "xyo.days2000") usesDays2000 = true;
+            else if (op->name == "xyo.mod" || op->name == "xyo.mod.f")
+                usesMod = true;
+            else if (op->name == "xyo.mathop" || op->name == "xyo.mathop.f")
+                usesMathop = true;
+            else if (op->name == "xyo.cmp.guarded")
+                usesLetterEq = true;
+            else if (op->name == "xyo.letterof")
+                usesAsciiCache = true;
             else if (op->name == "xyo.hostarg") {
                 procedureArgCount = std::max(procedureArgCount,
                     static_cast<uint32_t>(op->attrInt("index") + 1));
@@ -116,11 +132,14 @@ public:
     Gen(mlir::Module& source, mlir::Module::Function& fn,
         std::vector<std::string> slots, const std::set<uint32_t>& written,
         std::vector<std::string> lists,
-        uint32_t procedureArgs, bool procedureReporter)
+        uint32_t procedureArgs, bool procedureReporter, bool useDaysNow,
+        bool useMod, bool useMathop, bool useLetterEq, bool useAsciiCache)
         : source_(source), fn_(fn), slotIds_(std::move(slots)),
           listIds_(std::move(lists)),
           procedureArgCount_(procedureArgs),
-          procedureReporter_(procedureReporter) {
+          procedureReporter_(procedureReporter),
+          useDaysNow_(useDaysNow), useMod_(useMod), useMathop_(useMathop),
+          useLetterEq_(useLetterEq), useAsciiCache_(useAsciiCache) {
         for (uint32_t i = 0; i < slotIds_.size(); ++i)
             slotIndex_[slotIds_[i]] = i;
         for (uint32_t i = 0; i < listIds_.size(); ++i)
@@ -134,10 +153,34 @@ public:
             {wasm::ValType::I32});
         out_.importMemory("env", "memory", 1);
         hostHelper_ = out_.importFunc("env", "h", helperType);
+        if (useDaysNow_) {
+            nowHelper_ = out_.importFunc("env", "now",
+                out_.type({}, {wasm::ValType::F64}));
+        }
+        if (useMod_) {
+            modHelper_ = out_.importFunc("env", "mod",
+                out_.type({wasm::ValType::F64, wasm::ValType::F64},
+                          {wasm::ValType::F64}));
+        }
+        if (useMathop_) {
+            mathopHelper_ = out_.importFunc("env", "mathop",
+                out_.type({wasm::ValType::I32, wasm::ValType::F64},
+                          {wasm::ValType::F64}));
+        }
+        if (useLetterEq_) {
+            letterEqHelper_ = out_.importFunc("env", "lettereq",
+                out_.type({wasm::ValType::I64, wasm::ValType::I64,
+                           wasm::ValType::I32}, {wasm::ValType::I32}));
+        }
+        if (useAsciiCache_) {
+            asciiCacheHelper_ = out_.importFunc("env", "asciicache",
+                out_.type({}, {wasm::ValType::I32}));
+        }
         // loop/recursion fuel は全関数で共有する。個別関数 local だと
         // 再帰呼出しごとに上限が復活し、atomic warp の boundedness が失われる。
         fuelGlobal_ = out_.addGlobalI32(maxWarpIterations(), true);
         statusGlobal_ = out_.addGlobalI32(0, true);
+        asciiCacheGlobal_ = out_.addGlobalI32(0, true);
 
         // 先に全関数を登録する。Scratch 手続きは相互/自己再帰し得るため、
         // body の lowering 前に callee の function index が必要。
@@ -194,6 +237,7 @@ public:
         out.listIds = listIds_;
         out.writableSlots = std::move(writableSlots_);
         out.usesStringHost = usedHost_;
+        out.usesDirectListAccess = usesDirectListAccess_;
         out.procedureArgCount = procedureArgCount_;
         out.procedureReporter = procedureReporter_;
         return out;
@@ -207,6 +251,12 @@ private:
     wasm::Module out_;
     wasm::Code* code_ = nullptr;
     uint32_t hostHelper_ = 0;
+    uint32_t nowHelper_ = 0;
+    uint32_t modHelper_ = 0;
+    uint32_t mathopHelper_ = 0;
+    uint32_t letterEqHelper_ = 0;
+    uint32_t asciiCacheHelper_ = 0;
+    uint32_t asciiCacheGlobal_ = 0;
     uint32_t entryFunc_ = 0;
     uint32_t nextLocalIndex_ = 1;
     uint32_t bitsLocal_ = 0;
@@ -219,6 +269,11 @@ private:
     FuncInfo* current_ = nullptr;
     uint32_t procedureArgCount_ = 0;
     bool procedureReporter_ = false;
+    bool useDaysNow_ = false;
+    bool useMod_ = false;
+    bool useMathop_ = false;
+    bool useLetterEq_ = false;
+    bool useAsciiCache_ = false;
     std::vector<std::string> slotIds_;
     std::unordered_map<std::string, uint32_t> slotIndex_;
     std::vector<std::string> listIds_;
@@ -232,6 +287,17 @@ private:
     std::vector<uint32_t> copyTempsI32_;
     std::string error_;
     bool usedHost_ = false;
+    bool usesDirectListAccess_ = false;
+
+    struct ActiveParFor {
+        bool active = false;
+        uint32_t iter = 0;
+        uint32_t init = 0;
+        double delta = 1.0;
+        std::vector<uint32_t> items;
+        std::vector<uint32_t> bases;
+    };
+    ActiveParFor parFor_;
 
     wasm::Code& c() { return *code_; }
 
@@ -423,20 +489,14 @@ private:
     }
 
     void emitNumericBitsGuard() {
-        // bitsLocal_ が Scratch number であること。kNan も数値。
-        c().localGet(bitsLocal_);
-        c().i64Const(48);
-        c().i64ShrU();
-        c().i64Const(0xFFF8);
-        c().i64And();
-        c().i64Const(0x7FF8);
-        c().i64Eq();
-        c().i32Eqz();
+        // NaN-box bits are signed-ordered: every canonical Scratch number,
+        // including negative doubles, is <= kNan; immediate/heap tags are
+        // larger positive values. This is the same fast classifier as the
+        // native runtime helper. Non-canonical NaN bit patterns are outside
+        // the Value representation invariant.
         c().localGet(bitsLocal_);
         c().i64Const(static_cast<int64_t>(val::kNan));
-        c().i64Eq();
-        c().i32Or();
-        c().i32Eqz();
+        c().i64GtS();
         c().if_();
         bail();
         c().end();
@@ -456,40 +516,41 @@ private:
     // f64 入力を 1 つ消費し、canonical NaN に正規化した tagged bits を返す。
     void canonicalBoxedFromF64() {
         c().localSet(tmpLocal_);
+        c().i64Const(static_cast<int64_t>(val::kNan));
+        c().localGet(tmpLocal_);
+        c().i64ReinterpretF64();
         c().localGet(tmpLocal_);
         c().localGet(tmpLocal_);
         c().f64Ne();
-        c().if_();
-        c().i64Const(static_cast<int64_t>(val::kNan));
-        c().localSet(bitsLocal_);
-        c().else_();
-        c().localGet(tmpLocal_);
-        c().i64ReinterpretF64();
-        c().localSet(bitsLocal_);
-        c().end();
-        c().localGet(bitsLocal_);
+        c().select();
     }
 
     // f64 入力を 1 つ消費し、canonical NaN へ揃えた f64 を返す。
     void canonicalF64() {
         c().localSet(tmpLocal_);
+        c().i64Const(static_cast<int64_t>(val::kNan));
+        c().f64ReinterpretI64();
+        c().localGet(tmpLocal_);
         c().localGet(tmpLocal_);
         c().localGet(tmpLocal_);
         c().f64Ne();
-        c().if_();
-        c().i64Const(static_cast<int64_t>(val::kNan));
-        c().f64ReinterpretI64();
-        c().localSet(numLocal_);
-        c().else_();
-        c().localGet(tmpLocal_);
-        c().localSet(numLocal_);
-        c().end();
-        c().localGet(numLocal_);
+        c().select();
     }
 
     // bitsLocal_ の tagged value を Scratch ToNumber する。heap string は
     // 正確さのため env.h id=5 のホスト UTF-16 parser を使う。
     void emitImmediateToNumber() {
+        // Hot Scratch arithmetic is numeric. Test the NaN-boxed numeric
+        // representation before the long string/bool/color cascade.
+        c().localGet(bitsLocal_);
+        c().i64Const(static_cast<int64_t>(val::kNan));
+        c().i64LeS();
+        c().if_();
+        c().localGet(bitsLocal_);
+        c().f64ReinterpretI64();
+        nanToZero();
+        c().localSet(numLocal_);
+        c().else_();
         c().localGet(bitsLocal_);
         c().i64Const(static_cast<int64_t>(val::kTrue));
         c().i64Eq();
@@ -543,6 +604,7 @@ private:
         c().end();
         c().end();
         c().end();
+        c().end();
         c().localGet(numLocal_);
     }
 
@@ -552,6 +614,189 @@ private:
         if (!a || !a->isInt()) return false;
         *bits = static_cast<uint64_t>(a->i);
         return true;
+    }
+
+    bool guaranteedNumericValue(const Value& v) const {
+        if (v.type != Type::value() || !v.op) return false;
+        const std::string& n = v.op->name;
+        return n == "xyo.add" || n == "xyo.sub" || n == "xyo.mul" ||
+               n == "xyo.div" || n == "xyo.mod" || n == "xyo.round" ||
+               n == "xyo.mathop" || n == "xyo.random" ||
+               n == "xyo.timer" || n == "xyo.days2000" ||
+               n == "xyo.from_num" || n == "xyo.box.f" ||
+               n == "xyo.strlen" || n == "xyo.list.length" ||
+               n == "xyo.list.len" || n == "xyo.list.itemnum" ||
+               n == "xyo.list.itemnum.i" || n == "xyo.list.item.num" ||
+               n == "xyo.list.item.num.i";
+    }
+
+    bool constF64(const Value& v, double* number) const {
+        if (!v.op) return false;
+        if (v.op->name == "xyo.const.f64") {
+            const mlir::Attr* d = v.op->attr("d");
+            if (!d) return false;
+            *number = d->isDouble() ? d->d : d->isInt() ? double(d->i) : 0.0;
+            return true;
+        }
+        uint64_t bits = 0;
+        if (!constBits(v, &bits)) return false;
+        const xyo::Value constant{bits};
+        if (!constant.isNumber()) return false;
+        *number = constant.asNumberUnchecked();
+        return true;
+    }
+
+    // Leave Scratch floor-modulo as f64. left/right are already evaluated
+    // exactly once in locals. Positive i32 constant divisors use the same
+    // integer fast path as the x86 MLIR lowering; fractional/out-of-range
+    // dividends keep the exact host implementation.
+    void emitModuloLocals(uint32_t left, uint32_t right, double rightConst) {
+        const int32_t divisor = static_cast<int32_t>(rightConst);
+        if (!(rightConst > 0 && rightConst <= 2147483647.0 &&
+              rightConst == std::floor(rightConst))) {
+            c().localGet(left);
+            c().localGet(right);
+            c().call(modHelper_);
+            return;
+        }
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+        const uint32_t lhs32 = nextLocal(wasm::ValType::I32);
+        const uint32_t rem = nextLocal(wasm::ValType::I32);
+        c().localGet(left);
+        c().localGet(left);
+        c().f64Trunc();
+        c().f64Eq();
+        c().localGet(left);
+        c().f64Const(-2147483648.0);
+        c().f64Ge();
+        c().i32And();
+        c().localGet(left);
+        c().f64Const(2147483647.0);
+        c().f64Le();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(left);
+        c().i32TruncF64S();
+        c().localSet(lhs32);
+        c().localGet(lhs32);
+        c().i32Const(divisor);
+        c().i32RemS();
+        c().localSet(rem);
+        c().localGet(rem);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().localGet(rem);
+        c().i32Const(divisor);
+        c().i32Add();
+        c().localSet(rem);
+        c().end();
+        c().localGet(rem);
+        c().i32Eqz();
+        c().if_();
+        // rem==0 must preserve copysign(0, lhs), including -0.
+        c().localGet(left);
+        c().i64ReinterpretF64();
+        c().i64Const(63);
+        c().i64ShrU();
+        c().i64Const(63);
+        c().i64Shl();
+        c().f64ReinterpretI64();
+        c().localSet(result);
+        c().else_();
+        c().localGet(rem);
+        c().f64ConvertI32S();
+        c().localSet(result);
+        c().end();
+        c().else_();
+        c().localGet(left);
+        c().localGet(right);
+        c().call(modHelper_);
+        c().localSet(result);
+        c().end();
+        c().localGet(result);
+    }
+
+    // Positive-integer dynamic divisors use the same exact i32 remainder fast
+    // path as constant divisors. Fractional, negative, zero, or out-of-range
+    // operands retain the host floor-modulo implementation.
+    void emitDynamicModuloLocals(uint32_t left, uint32_t right) {
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+        const uint32_t lhs32 = nextLocal(wasm::ValType::I32);
+        const uint32_t rhs32 = nextLocal(wasm::ValType::I32);
+        const uint32_t rem = nextLocal(wasm::ValType::I32);
+        const auto emitI32Range = [&](uint32_t value) {
+            c().localGet(value);
+            c().localGet(value);
+            c().f64Trunc();
+            c().f64Eq();
+            c().localGet(value);
+            c().f64Const(-2147483648.0);
+            c().f64Ge();
+            c().i32And();
+            c().localGet(value);
+            c().f64Const(2147483647.0);
+            c().f64Le();
+            c().i32And();
+        };
+        emitI32Range(left);
+        emitI32Range(right);
+        c().i32And();
+        c().localGet(right);
+        c().f64Const(1.0);
+        c().f64Ge();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(left);
+        c().i32TruncF64S();
+        c().localSet(lhs32);
+        c().localGet(right);
+        c().i32TruncF64S();
+        c().localSet(rhs32);
+        c().localGet(lhs32);
+        c().localGet(rhs32);
+        c().i32RemS();
+        c().localSet(rem);
+        c().localGet(rem);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().localGet(rem);
+        c().localGet(rhs32);
+        c().i32Add();
+        c().localSet(rem);
+        c().end();
+        c().localGet(rem);
+        c().i32Eqz();
+        c().if_();
+        c().localGet(left);
+        c().i64ReinterpretF64();
+        c().i64Const(63);
+        c().i64ShrU();
+        c().i64Const(63);
+        c().i64Shl();
+        c().f64ReinterpretI64();
+        c().localSet(result);
+        c().else_();
+        c().localGet(rem);
+        c().f64ConvertI32S();
+        c().localSet(result);
+        c().end();
+        c().else_();
+        c().localGet(left);
+        c().localGet(right);
+        c().call(modHelper_);
+        c().localSet(result);
+        c().end();
+        c().localGet(result);
     }
 
     // Value を Scratch ToNumber した f64 を返す。
@@ -593,6 +838,32 @@ private:
         if (constBits(v, &bits)) {
             const xyo::Value constant{bits};
             c().f64Const(cast::toNumber(constant));
+            return;
+        }
+        if (v.op && v.op->name == "xyo.getvar") {
+            const std::string id(v.op->attrStr("id"));
+            const auto slotIt = slotIndex_.find(id);
+            if (slotIt != slotIndex_.end()) {
+                if (const LoopVarCacheEntry* cached =
+                        findLoopVarCache(slotIt->second)) {
+                    c().localGet(cached->number);
+                    return;
+                }
+            }
+        }
+        if (v.op && (v.op->name == "xyo.from_num" ||
+                     v.op->name == "xyo.box.f") &&
+            !v.op->operands.empty()) {
+            // Numeric boxing round-trips through tagged bits. Keep the raw
+            // f64 in a register and only preserve the box's NaN canonicalization.
+            emitNumber(v.op->operands[0]);
+            nanToZero();
+            return;
+        }
+        if (guaranteedNumericValue(v)) {
+            emitValue(v);
+            c().f64ReinterpretI64();
+            nanToZero();
             return;
         }
         emitTagged(v);
@@ -768,16 +1039,10 @@ private:
         c().localSet(left);
         emitNumber(op.operands[1]);
         c().localSet(right);
-        const uint32_t scratch = scratchOffset();
-        c().localGet(0);
-        c().localGet(left);
-        c().f64Store(3, scratch);
-        c().localGet(0);
-        c().localGet(right);
-        c().f64Store(3, scratch + 8);
-        hostCall(3);
-        c().localGet(0);
-        c().f64Load(3, scratch);
+        double rightConst = 0.0;
+        const bool hasRightConst = constF64(op.operands[1], &rightConst);
+        if (hasRightConst) emitModuloLocals(left, right, rightConst);
+        else emitDynamicModuloLocals(left, right);
         canonicalBoxedFromF64();
     }
 
@@ -798,13 +1063,9 @@ private:
         const uint32_t input = nextLocal(wasm::ValType::F64);
         emitNumber(op.operands[0]);
         c().localSet(input);
-        const uint32_t scratch = scratchOffset();
-        c().localGet(0);
+        c().i32Const(static_cast<int32_t>(fn));
         c().localGet(input);
-        c().f64Store(3, scratch);
-        hostCall(4, static_cast<int32_t>(fn));
-        c().localGet(0);
-        c().f64Load(3, scratch);
+        c().call(mathopHelper_);
         if (boxed) canonicalBoxedFromF64();
         else canonicalF64();
     }
@@ -874,13 +1135,109 @@ private:
         c().localGet(out);
     }
 
+    // Leave Value::isNumber(bitsLocal) on the wasm stack.
+    void emitIsNumberBits(uint32_t bitsLocal) {
+        c().localGet(bitsLocal);
+        c().i64Const(static_cast<int64_t>(val::kNan));
+        c().i64LeS();
+    }
+
     void emitCompare(const Op& op) {
         int32_t mode = 0;
         if (op.name == "xyo.gt") mode = 1;
         else if (op.name == "xyo.eq") mode = 2;
-        emitTaggedBinaryHost(op, 17, mode, true);
+        if (op.operands.size() < 2) {
+            fail(op, "comparison needs two operands");
+            c().i32Const(0);
+            return;
+        }
+        const uint32_t leftBits = nextLocal(wasm::ValType::I64);
+        const uint32_t rightBits = nextLocal(wasm::ValType::I64);
+        const uint32_t leftNum = nextLocal(wasm::ValType::F64);
+        const uint32_t rightNum = nextLocal(wasm::ValType::F64);
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::I32);
+        emitTagged(op.operands[0]);
+        c().localSet(leftBits);
+        emitTagged(op.operands[1]);
+        c().localSet(rightBits);
+
+        // Scratch literal shadows are often strings such as "2". They are
+        // not numeric NaN-box bits, but Cast.compare still treats a numeric
+        // string as a numeric operand. Classifying that immutable constant at
+        // compile time keeps the overwhelmingly common `x < 2` recursive
+        // procedure out of the host compare helper.
+        double leftConst = 0.0, rightConst = 0.0;
+        bool leftKnownNumeric = false, rightKnownNumeric = false;
+        uint64_t bits = 0;
+        if (constBits(op.operands[0], &bits))
+            leftKnownNumeric =
+                cast::numericCompareOperand(xyo::Value{bits}, leftConst);
+        if (constBits(op.operands[1], &bits))
+            rightKnownNumeric =
+                cast::numericCompareOperand(xyo::Value{bits}, rightConst);
+
+        if (leftKnownNumeric) c().f64Const(leftConst);
+        else {
+            c().localGet(leftBits);
+            c().f64ReinterpretI64();
+        }
+        c().localSet(leftNum);
+        if (rightKnownNumeric) c().f64Const(rightConst);
+        else {
+            c().localGet(rightBits);
+            c().f64ReinterpretI64();
+        }
+        c().localSet(rightNum);
+
+        bool havePossible = false;
+        const auto andPossible = [&](const auto& emit) {
+            emit();
+            if (havePossible) c().i32And();
+            havePossible = true;
+        };
+        if (!leftKnownNumeric)
+            andPossible([&] { emitIsNumberBits(leftBits); });
+        if (!rightKnownNumeric)
+            andPossible([&] { emitIsNumberBits(rightBits); });
+        // compareLessThan fast path rejects NaN on the right, greaterThan on
+        // the left, and equality on both. NaN inputs use the exact string/
+        // coercion host path instead of wasm's always-false f64 comparison.
+        if ((mode == 0 || mode == 2) && !rightKnownNumeric) {
+            andPossible([&] {
+                c().localGet(rightNum);
+                c().localGet(rightNum);
+                c().f64Eq();
+            });
+        }
+        if ((mode == 1 || mode == 2) && !leftKnownNumeric) {
+            andPossible([&] {
+                c().localGet(leftNum);
+                c().localGet(leftNum);
+                c().f64Eq();
+            });
+        }
+        if (!havePossible) c().i32Const(1);
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(leftNum);
+        c().localGet(rightNum);
+        if (mode == 0) c().f64Lt();
+        else if (mode == 1) c().f64Gt();
+        else c().f64Eq();
+        c().localSet(result);
+        c().else_();
+        storeScratchBits(0, leftBits);
+        storeScratchBits(1, rightBits);
+        hostCall(17, mode);
+        loadScratchF64();
         c().f64Const(0.0);
         c().f64Ne();
+        c().localSet(result);
+        c().end();
+        c().localGet(result);
     }
 
     void emitExactComparePred(const Op& op, int64_t pred) {
@@ -922,6 +1279,377 @@ private:
             c().i32Const(0);
             return;
         }
+    }
+
+    // Compare already-evaluated tagged operands through the exact host path.
+    // Used by cmp.guarded slow paths so SSA operands are never re-evaluated.
+    void emitStoredComparePred(const Op& op, int64_t pred,
+                               uint32_t leftBits, uint32_t rightBits) {
+        auto one = [&](int32_t mode) {
+            storeScratchBits(0, leftBits);
+            storeScratchBits(1, rightBits);
+            hostCall(17, mode);
+            loadScratchF64();
+            c().f64Const(0.0);
+            c().f64Ne();
+        };
+        switch (pred) {
+        case 0: one(0); return;
+        case 1: one(1); return;
+        case 4: one(2); return;
+        case 2: {
+            const uint32_t lt = nextLocal(wasm::ValType::I32);
+            one(0);
+            c().localSet(lt);
+            one(2);
+            c().localGet(lt);
+            c().i32Or();
+            return;
+        }
+        case 3: {
+            const uint32_t gt = nextLocal(wasm::ValType::I32);
+            one(1);
+            c().localSet(gt);
+            one(2);
+            c().localGet(gt);
+            c().i32Or();
+            return;
+        }
+        case 5:
+            one(2);
+            c().i32Eqz();
+            return;
+        default:
+            fail(op, "bad comparison predicate");
+            c().i32Const(0);
+            return;
+        }
+    }
+
+    // Emit letterof with the same flat-string/ASCII-cache fast path as the
+    // x86 MLIR lowering. Non-flat strings and nonnumeric Scratch indices use
+    // the exact generic host effect path.
+    void emitLetterOf(const Op& op) {
+        constexpr uint32_t kStrFlagsOffset = 28;
+        constexpr uint32_t kStrBodyOffset = 48;
+        constexpr uint32_t kCompositeMask =
+            SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
+        const uint32_t indexBits = nextLocal(wasm::ValType::I64);
+        const uint32_t stringBits = nextLocal(wasm::ValType::I64);
+        const uint32_t ptr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t unitIndex = nextLocal(wasm::ValType::I32);
+        const uint32_t unit = nextLocal(wasm::ValType::I32);
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t resultBits = nextLocal(wasm::ValType::I64);
+        emitTagged(op.operands[0]);
+        c().localSet(indexBits);
+        emitTagged(op.operands[1]);
+        c().localSet(stringBits);
+
+        auto hostLetter = [&] {
+            storeScratchBits(0, indexBits);
+            storeScratchBits(1, stringBits);
+            hostCall(19);
+            loadScratchI64();
+            c().localSet(resultBits);
+        };
+
+        c().localGet(stringBits);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        c().localGet(stringBits);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(ptr);
+        c().localGet(ptr);
+        c().i32Load(2, 0);
+        c().localSet(length);
+
+        emitIsNumberBits(indexBits);
+        c().localGet(ptr);
+        c().i32Load(2, kStrFlagsOffset);
+        c().i32Const(static_cast<int32_t>(kCompositeMask));
+        c().i32And();
+        c().i32Eqz();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(indexBits);
+        c().f64ReinterpretI64();
+        c().f64Const(1.0);
+        c().f64Sub();
+        c().localSet(numLocal_);
+        c().localGet(possible);
+        c().localGet(numLocal_);
+        c().f64Const(0.0);
+        c().f64Ge();
+        c().i32And();
+        c().localGet(numLocal_);
+        c().localGet(length);
+        c().f64ConvertI32U();
+        c().f64Lt();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(numLocal_);
+        c().i32TruncF64U();
+        c().localSet(unitIndex);
+        c().localGet(ptr);
+        c().localGet(unitIndex);
+        c().i32Const(1);
+        c().i32Shl();
+        c().i32Add();
+        c().i32Load16U(1, kStrBodyOffset);
+        c().localSet(unit);
+        c().localGet(unit);
+        c().i32Const(128);
+        c().i32LtU();
+        c().if_();
+        // Lazily cache the host's shared ASCII singleton table in a module
+        // global; table entries are immutable for the instance lifetime.
+        c().globalGet(asciiCacheGlobal_);
+        c().i32Eqz();
+        c().if_();
+        c().call(asciiCacheHelper_);
+        c().globalSet(asciiCacheGlobal_);
+        c().end();
+        c().globalGet(asciiCacheGlobal_);
+        c().localGet(unit);
+        c().i32Const(2);
+        c().i32Shl();
+        c().i32Add();
+        c().i32Load(2, 0);
+        c().i64ExtendI32U();
+        c().i64Const(static_cast<int64_t>(val::kTagStr));
+        c().i64Or();
+        c().localSet(resultBits);
+        c().else_();
+        hostLetter();
+        c().end();
+        c().else_();
+        hostLetter();
+        c().end();
+        c().else_();
+        hostLetter();
+        c().end();
+        c().localGet(resultBits);
+    }
+
+    // Inline the hot flat-string case of letterof(idx, str) == ch.
+    // wasm32 SStr layout is fixed by the target ABI; rare cons/latin1 or
+    // nonnumeric-index cases use the exact typed host helper below. Pointer
+    // dereferences stay inside the heap-string tag branch so non-string
+    // bit patterns can never become speculative memory addresses.
+    void emitLetterEqFast(const Value& indexValue, const Value& stringValue,
+                          int32_t ch) {
+        constexpr uint32_t kStrFlagsOffset = 28;
+        constexpr uint32_t kStrBodyOffset = 48;
+        constexpr uint32_t kCompositeMask =
+            SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
+        const uint32_t indexBits = nextLocal(wasm::ValType::I64);
+        const uint32_t stringBits = nextLocal(wasm::ValType::I64);
+        const uint32_t ptr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t unitIndex = nextLocal(wasm::ValType::I32);
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::I32);
+        emitTagged(indexValue);
+        c().localSet(indexBits);
+        emitTagged(stringValue);
+        c().localSet(stringBits);
+
+        auto hostCompare = [&] {
+            c().localGet(indexBits);
+            c().localGet(stringBits);
+            c().i32Const(ch);
+            c().call(letterEqHelper_);
+            c().localSet(result);
+        };
+
+        c().localGet(stringBits);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        // ptr = stringBits & 48-bit pointer mask; flat non-composite strings
+        // store len at +0 and inline char16 units immediately after SStr.
+        c().localGet(stringBits);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(ptr);
+        c().localGet(ptr);
+        c().i32Load(2, 0);
+        c().localSet(length);
+
+        emitIsNumberBits(indexBits);
+        c().localGet(ptr);
+        c().i32Load(2, kStrFlagsOffset);
+        c().i32Const(static_cast<int32_t>(kCompositeMask));
+        c().i32And();
+        c().i32Eqz();
+        c().i32And();
+        c().localSet(possible);
+
+        // unit index = trunc((number(index)-1)) after the exact half-open
+        // range check. NaN/negative/overflow indices all fail the range test.
+        c().localGet(indexBits);
+        c().f64ReinterpretI64();
+        c().f64Const(1.0);
+        c().f64Sub();
+        c().localSet(numLocal_);
+        c().localGet(possible);
+        c().localGet(numLocal_);
+        c().f64Const(0.0);
+        c().f64Ge();
+        c().i32And();
+        c().localGet(numLocal_);
+        c().localGet(length);
+        c().f64ConvertI32U();
+        c().f64Lt();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(numLocal_);
+        c().i32TruncF64U();
+        c().localSet(unitIndex);
+        c().localGet(ptr);
+        c().localGet(unitIndex);
+        c().i32Const(1);
+        c().i32Shl();
+        c().i32Add();
+        c().i32Load16U(1, kStrBodyOffset);
+        c().i32Const(ch);
+        c().i32Eq();
+        c().localSet(result);
+        c().else_();
+        hostCompare();
+        c().end();
+        c().else_();
+        hostCompare();
+        c().end();
+        c().localGet(result);
+    }
+
+    // cmp.guarded carries exact tagged operands plus proven-corresponding
+    // f64 numeric shadows. Use the shadows when both tagged values are real
+    // numeric Values and both shadows are ordered; otherwise keep the full
+    // Scratch string/coercion comparison in the host fallback.
+    void emitCmpGuarded(const Op& op) {
+        if (op.operands.size() < 4) {
+            fail(op, "cmp.guarded needs tagged and numeric operands");
+            c().i32Const(0);
+            return;
+        }
+        const int64_t pred = op.attrInt("pred", -1);
+        if (pred < 0 || pred > 5) {
+            fail(op, "bad cmp.guarded predicate");
+            c().i32Const(0);
+            return;
+        }
+        if (pred == 4) {
+            auto oneChar = [&](const Value& v, int32_t* ch) -> bool {
+                uint64_t bits = 0;
+                if (!constBits(v, &bits)) return false;
+                const xyo::Value constant{bits};
+                if (!constant.isString()) return false;
+                const SStr* str = constant.asStrPtr();
+                if (!str || str->len != 1) return false;
+                *ch = static_cast<int32_t>(str->unitAt(0));
+                return true;
+            };
+            bool emitted = false;
+            for (int side = 0; side < 2 && !emitted; ++side) {
+                const Value& letterResult = op.operands[side];
+                const Value& constant = op.operands[1 - side];
+                if (!letterResult.op ||
+                    letterResult.op->name != "xyo.letterof" ||
+                    letterResult.op->operands.size() != 2)
+                    continue;
+                int32_t ch = 0;
+                if (!oneChar(constant, &ch)) continue;
+                emitLetterEqFast(letterResult.op->operands[0],
+                                 letterResult.op->operands[1], ch);
+                emitted = true;
+            }
+            if (emitted) return;
+        }
+        const uint32_t leftBits = nextLocal(wasm::ValType::I64);
+        const uint32_t rightBits = nextLocal(wasm::ValType::I64);
+        const uint32_t leftNum = nextLocal(wasm::ValType::F64);
+        const uint32_t rightNum = nextLocal(wasm::ValType::F64);
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::I32);
+        emitTagged(op.operands[0]);
+        c().localSet(leftBits);
+        emitTagged(op.operands[1]);
+        c().localSet(rightBits);
+        emitNumber(op.operands[2]);
+        c().localSet(leftNum);
+        emitNumber(op.operands[3]);
+        c().localSet(rightNum);
+
+        const auto knownNumericCompareOperand = [&](const Value& v) {
+            if (guaranteedNumericValue(v)) return true;
+            uint64_t constantBits = 0;
+            if (!constBits(v, &constantBits)) return false;
+            double number = 0.0;
+            return cast::numericCompareOperand(
+                xyo::Value{constantBits}, number);
+        };
+        const bool leftKnownNumeric = knownNumericCompareOperand(op.operands[0]);
+        const bool rightKnownNumeric = knownNumericCompareOperand(op.operands[1]);
+        bool havePossible = false;
+        const auto andPossible = [&](const auto& emit) {
+            emit();
+            if (havePossible) c().i32And();
+            havePossible = true;
+        };
+        if (!leftKnownNumeric)
+            andPossible([&] { emitIsNumberBits(leftBits); });
+        if (!rightKnownNumeric)
+            andPossible([&] { emitIsNumberBits(rightBits); });
+        andPossible([&] {
+            c().localGet(leftNum);
+            c().localGet(leftNum);
+            c().f64Eq();
+        });
+        andPossible([&] {
+            c().localGet(rightNum);
+            c().localGet(rightNum);
+            c().f64Eq();
+        });
+        if (!havePossible) c().i32Const(1);
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(leftNum);
+        c().localGet(rightNum);
+        switch (pred) {
+        case 0: c().f64Lt(); break;
+        case 1: c().f64Gt(); break;
+        case 2: c().f64Le(); break;
+        case 3: c().f64Ge(); break;
+        case 4: c().f64Eq(); break;
+        default: c().f64Ne(); break;
+        }
+        c().localSet(result);
+        c().else_();
+        emitStoredComparePred(op, pred, leftBits, rightBits);
+        c().localSet(result);
+        c().end();
+        c().localGet(result);
     }
 
     void emitCmpF(const Op& op) {
@@ -1103,11 +1831,332 @@ private:
         return true;
     }
 
+    uint32_t directListByteOffset(uint32_t binding, uint32_t word) const {
+        const uint32_t base =
+            (static_cast<uint32_t>(slotIds_.size()) + 3 +
+             procedureArgCount_) * kSlotBytes;
+        return base + binding * wasm::list_direct::kBytesPerBinding + word * 8;
+    }
+
+    // Emit contains/indexOf as a direct scan over the invocation's contiguous
+    // transactional list view when the needle is known to be numeric SSA.
+    // Nonzero numeric doubles have one bit representation. Zero, NaN, tagged
+    // entries and non-contiguous journals use the exact host fallback.
+    void emitListSearch(const Op& op, uint32_t binding, bool contains) {
+        usesDirectListAccess_ = true;
+        const uint32_t needleNum = nextLocal(wasm::ValType::F64);
+        const uint32_t needleBits = nextLocal(wasm::ValType::I64);
+        const uint32_t scanBits = nextLocal(wasm::ValType::I64);
+        const uint32_t dataPtr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t index = nextLocal(wasm::ValType::I32);
+        const uint32_t tagged = nextLocal(wasm::ValType::I32);
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+#if defined(__wasm_simd128__)
+        const uint32_t needleVec = nextLocal(wasm::ValType::V128);
+        const uint32_t tempVec = nextLocal(wasm::ValType::V128);
+#endif
+
+        // Keep the exact tagged needle. Runtime type inspection below accepts
+        // only Scratch numbers; other tagged values use the host comparator
+        // without being coerced prematurely. A constant non-number needle can
+        // be converted at lowering time when its Scratch numeric value is a
+        // nonzero non-NaN double (the direct-scan representation domain).
+        double constantNeedle = 0.0;
+        bool useConstantNeedle = false;
+        if (uint64_t inputBits = 0; constBits(op.operands[1], &inputBits)) {
+            const xyo::Value input{inputBits};
+            if (!input.isNumber()) {
+                const double converted = cast::toNumberOrNaN(input);
+                useConstantNeedle = !std::isnan(converted) && converted != 0.0;
+                constantNeedle = converted;
+            }
+        }
+        if (useConstantNeedle) {
+            c().f64Const(constantNeedle);
+            c().localSet(needleNum);
+            c().localGet(needleNum);
+        } else {
+            emitTagged(op.operands[1]);
+            c().localSet(needleBits);
+            c().localGet(needleBits);
+            c().f64ReinterpretI64();
+            c().localSet(needleNum);
+            c().localGet(needleNum);
+        }
+        c().i64ReinterpretF64();
+        c().localSet(needleBits);
+
+        auto hostSearch = [&] {
+            storeScratchBits(0, needleBits);
+            hostCall(contains ? 24 : 25, static_cast<int32_t>(binding));
+            loadScratchF64();
+        };
+
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kFlagsWord));
+        c().localSet(possible);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kLengthWord));
+        c().localSet(length);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kItemsWord));
+        c().localSet(dataPtr);
+
+        // Numeric NaN and ±0 need the exact host comparator. Every other
+        // numeric needle has a unique bit representation.
+        c().localGet(possible);
+        emitIsNumberBits(needleBits);
+        c().i32And();
+        c().localGet(needleNum);
+        c().localGet(needleNum);
+        c().f64Eq();
+        c().i32And();
+        c().localGet(needleNum);
+        c().f64Const(0.0);
+        c().f64Ne();
+        c().i32And();
+        c().localSet(possible);
+#if defined(__wasm_simd128__)
+        c().localGet(needleNum);
+        c().f64x2Splat();
+        c().localSet(needleVec);
+#endif
+
+        c().localGet(possible);
+        c().if_();
+        c().f64Const(0.0);
+        c().localSet(result);
+        c().i32Const(0);
+        c().localSet(tagged);
+        c().i32Const(0);
+        c().localSet(index);
+
+#if defined(__wasm_simd128__)
+        // Scan eight Values per iteration with f64x2 comparisons. Tagged
+        // entries are NaN bit patterns, so eq-or-unordered is a conservative
+        // "interesting lane" mask. A hit or tag leaves index at the start of
+        // that eight-value chunk; the exact scalar epilogue below decides it.
+        auto eqOrUnordered = [&](uint32_t byteOffset) {
+            c().localGet(dataPtr);
+            c().localGet(index);
+            c().i32Const(3);
+            c().i32Shl();
+            c().i32Add();
+            c().v128Load(0, byteOffset);
+            c().localTee(tempVec);
+            c().localGet(needleVec);
+            c().f64x2Eq();
+            c().localGet(tempVec);
+            c().localGet(tempVec);
+            c().f64x2Ne();
+            c().v128Or();
+        };
+        c().block();
+        c().loop();
+        c().localGet(index);
+        c().i32Const(8);
+        c().i32Add();
+        c().localGet(length);
+        c().i32GtU();
+        c().brIf(1);
+        eqOrUnordered(0);
+        eqOrUnordered(16);
+        c().v128Or();
+        eqOrUnordered(32);
+        c().v128Or();
+        eqOrUnordered(48);
+        c().v128Or();
+        c().v128AnyTrue();
+        c().brIf(1);
+        c().localGet(index);
+        c().i32Const(8);
+        c().i32Add();
+        c().localSet(index);
+        c().br(0);
+        c().end();
+        c().end();
+#endif
+
+        c().block();
+        c().loop();
+        c().localGet(index);
+        c().localGet(length);
+        c().i32GeU();
+        c().brIf(1);
+
+        c().localGet(dataPtr);
+        c().localGet(index);
+        c().i32Const(3);
+        c().i32Shl();
+        c().i32Add();
+        c().i64Load(3, 0);
+        c().localSet(scanBits);
+
+        c().localGet(scanBits);
+        c().localGet(needleBits);
+        c().i64Eq();
+        c().if_();
+        if (contains) {
+            c().f64Const(1.0);
+        } else {
+            c().localGet(index);
+            c().f64ConvertI32U();
+            c().f64Const(1.0);
+            c().f64Add();
+        }
+        c().localSet(result);
+        c().br(2);
+        c().end();
+
+        // A NaN-bitboxed non-number needs full Scratch equality (numeric
+        // strings in particular). Rescan through the host rather than
+        // duplicating Unicode/numeric coercion in the generated module.
+        c().localGet(scanBits);
+        c().i64Const(static_cast<int64_t>(val::kNan));
+        c().i64GtS();
+        c().if_();
+        c().i32Const(1);
+        c().localSet(tagged);
+        c().br(2);
+        c().end();
+
+        c().localGet(index);
+        c().i32Const(1);
+        c().i32Add();
+        c().localSet(index);
+        c().br(0);
+        c().end();
+        c().end();
+
+        c().localGet(tagged);
+        c().if_();
+        hostSearch();
+        c().localSet(result);
+        c().end();
+        c().else_();
+        hostSearch();
+        c().localSet(result);
+        c().end();
+        c().localGet(result);
+    }
+
+    // Emit list item load with a contiguous in-transaction fast path. Only a
+    // plain finite numeric in-range index is direct; special Scratch index
+    // syntax, random and out-of-range cases keep the exact host path.
+    void emitListItem(const Op& op, uint32_t binding) {
+        usesDirectListAccess_ = true;
+
+        const uint32_t indexNum = nextLocal(wasm::ValType::F64);
+        const uint32_t indexBits = nextLocal(wasm::ValType::I64);
+        const uint32_t dataPtr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t offset = nextLocal(wasm::ValType::I32);
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t resultBits = nextLocal(wasm::ValType::I64);
+
+        const bool rawNumericIndex = op.operands[1].type == Type::f64() ||
+            op.operands[1].type == Type::i32() ||
+            op.operands[1].type == Type::i64() ||
+            guaranteedNumericValue(op.operands[1]);
+        if (rawNumericIndex) {
+            emitNumber(op.operands[1]);
+            c().localSet(indexNum);
+            c().localGet(indexNum);
+            c().i64ReinterpretF64();
+            c().localSet(indexBits);
+        } else {
+            emitTagged(op.operands[1]);
+            c().localSet(indexBits);
+            c().localGet(indexBits);
+            c().f64ReinterpretI64();
+            c().localSet(indexNum);
+        }
+
+        auto hostItem = [&] {
+            storeScratchBits(0, indexBits);
+            hostCall(23, static_cast<int32_t>(binding));
+            loadScratchI64();
+        };
+
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kFlagsWord));
+        c().localSet(possible);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kLengthWord));
+        c().localSet(length);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kItemsWord));
+        c().localSet(dataPtr);
+
+        // possible &= Value::isNumber(indexBits)
+        if (!rawNumericIndex) {
+            c().localGet(possible);
+            emitIsNumberBits(indexBits);
+            c().i32And();
+        } else {
+            c().localGet(possible);
+        }
+        // possible &= isfinite(indexNum) && 1 <= indexNum < length + 1
+        c().localGet(indexNum);
+        c().f64Abs();
+        c().f64Const(1.7976931348623157e308);
+        c().f64Le();
+        c().i32And();
+        c().localGet(indexNum);
+        c().f64Const(1.0);
+        c().f64Ge();
+        c().i32And();
+        c().localGet(indexNum);
+        c().localGet(length);
+        c().f64ConvertI32U();
+        c().f64Const(1.0);
+        c().f64Add();
+        c().f64Lt();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(indexNum);
+        c().f64Floor();
+        c().i32TruncF64U();
+        c().i32Const(1);
+        c().i32Sub();
+        c().localSet(offset);
+        c().localGet(dataPtr);
+        c().localGet(offset);
+        c().i32Const(3);
+        c().i32Shl();
+        c().i32Add();
+        c().i64Load(3, 0);
+        c().localSet(resultBits);
+        c().else_();
+        hostItem();
+        c().localSet(resultBits);
+        c().end();
+        c().localGet(resultBits);
+    }
+
     void storeScratchF64(unsigned index) {
         const uint32_t scratch = scratchOffset() + index * kSlotBytes;
         c().localGet(0);
         c().localGet(numLocal_);
         c().f64Store(3, scratch);
+    }
+
+    void storeScratchBits(unsigned index, uint32_t bitsLocal) {
+        const uint32_t scratch = scratchOffset() + index * kSlotBytes;
+        c().localGet(0);
+        c().localGet(bitsLocal);
+        c().i64Store(3, scratch);
     }
 
     // tagged bits をひとつ生成して scratch[index] へ書く。
@@ -1188,13 +2237,11 @@ private:
         const bool contains = n == "xyo.list.contains";
         if (!item && !numericItem && !indexOf && !contains) return false;
 
-        storeScratchTagged(0, op.operands[1]);
         if (item || numericItem) {
             // tagged item load。index は cast::listIndex の full semantics を
             // host transaction 側で使う。random/OOB は failure ではなく
             // rollback → interpreter で同じ意味論を実行する。
-            hostCall(23, static_cast<int32_t>(binding));
-            loadScratchI64();
+            emitListItem(op, binding);
             if (numericItem) {
                 c().localSet(bitsLocal_);
                 emitImmediateToNumber();
@@ -1202,9 +2249,9 @@ private:
             }
         } else {
             // contains / item-number-of は tagged needle を入れ、f64 bool /
-            // 1-based index を受け取る。
-            hostCall(contains ? 24 : 25, static_cast<int32_t>(binding));
-            loadScratchF64();
+            // 1-based index を受け取る。連続した数値ビューでは生成コードが
+            // 直接走査し、混合型だけ host の厳密比較へ落とす。
+            emitListSearch(op, binding, contains);
             if (resultType == Type::boolean()) {
                 c().f64Const(0.0);
                 c().f64Ne();
@@ -1230,6 +2277,114 @@ private:
         }
         storeResult(op.result(0));
         return true;
+    }
+
+    // Replace an element directly only when the transaction has already
+    // materialized its speculative vector (kFlagSpeculative). The first
+    // structural/journal write therefore still goes through the host, while
+    // subsequent dense replaces avoid the import boundary. Commit scans the
+    // materialized vector, so numericOnly and rollback semantics are kept.
+    void emitListReplace(const Op& op, uint32_t binding) {
+        usesDirectListAccess_ = true;
+
+        const uint32_t indexNum = nextLocal(wasm::ValType::F64);
+        const uint32_t indexBits = nextLocal(wasm::ValType::I64);
+        const uint32_t dataPtr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t offset = nextLocal(wasm::ValType::I32);
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t valueBits = nextLocal(wasm::ValType::I64);
+
+        const bool rawNumericIndex = op.operands[1].type == Type::f64() ||
+            op.operands[1].type == Type::i32() ||
+            op.operands[1].type == Type::i64() ||
+            guaranteedNumericValue(op.operands[1]);
+        if (rawNumericIndex) {
+            emitNumber(op.operands[1]);
+            c().localSet(indexNum);
+            c().localGet(indexNum);
+            c().i64ReinterpretF64();
+            c().localSet(indexBits);
+        } else {
+            emitTagged(op.operands[1]);
+            c().localSet(indexBits);
+            c().localGet(indexBits);
+            c().f64ReinterpretI64();
+            c().localSet(indexNum);
+        }
+        emitTagged(op.operands[2]);
+        c().localSet(valueBits);
+
+        auto hostReplace = [&] {
+            storeScratchBits(0, indexBits);
+            storeScratchBits(1, valueBits);
+            hostCall(8, static_cast<int32_t>(binding));
+        };
+
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kFlagsWord));
+        c().i32Const(static_cast<int32_t>(
+            wasm::list_direct::kFlagContiguous |
+            wasm::list_direct::kFlagSpeculative));
+        c().i32And();
+        c().i32Const(static_cast<int32_t>(
+            wasm::list_direct::kFlagContiguous |
+            wasm::list_direct::kFlagSpeculative));
+        c().i32Eq();
+        c().localSet(possible);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kLengthWord));
+        c().localSet(length);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kItemsWord));
+        c().localSet(dataPtr);
+
+        if (!rawNumericIndex) {
+            c().localGet(possible);
+            emitIsNumberBits(indexBits);
+            c().i32And();
+        } else {
+            c().localGet(possible);
+        }
+        c().localGet(indexNum);
+        c().f64Abs();
+        c().f64Const(1.7976931348623157e308);
+        c().f64Le();
+        c().i32And();
+        c().localGet(indexNum);
+        c().f64Const(1.0);
+        c().f64Ge();
+        c().i32And();
+        c().localGet(indexNum);
+        c().localGet(length);
+        c().f64ConvertI32U();
+        c().f64Const(1.0);
+        c().f64Add();
+        c().f64Lt();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(indexNum);
+        c().f64Floor();
+        c().i32TruncF64U();
+        c().i32Const(1);
+        c().i32Sub();
+        c().localSet(offset);
+        c().localGet(dataPtr);
+        c().localGet(offset);
+        c().i32Const(3);
+        c().i32Shl();
+        c().i32Add();
+        c().localGet(valueBits);
+        c().i64Store(3, 0);
+        c().else_();
+        hostReplace();
+        c().end();
     }
 
     bool emitListWrite(Op& op) {
@@ -1271,6 +2426,10 @@ private:
         if ((hasIndex && op.operands.size() <= indexOperand) ||
             (hasValue && op.operands.size() <= valueOperand)) {
             fail(op, "list write arity mismatch");
+            return true;
+        }
+        if (n == "xyo.list.replace" || n == "xyo.list.replace.i") {
+            emitListReplace(op, binding);
             return true;
         }
         // edit ABI: scratch[0]=tagged index / scratch[1]=tagged value。
@@ -1322,6 +2481,10 @@ private:
             if (!op.operands.empty()) emitTagged(op.operands[0]);
             else c().i64Const(static_cast<int64_t>(val::kUndefined));
         }
+        // A procedure return is a normal early exit, not a rollback. Any
+        // scalar held in a loop-local transactional cache must become visible
+        // before leaving the procedure.
+        flushAllLoopVarCaches();
         c().return_();
     }
 
@@ -1399,10 +2562,61 @@ private:
         return emitListRead(op);
     }
 
+    bool selectableIfWasm(const Op& op) const {
+        static const std::set<std::string> kOk = {
+            "xyo.const",      "xyo.const.f64", "xyo.const.i",
+            "xyo.add.f",      "xyo.sub.f",     "xyo.mul.f",
+            "xyo.div.f",      "xyo.round.f",   "xyo.box.f",
+            "xyo.from_num",   "xyo.boolval",   "xyo.and",
+            "xyo.or",         "xyo.bnot",      "xyo.band",
+            "xyo.bor",        "xyo.select",    "xyo.select.f64",
+        };
+        if (op.regions.size() != 2) return false;
+        for (const auto& region : op.regions) {
+            if (!region || region->blocks.size() != 1) return false;
+            Block* block = region->entry();
+            if (!block || block->ops.empty() ||
+                block->lastOp()->name != "xyo.yield") return false;
+            if (block->lastOp()->operands.size() != op.resultTypes.size())
+                return false;
+            for (Op* inner : block->ops) {
+                if (inner->name == "xyo.yield") continue;
+                if (!inner->regions.empty() || !kOk.count(inner->name))
+                    return false;
+            }
+        }
+        if (op.region(0)->entry()->lastOp()->operands.size() == op.resultTypes.size()) {
+            Op* a = op.region(0)->entry()->lastOp();
+            Op* b = op.region(1)->entry()->lastOp();
+            for (size_t i = 0; i < op.resultTypes.size(); ++i)
+                if (a->operands[i].type != b->operands[i].type) return false;
+        }
+        return true;
+    }
+
     void emitIf(Op& op) {
         if (op.operands.empty() || op.regions.size() != 2 ||
             !op.region(0)->entry() || !op.region(1)->entry()) {
             fail(op, "malformed xyo.if");
+            return;
+        }
+        if (selectableIfWasm(op)) {
+            const uint32_t condition = nextLocal(wasm::ValType::I32);
+            emitBool(op.operands[0]);
+            c().localSet(condition);
+            Block* thenBlock = op.region(0)->entry();
+            Block* elseBlock = op.region(1)->entry();
+            lowerBlock(*thenBlock);
+            lowerBlock(*elseBlock);
+            Op* thenTerm = thenBlock->lastOp();
+            Op* elseTerm = elseBlock->lastOp();
+            for (size_t i = 0; i < op.resultTypes.size(); ++i) {
+                emitValue(thenTerm->operands[i]);
+                emitValue(elseTerm->operands[i]);
+                c().localGet(condition);
+                c().select();
+                storeResult(op.result(static_cast<uint32_t>(i)));
+            }
             return;
         }
         emitBool(op.operands[0]);
@@ -1448,6 +2662,7 @@ private:
         for (size_t i = 1; i < op.operands.size(); ++i)
             initial.push_back(op.operands[i]);
         parallelCopy(initial, body->args);
+        const bool varCache = installLoopVarCache({body});
 
         c().block();
         c().loop();
@@ -1474,6 +2689,8 @@ private:
         c().br(0);
         c().end();
         c().end();
+        flushLoopVarCache();
+        popLoopVarCache(varCache);
 
         // 最適化済み IR では repeat 自身が loop-carried 値を返す。
         std::vector<Value> results;
@@ -1547,6 +2764,379 @@ private:
         }
     }
 
+    struct LoopVarUses {
+        std::set<std::string> reads;
+        std::set<std::string> writes;
+        bool opaqueCall = false;
+    };
+
+    void scanLoopVarUses(Block* block, LoopVarUses& uses) {
+        if (!block) return;
+        for (Op* op : block->ops) {
+            if (op->name == "xyo.getvar") {
+                const std::string id(op->attrStr("id"));
+                if (!id.empty()) uses.reads.insert(id);
+            } else if (op->name == "xyo.setvar") {
+                const std::string id(op->attrStr("id"));
+                if (!id.empty()) uses.writes.insert(id);
+            } else if (op->name == "xyo.for_each" ||
+                       op->name == "xyo.parfor.try") {
+                // These composite loops write their induction/counter slots
+                // internally rather than through xyo.setvar. Keep the memory
+                // cache conservative instead of serving stale cached bits.
+                uses.opaqueCall = true;
+            } else if (op->name == "xyo.call" ||
+                       op->name == "xyo.matpow.try") {
+                // A callee can write any scalar slot. Within one atomic wasm
+                // segment nothing else can, so only explicit calls make the
+                // invariant cache conservative.
+                uses.opaqueCall = true;
+            }
+            for (const auto& region : op->regions)
+                if (region) scanLoopVarUses(region->entry(), uses);
+        }
+    }
+
+    struct LoopVarCacheEntry {
+        uint32_t bits = 0;
+        uint32_t number = 0;
+        bool written = false;
+    };
+    struct LoopVarCacheFrame {
+        std::unordered_map<uint32_t, LoopVarCacheEntry> entries;
+    };
+    std::vector<LoopVarCacheFrame> loopVarCaches_;
+
+    bool installLoopVarCache(const std::vector<Block*>& blocks) {
+        LoopVarUses uses;
+        for (Block* block : blocks) scanLoopVarUses(block, uses);
+        if (uses.opaqueCall) return false;
+        // A writable outer cache owns the memory state until its exit flush.
+        // Do not let a nested cache snapshot or flush across that ownership;
+        // the outer cache already serves accesses inside nested loops.
+        for (const LoopVarCacheFrame& active : loopVarCaches_)
+            for (const auto& [slot, entry] : active.entries)
+                if (entry.written) return false;
+        LoopVarCacheFrame frame;
+        for (const std::string& id : uses.reads) {
+            auto slotIt = slotIndex_.find(id);
+            if (slotIt == slotIndex_.end()) continue;
+            if (frame.entries.size() >= 64) break;
+            const uint32_t bits = nextLocal(wasm::ValType::I64);
+            const uint32_t number = nextLocal(wasm::ValType::F64);
+            if (const LoopVarCacheEntry* inherited =
+                    findLoopVarCache(slotIt->second)) {
+                c().localGet(inherited->bits);
+            } else {
+                emitRawSlotLoad(slotIt->second);
+            }
+            c().localSet(bits);
+            c().localGet(bits);
+            c().localSet(bitsLocal_);
+            emitImmediateToNumber();
+            c().localSet(number);
+            frame.entries[slotIt->second] = {
+                bits, number, uses.writes.count(id) != 0};
+        }
+        if (frame.entries.empty()) return false;
+        loopVarCaches_.push_back(std::move(frame));
+        return true;
+    }
+
+    void flushLoopVarCache() {
+        if (loopVarCaches_.empty()) return;
+        for (const auto& [slot, entry] : loopVarCaches_.back().entries) {
+            if (!entry.written) continue;
+            c().localGet(entry.bits);
+            c().localSet(bitsLocal_);
+            emitRawSlotStore(slot);
+        }
+    }
+
+    void flushAllLoopVarCaches() {
+        for (LoopVarCacheFrame& frame : loopVarCaches_) {
+            for (const auto& [slot, entry] : frame.entries) {
+                if (!entry.written) continue;
+                c().localGet(entry.bits);
+                c().localSet(bitsLocal_);
+                emitRawSlotStore(slot);
+            }
+        }
+    }
+
+    void popLoopVarCache(bool installed) {
+        if (installed) loopVarCaches_.pop_back();
+    }
+
+    const LoopVarCacheEntry* findLoopVarCache(uint32_t slot) const {
+        for (auto it = loopVarCaches_.rbegin(); it != loopVarCaches_.rend(); ++it) {
+            const auto found = it->entries.find(slot);
+            if (found != it->entries.end()) return &found->second;
+        }
+        return nullptr;
+    }
+
+    static std::vector<std::pair<std::string, std::string>>
+    parseParForLists(const std::string& raw) {
+        std::vector<std::string> tokens;
+        size_t pos = 0;
+        while (pos <= raw.size()) {
+            const size_t sep = raw.find('\x1e', pos);
+            std::string token = raw.substr(
+                pos, sep == std::string::npos ? std::string::npos
+                                              : sep - pos);
+            if (!token.empty()) tokens.push_back(std::move(token));
+            if (sep == std::string::npos) break;
+            pos = sep + 1;
+        }
+        std::vector<std::pair<std::string, std::string>> out;
+        for (size_t i = 0; i + 1 < tokens.size(); i += 2)
+            out.emplace_back(tokens[i], tokens[i + 1]);
+        return out;
+    }
+
+    // Execute the simple par-for append body serially, but with the same
+    // indexed-write specialization as native. The transaction pre-resizes a
+    // speculative vector, so generated stores remain rollback-safe.
+    void emitParForTry(Op& op) {
+        const uint32_t success = nextLocal(wasm::ValType::I32);
+        c().i32Const(0);
+        c().localSet(success);
+        auto finishFalse = [&] {
+            c().localGet(success);
+            storeResult(op.result(0));
+        };
+        if (op.operands.empty() || op.regions.empty() ||
+            !op.region(0)->entry() || parFor_.active) {
+            if (!op.operands.empty() && !op.regions.empty() && parFor_.active)
+                fail(op, "nested parfor is not supported");
+            finishFalse();
+            return;
+        }
+        const double delta = op.attr("delta") ? op.attr("delta")->asDouble(1.0)
+                                              : 1.0;
+        const std::vector<std::pair<std::string, std::string>> lists =
+            parseParForLists(std::string(op.attrStr("lists")));
+        const auto counterIt = slotIndex_.find(std::string(op.attrStr("counter")));
+        if (lists.empty() || counterIt == slotIndex_.end() ||
+            !std::isfinite(delta) || delta != std::floor(delta)) {
+            finishFalse();
+            return;
+        }
+        std::vector<uint32_t> bindings;
+        bindings.reserve(lists.size());
+        for (const auto& [id, name] : lists) {
+            (void)name;
+            const auto it = listIndex_.find(id);
+            if (it == listIndex_.end()) {
+                finishFalse();
+                return;
+            }
+            bindings.push_back(it->second);
+        }
+
+        const uint32_t count = nextLocal(wasm::ValType::F64);
+        const uint32_t safeCount = nextLocal(wasm::ValType::F64);
+        const uint32_t tripF = nextLocal(wasm::ValType::F64);
+        const uint32_t trip = nextLocal(wasm::ValType::I64);
+        const uint32_t trip32 = nextLocal(wasm::ValType::I32);
+        const uint32_t init = nextLocal(wasm::ValType::F64);
+        const uint32_t usable = nextLocal(wasm::ValType::I32);
+        emitNumber(op.operands[0]);
+        c().localSet(count);
+        // Clamp before the trapping f64→i64 conversion. Out-of-range and
+        // NaN counts become trip=0, which fails the normal par-for gate and
+        // uses the exact sequential fallback instead of trapping.
+        c().localGet(count);
+        c().f64Const(0.5);
+        c().f64Ge();
+        c().localGet(count);
+        c().f64Const(1000000.0);
+        c().f64Le();
+        c().i32And();
+        c().if_();
+        c().localGet(count);
+        c().localSet(safeCount);
+        c().else_();
+        c().f64Const(0.0);
+        c().localSet(safeCount);
+        c().end();
+        c().localGet(safeCount);
+        c().f64Const(0.5);
+        c().f64Add();
+        c().f64Floor();
+        c().localSet(tripF);
+        c().localGet(tripF);
+        c().i64TruncF64S();
+        c().localSet(trip);
+
+        emitRawSlotLoad(counterIt->second);
+        c().localSet(bitsLocal_);
+        emitImmediateToNumber();
+        c().localSet(init);
+
+        // Match xyo_par_for's gates: positive moderate trip, integral
+        // counter/delta and exact integer counter range. The warp-only gate
+        // is structural here because this lowering only compiles warp code.
+        c().localGet(count);
+        c().f64Const(0.5);
+        c().f64Ge();
+        c().localGet(count);
+        c().f64Const(1000000.0);
+        c().f64Le();
+        c().i32And();
+        c().localGet(tripF);
+        c().f64Const(512.0);
+        c().f64Ge();
+        c().i32And();
+        c().localGet(trip);
+        c().i64Const(512);
+        c().i64GeS();
+        c().i32And();
+        c().localGet(init);
+        c().localGet(init);
+        c().f64Floor();
+        c().f64Eq();
+        c().i32And();
+        c().localGet(init);
+        c().f64Abs();
+        c().localGet(tripF);
+        c().f64Const(std::fabs(delta));
+        c().f64Mul();
+        c().f64Add();
+        c().f64Const(9.0e15);
+        c().f64Lt();
+        c().i32And();
+        c().localSet(usable);
+
+        c().localGet(usable);
+        c().if_();
+
+        // Charge the whole batch once instead of paying global fuel traffic
+        // in every append iteration. The same total iteration budget remains.
+        c().localGet(trip);
+        c().i32WrapI64();
+        c().localSet(trip32);
+        c().globalGet(fuelGlobal_);
+        c().localGet(trip32);
+        c().i32LtU();
+        c().if_();
+        bail();
+        c().end();
+        c().globalGet(fuelGlobal_);
+        c().localGet(trip32);
+        c().i32Sub();
+        c().globalSet(fuelGlobal_);
+
+        std::vector<uint32_t> itemLocals;
+        std::vector<uint32_t> baseLocals;
+        for (uint32_t binding : bindings) {
+            const uint32_t items = nextLocal(wasm::ValType::I64);
+            const uint32_t base = nextLocal(wasm::ValType::I64);
+            const uint32_t scratch = scratchOffset();
+            c().localGet(0);
+            c().localGet(tripF);
+            c().f64Store(3, scratch);
+            hostCall(43, static_cast<int32_t>(binding));
+            c().localGet(0);
+            c().i64Load(3, scratch);
+            c().localSet(items);
+            c().localGet(0);
+            c().i64Load(3, scratch + 8);
+            c().localSet(base);
+            itemLocals.push_back(items);
+            baseLocals.push_back(base);
+        }
+
+        const uint32_t iter = nextLocal(wasm::ValType::I64);
+        c().i64Const(0);
+        c().localSet(iter);
+        c().block();
+        c().loop();
+        c().localGet(iter);
+        c().localGet(trip);
+        c().i64GeS();
+        c().brIf(1);
+
+        ActiveParFor previous = parFor_;
+        parFor_.active = true;
+        parFor_.iter = iter;
+        parFor_.init = init;
+        parFor_.delta = delta;
+        parFor_.items = itemLocals;
+        parFor_.bases = baseLocals;
+        lowerBlock(*op.region(0)->entry());
+        parFor_ = previous;
+        if (!error_.empty()) {
+            c().end();
+            c().end();
+            c().end();
+            return;
+        }
+
+        c().localGet(iter);
+        c().i64Const(1);
+        c().i64Add();
+        c().localSet(iter);
+        c().br(0);
+        c().end();
+        c().end();
+
+        // Native par-for writes the final counter as init + trip * delta.
+        c().localGet(init);
+        c().localGet(tripF);
+        c().f64Const(delta);
+        c().f64Mul();
+        c().f64Add();
+        canonicalBoxedFromF64();
+        c().localSet(bitsLocal_);
+        emitRawSlotStore(counterIt->second);
+        c().i32Const(1);
+        c().localSet(success);
+        c().end();
+
+        c().localGet(success);
+        storeResult(op.result(0));
+    }
+
+    void emitPfCtr(const Op& op) {
+        if (!parFor_.active) {
+            fail(op, "pfctr outside parfor body");
+            c().i64Const(0);
+            return;
+        }
+        c().localGet(parFor_.init);
+        c().localGet(parFor_.iter);
+        c().f64ConvertI64S();
+        c().f64Const(parFor_.delta);
+        c().f64Mul();
+        c().f64Add();
+        canonicalBoxedFromF64();
+    }
+
+    void emitPfWrite(const Op& op) {
+        const int64_t slot = op.attrInt("slot", -1);
+        if (!parFor_.active || slot < 0 ||
+            static_cast<size_t>(slot) >= parFor_.items.size() ||
+            op.operands.empty()) {
+            fail(op, "bad pfwrite slot");
+            return;
+        }
+        const uint32_t item = nextLocal(wasm::ValType::I64);
+        emitTagged(op.operands[0]);
+        c().localSet(item);
+        c().localGet(parFor_.items[static_cast<size_t>(slot)]);
+        c().localGet(parFor_.bases[static_cast<size_t>(slot)]);
+        c().localGet(parFor_.iter);
+        c().i64Add();
+        c().i64Const(3);
+        c().i64Shl();
+        c().i64Add();
+        c().i32WrapI64();
+        c().localGet(item);
+        c().i64Store(3, 0);
+    }
+
     void emitWhile(Op& op) {
         if (op.attrInt("warp") == 0) {
             fail(op, "non-warp while requires scheduler yields");
@@ -1574,6 +3164,7 @@ private:
         }
 
         parallelCopy(op.operands, before->args);
+        const bool varCache = installLoopVarCache({before, body});
         c().block();
         c().loop();
         lowerNonTerminatorOps(*before);
@@ -1609,6 +3200,8 @@ private:
         c().br(0);
         c().end();
         c().end();
+        flushLoopVarCache();
+        popLoopVarCache(varCache);
 
         std::vector<Value> results;
         for (size_t i = 0; i < op.resultTypes.size(); ++i)
@@ -1664,7 +3257,11 @@ private:
             return;
         }
         if (n == "xyo.getvar") {
-            emitRawSlotLoad(slotFor(op));
+            const uint32_t slot = slotFor(op);
+            if (const LoopVarCacheEntry* cached = findLoopVarCache(slot))
+                c().localGet(cached->bits);
+            else
+                emitRawSlotLoad(slot);
             storeResult(op.result(0));
             return;
         }
@@ -1673,9 +3270,21 @@ private:
                 fail(op, "setvar needs one operand");
                 return;
             }
+            const uint32_t slot = slotFor(op);
             emitTagged(op.operands[0]);
             c().localSet(bitsLocal_);
-            emitRawSlotStore(slotFor(op));
+            if (LoopVarCacheFrame* frame =
+                    loopVarCaches_.empty() ? nullptr : &loopVarCaches_.back()) {
+                auto cached = frame->entries.find(slot);
+                if (cached != frame->entries.end()) {
+                    c().localGet(bitsLocal_);
+                    c().localSet(cached->second.bits);
+                    emitImmediateToNumber();
+                    c().localSet(cached->second.number);
+                    return;
+                }
+            }
+            emitRawSlotStore(slot);
             return;
         }
         if (n == "xyo.hostarg") {
@@ -1748,16 +3357,10 @@ private:
                 c().localSet(left);
                 emitNumber(op.operands[1]);
                 c().localSet(right);
-                const uint32_t scratch = scratchOffset();
-                c().localGet(0);
-                c().localGet(left);
-                c().f64Store(3, scratch);
-                c().localGet(0);
-                c().localGet(right);
-                c().f64Store(3, scratch + 8);
-                hostCall(3);
-                c().localGet(0);
-                c().f64Load(3, scratch);
+                double rightConst = 0.0;
+                const bool hasRightConst = constF64(op.operands[1], &rightConst);
+                if (hasRightConst) emitModuloLocals(left, right, rightConst);
+                else emitDynamicModuloLocals(left, right);
                 canonicalF64();
             }
             storeResult(op.result(0));
@@ -1823,15 +3426,7 @@ private:
             return;
         }
         if (n == "xyo.cmp.guarded") {
-            // operands[0:2] が exact tagged bits、残りは最適化用の f64 影。
-            // WASM でも host compare が全型の Scratch 意味論を持つので、
-            // 影を使わず exact bits だけで正確に比較する。
-            if (op.operands.size() < 2) {
-                fail(op, "cmp.guarded needs tagged operands");
-                c().i32Const(0);
-            } else {
-                emitExactComparePred(op, op.attrInt("pred", -1));
-            }
+            emitCmpGuarded(op);
             storeResult(op.result(0));
             return;
         }
@@ -1990,18 +3585,7 @@ private:
             } else {
                 emitTagged(op.operands[0]);
                 c().localSet(bitsLocal_);
-                c().localGet(bitsLocal_);
-                c().i64Const(48);
-                c().i64ShrU();
-                c().i64Const(0xFFF8);
-                c().i64And();
-                c().i64Const(0x7FF8);
-                c().i64Eq();
-                c().i32Eqz();
-                c().localGet(bitsLocal_);
-                c().i64Const(static_cast<int64_t>(val::kNan));
-                c().i64Eq();
-                c().i32Or();
+                emitIsNumberBits(bitsLocal_);
             }
             storeResult(op.result(0));
             return;
@@ -2043,8 +3627,13 @@ private:
             storeResult(op.result(0));
             return;
         }
-        if (n == "xyo.join" || n == "xyo.letterof") {
-            emitTaggedBinaryHost(op, n == "xyo.join" ? 18 : 19, 0, false);
+        if (n == "xyo.join") {
+            emitTaggedBinaryHost(op, 18, 0, false);
+            storeResult(op.result(0));
+            return;
+        }
+        if (n == "xyo.letterof") {
+            emitLetterOf(op);
             storeResult(op.result(0));
             return;
         }
@@ -2069,19 +3658,36 @@ private:
         }
         if (n == "xyo.timer" || n == "xyo.days2000") {
             const uint32_t scratch = scratchOffset();
-            hostCall(n == "xyo.timer" ? 27 : 15);
-            c().localGet(0);
-            c().f64Load(3, scratch);
+            if (n == "xyo.days2000") {
+                c().call(nowHelper_);
+            } else {
+                hostCall(27);
+                c().localGet(0);
+                c().f64Load(3, scratch);
+            }
             canonicalBoxedFromF64();
             storeResult(op.result(0));
             return;
         }
-        if (n == "xyo.matpow.try" || n == "xyo.parfor.try") {
-            // これらは「最適化を適用できたか」の純粋な分岐条件。WASM 側で
+        if (n == "xyo.parfor.try") {
+            emitParForTry(op);
+            return;
+        }
+        if (n == "xyo.matpow.try") {
+            // これは「最適化を適用できたか」の純粋な分岐条件。WASM 側で
             // その最適化を持たない場合は false を返し、builder が残した
-            // else 側の逐次 repeat をそのまま実行すれば意味論は同じ。
+            // else 側の逐次ループをそのまま実行すれば意味論は同じ。
             c().i32Const(0);
             storeResult(op.result(0));
+            return;
+        }
+        if (n == "xyo.pfctr") {
+            emitPfCtr(op);
+            storeResult(op.result(0));
+            return;
+        }
+        if (n == "xyo.pfwrite") {
+            emitPfWrite(op);
             return;
         }
         if (n == "xyo.strcontains") {
@@ -2123,11 +3729,12 @@ private:
             c().f64Const(0.5);
             c().f64Lt();
             c().brIf(1);
-            // empty_repeat has no Scratch state effects. It is a timing-only
-            // tight loop (same role as the x86 helper), so procedure fuel is
-            // charged by outer loops/calls rather than by every empty tick.
+            // empty_repeat has no Scratch state effects. Mirror the native
+            // helper's quantum jumping instead of counting every empty tick:
+            // termination and NaN/Infinity behavior are unchanged, while the
+            // normal finite case skips qmaxPure-sized chunks.
             c().localGet(remaining);
-            c().f64Const(1.0);
+            c().f64Const(16384.0);
             c().f64Sub();
             c().localSet(remaining);
             c().br(0);
@@ -2238,7 +3845,9 @@ NativeWasmLowered lowerNativeWasm(mlir::Module& source,
         return missing;
     }
     Gen gen(source, *fn, scan.slotIds, scan.written, scan.listIds,
-            scan.procedureArgCount, scan.procedureReporter);
+            scan.procedureArgCount, scan.procedureReporter,
+            scan.usesDays2000, scan.usesMod, scan.usesMathop,
+            scan.usesLetterEq, scan.usesAsciiCache);
     return gen.run();
 }
 

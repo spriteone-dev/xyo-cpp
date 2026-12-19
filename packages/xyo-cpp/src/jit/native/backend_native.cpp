@@ -169,7 +169,8 @@ public:
         }
         const int handle = wasm::instantiate(
             wasmLowered.bytes.data(),
-            static_cast<int>(wasmLowered.bytes.size()), false);
+            static_cast<int>(wasmLowered.bytes.size()),
+            wasm::hasHostOptimizer());
         if (handle < 0) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
                 dbg && dbg[0] == '1')
@@ -182,6 +183,7 @@ public:
         hot->writableSlots = std::move(wasmLowered.writableSlots);
         hot->listIds = std::move(wasmLowered.listIds);
         hot->usesStringHost = wasmLowered.usesStringHost;
+        hot->usesDirectListAccess = wasmLowered.usesDirectListAccess;
         auto wasmCompiled = std::make_unique<CompiledScript>();
         wasmCompiled->wasm = std::move(hot);
         wasmCompiled->mayYield = false;
@@ -315,7 +317,8 @@ public:
             return {};
         }
         const int handle = wasm::instantiate(
-            lowered.bytes.data(), static_cast<int>(lowered.bytes.size()), false);
+            lowered.bytes.data(), static_cast<int>(lowered.bytes.size()),
+            wasm::hasHostOptimizer());
         if (handle < 0) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
                 dbg && dbg[0] == '1')
@@ -328,6 +331,7 @@ public:
         hot->writableSlots = std::move(lowered.writableSlots);
         hot->listIds = std::move(lowered.listIds);
         hot->usesStringHost = lowered.usesStringHost;
+        hot->usesDirectListAccess = lowered.usesDirectListAccess;
         hot->procedureArgCount = lowered.procedureArgCount;
         hot->procedureReporter = lowered.procedureReporter;
         if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
