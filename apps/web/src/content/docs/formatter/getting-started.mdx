@@ -1,0 +1,56 @@
+---
+title: Getting Started
+description: Build and run xyo-fmt, and explore an interactive Scratch script layout preview.
+---
+
+import FormatterDemo from '../../../components/FormatterDemo.astro'
+
+## Build `xyo-fmt`
+
+`xyo-fmt` lives in `packages/formatter` and builds as a standalone CMake project (requiring only C++20 and `zlib`):
+
+```bash
+cmake -S packages/formatter -B packages/formatter/build -DCMAKE_BUILD_TYPE=Release
+cmake --build packages/formatter/build -j
+ctest --test-dir packages/formatter/build --output-on-failure
+```
+
+## CLI Usage
+
+```bash
+# Format a .sb3 file with TurboWarp Clean up Blocks+ column layout
+./packages/formatter/build/xyo-fmt project.sb3
+
+# Format in place
+./packages/formatter/build/xyo-fmt project.sb3 -i
+
+# Check formatting in CI (exit 0 if clean, 1 if changes needed)
+./packages/formatter/build/xyo-fmt project.sb3 --check
+
+# Organize columns by hat category and prune orphaned blocks
+./packages/formatter/build/xyo-fmt project.sb3 -o clean.sb3 --mode category --delete-orphans
+
+# Format a raw project.json directly
+./packages/formatter/build/xyo-fmt project.json -o formatted.json
+```
+
+### Main Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `-o, --output <path>` | `<in>.fmt.sb3` | Output file path |
+| `-i, --in-place` | off | Overwrite input file in place |
+| `--check` | off | Verify formatting without writing |
+| `--mode <columns\|single\|category>` | `columns` | Layout mode (`columns` = Clean up Blocks+) |
+| `--grid <px>` | `40` | Grid snap size (`0` to disable) |
+| `--col-gap <px>` | `64` | Horizontal gap between columns |
+| `--row-gap <px>` | `48` | Vertical gap between scripts |
+| `--delete-orphans` | off | Remove orphaned top-level non-hat blocks |
+| `--delete-unused-procs` | off | Remove uncalled custom block definitions |
+| `--align-floating-comments` | off | Align unattached workspace comments into a column |
+
+## Interactive Layout Preview
+
+Find the script that responds to the space key. Select **Align scripts** to move all three stacks into a row, then toggle it off to compare the layouts.
+
+<FormatterDemo />

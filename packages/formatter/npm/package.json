@@ -1,0 +1,49 @@
+{
+  "name": "@spriteone/xyo-fmt",
+  "version": "0.0.0",
+  "description": "Fast Scratch/TurboWarp SB3 and project.json block formatter (N-API + WASM).",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/spriteone-dev/xyo-cpp.git",
+    "directory": "packages/formatter/npm"
+  },
+  "homepage": "https://github.com/spriteone-dev/xyo-cpp",
+  "bugs": {
+    "url": "https://github.com/spriteone-dev/xyo-cpp/issues"
+  },
+  "keywords": [
+    "scratch",
+    "turbowarp",
+    "sb3",
+    "formatter",
+    "wasm",
+    "napi",
+    "xyo"
+  ],
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "wasm/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "optionalDependencies": {
+    "@spriteone/xyo-fmt-linux-x64-gnu": "0.0.0",
+    "@spriteone/xyo-fmt-darwin-arm64": "0.0.0",
+    "@spriteone/xyo-fmt-darwin-x64": "0.0.0",
+    "@spriteone/xyo-fmt-win32-x64": "0.0.0"
+  }
+}

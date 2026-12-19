@@ -5,7 +5,7 @@ type SidebarEntry = StarlightRouteData['sidebar'][number]
 type SidebarLink = Extract<SidebarEntry, { type: 'link' }>
 
 function productOf(path: string): string {
-  return path.match(/(?:^|\/)(blocks|mir|vm)(?:\/|$)/)?.[1] ?? 'vm'
+  return path.match(/(?:^|\/)(blocks|editor|fmt|mir|optimizer|plus|vm)(?:\/|$)/)?.[1] ?? 'vm'
 }
 
 function filterEntries(entries: SidebarEntry[], product: string): SidebarEntry[] {

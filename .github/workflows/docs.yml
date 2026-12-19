@@ -12,6 +12,7 @@ on:
       - 'packages/xyo-cpp/web/llvm-jit/*.html'
       - 'packages/xyo-cpp/web/llvm-jit/package.json'
       - 'package.json'
+      - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - '.github/workflows/docs.yml'
   workflow_dispatch:

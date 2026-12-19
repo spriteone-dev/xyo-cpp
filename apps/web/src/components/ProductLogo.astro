@@ -5,11 +5,14 @@ interface Props {
 }
 const { kind, class: className = 'size-6' } = Astro.props;
 const files: Record<string, string> = {
+  plus: 'xyo-plus',
   editor: 'editor',
   cpp: 'vm',
   blocks: 'blocks',
+  mir: 'analyzer',
+  optimizer: 'optimizer',
   lint: 'lint',
-  fmt: 'xyo-fmt',
+  fmt: 'fmt',
   hikkaku: 'hikkaku',
   cloud: 'hikkaku-cloud',
 };

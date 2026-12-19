@@ -358,6 +358,19 @@ add_subdirectory("${XYO_MIR_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/xyo-mir")
 target_link_libraries(xyo PUBLIC xyo::mir)
 message(STATUS "xyo-mir: enabled (${XYO_MIR_DIR})")
 
+# --- xyo-optimizer: 独立静的 .sb3 オプティマイザ・ミニファイア（monorepo: packages/optimizer）---
+set(XYO_OPTIMIZER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../optimizer" CACHE PATH
+    "xyo-optimizer standalone C++20 library source directory")
+if(NOT EXISTS "${XYO_OPTIMIZER_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR "xyo-optimizer package not found at ${XYO_OPTIMIZER_DIR}")
+endif()
+set(XYO_OPTIMIZER_BUILD_CLI OFF CACHE BOOL "Build standalone xyo-optimizer CLI binary" FORCE)
+set(XYO_OPTIMIZER_BUILD_TESTS OFF CACHE BOOL "Build xyo-optimizer unit test suite" FORCE)
+set(XYO_OPTIMIZER_NO_EXCEPTIONS ON CACHE BOOL "Build xyo-optimizer with -fno-exceptions -fno-rtti" FORCE)
+add_subdirectory("${XYO_OPTIMIZER_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/optimizer")
+target_link_libraries(xyo PUBLIC xyo::optimizer)
+message(STATUS "xyo-optimizer: enabled (${XYO_OPTIMIZER_DIR})")
+
 # --- Project SAIKYO FP 解析ライブラリ（monorepo: packages/saikyo-fp）---
 # ヘッダオンリーだが例外を多用するため、-fno-exceptions の xyo 本体とは別に
 # -fexceptions 付きの静的ライブラリへ切り出す。呼び出しは
@@ -850,178 +863,14 @@ else()
   message(STATUS "font: bundled fonts missing — using system fonts")
 endif()
 
-# --- シェル ---
-if(XYO_BUILD_SHELL)
-  # Qt Quick ランチャー: Qt6 が見つかれば gui_qt.cpp（QML UI）を使う。
-  # 無ければ `xyo gui` は「Qt6 未導入」のスタブを返す。
-  # Qt は LGPL なので動的リンク（.dll/.so/.dylib）必須: XYO_STATIC の
-  # 完全静的ビルドでは探さず、共有ライブラリの Qt だけを使う。
-  set(XYO_QT_GUI OFF)
-  if(XYO_QT AND NOT EMSCRIPTEN AND NOT XYO_STATIC)
-    find_package(Qt6 QUIET COMPONENTS Quick Qml Gui)
-    if(Qt6_FOUND)
-      get_target_property(_xyo_qt_type Qt6::Core TYPE)
-      if(_xyo_qt_type STREQUAL "SHARED_LIBRARY")
-        set(XYO_QT_GUI ON)
-        message(STATUS "Qt6 Quick found (${Qt6_VERSION}): Qt Quick launcher enabled")
-      else()
-        message(STATUS "Qt6 found but ${_xyo_qt_type} (LGPL requires dynamic linking): 'xyo gui' launcher disabled")
-      endif()
-    else()
-      message(STATUS "Qt6 Quick not found: 'xyo gui' launcher disabled")
-    endif()
-  elseif(XYO_STATIC)
-    message(STATUS "XYO_STATIC: Qt Quick launcher disabled (LGPL requires dynamic linking)")
+# --- シェル（`xyo` コマンド本体は packages/plus へ独立移行）---
+if(XYO_BUILD_SHELL AND NOT TARGET xyo-cli)
+  set(XYO_PLUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../plus" CACHE PATH
+      "xyo-plus (xyo CLI & launcher) package directory")
+  if(NOT EXISTS "${XYO_PLUS_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "xyo-plus package not found at ${XYO_PLUS_DIR}")
   endif()
-  add_executable(xyo-cli src/shell/main.cpp src/shell/gui_qt.cpp
-                 src/shell/launcher_core.cpp src/shell/build_info.cpp
-                 src/shell/launcher.qrc
-                 src/shell/wasm_command.cpp)
-  target_link_libraries(xyo-cli PRIVATE xyo)
-  if(XYO_QT_GUI)
-    # gui_qt.cpp 内の Q_OBJECT クラスと qml/Launcher.qml リソース用。
-    set_target_properties(xyo-cli PROPERTIES AUTOMOC ON AUTORCC ON)
-    target_compile_definitions(xyo-cli PRIVATE XYO_HAVE_QT=1)
-    target_link_libraries(xyo-cli PRIVATE Qt6::Quick Qt6::Qml Qt6::Gui)
-  endif()
-  if(XYO_LINK_JEMALLOC)
-    # Keep the allocator in DT_NEEDED even when the executable has no direct
-    # unresolved malloc symbol (the core library may hide libc references).
-    # Flag ordering is significant: restore as-needed immediately afterward.
-    target_link_libraries(xyo-cli PRIVATE
-      "-Wl,--push-state,--no-as-needed"
-      "${XYO_JEMALLOC_LIBRARY}"
-      "-Wl,--pop-state")
-  endif()
-  # Native batched UI: no external UI framework, reuse SDL2 and stb.
-  if(SDL2_FOUND AND NOT EMSCRIPTEN)
-    target_sources(xyo-cli PRIVATE src/ui/draw.cpp src/ui/font.cpp)
-    if(EXISTS "${XYO_FONT_REGULAR}" AND EXISTS "${XYO_FONT_BOLD}")
-      target_sources(xyo-cli PRIVATE ${XYO_FONT_INC_DIR}/xyo_fonts.inc)
-      target_include_directories(xyo-cli PRIVATE ${XYO_FONT_INC_DIR})
-      target_compile_definitions(xyo-cli PRIVATE XYO_HAVE_EMBEDDED_FONT=1)
-      add_dependencies(xyo-cli xyo)   # xyo_fonts.inc は xyo ビルドが生成
-    endif()
-    # --- デフォルトプロジェクト（File→New。scratch-gui の default-project と同一）---
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/assets/default.sb3)
-      set(XYO_DEFPROJ_INC ${CMAKE_CURRENT_BINARY_DIR}/font_data/xyo_default_project.inc)
-      add_custom_command(
-        OUTPUT ${XYO_DEFPROJ_INC}
-        COMMAND ${CMAKE_COMMAND}
-                "-DXYO_EMBED_OUT=${XYO_DEFPROJ_INC}"
-                "-DXYO_EMBED_ARGS=xyoDefaultProject;${CMAKE_CURRENT_SOURCE_DIR}/assets/default.sb3"
-                -P ${XYO_EMBED_SCRIPT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/default.sb3 ${XYO_EMBED_SCRIPT}
-        VERBATIM)
-      target_sources(xyo-cli PRIVATE ${XYO_DEFPROJ_INC})
-      target_include_directories(xyo-cli PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/font_data)
-      target_compile_definitions(xyo-cli PRIVATE XYO_HAVE_DEFAULT_PROJECT=1)
-    endif()
-    endif()
-  set_target_properties(xyo-cli PROPERTIES OUTPUT_NAME xyo)
-  if(EMSCRIPTEN)
-    # WASM は 32bit 直線メモリ。大規模プロジェクト用にヒープ成長 +
-    # 深い再帰/JSON パース用にスタックを増量する。
-    target_link_options(xyo-cli PRIVATE
-      -sALLOW_MEMORY_GROWTH=1
-      -sSTACK_SIZE=5242880)
-    # XYO_WASM_ASYNCIFY: sleep/poll をサスペンド点にする（ブラウザの
-    #   'xyo play' メインループ用）。Node 実行でも有効化して検証できる。
-    # XYO_WASM_BROWSER: HTML シェル + MEMFS のブラウザ出力にする
-    #   （OFF = Node の headless CLI: NODERAWFS + EXIT_RUNTIME）。
-    option(XYO_WASM_ASYNCIFY "Emscripten: enable Asyncify (browser play)" OFF)
-    option(XYO_WASM_BROWSER "Emscripten: emit the browser HTML shell (play)" OFF)
-    option(XYO_WASM_ASSERTIONS "Emscripten: enable runtime assertions in browser shell" OFF)
-    # wasm SIMD128 is used by the host runtime's vectorized list scan and
-    # by generated modules' direct list scan. Disable for old engines.
-    option(XYO_WASM_SIMD128 "Emscripten: enable wasm SIMD128 runtime kernels" ON)
-    if(XYO_WASM_SIMD128)
-      target_compile_options(xyo PRIVATE -msimd128)
-    endif()
-    # XYO_WASM_JIT: 実行時 wasm 生成 JIT（Phase C）のブリッジを有効化する。
-    #   -sIMPORTED_MEMORY で JS 提供の WebAssembly.Memory を共有し、
-    #   -sMODULARIZE で createXyo(options) 形式にし、生成モジュールへ
-    #   memory とヘルパ（_xyo_wasm_h）を渡せるようにする。
-    option(XYO_WASM_JIT "Emscripten: enable the runtime wasm-module JIT bridge" OFF)
-    if(XYO_JIT AND (XYO_JIT_BACKEND STREQUAL "wasm" OR
-                    XYO_JIT_BACKEND STREQUAL "native"))
-      # wasm backend は専用 AST lowering、native backend は xyo dialect
-      # lowering を使うが、実行時に必要な動的 module bridge は共通。
-      set(XYO_WASM_JIT ON CACHE BOOL "Enable browser WASM module bridge" FORCE)
-      target_compile_definitions(xyo PRIVATE XYO_WASM_HOTSPOT=1)
-    endif()
-    if(XYO_WASM_JIT)
-      target_link_options(xyo-cli PRIVATE
-        -sIMPORTED_MEMORY=1
-        -sMODULARIZE=1
-        -sEXPORT_NAME=createXyo
-        -sMAXIMUM_MEMORY=2147483648
-        -sEXPORTED_FUNCTIONS=_main,_xyo_wasm_h,_xyo_wasm_now,_xyo_wasm_mod,_xyo_wasm_mathop,_xyo_wasm_letter_eq,_xyo_wasm_ascii_cache,_xyo_wasm_selftest,_xyo_full_aot_g,_xyo_webgpu_warmup)
-    endif()
-    if(XYO_WASM_ASYNCIFY)
-      target_link_options(xyo-cli PRIVATE -sASYNCIFY)
-    endif()
-    if(XYO_WASM_ASSERTIONS)
-      target_link_options(xyo-cli PRIVATE -sASSERTIONS=1)
-    endif()
-    if(XYO_WASM_BROWSER)
-      target_link_options(xyo-cli PRIVATE
-        -sENVIRONMENT=web
-        -sFORCE_FILESYSTEM=1
-        -sINVOKE_RUN=0
-        -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV
-        --shell-file ${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html)
-      set_target_properties(xyo-cli PROPERTIES SUFFIX ".html")
-      # シェル変更で再リンクされるように依存を明示（emcc は追跡しない）
-      set_property(TARGET xyo-cli APPEND PROPERTY
-        LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html)
-    else()
-      # headless CLI（Node）: NODERAWFS で実ファイルを読み、main 復帰で終了。
-      target_link_options(xyo-cli PRIVATE
-        -sEXIT_RUNTIME=1
-        -sNODERAWFS=1
-        -sENVIRONMENT=node)
-    endif()
-  endif()
-endif()
-
-# Local end-to-end WASM HotSpot validation: available with tests=OFF.
-# The real Emscripten output is run under Node, using the interpreter as oracle.
-if(EMSCRIPTEN AND XYO_JIT AND XYO_JIT_BACKEND STREQUAL "wasm" AND
-   TARGET xyo-cli AND NOT XYO_WASM_BROWSER)
-  find_package(Python3 QUIET COMPONENTS Interpreter)
-  find_program(XYO_WASM_HOT_NODE node)
-  if(Python3_Interpreter_FOUND AND XYO_WASM_HOT_NODE)
-    add_custom_target(check-wasm-hotspot
-      COMMAND "${Python3_EXECUTABLE}"
-              "${CMAKE_CURRENT_SOURCE_DIR}/tests/differential/wasm_hotspot_integration.py"
-              "$<TARGET_FILE:xyo-cli>" --out "${CMAKE_CURRENT_BINARY_DIR}"
-              --node "${XYO_WASM_HOT_NODE}"
-      COMMAND "${Python3_EXECUTABLE}"
-              "${CMAKE_CURRENT_SOURCE_DIR}/tests/differential/wasm_compat_fuzz.py"
-              "$<TARGET_FILE:xyo-cli>" --out "${CMAKE_CURRENT_BINARY_DIR}"
-              --cases 32
-      DEPENDS xyo-cli
-      USES_TERMINAL
-      VERBATIM)
-    # Cross-backend LLVM<->WASM compatibility sweep. Needs a native LLVM
-    # build of the same source tree to compare against:
-    #   cmake -DXYO_NATIVE_LLVM_XYO=/path/to/native/xyo ...
-    #   cmake --build <build> --target check-wasm-compat
-    # The Binaryen addon is optional; without it Binaryen-only suites SKIP.
-    set(XYO_NATIVE_LLVM_XYO "" CACHE FILEPATH
-        "Native LLVM xyo binary used by check-wasm-compat")
-    add_custom_target(check-wasm-compat
-      COMMAND "${Python3_EXECUTABLE}"
-              "${CMAKE_CURRENT_SOURCE_DIR}/tests/differential/llvm_wasm_compat_sweep.py"
-              "$<TARGET_FILE:xyo-cli>"
-              --llvm "${XYO_NATIVE_LLVM_XYO}"
-              --addon "${CMAKE_CURRENT_BINARY_DIR}/binaryen-host.node"
-              --out "${CMAKE_CURRENT_BINARY_DIR}/compat-sweep"
-      DEPENDS xyo-cli
-      USES_TERMINAL
-      VERBATIM)
-  endif()
+  add_subdirectory("${XYO_PLUS_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/plus")
 endif()
 
 # --- 静的リンク ---

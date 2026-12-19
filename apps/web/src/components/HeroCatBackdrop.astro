@@ -1,0 +1,145 @@
+---
+const blocks = [
+  { x: 64, y: 42, rot: -26, scale: 0.92, color: '#4C97FF', stroke: '#3373CC', kind: 'stack' },
+  { x: 185, y: 26, rot: 18, scale: 0.85, color: '#FFAB19', stroke: '#CF8B17', kind: 'hat' },
+  { x: 332, y: 34, rot: -14, scale: 1.0, color: '#9966FF', stroke: '#774DCB', kind: 'stack' },
+  { x: 470, y: 52, rot: 29, scale: 0.88, color: '#59C059', stroke: '#389438', kind: 'reporter' },
+  { x: 565, y: 24, rot: -35, scale: 0.78, color: '#CF63CF', stroke: '#BD42BD', kind: 'stack' },
+  { x: 32, y: 145, rot: 34, scale: 0.8, color: '#FFBF00', stroke: '#CC9900', kind: 'hat' },
+  { x: 142, y: 118, rot: -18, scale: 0.95, color: '#5CB1D6', stroke: '#2E8EB8', kind: 'boolean' },
+  { x: 438, y: 118, rot: -22, scale: 0.96, color: '#4C97FF', stroke: '#3373CC', kind: 'stack' },
+  { x: 560, y: 128, rot: 24, scale: 0.9, color: '#FF8C1A', stroke: '#DB6E00', kind: 'stack' },
+  { x: 625, y: 74, rot: 46, scale: 0.74, color: '#9966FF', stroke: '#774DCB', kind: 'reporter' },
+  { x: 24, y: 256, rot: -38, scale: 0.76, color: '#59C059', stroke: '#389438', kind: 'reporter' },
+  { x: 598, y: 222, rot: -16, scale: 0.92, color: '#FFAB19', stroke: '#CF8B17', kind: 'stack' },
+  { x: 642, y: 318, rot: 32, scale: 0.82, color: '#5CB1D6', stroke: '#2E8EB8', kind: 'boolean' },
+  { x: 36, y: 372, rot: 22, scale: 0.84, color: '#CF63CF', stroke: '#BD42BD', kind: 'stack' },
+  { x: 584, y: 412, rot: -28, scale: 0.9, color: '#4C97FF', stroke: '#3373CC', kind: 'stack' },
+  { x: 648, y: 495, rot: 19, scale: 0.78, color: '#FFBF00', stroke: '#CC9900', kind: 'hat' },
+  { x: 48, y: 486, rot: -21, scale: 0.88, color: '#9966FF', stroke: '#774DCB', kind: 'stack' },
+  { x: 168, y: 548, rot: 15, scale: 0.82, color: '#FF8C1A', stroke: '#DB6E00', kind: 'reporter' },
+  { x: 324, y: 562, rot: -12, scale: 0.9, color: '#59C059', stroke: '#389438', kind: 'boolean' },
+  { x: 486, y: 544, rot: 27, scale: 0.94, color: '#CF63CF', stroke: '#BD42BD', kind: 'stack' },
+  { x: 608, y: 568, rot: -32, scale: 0.8, color: '#4C97FF', stroke: '#3373CC', kind: 'stack' },
+  { x: 274, y: 92, rot: 11, scale: 0.86, color: '#FF6680', stroke: '#FF3355', kind: 'stack' },
+];
+---
+
+<div class="pointer-events-none absolute inset-0 overflow-hidden select-none" aria-hidden="true">
+  <div class="absolute inset-0 bg-[linear-gradient(#77728f_1px,transparent_1px),linear-gradient(90deg,#77728f_1px,transparent_1px)] bg-size-[48px_48px] opacity-[.13] [mask-image:radial-gradient(circle,#000,transparent_78%)]"></div>
+
+  <svg
+    viewBox="0 0 720 640"
+    preserveAspectRatio="xMidYMid slice"
+    class="h-full w-full"
+  >
+    <defs>
+      <radialGradient id="cat-glow" cx="42%" cy="32%" r="52%">
+        <stop offset="0%" stop-color="#ad99ff" stop-opacity="0.28" />
+        <stop offset="55%" stop-color="#ff66b2" stop-opacity="0.1" />
+        <stop offset="100%" stop-color="#15151b" stop-opacity="0" />
+      </radialGradient>
+      <linearGradient id="paw-fur" x1="0%" y1="100%" x2="85%" y2="0%">
+        <stop offset="0%" stop-color="#2c263f" />
+        <stop offset="48%" stop-color="#4e436e" />
+        <stop offset="100%" stop-color="#e9e2ff" />
+      </linearGradient>
+      <linearGradient id="paw-pad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#ff9ec8" />
+        <stop offset="100%" stop-color="#f05fa0" />
+      </linearGradient>
+      <filter id="block-shadow" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#07070c" flood-opacity="0.45" />
+      </filter>
+    </defs>
+
+    <rect width="720" height="640" fill="url(#cat-glow)" />
+
+    <!-- Motion swipe arcs behind the paw -->
+    <g fill="none" stroke-linecap="round" opacity="0.42">
+      <path d="M 110 315 Q 250 140 505 88" stroke="#ad99ff" stroke-width="5" stroke-dasharray="18 14" />
+      <path d="M 160 365 Q 325 185 595 148" stroke="#f48ab9" stroke-width="3.5" stroke-dasharray="12 16" />
+      <path d="M 215 410 Q 395 255 640 245" stroke="#83e7de" stroke-width="3" stroke-dasharray="10 18" />
+      <path d="M 92 225 Q 210 92 388 44" stroke="#d3c7ff" stroke-width="2.5" stroke-dasharray="8 14" />
+    </g>
+
+    <!-- Cat paw swiping from bottom-left across the workspace -->
+    <g transform="translate(-38, 128) rotate(-14 256 256) scale(0.92)" opacity="0.92">
+      <path
+        fill="url(#paw-fur)"
+        stroke="#c9bcff"
+        stroke-opacity="0.35"
+        stroke-width="6"
+        d="M424.2 118.8C433.9 119.9 443.1 120.8 452.1 125.2C479 138.5 485.2 171.7 475.5 197.9C472.5 206 467.5 213.2 463.1 220.5C475.7 238.8 480.3 253.6 470.9 275.2C456.4 308.6 429.5 317.4 399.6 332.4C386.2 339.1 372.9 347 361.1 356.4C331.2 380.2 311.9 410.7 296.2 445H32.2C33.8 441.8 34.9 437.2 36.6 433.6C59.3 386.8 85.4 341.7 113.8 298.3C134.3 266.8 158.5 237.9 178.3 206C194.6 179.9 202.3 149.7 217.9 123.3C233.4 97.2 264.8 68.1 297.7 79.7C303.9 81.9 309.1 86.3 314.2 89.8C322.5 84 330.2 78 339.4 73.7C364.6 62.1 399.5 65.2 415.4 90.6C421 99.5 422.3 108.8 424.2 118.8Z"
+      />
+      <g fill="url(#paw-pad)">
+        <path d="M315.5 191.4C305.9 191.5 297.9 196.1 288.7 198.4C277.9 201.2 266.6 198.5 255.8 200.9C234.1 205.7 221.1 229.8 234.4 249.3C243.2 262.4 257.8 262.9 270.5 269.8C282 276 287.1 286.1 293.7 296.7C297.4 302.5 301.6 308 307.6 311.7C322.5 320.9 343.1 314.8 351.4 299.6C359 285.6 353 272.6 352.6 258.1L355.5 232.5C355.7 210.2 338.2 191.2 315.5 191.4Z" />
+        <path d="M280.3 112C252.3 111 232.9 169.3 266.9 172.9C298.9 176.3 310.6 113.1 280.3 112Z" />
+        <path d="M366.3 104.6C332.2 104.3 306.8 164.4 346.2 168.8C366.3 171 381.3 149.5 384.5 132C386.8 118.9 381.5 104.7 366.3 104.6Z" />
+        <path d="M423.3 157.3C407.9 157 387.6 169.7 381.6 184C375.4 198.6 383.7 215.3 400 217C418.1 219 435.2 202 441.2 186.3C446.8 171.7 440.1 157.7 423.3 157.3Z" />
+        <path d="M420.2 240.2C407.6 240.2 393.1 245.8 386.7 257.3C378.8 271.5 389.1 287.6 404.8 287.9C435.8 288.6 461.9 240.3 420.2 240.2Z" />
+      </g>
+    </g>
+
+    <!-- Scattered flying Scratch blocks -->
+    <g filter="url(#block-shadow)">
+      {blocks.map((block) => (
+        <g transform={`translate(${block.x}, ${block.y}) rotate(${block.rot}) scale(${block.scale})`} opacity="0.88">
+          {block.kind === 'stack' && (
+            <>
+              <path
+                d="M0 6 A6 6 0 0 1 6 0 H18 L24 6 H38 L44 0 H112 A6 6 0 0 1 118 6 V30 A6 6 0 0 1 112 36 H44 L38 42 H24 L18 36 H6 A6 6 0 0 1 0 30 Z"
+                fill={block.color}
+                stroke={block.stroke}
+                stroke-width="2"
+              />
+              <rect x="14" y="13" width="38" height="8" rx="4" fill="#ffffff" fill-opacity="0.32" />
+              <rect x="58" y="10" width="28" height="14" rx="7" fill="#ffffff" fill-opacity="0.88" />
+              <rect x="92" y="13" width="16" height="8" rx="4" fill="#ffffff" fill-opacity="0.28" />
+            </>
+          )}
+          {block.kind === 'hat' && (
+            <>
+              <path
+                d="M0 16 C18 -4 52 -4 72 16 H118 A6 6 0 0 1 124 22 V40 A6 6 0 0 1 118 46 H44 L38 52 H24 L18 46 H6 A6 6 0 0 1 0 40 Z"
+                fill={block.color}
+                stroke={block.stroke}
+                stroke-width="2"
+              />
+              <rect x="14" y="25" width="54" height="8" rx="4" fill="#ffffff" fill-opacity="0.35" />
+              <circle cx="94" cy="29" r="7" fill="#ffffff" fill-opacity="0.85" />
+            </>
+          )}
+          {block.kind === 'reporter' && (
+            <>
+              <rect
+                x="0"
+                y="0"
+                width="98"
+                height="30"
+                rx="15"
+                fill={block.color}
+                stroke={block.stroke}
+                stroke-width="2"
+              />
+              <rect x="14" y="11" width="34" height="8" rx="4" fill="#ffffff" fill-opacity="0.35" />
+              <rect x="54" y="8" width="30" height="14" rx="7" fill="#ffffff" fill-opacity="0.88" />
+            </>
+          )}
+          {block.kind === 'boolean' && (
+            <>
+              <polygon
+                points="15,0 91,0 106,15 91,30 15,30 0,15"
+                fill={block.color}
+                stroke={block.stroke}
+                stroke-width="2"
+              />
+              <rect x="24" y="11" width="32" height="8" rx="4" fill="#ffffff" fill-opacity="0.35" />
+              <rect x="62" y="9" width="22" height="12" rx="6" fill="#ffffff" fill-opacity="0.85" />
+            </>
+          )}
+        </g>
+      ))}
+    </g>
+  </svg>
+</div>

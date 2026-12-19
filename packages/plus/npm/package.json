@@ -1,0 +1,52 @@
+{
+  "name": "@spriteone/xyo",
+  "version": "0.0.0",
+  "description": "The unified xyo command — Scratch/TurboWarp runtime, IR analysis, static optimizer, and AOT compiler.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/spriteone-dev/xyo-cpp.git",
+    "directory": "packages/plus/npm"
+  },
+  "homepage": "https://github.com/spriteone-dev/xyo-cpp",
+  "bugs": {
+    "url": "https://github.com/spriteone-dev/xyo-cpp/issues"
+  },
+  "keywords": [
+    "scratch",
+    "turbowarp",
+    "sb3",
+    "jit",
+    "llvm",
+    "runtime",
+    "xyo"
+  ],
+  "bin": {
+    "xyo": "./bin/xyo.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    }
+  },
+  "files": [
+    "bin/",
+    "index.mjs",
+    "index.d.ts",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "optionalDependencies": {
+    "@spriteone/xyo-linux-x64-gnu": "0.0.0",
+    "@spriteone/xyo-darwin-arm64": "0.0.0",
+    "@spriteone/xyo-darwin-x64": "0.0.0",
+    "@spriteone/xyo-win32-x64": "0.0.0"
+  }
+}

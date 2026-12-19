@@ -1,0 +1,30 @@
+---
+const scripts = [
+  ['when clicked', 'say Hello!'],
+  ['when space pressed', 'move 10 steps', 'turn 15 degrees'],
+  ['when I receive go', 'show'],
+]
+---
+<div class="demo">
+  <label><input type="checkbox" /> Align scripts</label>
+  <div class="workspace">
+    {scripts.map(([event, ...actions]) => (
+      <div class="stack">
+        <strong>{event}</strong>
+        {actions.map(action => <span>{action}</span>)}
+      </div>
+    ))}
+  </div>
+</div>
+<style>
+  .demo label { display: flex; align-items: center; gap: .5rem; cursor: pointer; }
+  .workspace { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4%; padding: 5% 5% 5rem; min-height: 17rem; background: radial-gradient(#ffffff25 1px, transparent 1px) 0 0 / 16px 16px #181821; border-radius: .75rem; }
+  .workspace .stack { margin: 0; font: 600 clamp(.7rem, 1.6vw, .9rem)/1.3 system-ui; }
+  .stack > * { display: block; margin: 0; padding: .55em; border-radius: .4em; background: #245ebb; color: white; }
+  .stack strong { background: #ffc348; color: #352200; border-radius: 1em 1em .4em .4em; }
+  .stack:first-child { transform: translate(-8%, 4rem); }
+  .stack:nth-child(2) { transform: translate(0, .5rem); }
+  .stack:last-child { transform: translate(8%, 3rem); }
+  .demo:has(input:checked) .stack { transform: none; }
+  @media (prefers-reduced-motion: no-preference) { .stack { transition: transform .3s ease; } }
+</style>

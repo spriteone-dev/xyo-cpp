@@ -1,27 +1,27 @@
 ---
 import '../styles/global.css';
+import { menuProducts } from '../data/menu-products';
 import Header from '../components/Header.astro';
 import ProductVisual from '../components/ProductVisual.astro';
 import ProductLogo from '../components/ProductLogo.astro';
 import XystheisWord from '../components/XystheisWord.astro';
+import HeroCatBackdrop from '../components/HeroCatBackdrop.astro';
+import HeroBenchmark from '../components/HeroBenchmark.astro';
 
-const layers = [
-  { name: 'create', caption: 'Make an idea tangible', symbol: '✳', color: 'text-[#f48ab9]', top: 'top-[10px] z-30 bg-[linear-gradient(145deg,#bba9ff,#7558ca)]' },
-  { name: 'connect', caption: 'Build on what exists', symbol: '⌁', color: 'text-[#b39bff]', top: 'top-[122px] z-20 bg-[linear-gradient(145deg,#ff86b8,#bd4b85)]' },
-  { name: 'share', caption: 'Let it grow', symbol: '↗', color: 'text-[#83e7de]', top: 'top-[235px] z-10 bg-[linear-gradient(145deg,#74eddf,#268e9d)]' },
-];
 const products: { id: string; name: string; title: string; description: string; kind: string; href?: string; github?: string; website?: string; comingSoon?: boolean }[] = [
-  { id: 'xyo-editor', name: 'xyo-editor', title: 'The next-generation editor', description: 'A new space for your next idea. Bring your Scratch projects to life, one block at a time.', kind: 'editor', github: 'https://github.com/pnsk-lab/xyo-editor' },
+  { id: 'xyo-plus', name: 'xyo+', title: 'The Scratch toolchain', description: 'The unified xyo CLI and launcher from packages/plus. Run Scratch projects from the terminal, or launch them in the desktop app.', kind: 'plus', href: '/plus' },
+  { id: 'xyo-editor', name: 'xyo-editor', title: 'The next-generation editor', description: 'A new space for your next idea. Bring your Scratch projects to life, one block at a time.', kind: 'editor', href: '/editor', github: 'https://github.com/spriteone-dev/xyo-cpp/tree/main/packages/editor' },
   { id: 'xyo-cpp', name: 'xyo-cpp', title: 'The fastest VM in Scratch', description: 'Keep your ideas moving. A virtual machine built around one thing: making Scratch run faster.', kind: 'cpp', href: '/vm', github: 'https://github.com/pnsk-lab/xyo-cpp' },
   { id: 'xyo-blocks', name: 'xyo-blocks', title: 'The Fastest Renderer of Blocks', description: 'Render thousands of Scratch blocks without missing a frame. Built from the ground up for crisp visuals and instant interaction.', kind: 'blocks', href: '/blocks' },
+  { id: 'xyo-mir', name: 'xyo-mir', title: 'Inside a Scratch script', description: 'Turn Scratch blocks into an intermediate representation. Trace control flow, inspect variable access, and see how scripts depend on each other.', kind: 'mir', href: '/mir/' },
+  { id: 'xyo-optimizer', name: 'xyo-optimizer', title: 'Smaller Scratch projects', description: 'Trim unused assets and compact your scripts. Share a smaller .sb3 that still opens in Scratch.', kind: 'optimizer', href: '/optimizer/' },
   { id: 'xyo-lint', name: 'xyo-lint', title: 'The linter for Scratch', description: 'See your projects more clearly. Find the little things that stand between your blocks and your intent.', kind: 'lint', comingSoon: true },
-  { id: 'xyo-fmt', name: 'xyo-fmt', title: 'The blazing fast Scratch formatter', description: 'Make room for clarity. Bring a little more order to your Scratch projects, without slowing down.', kind: 'fmt', comingSoon: true },
+  { id: 'xyo-fmt', name: 'xyo-fmt', title: 'Tidy up your Scratch workspace', description: 'Blazing-fast C++20 Scratch .sb3 formatter compatible with TurboWarp Clean up Blocks+.', kind: 'fmt', href: '/formatter/' },
   { id: 'hikkaku', name: 'Hikkaku', title: 'The Scratch Compiler for AI', description: 'Connect AI and Scratch. Turn generated ideas into projects you can open, explore, and make your own.', kind: 'hikkaku', github: 'https://github.com/pnsk-lab/hikkaku', website: 'https://pnsk-lab.github.io/hikkaku' },
   { id: 'hikkaku-cloud', name: 'Hikkaku Cloud', title: 'The AI-powered Scratch Community', description: 'A place for ideas to meet. Create with AI, share what you make, and discover what comes next together.', kind: 'cloud', comingSoon: true },
 ];
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#9ff7ec]';
-const wordmark = 'whitespace-nowrap text-[32px] leading-none font-[850] tracking-[-.09em]';
-const mark = 'ml-[6px] align-top text-[18px] tracking-normal text-[#a98cff]';
+const homeProduct = menuProducts.find(product => product.id === 'xyo')!;
 const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rounded-lg border border-[#42414b] px-[17px] py-[14px] text-sm font-semibold transition-[transform,border-color,background] duration-200 hover:-translate-y-0.5 hover:border-[#ad99ff] motion-reduce:transition-none';
 ---
 <!doctype html>
@@ -46,13 +46,9 @@ const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rou
               <a class={`${button} bg-[#1a1a22] ${focus}`} href="#about">What is xyo? <span aria-hidden="true">↓</span></a>
             </div>
           </div>
-          <div class="relative grid place-items-center overflow-hidden border-l border-[#35343e] bg-[radial-gradient(circle_at_50%_45%,#262039_0%,#1a1824_28%,#15151b_67%)] max-[850px]:min-h-[540px] max-[680px]:min-h-[440px] max-[680px]:border-t max-[680px]:border-l-0" aria-label="Three connected creative blocks labeled create, connect, and share" role="img">
-            <div class="absolute inset-0 bg-[linear-gradient(#77728f_1px,transparent_1px),linear-gradient(90deg,#77728f_1px,transparent_1px)] bg-size-[48px_48px] opacity-[.17] [mask-image:radial-gradient(circle,#000,transparent_72%)]"></div>
-            <div class="absolute h-[520px] w-[520px] rotate-[-18deg] scale-y-[.58] rounded-full border border-[#5e526b] opacity-[.26]"></div>
-            <div class="absolute h-[680px] w-[680px] rotate-[22deg] scale-y-[.58] rounded-full border border-[#5e526b] opacity-[.26]"></div>
-            <div class="relative h-[390px] w-[360px] rotate-[-28deg] skew-x-[6deg] skew-y-[5deg] [filter:drop-shadow(35px_50px_30px_#09090d)] max-[850px]:scale-75 max-[680px]:scale-[.73]">
-              {layers.map((layer) => <div class={`absolute left-[33px] flex h-[150px] w-[290px] -skew-x-[8deg] items-center justify-between rounded-[24px] px-[35px] text-[27px] font-[650] tracking-[-.04em] text-white [box-shadow:inset_0_1px_2px_#ffffff55,0_15px_0_#101018,0_19px_2px_#393141,0_30px_30px_#08080d] ${layer.top}`}><span class="text-[57px] leading-none font-normal">{layer.symbol}</span><span>{layer.name}</span></div>)}
-            </div>
+          <div class="relative grid place-items-center overflow-hidden border-l border-[#35343e] bg-[radial-gradient(circle_at_50%_45%,#262039_0%,#1a1824_28%,#15151b_67%)] max-[850px]:min-h-[540px] max-[680px]:min-h-[440px] max-[680px]:border-t max-[680px]:border-l-0">
+            <HeroCatBackdrop />
+            <HeroBenchmark />
           </div>
         </section>
         <section class="border-b border-[#35343e] px-6 py-20 text-center min-[850px]:py-28" id="ecosystem" aria-labelledby="statement-title">
@@ -88,7 +84,14 @@ const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rou
           </div>
         </section>
       </main>
-      <footer class="flex h-[110px] items-center justify-between px-10 text-xs text-[#aaa7b2] max-[680px]:gap-[15px] max-[680px]:px-6"><a class={`${wordmark} text-[27px] text-[#f6f5f8] ${focus}`} href="#top">xyo<span class={`${mark} text-[15px]`}>✳</span></a><span class="max-[680px]:hidden">The <XystheisWord variant="inline" /> Scratch Ecosystem</span><a class={focus} href="#top">Back to top ↑</a></footer>
+      <footer class="flex h-[110px] items-center justify-between px-10 text-xs text-[#aaa7b2] max-[680px]:gap-[15px] max-[680px]:px-6">
+        <a class={`inline-flex items-center gap-2 text-[27px] leading-none font-[850] tracking-[-.09em] text-[#f6f5f8] ${focus}`} href="#top">
+          <img src={`/logos/${homeProduct.logo}.svg`} width="28" height="28" alt="" class:list={[homeProduct.mono && 'brightness-0 invert']} />
+          {homeProduct.label}
+        </a>
+        <span class="max-[680px]:hidden">The <XystheisWord variant="inline" /> Scratch Ecosystem</span>
+        <a class={focus} href="#top">Back to top ↑</a>
+      </footer>
     </div>
     <script>
       const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-product-section]'));
