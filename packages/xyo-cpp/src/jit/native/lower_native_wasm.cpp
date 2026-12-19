@@ -842,6 +842,137 @@ private:
         c().localGet(result);
     }
 
+    // SStr は表現（flat/rope/append）に関係なく先頭に論理 length を持つ。
+    // 文字列なら host を呼ばず直接読み、数値などの coercion が必要な入力
+    // だけ既存の厳密な host strlen へ落とす。
+    void emitStringLength(const Value& v) {
+        const uint32_t bits = nextLocal(wasm::ValType::I64);
+        const uint32_t ptr = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+        emitTagged(v);
+        c().localSet(bits);
+        c().f64Const(0.0);
+        c().localSet(result);
+        c().localGet(bits);
+        c().i64Const(static_cast<int64_t>(val::kEmptyStr));
+        c().i64Ne();
+        c().if_();
+        c().localGet(bits);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        c().localGet(bits);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(ptr);
+        c().localGet(ptr);
+        c().i32Load(2, 0);
+        c().f64ConvertI32U();
+        c().localSet(result);
+        c().else_();
+        c().localGet(bits);
+        c().localSet(bitsLocal_);
+        c().localGet(0);
+        c().localGet(bitsLocal_);
+        c().i64Store(3, scratchOffset());
+        hostCall(16);
+        c().localGet(0);
+        c().f64Load(3, scratchOffset());
+        c().localSet(result);
+        c().end();
+        c().end();
+        c().localGet(result);
+    }
+
+    // letterof の結果は空文字列か 1 文字文字列に限定される。ES/Scratch
+    // numeric grammar では 1 文字で数値になるのは ASCII digit だけなので、
+    // 通常のタグ cascade や host parse を使わず char16 から直接返せる。
+    void emitLetterOfNumber(const Value& v) {
+        constexpr uint32_t kStrBodyOffset = 48;
+        const uint32_t bits = nextLocal(wasm::ValType::I64);
+        const uint32_t ptr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t flags = nextLocal(wasm::ValType::I32);
+        const uint32_t ch = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+        emitTagged(v);
+        c().localSet(bits);
+        c().f64Const(0.0);
+        c().localSet(result);
+
+        c().localGet(bits);
+        c().i64Const(static_cast<int64_t>(val::kEmptyStr));
+        c().i64Ne();
+        c().if_();
+        c().localGet(bits);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        c().localGet(bits);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(ptr);
+        c().localGet(ptr);
+        c().i32Load(2, 0);
+        c().localSet(length);
+        c().localGet(length);
+        c().i32Const(1);
+        c().i32Eq();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Load(2, 28);
+        c().localSet(flags);
+        c().localGet(flags);
+        c().i32Const(static_cast<int32_t>(
+            SStr::kConsFlag | SStr::kAppendFlag));
+        c().i32And();
+        c().i32Eqz();
+        c().if_();
+        c().localGet(flags);
+        c().i32Const(static_cast<int32_t>(SStr::kLatin1Flag));
+        c().i32And();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Load8U(0, kStrBodyOffset);
+        c().localSet(ch);
+        c().else_();
+        c().localGet(ptr);
+        c().i32Load16U(1, kStrBodyOffset);
+        c().localSet(ch);
+        c().end();
+        c().localGet(ch);
+        c().i32Const(48);
+        c().i32GeU();
+        c().localGet(ch);
+        c().i32Const(57);
+        c().i32LeU();
+        c().i32And();
+        c().if_();
+        c().localGet(ch);
+        c().i32Const(48);
+        c().i32Sub();
+        c().f64ConvertI32S();
+        c().localSet(result);
+        c().end();
+        c().else_();
+        // letterof は常に leaf を返すが、将来の表現変更でも誤変換しない。
+        c().localGet(bits);
+        c().localSet(bitsLocal_);
+        emitImmediateToNumber();
+        c().localSet(result);
+        c().end();
+        c().end();
+        c().end();
+        c().end();
+        c().localGet(result);
+    }
+
     // Value を Scratch ToNumber した f64 を返す。
     void emitNumber(const Value& v) {
         if (!error_.empty()) {
@@ -881,6 +1012,10 @@ private:
         if (constBits(v, &bits)) {
             const xyo::Value constant{bits};
             c().f64Const(cast::toNumber(constant));
+            return;
+        }
+        if (v.op && v.op->name == "xyo.letterof") {
+            emitLetterOfNumber(v);
             return;
         }
         if (v.op && v.op->name == "xyo.getvar") {
@@ -1232,6 +1367,105 @@ private:
         c().i64LeS();
     }
 
+    // Direct equality against a nonnumeric one-character constant. Dispatcher
+    // chains often store one letter in a variable; without this flat-string
+    // fast path every arm crosses into the host comparator. Composite strings
+    // and coercible non-strings keep the exact host comparison.
+    bool emitSingleCharEqFast(const Op& op, uint32_t leftBits,
+                              uint32_t rightBits) {
+        auto oneChar = [&](const Value& v, int32_t* ch) -> bool {
+            uint64_t bits = 0;
+            if (!constBits(v, &bits)) return false;
+            const xyo::Value constant{bits};
+            if (!constant.isString()) return false;
+            const SStr* str = constant.asStrPtr();
+            if (!str || str->len != 1) return false;
+            *ch = static_cast<int32_t>(str->unitAt(0));
+            return true;
+        };
+        int32_t punctuation = 0;
+        int constantSide = -1;
+        for (int side = 0; side < 2; ++side) {
+            int32_t ch = 0;
+            if (!oneChar(op.operands[side], &ch)) continue;
+            uint64_t constantBits = 0;
+            if (!constBits(op.operands[side], &constantBits)) continue;
+            double numeric = 0.0;
+            if (cast::numericCompareOperand(
+                    xyo::Value{constantBits}, numeric))
+                continue;
+            punctuation = ch;
+            constantSide = side;
+            break;
+        }
+        if (constantSide < 0) return false;
+
+        constexpr uint32_t kStrFlagsOffset = 28;
+        constexpr uint32_t kStrBodyOffset = 48;
+        constexpr uint32_t kCompositeMask =
+            SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
+        const uint32_t otherBits =
+            constantSide == 0 ? rightBits : leftBits;
+        const uint32_t ptr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t flags = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::I32);
+
+        auto hostCompare = [&] {
+            storeScratchBits(0, leftBits);
+            storeScratchBits(1, rightBits);
+            hostCall(17, 2);
+            loadScratchF64();
+            c().f64Const(0.0);
+            c().f64Ne();
+            c().localSet(result);
+        };
+
+        c().localGet(otherBits);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        c().localGet(otherBits);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(ptr);
+        c().localGet(ptr);
+        c().i32Load(2, 0);
+        c().localSet(length);
+        c().localGet(ptr);
+        c().i32Load(2, kStrFlagsOffset);
+        c().localSet(flags);
+        c().localGet(flags);
+        c().i32Const(static_cast<int32_t>(kCompositeMask));
+        c().i32And();
+        c().i32Eqz();
+        c().if_();
+        c().localGet(length);
+        c().i32Const(1);
+        c().i32Eq();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Load16U(1, kStrBodyOffset);
+        c().i32Const(punctuation);
+        c().i32Eq();
+        c().localSet(result);
+        c().else_();
+        c().i32Const(0);
+        c().localSet(result);
+        c().end();
+        c().else_();
+        hostCompare();
+        c().end();
+        c().else_();
+        hostCompare();
+        c().end();
+        c().localGet(result);
+        return true;
+    }
+
     void emitCompare(const Op& op) {
         int32_t mode = 0;
         if (op.name == "xyo.gt") mode = 1;
@@ -1251,6 +1485,8 @@ private:
         c().localSet(leftBits);
         emitTagged(op.operands[1]);
         c().localSet(rightBits);
+        if (mode == 2 && emitSingleCharEqFast(op, leftBits, rightBits))
+            return;
 
         // Scratch literal shadows are often strings such as "2". They are
         // not numeric NaN-box bits, but Cast.compare still treats a numeric
@@ -1647,17 +1883,17 @@ private:
             c().i32Const(0);
             return;
         }
+        auto oneChar = [&](const Value& v, int32_t* ch) -> bool {
+            uint64_t bits = 0;
+            if (!constBits(v, &bits)) return false;
+            const xyo::Value constant{bits};
+            if (!constant.isString()) return false;
+            const SStr* str = constant.asStrPtr();
+            if (!str || str->len != 1) return false;
+            *ch = static_cast<int32_t>(str->unitAt(0));
+            return true;
+        };
         if (pred == 4) {
-            auto oneChar = [&](const Value& v, int32_t* ch) -> bool {
-                uint64_t bits = 0;
-                if (!constBits(v, &bits)) return false;
-                const xyo::Value constant{bits};
-                if (!constant.isString()) return false;
-                const SStr* str = constant.asStrPtr();
-                if (!str || str->len != 1) return false;
-                *ch = static_cast<int32_t>(str->unitAt(0));
-                return true;
-            };
             bool emitted = false;
             for (int side = 0; side < 2 && !emitted; ++side) {
                 const Value& letterResult = op.operands[side];
@@ -1684,6 +1920,10 @@ private:
         c().localSet(leftBits);
         emitTagged(op.operands[1]);
         c().localSet(rightBits);
+
+        if (pred == 4 && emitSingleCharEqFast(op, leftBits, rightBits))
+            return;
+
         emitNumber(op.operands[2]);
         c().localSet(leftNum);
         emitNumber(op.operands[3]);
@@ -3806,15 +4046,7 @@ private:
                 fail(op, "strlen needs one operand");
                 c().i64Const(0);
             } else {
-                const uint32_t scratch = scratchOffset();
-                emitTagged(op.operands[0]);
-                c().localSet(bitsLocal_);
-                c().localGet(0);
-                c().localGet(bitsLocal_);
-                c().i64Store(3, scratch);
-                hostCall(16);
-                c().localGet(0);
-                c().f64Load(3, scratch);
+                emitStringLength(op.operands[0]);
                 canonicalBoxedFromF64();
             }
             storeResult(op.result(0));
