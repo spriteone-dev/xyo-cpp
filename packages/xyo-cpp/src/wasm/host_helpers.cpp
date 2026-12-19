@@ -53,6 +53,16 @@ extern "C" double xyo_wasm_mod(double lhs, double rhs) {
 extern "C" double xyo_wasm_mathop(int32_t op, double value) {
     return xyo_mathop(nullptr, op, value);
 }
+extern "C" int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);
+extern "C" int32_t xyo_wasm_letter_eq(uint64_t letter, uint64_t str,
+                                      int32_t ch) {
+    return xyo_letter_eq(letter, str, ch);
+}
+extern "C" xyo::SStr* const* xyo_ascii_cache();
+extern "C" uint32_t xyo_wasm_ascii_cache() {
+    return static_cast<uint32_t>(
+        reinterpret_cast<uintptr_t>(xyo_ascii_cache()));
+}
 extern "C" int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg);
 
 extern "C" int xyo_wasm_h(int id, int a, int b) {

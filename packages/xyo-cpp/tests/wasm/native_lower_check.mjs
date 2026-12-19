@@ -253,6 +253,8 @@ async function instantiate(path) {
         return r;
       },
       mathop: (op, value) => op === 3 ? Math.sqrt(value) : NaN,
+      lettereq: () => 0,
+      asciicache: () => 0,
     },
   });
   return { instance, bytes };
