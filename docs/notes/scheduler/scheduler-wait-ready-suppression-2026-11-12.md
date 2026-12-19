@@ -13,7 +13,7 @@ XYO_WAIT_READY_SLEEP=1 XYO_WAIT_WAKE_REGISTRY=1 XYO_SCHED_READY_INDEX=1
 ```
 
 This extends the existing Promise-aware Ready Index with an
-*experimental* suppression path for native `wait until` fibers. A waiter
+_experimental_ suppression path for native `wait until` fibers. A waiter
 is eligible to be omitted from later passes only after all of the
 following hold: its **source and binding generations** and its saved
 dependency values are verified unchanged, the wait is still armed, the
@@ -31,7 +31,7 @@ conservatively scanned.
   `readySlots_`. Mid-pass mutations cause the existing live iteration
   fallback to take over, preserving the scheduler's thread order.
 - Every new `Runtime::step` frame forces a full status-index rebuild,
-  *including all previously suppressed waiters*, whether or not an
+  _including all previously suppressed waiters_, whether or not an
   instrumented write was observed.
 - There is also a periodic full rebuild every 256 scheduler passes, even
   for callers that invoke the Sequencer repeatedly without incrementing
@@ -100,7 +100,7 @@ XYO_WAIT_MULTIVAR=1 XYO_WAIT_REGISTRY_VERIFY=1
 XYO_WAIT_DEADLINE_INDEX=1`.
 
 A direct eager-JIT suite run with `XYO_WAIT_READY_STATS=1` also passed
-and reported these *actual* results for the autonomous
+and reported these _actual_ results for the autonomous
 4-writer/24-waiter Scratch fanout fixture:
 
 ```

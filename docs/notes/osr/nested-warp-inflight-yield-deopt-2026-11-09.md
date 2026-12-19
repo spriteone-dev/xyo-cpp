@@ -48,12 +48,12 @@ export XYO_JIT_OSR_NESTED_INFLIGHT_DEOPT=1
 
 `tests/differential/jit_nested_warp_inflight_deopt.py` は内側に800万回、外側に動的 `repeat(3)` の Scratch プロジェクトを生成する。プロジェクトには日本語・絵文字を含む手続き引数と、`join` の大量実行／GC が含まれる。LLVM の実 native Fiber がすでに yield したことを確認してから、実行済みの root `set sum = 0` の `VARIABLE.id` を `v_sum`→`v_done` に直接変更する。元のソース改訂番号を変えない場合と、明示的に版番号を変更する場合を比較する。変更する初期化ブロックはすでに実行済みであるため、後続の実行結果は本来変わらない。
 
-| モード | 実 native OSR | 通常 native 完了 | 境界デオプト | Scratch全変数 |
-|---|---:|---:|---:|---|
-| positive（proof ON、編集なし） | 3 | 3 | 0 | Interpreter と同一 |
-| unguarded（proof ON、境界 guard OFF、無改訂編集） | 1 | 1 | 0 | 同一 |
-| guarded（proof ON、境界 guard ON、無改訂編集） | 1 | 0 | **1** | 同一 |
-| versioned（proof ON、境界 guard ON、改訂あり編集） | 1 | 0 | **1** | 同一 |
+| モード                                             | 実 native OSR | 通常 native 完了 | 境界デオプト | Scratch全変数      |
+| -------------------------------------------------- | ------------: | ---------------: | -----------: | ------------------ |
+| positive（proof ON、編集なし）                     |             3 |                3 |            0 | Interpreter と同一 |
+| unguarded（proof ON、境界 guard OFF、無改訂編集）  |             1 |                1 |            0 | 同一               |
+| guarded（proof ON、境界 guard ON、無改訂編集）     |             1 |                0 |        **1** | 同一               |
+| versioned（proof ON、境界 guard ON、改訂あり編集） |             1 |                0 |        **1** | 同一               |
 
 **ブロック実行数：Interpreter / positive / unguarded / guarded / versioned のすべてが正確に `144,000,043`**（`XYO_BLOCK_COUNT=1` で全状態を比較）。
 

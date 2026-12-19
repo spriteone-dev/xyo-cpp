@@ -182,12 +182,12 @@ sanitized NVIDIA NGX inference test.
 
 Leak detection enabled on GPU paths produced:
 
-| Path | JIT | Leaked bytes / allocations |
-|---|---|---|
-| SDL/OpenGL, DLSS disabled | Off | 797 B / 14 |
-| SDL/OpenGL, DLSS disabled | Eager | 797 B / 14 |
-| DLSS enabled | Off | 1,163 B / 22 |
-| DLSS requested (fallback in this run) | Eager | 797 B / 14 |
+| Path                                  | JIT   | Leaked bytes / allocations |
+| ------------------------------------- | ----- | -------------------------- |
+| SDL/OpenGL, DLSS disabled             | Off   | 797 B / 14                 |
+| SDL/OpenGL, DLSS disabled             | Eager | 797 B / 14                 |
+| DLSS enabled                          | Off   | 1,163 B / 22               |
+| DLSS requested (fallback in this run) | Eager | 797 B / 14                 |
 
 The extra 366 B / 8 allocations in the third case
 include allocation call stacks referencing
@@ -195,9 +195,9 @@ include allocation call stacks referencing
 mostly unresolvable external modules.
 These are small but **real LSan observations**,
 not clean leak-check passes. They reproduce even
-with native JIT *execution disabled*, and the identical
+with native JIT _execution disabled_, and the identical
 Off/Eager baseline suggests a GPU/SDL/driver-related
-source. The exact owner of *every* allocation has
+source. The exact owner of _every_ allocation has
 not been established, so do not blindly suppress
 all such reports or assert all are NVIDIA bugs.
 
@@ -250,7 +250,6 @@ NVIDIA proprietary libraries or LLVM shared libraries.
 The historical 4 SIGSEGVs were not reproduced and
 their root cause remains unproven. No commit/push.
 
-
 ### Current-tree ASan/UBSan rebuild and driver-leak differential (2026-11-11)
 
 Reused the isolated GCC AddressSanitizer + UndefinedBehaviorSanitizer
@@ -280,13 +279,13 @@ and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`:
   exercises the earlier ASan-specific Delta32 relocation
   correction.
 
-LeakSanitizer was separately enabled for a *direct*
+LeakSanitizer was separately enabled for a _direct_
 single-process SDL/OpenGL comparison under the same
 ASan binary. Observed reports:
 
-| Offscreen condition | LSan report | Example allocation origin |
-|---|---|---|
-| `XYO_DLSS_REAL=0` | 797 bytes / 14 allocations | Mostly external unresolved modules |
+| Offscreen condition             | LSan report                  | Example allocation origin                               |
+| ------------------------------- | ---------------------------- | ------------------------------------------------------- |
+| `XYO_DLSS_REAL=0`               | 797 bytes / 14 allocations   | Mostly external unresolved modules                      |
 | `XYO_DLSS_REAL=1` (GL fallback) | 5,278 bytes / 32 allocations | `libdbus-1.so.3`, `libcuda.so.1` and unresolved modules |
 
 These figures are **single-run observations**, not
@@ -310,7 +309,6 @@ Local diagnostic logs:
 and `lsan-gl-dlss-{0,1}.log`.
 
 No commit/push.
-
 
 ### ASan/UBSan focused JIT teardown and 48-frame stress (2026-11-11)
 

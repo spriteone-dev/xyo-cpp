@@ -93,4 +93,20 @@ extern "C" int xyo_saikyo_eval(void* ctx, const uint8_t* blob,
                                const uint8_t* written, const int32_t* postSrc,
                                double* out);
 
+// --- パース済み証明書のキャッシュ（インタプリタ経路用） ------------------
+//
+// JIT はコンパイル済みコードに blob しか埋め込めないので eval ごとに
+// パースするが、インタプリタは同じ blob をループ再突入のたびに評価する
+// （scratch-bench では 1 秒に数十万回）。`xyo_saikyo_parse` で一度だけ
+// パースしてプランに保持し、`xyo_saikyo_eval_parsed` で評価すると
+// 1 回あたりのコストが概ね半減する。意味論は blob 版と同一
+// （ドメイン検査・trip 検査は毎回行う）。
+extern "C" void* xyo_saikyo_parse(const uint8_t* blob, int64_t blobLen);
+extern "C" void xyo_saikyo_parsed_free(void* parsed);
+extern "C" int xyo_saikyo_eval_parsed(const void* parsed,
+                                      const xyo::Value* const* vars, int64_t k,
+                                      int64_t wSlot, int64_t trip,
+                                      const uint8_t* written,
+                                      const int32_t* postSrc, double* out);
+
 } // namespace xyo::jit::saikyo

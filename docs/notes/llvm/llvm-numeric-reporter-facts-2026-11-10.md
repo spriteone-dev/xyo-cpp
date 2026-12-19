@@ -46,12 +46,12 @@ Same frozen Release binary, CPU16 pinned, normal warp budgeting, Eager,
 projection was ON in **both** profiles. Original source-derived SB3s and all
 checksums were unchanged.
 
-| Workload | Paired geometric-mean ratio | Winning blocks |
-|---|---:|---:|
-| list_search | 1.0027x | 3/12 |
-| str_letter | 1.0042x | 6/12 |
-| str_contains | 0.9942x | 5/12 |
-| app_ast | 1.0024x | 6/12 |
+| Workload     | Paired geometric-mean ratio | Winning blocks |
+| ------------ | --------------------------: | -------------: |
+| list_search  |                     1.0027x |           3/12 |
+| str_letter   |                     1.0042x |           6/12 |
+| str_contains |                     0.9942x |           5/12 |
+| app_ast      |                     1.0024x |           6/12 |
 
 These small, inconsistent changes are not evidence of an effective optimization.
 Search/substring/dispatch costs dominate these cases, and fewer dynamic type

@@ -10,38 +10,38 @@ All performance comparisons on `algo_primes` use the same unchanged, source-deri
 
 The original Scratch routine increments `k_i` from 2 to 601, walks possible divisors `k_j`, checks `k_i % k_j == 0` and sets `k_n = 0` on a hit; its until predicate is `k_j*k_j > k_i || k_n == 0`.
 
-An isolated experiment with the unchanged runtime but altered *diagnostic source clones* (never used for the official performance comparison) found these 8-run medians, ops/ms:
+An isolated experiment with the unchanged runtime but altered _diagnostic source clones_ (never used for the official performance comparison) found these 8-run medians, ops/ms:
 
-| Diagnostic source | Median |
-|---|---:|
-| Original `k_n == 0`, `k_i % k_j == 0` | 48,468.38 |
-| Equivalent floor/division-based remainder | 53,449.18 |
-| Replacing `k_n == 0` with `k_n < 0.5` | 53,138.36 |
+| Diagnostic source                                 |    Median |
+| ------------------------------------------------- | --------: |
+| Original `k_n == 0`, `k_i % k_j == 0`             | 48,468.38 |
+| Equivalent floor/division-based remainder         | 53,449.18 |
+| Replacing `k_n == 0` with `k_n < 0.5`             | 53,138.36 |
 | Changing both comparisons to numeric inequalities | 55,263.18 |
-| Replacing `k_n == 0` with `!k_n` | 31,119.79 |
+| Replacing `k_n == 0` with `!k_n`                  | 31,119.79 |
 
 All returned the same checksum **110**, but these source rewrites are **diagnostic only** and are NOT proposed as a runtime optimization.
 
 A separate six-repeat, same-binary, CPU8-pinned switch matrix found the largest benefit from disabling an existing optional string-cache optimization:
 
-| JIT flag experiment | ops/ms median |
-|---|---:|
-| Baseline | 50,548.02 |
-| `XYO_JIT_EQ_STRING_CACHE=0` | **58,820.37** (+16.36%) |
-| `XYO_JIT_MOD_OUTLINE_WIDE=0` | 46,715.00 |
-| `XYO_JIT_MOD_NAN_SPLIT=0` | 48,018.59 |
-| `XYO_JIT_MOD_SIGNED_I32=0` | 50,031.34 |
-| `XYO_JIT_INDUCTION_RANGES=0` | 50,512.26 |
-| `XYO_JIT_INTEGRAL_FACTS=0` | 50,519.21 |
-| `XYO_JIT_NUMERIC_UNTIL_SSA=0` | 50,530.31 |
+| JIT flag experiment           |           ops/ms median |
+| ----------------------------- | ----------------------: |
+| Baseline                      |               50,548.02 |
+| `XYO_JIT_EQ_STRING_CACHE=0`   | **58,820.37** (+16.36%) |
+| `XYO_JIT_MOD_OUTLINE_WIDE=0`  |               46,715.00 |
+| `XYO_JIT_MOD_NAN_SPLIT=0`     |               48,018.59 |
+| `XYO_JIT_MOD_SIGNED_I32=0`    |               50,031.34 |
+| `XYO_JIT_INDUCTION_RANGES=0`  |               50,512.26 |
+| `XYO_JIT_INTEGRAL_FACTS=0`    |               50,519.21 |
+| `XYO_JIT_NUMERIC_UNTIL_SSA=0` |               50,530.31 |
 
 Other tested range/SSA switches were near baseline. All 66 observations retained checksum **110**; no run failed. Raw `build/perf-primes-flags.{json,log}`.
 
-**Root cause:** `Codegen::emitEq` already reuses a promoted numeric-shadow value for numeric literal comparison. It can additionally insert a branch, type check, SStr cache loads and PHIs to read parsed-numeric *string* state when that numeric shadow becomes invalid. Such a string-cache probe helps projects containing dynamically typed numeric strings (e.g. `app_life`), but it is pure overhead for variables that have **only been observed as numbers** at JIT compile time.
+**Root cause:** `Codegen::emitEq` already reuses a promoted numeric-shadow value for numeric literal comparison. It can additionally insert a branch, type check, SStr cache loads and PHIs to read parsed-numeric _string_ state when that numeric shadow becomes invalid. Such a string-cache probe helps projects containing dynamically typed numeric strings (e.g. `app_life`), but it is pure overhead for variables that have **only been observed as numbers** at JIT compile time.
 
 ## General fix
 
-In `src/jit/codegen.cpp`, `Codegen::emitNumericLiteralEq` now tests a **direct `data_variable` source field** with `profiledNumber()`. When observed-number-only is true, it skips the *optional string numeric-cache re-probe*. The existing `knownNumOk` shadow-valid test remains active. If a previously numeric Scratch variable **later becomes a string, boolean, color or any other type**, the invalid-shadow branch still calls the full `xyo_eq` helper. No assumption that the variable stays numeric is made, and comparisons preserve their original reporter evaluation order.
+In `src/jit/codegen.cpp`, `Codegen::emitNumericLiteralEq` now tests a **direct `data_variable` source field** with `profiledNumber()`. When observed-number-only is true, it skips the _optional string numeric-cache re-probe_. The existing `knownNumOk` shadow-valid test remains active. If a previously numeric Scratch variable **later becomes a string, boolean, color or any other type**, the invalid-shadow branch still calls the full `xyo_eq` helper. No assumption that the variable stays numeric is made, and comparisons preserve their original reporter evaluation order.
 
 The path applies to any numeric-literal equality on a directly referenced scalar, independent of project name, variable ID, numeric literal value or workload shape. It does not globally disable `XYO_JIT_EQ_STRING_CACHE`, protecting applications with string-heavy equality.
 
@@ -53,24 +53,24 @@ A new regression `testNumericVariableBecomesString` in `tests/unit/test_equality
 
 Frozen native Release executable `build/perf-primes-profile-frozen-xyo`, SHA256 `49c7b14ce91b8c15b2119bfc18ad2aad948cd24f0dfc1fc60b48a9082eb0fcfe`; i7-12700 CPU8 pinned; 16 alternating paired runs, hotspot native JIT, `--fps 30`, original isolated `primes.sb3`.
 
-| Mode | ops/ms median | Relative | Paired wins |
-|---|---:|---:|---:|
-| `XYO_JIT_EQ_NUMERIC_PROFILE_CACHE=0` | 50,544.54 | 1.000× | — |
-| `XYO_JIT_EQ_NUMERIC_PROFILE_CACHE=1` | **58,714.98** | **1.162×** | 16/16 |
+| Mode                                 | ops/ms median |   Relative | Paired wins |
+| ------------------------------------ | ------------: | ---------: | ----------: |
+| `XYO_JIT_EQ_NUMERIC_PROFILE_CACHE=0` |     50,544.54 |     1.000× |           — |
+| `XYO_JIT_EQ_NUMERIC_PROFILE_CACHE=1` | **58,714.98** | **1.162×** |       16/16 |
 
 All 32 runs exited successfully and returned the exact **110** checksum. Raw `build/perf-primes-eqprofile-ab.{json,log}`.
 
 A single run each of the **original 47-case performance suite**, same frozen executable, source hash `e8bd5be3e7345088`:
 
-| Metric | OFF | ON |
-|---|---:|---:|
-| `algo_primes` | 50,959.28 | **59,834.11** (+17.42%) |
-| `app_life` | 14,871.10 | **15,976.37** (+7.43%) |
-| Whole-suite weighted score | 108,668 | **109,987** (+1.21%) |
-| Unweighted 47-case geomean ON/OFF | — | 1.01189× |
-| Peak RSS (one run) | 225.1 MB | 235.9 MB |
+| Metric                            |       OFF |                      ON |
+| --------------------------------- | --------: | ----------------------: |
+| `algo_primes`                     | 50,959.28 | **59,834.11** (+17.42%) |
+| `app_life`                        | 14,871.10 |  **15,976.37** (+7.43%) |
+| Whole-suite weighted score        |   108,668 |    **109,987** (+1.21%) |
+| Unweighted 47-case geomean ON/OFF |         — |                1.01189× |
+| Peak RSS (one run)                |  225.1 MB |                235.9 MB |
 
-Results: `scratch-bench/results/perf-primes-profile-{on,off}-20261109/performance-xyo-cpp.json`. Relative to stored *older* rival reports, ON was **30 wins / 17 losses**, `scratch-bench/results/perf-primes-profile-rivals-20261109.{md,json}`. `algo_primes` is still only **0.664×** the saved MistWarp **90,087.43 ops/ms**. Other gaps are substantial. These broad scores are one run each and cannot prove the source change caused performance differences for unrelated cases or RSS.
+Results: `scratch-bench/results/perf-primes-profile-{on,off}-20261109/performance-xyo-cpp.json`. Relative to stored _older_ rival reports, ON was **30 wins / 17 losses**, `scratch-bench/results/perf-primes-profile-rivals-20261109.{md,json}`. `algo_primes` is still only **0.664×** the saved MistWarp **90,087.43 ops/ms**. Other gaps are substantial. These broad scores are one run each and cannot prove the source change caused performance differences for unrelated cases or RSS.
 
 ## Correctness and incident
 

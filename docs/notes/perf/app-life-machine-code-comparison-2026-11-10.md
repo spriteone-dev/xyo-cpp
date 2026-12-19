@@ -23,17 +23,17 @@ xyo-cpp emits numeric SSA values that frequently remain doubles. Its modulo-by-1
 
 ## Static disassembly region comparison
 
-| Region | MistWarp / V8 | xyo-cpp / LLVM |
-|---|---:|---:|
-| Representative machine-code offset | `+0x20e` to `+0x3bb` | `+0x12df` to `+0x1629` |
-| Static instructions within this span | **105** | **190** |
-| Conditional branch instructions | **17** | **25** |
-| Call instructions inside span | **0** | **2** (`fmod` fallback) |
-| `double`→integer conversions | **0** | **5** |
-| Integer multiplication instructions | **9** | **4** |
-| Floating-point division instructions | **2** | **2** (fallback) |
+| Region                               |        MistWarp / V8 |          xyo-cpp / LLVM |
+| ------------------------------------ | -------------------: | ----------------------: |
+| Representative machine-code offset   | `+0x20e` to `+0x3bb` |  `+0x12df` to `+0x1629` |
+| Static instructions within this span |              **105** |                 **190** |
+| Conditional branch instructions      |               **17** |                  **25** |
+| Call instructions inside span        |                **0** | **2** (`fmod` fallback) |
+| `double`→integer conversions         |                **0** |                   **5** |
+| Integer multiplication instructions  |                **9** |                   **4** |
+| Floating-point division instructions |                **2** |        **2** (fallback) |
 
-These are **statically selected corresponding regions**, including cold/alternate code paths; they are *not* identical basic-block boundaries or an executed-instruction trace. xyo-cpp's two `fmod` calls are the cold fallback and should not be claimed as repeated helper calls on normal in-range inputs. The V8 code is **OSR** code, and its generated logic uses speculative guards/deoptimization. Do not interpret a ratio of static instructions as a runtime instructions-per-iteration ratio or a compiler-quality score.
+These are **statically selected corresponding regions**, including cold/alternate code paths; they are _not_ identical basic-block boundaries or an executed-instruction trace. xyo-cpp's two `fmod` calls are the cold fallback and should not be claimed as repeated helper calls on normal in-range inputs. The V8 code is **OSR** code, and its generated logic uses speculative guards/deoptimization. Do not interpret a ratio of static instructions as a runtime instructions-per-iteration ratio or a compiler-quality score.
 
 The full machine-code sizes, 12,920 bytes for V8's OSR function and 32,065 bytes for xyo-cpp's LLVM procedure, are likewise **not apples-to-apples**: OSR entry/scope and deoptimization machinery differ.
 

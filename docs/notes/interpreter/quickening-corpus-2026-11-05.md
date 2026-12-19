@@ -19,7 +19,7 @@
 
 リポジトリ直下で:
 
-~~~sh
+```sh
 bun test ./tests/bench/algos/quickening_corpus.test.ts
 
 # CSVを全量DLせず、全体に分散したレンジを抽出
@@ -31,7 +31,7 @@ bun tools/quickening_corpus.ts fetch --limit 140 --delay-ms 300
 
 # オフラインで静的集計
 bun tools/quickening_corpus.ts analyze
-~~~
+```
 
 sample/fetchだけがネットワークを使う。大量アクセスの前に取得元の利用条件を確認すること。
 
@@ -45,13 +45,13 @@ sample/fetchだけがネットワークを使う。大量アクセスの前に�
 
 ## 初回の集計結果（静的出現回数）
 
-| パターン | 生の出現数 | 出現作品数（110件中） |
-| --- | ---: | ---: |
-| data_setvariableto > data_setvariableto | 784 | 24 |
-| control_if <- operator_equals | 1001 | 25 |
-| control_if_else <- operator_equals | 938 | 18 |
-| control_if <- operator_or | — | 19 |
-| data_setvariableto <- operator_multiply | — | 13 |
+| パターン                                | 生の出現数 | 出現作品数（110件中） |
+| --------------------------------------- | ---------: | --------------------: |
+| data_setvariableto > data_setvariableto |        784 |                    24 |
+| control_if <- operator_equals           |       1001 |                    25 |
+| control_if_else <- operator_equals      |        938 |                    18 |
+| control_if <- operator_or               |          — |                    19 |
+| data_setvariableto <- operator_multiply |          — |                    13 |
 
 出現数はデータ量の大きい作品に強く影響されるため、analysis.json の byProjectCoverage と cappedPerProject も確認すること。
 

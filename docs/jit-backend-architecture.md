@@ -35,7 +35,6 @@ cmake --build build-no-llvm -j8
 
 実装済みの範囲・差分は [WASM HotSpot](wasm/wasm-hotspot.md) と [バックエンド互換性マトリクス](jit-backend-compatibility.md) を参照。
 
-
 ## Experimental shared numeric SSA (2026-11-06)
 
 The first backend-neutral graph is `src/ir/numeric.hpp`. It uses typed
@@ -59,7 +58,6 @@ procedures and deoptimization are still owned by existing backends.
 Implementing those requires a whole-script SSA control-flow graph and a
 runtime ABI shared by both emitters.
 
-
 ## Shared numeric comparisons and CFG foundation (2026-11-06)
 
 `numeric.hpp` now supports typed `LessThan` and `GreaterThan` returning
@@ -77,7 +75,6 @@ representation. Dominance, value typing, side effects, yield points and
 deoptimization continuation must be verified before whole-script migration.
 The small control-flow tests live in `xyo-numeric-ir-smoke`.
 
-
 ## Structured diamond lowering (2026-11-06, follow-up)
 
 `src/ir/diamond.hpp` now supplies a **live** shared conditional-flow
@@ -88,7 +85,7 @@ statement paths without a value-producing Phi.
 
 The LLVM native numeric comparison fast-vs-Scratch-fallback path now passes
 through `lowerDiamondValue`. The LLVM adapter emits a real conditional
-branch and native Phi with the *actual* incoming basic-block ends, so future
+branch and native Phi with the _actual_ incoming basic-block ends, so future
 value-generation paths that split blocks do not leave stale predecessors.
 
 The WASM `SK::IfElse` emitter uses `lowerDiamondVoid`, which
@@ -107,7 +104,6 @@ order), `xyo-jit-plain-list-compare` (native LLVM fast/fallback Phi),
 `xyo-wasm-binaryen-backend` (actual Node/WebAssembly if/else plus numeric
 comparisons). These tests cover the migrated paths, not full backend parity.
 
-
 ## Typed loop backedges shared between LLVM and WebAssembly
 
 `src/ir/loop.hpp` defines a one-latch `BackedgeLoop` containing a real
@@ -117,7 +113,7 @@ header Phi inputs (preheader initialization + loop backedge). The
 `emitRepeatAffineChunk` (both iteration and accumulator remain LLVM SSA Phi
 values) and the standalone WASM `SK::Repeat` lowering (the induction Phi is
 represented by a WASM local and a structured `loop/br_if`). To preserve
-zero-count semantics, WASM tests for a positive iteration bound *before*
+zero-count semantics, WASM tests for a positive iteration bound _before_
 entering the do-while-like backedge region. The Scratch rounding, guard
 and interpreter bailout behaviors remain in the surrounding existing code.
 
@@ -129,7 +125,6 @@ continues to see and optimize actual LLVM PHIs. Runtime parity is exercised by
 `xyo-jit-repeat-ssa`, `xyo-jit-repeat-i32`, and
 `xyo-wasm-binaryen-backend` (including zero-count and nested repeat
 scripts); the template/control-flow smoke test is `xyo-numeric-ir-smoke`.
-
 
 ## Backend-neutral guard dispatch
 
@@ -150,7 +145,6 @@ The WASM differential test injects canonical numeric NaN and a tagged
 boolean directly into imported memory, checking that the first is allowed
 and the second bails without writing its destination. It also checks that
 out-of-range repeat counts bail before executing the body.
-
 
 ## P0: Deoptimization snapshot and initial IR verifier
 
@@ -188,7 +182,6 @@ inline/heap snapshot storage. Existing WASM and JIT regression tests pass.
 A native compiler also syntax-checks the Emscripten-gated HotSpot source with
 `-D__EMSCRIPTEN__`; an actual Emscripten build/browser runtime test is
 still required.
-
 
 ## P0 #2: Guard + Deopt transaction contract
 
@@ -230,7 +223,6 @@ IR directly; the new cross-block metadata is verified in unit tests but
 **not yet constructed for all compiled Scratch scripts**. Automated
 whole-script SSA verification before emission is a subsequent migration step.
 
-
 ## P0 #4/#5: General CFG and multi-Phi executable lowering
 
 The portable IR now contains a **separately executable numeric CFG subset**:
@@ -249,7 +241,7 @@ The portable IR now contains a **separately executable numeric CFG subset**:
   precomputed during compilation. The emitter can be given an initial local
   index when inserted into a function with arguments.
 
-The test `xyo-ir-cfg-backends` independently compiles the *same five*
+The test `xyo-ir-cfg-backends` independently compiles the _same five_
 graphs with LLVM and the custom WASM emitter, checks LLVM IR verification and
 WASM binary validation, and runs the outputs with `lli` and Node.js:
 a two-Phi summation loop (55), two conditional diamonds (42 and 99),
@@ -267,7 +259,6 @@ intentionally a general CFG fallback and may be slower than structured
 transactional deoptimization and scheduling remain outside this subset.
 The next task is a structured CFG pass (reducible regions first), then
 migration of variable access and effect metadata into the same IR.
-
 
 ## P0 #6: Portable typed variable slots (i64 subset)
 
@@ -300,7 +291,6 @@ Scratch runtime variable access requires an explicit tagged-value ABI,
 guarded specialization, and a commit/recovery contract before using this
 new path for real `.sb3` script variables.
 
-
 ## Shared tagged Scratch slot access (2026-11-06)
 
 `src/ir/slot_access.hpp` now defines a backend-neutral raw
@@ -324,13 +314,12 @@ numeric NaN, signed zero, finite doubles, booleans, empty/heap strings,
 undefined and colors, and checks preservation of raw 64-bit payloads.
 The native LLVM and built-in/Binaryen WASM regression tests pass.
 
-This is the *common raw access/guarding layer* for existing Scratch variables,
+This is the _common raw access/guarding layer_ for existing Scratch variables,
 not the full replacement of their runtime semantics. In particular, generic
 string-to-number casts, changing cloud variables, allocation/GC barriers,
 and Deopt state maps remain in their existing runtime paths. The i64
 `Executable` private slots have not been silently reinterpreted as dynamic
 Scratch variables.
-
 
 ## Shared immediate-value ABI (2026-11-06)
 
@@ -355,10 +344,9 @@ exercises true/false/empty/color coercion, heap-string bailout and both
 Builtin/Binaryen backends. Full GC, strings, lists and OSR are outside this
 specific ABI step.
 
-
 ## WASM HotSpot heap-string ToNumber host ABI
 
-`env.h` operation `5` now converts one *host-staged* heap-string
+`env.h` operation `5` now converts one _host-staged_ heap-string
 Scratch `Value` (8-byte NaN-boxed bits) into a raw f64 in place. The
 implementation is `convertHeapStringNumberSlot` in
 `src/wasm/string_number_bridge.hpp`, which delegates to the established
@@ -375,6 +363,7 @@ Consequently, an untouched string slot causes rollback and interpreter
 fallback, not a string write from a numeric-specialized WASM segment.
 
 Tests:
+
 - `xyo-wasm-string-bridge-smoke` checks real Scratch parsing and the
   rejection of non-heap-string raw tags.
 - `xyo-wasm-host-string-abi` generates a standalone and a host-enabled
@@ -388,7 +377,6 @@ ABI, but it does not invoke the real Emscripten runtime helper in a browser;
 the actual Emscripten build / browser GC integration remains untested here.
 This does not yet migrate lists, general string comparisons, or other
 Scratch runtime effects into the shared IR.
-
 
 ## Shared numeric-list access and rooted ownership
 
@@ -420,7 +408,6 @@ identity per invocation, not assume it can retain a C++ list pointer across
 WASM calls. The present change does not claim compiled WASM list statements
 are supported.
 
-
 ## WASM HotSpot numeric-list access with host-owned binding
 
 `src/wasm/list_host_bridge.hpp` defines an invocation-scoped binding table
@@ -447,6 +434,7 @@ which retains all Scratch index-string and mixed-type behavior.
 Standalone WASM safely bails, without importing the list helper.
 
 Tests:
+
 - `xyo-numeric-list-abi-smoke` checks rooted host binding, successful
   numeric access, out-of-range/mixed-list failure and nonmutating rejection.
 - `xyo-wasm-host-list-abi` runs generated WASM under Node.js with a
@@ -462,7 +450,6 @@ This remains a **numeric list read specialization only**. List writes,
 general string-valued list reporters, index magic strings, GC ownership
 changes, and scheduler effects still use the interpreter or original
 runtime paths. No native pointer is embedded in the generated WASM.
-
 
 ## Transactional numeric-list writes in WASM HotSpot
 
@@ -495,10 +482,9 @@ executes generated WebAssembly using a Node.js host-import simulator
 with success and late-bailout scenarios. The actual browser runtime
 still needs a full Emscripten/GC integration test.
 
-This numeric specialization is deliberately *not* the full Scratch
+This numeric specialization is deliberately _not_ the full Scratch
 list semantics (arbitrary types, special indices, cloud/monitor side
 effects). Unsupported cases must fall back without partial writes.
-
 
 ## Sparse numeric list write journal
 
@@ -526,7 +512,6 @@ and append without materialization; noncommitting rollback; commit
 publishing exactly the intended values; a deletion forcing
 materialization; deterministic interleaved edit/read trace checked
 against an eager reference model.
-
 
 ## 実Scratchスクリプトの共通Source IR
 

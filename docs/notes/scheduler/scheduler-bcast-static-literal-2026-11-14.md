@@ -15,13 +15,13 @@ Scratch報告値を毎回 `cast::toString` して `std::u16string` にコピー�
 CPU16固定、Release/Eager、30fps、同じバイナリ/同じScratchBench SB3、
 OFF/ON順を交互にした測定（`ops/ms`、大きいほど高速）：
 
-| 測定 | workload | OFF中央値 | ON中央値 | 対応ペア速度比 ON/OFF | ON勝利 |
-|---|---|---:|---:|---:|---:|
-| 初回20組 | sched_pingpong | 427.8705 | 440.0880 | **1.02569倍** | **19/20** |
-| yield修正後16組 | **sched_pingpong** | **429.7730** | **444.8915** | **1.04172倍** | **16/16** |
-| yield修正後16組 | sched_fanwait | 875.9180 | 877.3430 | 1.01080倍 | 7/16 |
-| yield修正後16組 | sched_restart（対照） | 1365.3400 | 1361.8810 | 1.00793倍 | 8/16 |
-| yield修正後16組 | sched_fanout（対照） | 895.8430 | 899.0895 | 1.01625倍 | 10/16 |
+| 測定            | workload              |    OFF中央値 |     ON中央値 | 対応ペア速度比 ON/OFF |    ON勝利 |
+| --------------- | --------------------- | -----------: | -----------: | --------------------: | --------: |
+| 初回20組        | sched_pingpong        |     427.8705 |     440.0880 |         **1.02569倍** | **19/20** |
+| yield修正後16組 | **sched_pingpong**    | **429.7730** | **444.8915** |         **1.04172倍** | **16/16** |
+| yield修正後16組 | sched_fanwait         |     875.9180 |     877.3430 |             1.01080倍 |      7/16 |
+| yield修正後16組 | sched_restart（対照） |    1365.3400 |    1361.8810 |             1.00793倍 |      8/16 |
+| yield修正後16組 | sched_fanout（対照）  |     895.8430 |     899.0895 |             1.01625倍 |     10/16 |
 
 最も再現性がある改善は `sched_pingpong` のみ。各runは起動と
 LLVM生成を含む。別の測定組の速度比は掛け合わせない。
@@ -29,6 +29,7 @@ LLVM生成を含む。別の測定組の速度比は掛け合わせない。
 ScratchBench kernel本体は一切変更していない。
 
 原データ：
+
 - `build-scheduler-rewrite-20261111/bcast-static-20261114/bench-paired-20/results.json`
 - `build-scheduler-rewrite-20261111/bcast-static-20261114/bench-final-16/results.json`
 
@@ -75,6 +76,7 @@ gdbはptrace不可のため、独立した信号ハンドラと実行ファイ�
 ## 回帰テスト
 
 `testNativeStaticBroadcastWait()` を追加：
+
 - 1本のLLVM JITスクリプトで静的 `PING` と
   変数レポータによる動的 `PING` を順に送信し、
   受信側の値を2回加算する。
@@ -91,6 +93,7 @@ gdbはptrace不可のため、独立した信号ハンドラと実行ファイ�
 `XYO_JIT_BCAST_STATIC_LITERAL=0/1` の双方で13/13 PASS。
 
 修正後のEager JIT全体回帰：
+
 - ON: Scheduler **651/651 PASS**、E2E **99/99 PASS**、exit 0。
 - OFF: Scheduler **651/651 PASS**、E2E **99/99 PASS**、exit 0。
 - ログ: `build-scheduler-rewrite-20261111/bcast-static-20261114/full-{on,off}.{out,err}`。
@@ -137,7 +140,6 @@ ScratchBench 16組交互では `sched_pingpong=1.00094倍`（9/16勝）、
 未検証のjoin省略・Fiber切替回数削減・同一receiverの
 インライン同期実行は行っていない。
 
-
 ## 既定HotSpot JITでの交互測定（最終ビルド）
 
 既定ONへ変更後の同一Release実行ファイル、元のScratchBench
@@ -145,11 +147,11 @@ ScratchBench 16組交互では `sched_pingpong=1.00094倍`（9/16勝）、
 30fps、HotSpot、`XYO_PAR=0`、`XYO_YIELD_QMODE=off`。
 `XYO_JIT_BCAST_STATIC_LITERAL=0`と`=1`を16組で交互実行した。
 
-| workload | OFF中央値 (ops/ms) | ON中央値 (ops/ms) | 対応ペア幾何平均 ON/OFF | ON勝利 |
-|---|---:|---:|---:|---:|
-| **sched_pingpong** | **555.8735** | **574.7330** | **1.03573倍** | **13/16** |
-| sched_fanwait | 1146.4640 | 1153.2000 | 0.99391倍 | 10/16 |
-| sched_restart | 1338.3270 | 1328.4055 | 0.99190倍 | 8/16 |
+| workload           | OFF中央値 (ops/ms) | ON中央値 (ops/ms) | 対応ペア幾何平均 ON/OFF |    ON勝利 |
+| ------------------ | -----------------: | ----------------: | ----------------------: | --------: |
+| **sched_pingpong** |       **555.8735** |      **574.7330** |           **1.03573倍** | **13/16** |
+| sched_fanwait      |          1146.4640 |         1153.2000 |               0.99391倍 |     10/16 |
+| sched_restart      |          1338.3270 |         1328.4055 |               0.99190倍 |      8/16 |
 
 生データ: `build-scheduler-rewrite-20261111/bcast-static-20261114/bench-hotspot-final-16/results.json`
 

@@ -8,14 +8,14 @@
  * the visible composition/presentation path off Canvas2D.
  */
 export class WebGPUStageCompositor {
-  private texture: GPUTexture | undefined;
-  private textureWidth = 0;
-  private textureHeight = 0;
-  lastError = '';
-  lastValidationError = '';
-  lastCompositionCenter = '';
-  lastValidationMismatches = -1;
-  private validated = false;
+  private texture: GPUTexture | undefined
+  private textureWidth = 0
+  private textureHeight = 0
+  lastError = ''
+  lastValidationError = ''
+  lastCompositionCenter = ''
+  lastValidationMismatches = -1
+  private validated = false
 
   private constructor(
     private readonly device: GPUDevice,
@@ -26,20 +26,24 @@ export class WebGPUStageCompositor {
     private readonly validate: boolean,
   ) {}
 
-  static async create(canvas: OffscreenCanvas, validate = false): Promise<WebGPUStageCompositor | undefined> {
-    const gpu = (globalThis.navigator as Navigator | undefined)?.gpu;
-    if (!gpu) return undefined;
-    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
-    if (!adapter) return undefined;
-    const device = await adapter.requestDevice();
-    const context = canvas.getContext('webgpu') as GPUCanvasContext | null;
+  static async create(
+    canvas: OffscreenCanvas,
+    validate = false,
+  ): Promise<WebGPUStageCompositor | undefined> {
+    const gpu = (globalThis.navigator as Navigator | undefined)?.gpu
+    if (!gpu) return undefined
+    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' })
+    if (!adapter) return undefined
+    const device = await adapter.requestDevice()
+    const context = canvas.getContext('webgpu') as GPUCanvasContext | null
     if (!context) {
-      device.destroy();
-      return undefined;
+      device.destroy()
+      return undefined
     }
-    const format = gpu.getPreferredCanvasFormat();
-    context.configure({ device, format, alphaMode: 'premultiplied' });
-    const shader = device.createShaderModule({ code: `
+    const format = gpu.getPreferredCanvasFormat()
+    context.configure({ device, format, alphaMode: 'premultiplied' })
+    const shader = device.createShaderModule({
+      code: `
 struct VertexOut {
   @builtin(position) position: vec4<f32>,
   @location(0) uv: vec2<f32>,
@@ -61,198 +65,238 @@ struct VertexOut {
   // must not turn it into a transparent/white canvas.
   return vec4<f32>(color.rgb, 1.0);
 }
-` });
+`,
+    })
     const pipeline = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: shader, entryPoint: 'vs' },
       fragment: { module: shader, entryPoint: 'fs', targets: [{ format }] },
       primitive: { topology: 'triangle-list' },
-    });
+    })
     const sampler = device.createSampler({
-      magFilter: 'nearest', minFilter: 'nearest',
-      addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
-    });
-    const compositor = new WebGPUStageCompositor(device, context, pipeline, sampler, format, validate);
-    device.addEventListener('uncapturederror', event => {
-      compositor.lastError = (event as GPUUncapturedErrorEvent).error.message;
-    });
-    return compositor;
+      magFilter: 'nearest',
+      minFilter: 'nearest',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+    })
+    const compositor = new WebGPUStageCompositor(
+      device,
+      context,
+      pipeline,
+      sampler,
+      format,
+      validate,
+    )
+    device.addEventListener('uncapturederror', (event) => {
+      compositor.lastError = (event as GPUUncapturedErrorEvent).error.message
+    })
+    return compositor
   }
 
   async presentFrame(pixels: Uint8Array, width: number, height: number): Promise<boolean> {
-    if (!width || !height || pixels.length < width * height * 4) return false;
+    if (!width || !height || pixels.length < width * height * 4) return false
     try {
       if (!this.texture || this.textureWidth !== width || this.textureHeight !== height) {
-        this.texture?.destroy();
+        this.texture?.destroy()
         this.texture = this.device.createTexture({
           size: { width, height },
           format: 'rgba8unorm',
           // COPY_DST | TEXTURE_BINDING. The WebWorker TypeScript lib exposes
           // the type but not the legacy constant object; the spec bits are 2|4.
           usage: 2 | 4,
-        });
-        this.textureWidth = width;
-        this.textureHeight = height;
+        })
+        this.textureWidth = width
+        this.textureHeight = height
       }
-      const texture = this.texture;
-      const rowBytes = width * 4;
-      const bytesPerRow = Math.ceil(rowBytes / 256) * 256;
-      let upload = pixels.subarray(0, width * height * 4);
-      let padded: Uint8Array | undefined;
+      const texture = this.texture
+      const rowBytes = width * 4
+      const bytesPerRow = Math.ceil(rowBytes / 256) * 256
+      let upload = pixels.subarray(0, width * height * 4)
+      let padded: Uint8Array | undefined
       if (bytesPerRow !== rowBytes) {
-        padded = new Uint8Array(bytesPerRow * height);
+        padded = new Uint8Array(bytesPerRow * height)
         for (let y = 0; y < height; ++y)
-          padded.set(upload.subarray(y * rowBytes, (y + 1) * rowBytes), y * bytesPerRow);
-        upload = padded;
+          padded.set(upload.subarray(y * rowBytes, (y + 1) * rowBytes), y * bytesPerRow)
+        upload = padded
       }
       this.device.queue.writeTexture(
-        { texture }, upload, { bytesPerRow, rowsPerImage: height },
+        { texture },
+        upload,
+        { bytesPerRow, rowsPerImage: height },
         { width, height, depthOrArrayLayers: 1 },
-      );
+      )
       if (this.validate && !this.validated) {
         // Validate before touching the transferable canvas. Some headless
         // WebGPU implementations invalidate external instances after canvas
         // presentation even though ordinary worker render/readback is valid.
-        const readback = await this.compositionReadback(width, height);
+        const readback = await this.compositionReadback(width, height)
         if (readback) {
           // Validate the complete composed RGB pixel matrix, not only a probe
           // pixel. SDL capture alpha is not semantically meaningful; this
           // compositor contract requires the output stage to be opaque.
-          let mismatches = 0;
-          let first = -1;
+          let mismatches = 0
+          let first = -1
           for (let i = 0; i < width * height; ++i) {
-            const bad = readback[i * 4] !== pixels[i * 4] ||
+            const bad =
+              readback[i * 4] !== pixels[i * 4] ||
               readback[i * 4 + 1] !== pixels[i * 4 + 1] ||
               readback[i * 4 + 2] !== pixels[i * 4 + 2] ||
-              readback[i * 4 + 3] !== 255;
+              readback[i * 4 + 3] !== 255
             if (bad) {
-              ++mismatches;
-              if (first < 0) first = i;
+              ++mismatches
+              if (first < 0) first = i
             }
           }
-          this.lastValidationMismatches = mismatches;
-          const cx = Math.floor(width / 2), cy = Math.floor(height / 2), ci = (cy * width + cx) * 4;
-          this.lastCompositionCenter = [...readback.slice(ci, ci + 4)].join(',');
+          this.lastValidationMismatches = mismatches
+          const cx = Math.floor(width / 2),
+            cy = Math.floor(height / 2),
+            ci = (cy * width + cx) * 4
+          this.lastCompositionCenter = [...readback.slice(ci, ci + 4)].join(',')
           this.lastValidationError = mismatches
             ? `WebGPU composition mismatch: ${mismatches} pixels, first at ${first % width},${Math.floor(first / width)}`
-            : '';
-          this.validated = mismatches === 0;
+            : ''
+          this.validated = mismatches === 0
         }
       }
-      const encoder = this.device.createCommandEncoder();
-      const view = this.context.getCurrentTexture().createView();
+      const encoder = this.device.createCommandEncoder()
+      const view = this.context.getCurrentTexture().createView()
       const pass = encoder.beginRenderPass({
-        colorAttachments: [{
-          view, loadOp: 'clear', storeOp: 'store',
-          clearValue: { r: 1, g: 1, b: 1, a: 1 },
-        }],
-      });
-      pass.setPipeline(this.pipeline);
-      pass.setBindGroup(0, this.device.createBindGroup({
-        layout: this.pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: texture.createView() },
-          { binding: 1, resource: this.sampler },
+        colorAttachments: [
+          {
+            view,
+            loadOp: 'clear',
+            storeOp: 'store',
+            clearValue: { r: 1, g: 1, b: 1, a: 1 },
+          },
         ],
-      }));
-      pass.draw(3);
-      pass.end();
-      this.device.queue.submit([encoder.finish()]);
-      return true;
+      })
+      pass.setPipeline(this.pipeline)
+      pass.setBindGroup(
+        0,
+        this.device.createBindGroup({
+          layout: this.pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: texture.createView() },
+            { binding: 1, resource: this.sampler },
+          ],
+        }),
+      )
+      pass.draw(3)
+      pass.end()
+      this.device.queue.submit([encoder.finish()])
+      return true
     } catch (error) {
-      this.lastError = String(error);
-      return false;
+      this.lastError = String(error)
+      return false
     }
   }
-
 
   /** Render the currently uploaded stage through the same WGSL pipeline into
    * an offscreen WebGPU texture and read one pixel back. Headless/software
    * WebGPU implementations cannot always present a canvas to the compositor,
    * but this still validates the actual upload, sampler, shader, and render
    * pipeline used for presentation. */
-  async compositionPixel(width: number, height: number, x: number, y: number): Promise<number[] | undefined> {
-    const readback = await this.compositionReadback(width, height);
-    if (!readback) return undefined;
-    x = Math.max(0, Math.min(width - 1, Math.floor(x)));
-    y = Math.max(0, Math.min(height - 1, Math.floor(y)));
-    const offset = (y * width + x) * 4;
-    return [...readback.slice(offset, offset + 4)];
+  async compositionPixel(
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+  ): Promise<number[] | undefined> {
+    const readback = await this.compositionReadback(width, height)
+    if (!readback) return undefined
+    x = Math.max(0, Math.min(width - 1, Math.floor(x)))
+    y = Math.max(0, Math.min(height - 1, Math.floor(y)))
+    const offset = (y * width + x) * 4
+    return [...readback.slice(offset, offset + 4)]
   }
 
   /** Read back the complete logical RGBA output of the same WGSL composition
    * pipeline used for presentation. The result is tightly packed (no row
    * padding) and converted from bgra canvas backing bytes when necessary. */
   async compositionReadback(width: number, height: number): Promise<Uint8Array | undefined> {
-    if (!this.texture || width <= 0 || height <= 0) return undefined;
-    let target: GPUTexture | undefined;
-    let buffer: GPUBuffer | undefined;
+    if (!this.texture || width <= 0 || height <= 0) return undefined
+    let target: GPUTexture | undefined
+    let buffer: GPUBuffer | undefined
     try {
       // COPY_SRC | RENDER_ATTACHMENT; MAP_READ | COPY_DST. TypeScript's
       // worker lib does not expose the legacy constant objects reliably.
       target = this.device.createTexture({
-        size: { width, height }, format: this.format, usage: 1 | 16,
-      });
-      const rowBytes = width * 4;
-      const bytesPerRow = Math.ceil(rowBytes / 256) * 256;
+        size: { width, height },
+        format: this.format,
+        usage: 1 | 16,
+      })
+      const rowBytes = width * 4
+      const bytesPerRow = Math.ceil(rowBytes / 256) * 256
       buffer = this.device.createBuffer({
-        size: bytesPerRow * height, usage: 1 | 8,
-      });
-      const encoder = this.device.createCommandEncoder();
+        size: bytesPerRow * height,
+        usage: 1 | 8,
+      })
+      const encoder = this.device.createCommandEncoder()
       const pass = encoder.beginRenderPass({
-        colorAttachments: [{
-          view: target.createView(), loadOp: 'clear', storeOp: 'store',
-          clearValue: { r: 1, g: 1, b: 1, a: 1 },
-        }],
-      });
-      pass.setPipeline(this.pipeline);
-      pass.setBindGroup(0, this.device.createBindGroup({
-        layout: this.pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: this.texture.createView() },
-          { binding: 1, resource: this.sampler },
+        colorAttachments: [
+          {
+            view: target.createView(),
+            loadOp: 'clear',
+            storeOp: 'store',
+            clearValue: { r: 1, g: 1, b: 1, a: 1 },
+          },
         ],
-      }));
-      pass.draw(3);
-      pass.end();
+      })
+      pass.setPipeline(this.pipeline)
+      pass.setBindGroup(
+        0,
+        this.device.createBindGroup({
+          layout: this.pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: this.texture.createView() },
+            { binding: 1, resource: this.sampler },
+          ],
+        }),
+      )
+      pass.draw(3)
+      pass.end()
       encoder.copyTextureToBuffer(
         { texture: target },
         { buffer, bytesPerRow, rowsPerImage: height },
         { width, height, depthOrArrayLayers: 1 },
-      );
-      this.device.queue.submit([encoder.finish()]);
-      await buffer.mapAsync(1);
-      const mapped = new Uint8Array(buffer.getMappedRange());
-      const out = new Uint8Array(width * height * 4);
+      )
+      this.device.queue.submit([encoder.finish()])
+      await buffer.mapAsync(1)
+      const mapped = new Uint8Array(buffer.getMappedRange())
+      const out = new Uint8Array(width * height * 4)
       for (let row = 0; row < height; ++row) {
-        const src = row * bytesPerRow;
-        const dst = row * rowBytes;
-        out.set(mapped.subarray(src, src + rowBytes), dst);
+        const src = row * bytesPerRow
+        const dst = row * rowBytes
+        out.set(mapped.subarray(src, src + rowBytes), dst)
       }
-      buffer.unmap();
+      buffer.unmap()
       // Canvas formats are logical RGBA at the shader interface, but the
       // backing bytes of bgra8unorm read back as B,G,R,A.
       if (this.format.startsWith('bgra')) {
         for (let i = 0; i < out.length; i += 4) {
-          const blue = out[i]!;
-          out[i] = out[i + 2]!;
-          out[i + 2] = blue;
+          const blue = out[i]!
+          out[i] = out[i + 2]!
+          out[i + 2] = blue
         }
       }
-      return out;
+      return out
     } catch (error) {
-      this.lastValidationError = String(error);
-      return undefined;
+      this.lastValidationError = String(error)
+      return undefined
     } finally {
-      target?.destroy();
-      buffer?.destroy();
+      target?.destroy()
+      buffer?.destroy()
     }
   }
 
   destroy(): void {
-    this.texture?.destroy();
-    this.texture = undefined;
-    try { this.context.unconfigure(); } catch { /* already unconfigured */ }
-    this.device.destroy();
+    this.texture?.destroy()
+    this.texture = undefined
+    try {
+      this.context.unconfigure()
+    } catch {
+      /* already unconfigured */
+    }
+    this.device.destroy()
   }
 }

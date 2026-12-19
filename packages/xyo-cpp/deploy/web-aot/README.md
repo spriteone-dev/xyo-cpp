@@ -11,7 +11,7 @@ exporter は現在、全イベントエントリと到達する手続きを Wasm
 イベントは次の 2 フィールドだけです。追加のフィールドも拒否します。
 
 ```json
-{"inputKey":"web-aot/input/example.sb3","jobId":"job-123"}
+{ "inputKey": "web-aot/input/example.sb3", "jobId": "job-123" }
 ```
 
 - `inputKey`: 設定した入力 prefix 内の `.sb3` オブジェクトキー。URL、先頭 `/`、空のパス要素、`.`/`..`、バックスラッシュ、制御文字を拒否します。S3 の URL エンコードは行いません。
@@ -21,27 +21,32 @@ exporter は現在、全イベントエントリと到達する手続きを Wasm
 成功時は以下を返します（HTTP レスポンス形式ではありません）。
 
 ```json
-{"jobId":"job-123","bucket":"my-build-bucket","outputKey":"web-aot/output/job-123.zip","sizeBytes":123456}
+{
+  "jobId": "job-123",
+  "bucket": "my-build-bucket",
+  "outputKey": "web-aot/output/job-123.zip",
+  "sizeBytes": 123456
+}
 ```
 
 失敗時は例外として direct invoke の FunctionError になります。コンパイラの stdout/stderr は公開しません。失敗時に出力は upload しません。ただし、以前に同じ jobId で成功したオブジェクトは削除しません。再試行時は同じ出力キーを上書きします。呼出側で衝突しない jobId を発行し、重複呼出しを制御してください。排他制御や exactly-once 実行は提供しません。
 
 ## Lambda 環境変数
 
-| 変数 | 既定値 | 意味 |
-| --- | --- | --- |
-| `XYO_WEB_AOT_BUCKET` | **必須** | 入出力用の固定 S3 bucket |
-| `XYO_WEB_AOT_INPUT_PREFIX` | `web-aot/input/` | 非空・末尾 `/` 必須 |
-| `XYO_WEB_AOT_OUTPUT_PREFIX` | `web-aot/output/` | 非空・末尾 `/` 必須。入力 prefix と包含関係不可 |
-| `XYO_WEB_AOT_MAX_INPUT_BYTES` | `0` | 入力 SB3 の運用上限（bytes）。`0` は制限なし |
-| `XYO_WEB_AOT_MAX_OUTPUT_BYTES` | `0` | 出力ファイル合計と最終 zip それぞれの運用上限（bytes）。`0` は制限なし |
-| `XYO_WEB_AOT_MAX_OUTPUT_FILES` | `0` | 出力ファイル数の運用上限。`0` は制限なし |
-| `XYO_WEB_AOT_MAX_EXPANDED_BYTES` | `0` | SB3 ZIP 展開サイズ合計の運用上限（bytes、exporter へ伝播） |
-| `XYO_WEB_AOT_MAX_ZIP_ENTRIES` | `0` | SB3 ZIP エントリ数の運用上限（exporter へ伝播） |
-| `XYO_WEB_AOT_MAX_PROJECT_JSON_BYTES` | `0` | project.json の運用上限（bytes、exporter へ伝播） |
-| `XYO_WEB_AOT_MAX_TARGETS` | `0` | プロジェクトの target 数の運用上限（exporter へ伝播） |
-| `XYO_WEB_AOT_MAX_BUNDLE_BYTES` | `0` | 生成 AOT バンドルの運用上限（bytes、exporter へ伝播） |
-| `XYO_WEB_AOT_BUILD_TIMEOUT` | `240` | コンパイラ時間上限（秒）、最大 840 |
+| 変数                                 | 既定値            | 意味                                                                   |
+| ------------------------------------ | ----------------- | ---------------------------------------------------------------------- |
+| `XYO_WEB_AOT_BUCKET`                 | **必須**          | 入出力用の固定 S3 bucket                                               |
+| `XYO_WEB_AOT_INPUT_PREFIX`           | `web-aot/input/`  | 非空・末尾 `/` 必須                                                    |
+| `XYO_WEB_AOT_OUTPUT_PREFIX`          | `web-aot/output/` | 非空・末尾 `/` 必須。入力 prefix と包含関係不可                        |
+| `XYO_WEB_AOT_MAX_INPUT_BYTES`        | `0`               | 入力 SB3 の運用上限（bytes）。`0` は制限なし                           |
+| `XYO_WEB_AOT_MAX_OUTPUT_BYTES`       | `0`               | 出力ファイル合計と最終 zip それぞれの運用上限（bytes）。`0` は制限なし |
+| `XYO_WEB_AOT_MAX_OUTPUT_FILES`       | `0`               | 出力ファイル数の運用上限。`0` は制限なし                               |
+| `XYO_WEB_AOT_MAX_EXPANDED_BYTES`     | `0`               | SB3 ZIP 展開サイズ合計の運用上限（bytes、exporter へ伝播）             |
+| `XYO_WEB_AOT_MAX_ZIP_ENTRIES`        | `0`               | SB3 ZIP エントリ数の運用上限（exporter へ伝播）                        |
+| `XYO_WEB_AOT_MAX_PROJECT_JSON_BYTES` | `0`               | project.json の運用上限（bytes、exporter へ伝播）                      |
+| `XYO_WEB_AOT_MAX_TARGETS`            | `0`               | プロジェクトの target 数の運用上限（exporter へ伝播）                  |
+| `XYO_WEB_AOT_MAX_BUNDLE_BYTES`       | `0`               | 生成 AOT バンドルの運用上限（bytes、exporter へ伝播）                  |
+| `XYO_WEB_AOT_BUILD_TIMEOUT`          | `240`             | コンパイラ時間上限（秒）、最大 840                                     |
 
 サイズ・件数の運用上限は非負の ASCII 十進整数です。すべて既定 `0`、つまりアプリケーションが設ける固定上限はありません。正の値を設定した項目だけを制限します。以前の固定 50 MiB 入力・200 MiB 出力・4096 ファイル上限は撤廃しました。timeout は引き続き `1..840` 秒です。空の入力や S3 ContentLength と実受信量の不一致は、無制限でも拒否します。
 

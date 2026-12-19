@@ -10,6 +10,7 @@
 - 変更はJITコード生成時に決まり、実行時のScratch動作・GC・描画・yield ABIには介入しない。
 
 環境変数:
+
 - XYO_JIT_NUMERIC_REPEAT_U32_MOD=0: 32bit SSAを無効化し、元のi64 SSAを使用。既定は自動有効。
 - XYO_JIT_NUMERIC_REPEAT_SIGNED_MOD=0: unsigned i32のみを選択。=1: signedの範囲が証明できる場合にsigned i32を強制選択。未設定: 剰余1個ならsigned、複数ならunsignedを選択。
 
@@ -20,11 +21,13 @@
 ## 32bit状態SSAの性能（同一バイナリ交互測定）
 
 Math Arithmetic:
+
 - unsigned i32 / i64: 12組ABBA中央値1.0108853倍、全12組改善。データ: build/math016-u32phi-abba.json。
 - signed i32 / unsigned i32: 12組ABBA中央値1.0058529倍、全12組改善。データ: build/math016-signed-abba.json。
 - IRで整数PHI2つがi32、剰余がsrem i32になることを確認。
 
 Variablesスイート（vars_manyとvars_localに同じ算術ループが存在）:
+
 - signed i32 / i64: vars_many 0.9186547倍、vars_local 0.9130804倍（4/4組で回帰）。データ: build/math016-vars-suite-abba.json。
 - unsigned i32 / i64: vars_many 1.3335042倍、vars_local 1.3378178倍（4/4組で改善）。データ: build/math016-vars-suite-u32-abba.json。
 - 単独vars_many: unsigned i32 / i64の8組ABBA中央値1.3493082倍、8/8組改善。algo_primesは0.9995411倍でほぼ変化なし。データ: build/math016-vars-primes-abba.json。
@@ -35,11 +38,13 @@ Variablesスイート（vars_manyとvars_localに同じ算術ループが存在�
 検証用に build/math016-final-select-xyo を固定し、最新共有ビルドを確認した。
 
 IR検証:
+
 - math_arith: phi i32が2つ、srem i32が1つ、urem i64なし。
 - vars_many: phi i32が8つ、urem i32が8つ、srem i32なし。
-ログ: build/math016-default-ir-arith.err、build/math016-default-ir-vars_many.err。
+  ログ: build/math016-default-ir-arith.err、build/math016-default-ir-vars_many.err。
 
 パリティ検証:
+
 - tests/differential/jit_numeric_repeat_u32_mod_ssa.py: 14初期値×11係数・除数形状=154独立スクリプト。各770観測値について、Eager旧i64 / unsigned i32 / signed i32、HotSpot unsigned/signed、warp/nonwarpの10構成をInterpreterと比較した。全件一致。負のゼロ、数字文字列、非数値文字列、NaN/Infinity、64反復境界、INT32_MAXとUINT32_MAXをまたぐ区間証明を含む。ログ: build/math016-select-diff.log。
 - 既存のjit_float_repeat_ssa.py、jit_numeric_repeat_ssa.py、jit_conditional_repeat_ssa.py、jit_repeat_copy_ssa.pyもPASS。ログ: build/math016-select-float.log、build/math016-jit_numeric_repeat_ssa.log、build/math016-jit_conditional_repeat_ssa.log、build/math016-jit_repeat_copy_ssa.log。
 - Scratch-bench parity: HotSpot / Eager / Interpreter / AOTでそれぞれ2123/2123。ログ: build/math016-select-parity.log。

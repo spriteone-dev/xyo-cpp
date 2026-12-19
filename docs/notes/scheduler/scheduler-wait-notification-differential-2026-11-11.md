@@ -9,6 +9,7 @@ phase is **diagnostics only** and does **not** modify thread eligibility,
 ordering, skip decisions, or waiting semantics.
 
 Enable with both:
+
 ```sh
 XYO_WAIT_WAKE_REGISTRY=1 XYO_WAIT_NOTIFY_AUDIT=1 <xyo command>
 ```
@@ -95,7 +96,7 @@ investigation; the full suite cannot be reported as PASS for that run.
   registry, verifier, Ready Index and deadline index enabled:
   `xyo-tests` PASS (63.17 s).
 
-**Interpretation:** `test_danger` requires `limited < 20000` after *four*
+**Interpretation:** `test_danger` requires `limited < 20000` after _four_
 `stepThread` passes, while adaptive LAYQ can increase the maximum poll
 quantum to 16384 iterations. Completing the 20,000 iterations in up to four
 passes can be consistent with an actual budget-driven yield; thus the

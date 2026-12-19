@@ -6,18 +6,18 @@
 前回ユーザー指示で既定ONにしたスカラーコピーは、そのまま既定ONを維持した。
 新しい環境変数はコード生成時の選択に使う。生成済みAOTオブジェクトの経路を後から切り替える設定ではない。
 
-| 案 | 対象ケース | 単独の対応ある高速化倍率 | 判断 |
-|---|---|---:|---|
-| 不変Stringの整数算術用変換 | 文字列係数の参照 | 約2.29× | 有望。実験フラグとして残す |
-| SSA計画時の純粋warp手続き展開 | 本体を手続きへ切り出したループ | 約3.78× | 有望。ただし適用範囲は狭く、継続状態の統合検証は別途必要 |
-| 2案併用 | 文字列係数を使う本体を手続き化 | 約3.44× | 単独では解消しない2つの適用境界を越えられた |
+| 案                            | 対象ケース                     | 単独の対応ある高速化倍率 | 判断                                                     |
+| ----------------------------- | ------------------------------ | -----------------------: | -------------------------------------------------------- |
+| 不変Stringの整数算術用変換    | 文字列係数の参照               |                  約2.29× | 有望。実験フラグとして残す                               |
+| SSA計画時の純粋warp手続き展開 | 本体を手続きへ切り出したループ |                  約3.78× | 有望。ただし適用範囲は狭く、継続状態の統合検証は別途必要 |
+| 2案併用                       | 文字列係数を使う本体を手続き化 |                  約3.44× | 単独では解消しない2つの適用境界を越えられた              |
 
 これは実作品全体の倍率や競合ランタイムに対する倍率ではない。
 当該カーネルにおける同一バイナリのフラグOFF/ON比較である。
 
 ## 実装
 
-変更は[数値repeat SSA](<../../src/jit/numeric_repeat_ssa.inc>)に限定した。
+変更は[数値repeat SSA](../../src/jit/numeric_repeat_ssa.inc)に限定した。
 共有作業中のJITコード生成本体やCallFrame ABIは変更していない。
 
 ### A. 不変Stringの整数算術用変換
@@ -73,7 +73,7 @@ LLVMの通常のインライン化より前、Scratchブロックから数値SSA
 - 基底：v1.2.1、`d6654a6ba9d8de81fe6b4cb2f69ffdb56833b0bf`。
 - タグを隔離領域へ展開し、数値SSAのincludeだけを差し替えてビルド。
 - 前回のコピー既定ON化と、現在の作業ツリーに既存のPHI配置修正を含む。
-- [タグからの全差分](<../../scratch-bench/results/ssa-composition-v121/source.patch>)を保存。
+- [タグからの全差分](../../scratch-bench/results/ssa-composition-v121/source.patch)を保存。
 - Release、GCC 16.2.1、LLVM 23.1.4、i7-12700、Linux、SDL2 OFF。
 - CPU 12固定、eager JIT、2回ウォームアップ後3回測定。
 - 12M反復、10ケース、4プロファイル、6ブロック。240プロセス、720個の測定時間。
@@ -82,7 +82,7 @@ LLVMの通常のインライン化より前、Scratchブロックから数値SSA
 - IR出力は測定と別プロセス。高速IRの存在だけから実行時ガード通過率は断定しない。
 
 バイナリSHA-256：`9d4766556c07f6b60528ee94b8d9f5b2c28d9c18824fd61664fa50429f31e826`。
-[manifest](<../../scratch-bench/results/ssa-composition-v121/manifest.json>)にバイナリ・ドライバ・生成器のハッシュ、
+[manifest](../../scratch-bench/results/ssa-composition-v121/manifest.json)にバイナリ・ドライバ・生成器のハッシュ、
 CPU情報、環境、回数を記録した。共有作業ツリーの別変更はビルドに混ぜていない。
 
 **今回はホスト負荷の変動が大きい。** 直接ループのプロセス中央値でも約31〜40msの変動があり、
@@ -95,16 +95,16 @@ CPU固定はCPU隔離ではない。数%の差や「回帰が一切ない」と�
 時間は各プロセス内3回の中央値を取り、6プロセスの中央値を示す。
 倍率はブロックごとの対応のある比率の中央値なので、表の時間同士の割り算と必ずしも一致しない。
 
-| ケース | 2案OFF ms | Stringのみ ms | 展開のみ ms | 併用 ms |
-|---|---:|---:|---:|---:|
-| 直接記述 | 38.5 | 39.0 | 37.5 | 37.5 |
-| 数値型の係数変数 | 53.5 | 55.5 | 53.0 | 51.5 |
-| **Stringの係数変数** | **122.0** | **54.0** | 125.0 | 52.5 |
-| **本体を手続き化** | **138.0** | 147.5 | **39.5** | 38.0 |
-| 空手続きの呼び出しを追加 | 138.0 | 131.0 | 39.0 | 38.5 |
-| **String係数＋手続き化** | **179.0** | 175.5 | 172.5 | **54.5** |
-| リストから係数を取得 | 121.5 | 128.5 | 124.5 | 115.5 |
-| 同じ本体のif/else | 134.0 | 135.0 | 137.0 | 132.5 |
+| ケース                   | 2案OFF ms | Stringのみ ms | 展開のみ ms |  併用 ms |
+| ------------------------ | --------: | ------------: | ----------: | -------: |
+| 直接記述                 |      38.5 |          39.0 |        37.5 |     37.5 |
+| 数値型の係数変数         |      53.5 |          55.5 |        53.0 |     51.5 |
+| **Stringの係数変数**     | **122.0** |      **54.0** |       125.0 |     52.5 |
+| **本体を手続き化**       | **138.0** |         147.5 |    **39.5** |     38.0 |
+| 空手続きの呼び出しを追加 |     138.0 |         131.0 |        39.0 |     38.5 |
+| **String係数＋手続き化** | **179.0** |         175.5 |       172.5 | **54.5** |
+| リストから係数を取得     |     121.5 |         128.5 |       124.5 |    115.5 |
+| 同じ本体のif/else        |     134.0 |         135.0 |       137.0 |    132.5 |
 
 対応のある倍率の範囲：
 
@@ -121,23 +121,23 @@ String係数＋手続き化では、一方だけを有効にしてもほぼ改�
 コンパイル費用の制御された対照実験、メモリ・コードサイズ評価は未実施。
 今回の測定は定常カーネル性能であり、短時間実行の採算を証明していない。
 
-[全集計](<../../scratch-bench/results/ssa-composition-v121/summary.json>)、
-[生データ](<../../scratch-bench/results/ssa-composition-v121/results.json>)、
-[生成入力](<../../scratch-bench/results/ssa-composition-v121/projects>)を保存。
+[全集計](../../scratch-bench/results/ssa-composition-v121/summary.json)、
+[生データ](../../scratch-bench/results/ssa-composition-v121/results.json)、
+[生成入力](../../scratch-bench/results/ssa-composition-v121/projects)を保存。
 
 ## 正しさ・適用条件の検証
 
-| 検証 | 結果 |
-|---|---|
-| [String専用・併用差分](<../../tests/differential/jit_numeric_repeat_readonly_string.py>) | 383フィクスチャ、**766比較**すべて一致 |
-| [手続き専用差分](<../../tests/differential/jit_numeric_repeat_inline.py>) | 495フィクスチャ、**991比較**すべて一致 |
-| 構造ベンチの小規模参照値照合 | 400/400 |
-| 本測定 | 全240プロセスの最終値がPython参照値と一致 |
-| 既存スカラーコピー差分 | 357フィクスチャ、1,071比較が一致 |
-| 既存Numeric Repeat / Until差分 | warp/nonwarp、eager/hotspot等16構成が一致 |
-| executeフィクスチャ | 既定・String・展開・併用それぞれ116/116、assert 338/338 |
-| AOT | String係数・手続き化・併用の3ケースで生成・実行・参照値照合に成功 |
-| [ハーネス単体テスト](<../../tests/bench/algos/test_structure_cliffs.py>) | 5/5 |
+| 検証                                                                                   | 結果                                                              |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [String専用・併用差分](../../tests/differential/jit_numeric_repeat_readonly_string.py) | 383フィクスチャ、**766比較**すべて一致                            |
+| [手続き専用差分](../../tests/differential/jit_numeric_repeat_inline.py)                | 495フィクスチャ、**991比較**すべて一致                            |
+| 構造ベンチの小規模参照値照合                                                           | 400/400                                                           |
+| 本測定                                                                                 | 全240プロセスの最終値がPython参照値と一致                         |
+| 既存スカラーコピー差分                                                                 | 357フィクスチャ、1,071比較が一致                                  |
+| 既存Numeric Repeat / Until差分                                                         | warp/nonwarp、eager/hotspot等16構成が一致                         |
+| executeフィクスチャ                                                                    | 既定・String・展開・併用それぞれ116/116、assert 338/338           |
+| AOT                                                                                    | String係数・手続き化・併用の3ケースで生成・実行・参照値照合に成功 |
+| [ハーネス単体テスト](../../tests/bench/algos/test_structure_cliffs.py)                 | 5/5                                                               |
 
 String差分は数値・不正文字列・空文字列・Unicode空白・範囲境界・負のゼロ・Infinity等を含む。
 `listcontents` で型タグと元の綴り、逆数で負のゼロを観測し、コピー前後・source自体の書き込みも検証した。
@@ -147,10 +147,10 @@ String差分は数値・不正文字列・空文字列・Unicode空白・範囲�
 20/21文、64/65走査ノードの境界と、引数・非warp・リスト書き込み・分岐・wait・入れ子呼び出しの拒否を確認した。
 IR検証では、期待した設定に限り数値SSAが生成されることを確認している。
 
-[検証記録](<../../scratch-bench/results/ssa-composition-v121/readonly-parity.json>)、
-[手続き検証](<../../scratch-bench/results/ssa-composition-v121/inline-parity.json>)、
-[AOT結果](<../../scratch-bench/results/ssa-composition-v121/aot-results.json>)、
-[併用executeログ](<../../scratch-bench/results/ssa-composition-v121/execute-both.log>)。
+[検証記録](../../scratch-bench/results/ssa-composition-v121/readonly-parity.json)、
+[手続き検証](../../scratch-bench/results/ssa-composition-v121/inline-parity.json)、
+[AOT結果](../../scratch-bench/results/ssa-composition-v121/aot-results.json)、
+[併用executeログ](../../scratch-bench/results/ssa-composition-v121/execute-both.log)。
 
 ## 未検証・採用判断
 

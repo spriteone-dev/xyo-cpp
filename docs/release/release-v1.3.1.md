@@ -14,7 +14,7 @@
 
 `Codegen::beginLoopYieldScope` pushed a `YieldScope` record and then
 overwrote its `quantum`/`qmask`/`qmaxVal` fields — which exist to hold the
-*outer* scope's saved values — with the new scope's own allocas.
+_outer_ scope's saved values — with the new scope's own allocas.
 `endLoopYieldScope` therefore restored the ended scope's alloca into
 `curYieldQuantum`, leaving a stale function-local pointer. While emitting a
 pending procedure or par-for body (a separate LLVM function), an

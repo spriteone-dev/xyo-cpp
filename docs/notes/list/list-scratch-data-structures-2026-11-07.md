@@ -14,19 +14,19 @@ SList の `adaptive` 格納方式を改善。JIT の連続配列 ABI と既定 `
 
 CPU 8に固定。各サイズ30サイクル×3プロセスの中央値。単位 ms / 昇格・降格。速度比は各処理の旧/新。
 
-| 要素数 | 変換 | 旧 | 新 | 高速化 |
-|---:|---|---:|---:|---:|
-| 10,000 | Flat→Gap | 0.02752 | 0.02469 | 1.11倍 |
-| 10,000 | Gap→Flat | 0.01488 | 0.00186 | 8.00倍 |
-| 10,000 | Flat→Chunked | 0.03371 | 0.01684 | 2.00倍 |
-| 10,000 | Chunked→Flat | 0.05243 | 0.00274 | 19.17倍 |
-| 100,000 | Flat→Gap | 0.26692 | 0.14189 | 1.88倍 |
-| 100,000 | Gap→Flat | 0.12239 | 0.02592 | 4.72倍 |
-| 100,000 | Flat→Chunked | 0.36425 | 0.18477 | 1.97倍 |
+|  要素数 | 変換         |      旧 |      新 |  高速化 |
+| ------: | ------------ | ------: | ------: | ------: |
+|  10,000 | Flat→Gap     | 0.02752 | 0.02469 |  1.11倍 |
+|  10,000 | Gap→Flat     | 0.01488 | 0.00186 |  8.00倍 |
+|  10,000 | Flat→Chunked | 0.03371 | 0.01684 |  2.00倍 |
+|  10,000 | Chunked→Flat | 0.05243 | 0.00274 | 19.17倍 |
+| 100,000 | Flat→Gap     | 0.26692 | 0.14189 |  1.88倍 |
+| 100,000 | Gap→Flat     | 0.12239 | 0.02592 |  4.72倍 |
+| 100,000 | Flat→Chunked | 0.36425 | 0.18477 |  1.97倍 |
 | 100,000 | Chunked→Flat | 0.70189 | 0.03166 | 22.17倍 |
-| 200,000 | Flat→Gap | 0.57166 | 0.30347 | 1.88倍 |
-| 200,000 | Gap→Flat | 0.24676 | 0.06594 | 3.74倍 |
-| 200,000 | Flat→Chunked | 0.87922 | 0.52504 | 1.67倍 |
+| 200,000 | Flat→Gap     | 0.57166 | 0.30347 |  1.88倍 |
+| 200,000 | Gap→Flat     | 0.24676 | 0.06594 |  3.74倍 |
+| 200,000 | Flat→Chunked | 0.87922 | 0.52504 |  1.67倍 |
 | 200,000 | Chunked→Flat | 1.52208 | 0.07803 | 19.51倍 |
 
 生データ：`build-list-read-ir/migration-pre/results.txt`、`build-list-read-ir/migration-after-final.txt`、`build-list-read-ir/migration-comparison.json`。
@@ -35,19 +35,20 @@ CPU 8に固定。各サイズ30サイクル×3プロセスの中央値。単位 
 
 ## Scratch の操作パターンと推奨データ構造
 
-| パターン | 候補 | 主な計算量・制約 |
-|---|---|---|
-| item / replace / append / 順次走査 | Flat（既定） | O(1) read、償却 O(1) push。JIT 直接アクセス可。途中の挿入は O(n)。 |
-| 同じ位置近辺で insert/delete | Gap Buffer（adaptive） | gap の移動距離に比例。局所的編集なら償却定数時間。離れた位置へ飛ぶ場合は O(n)。 |
-| 分散した insert/delete | Chunked Sequence（adaptive）、Tiered Vector（研究候補） | 現行 Chunked は128要素ブロック。rank索引 O(log(n/128))、編集の再索引 O(n/128)。 |
-| append＋delete(1) の FIFO キュー | Circular Vector（**未実装**） | head offset＋2の冪容量で両端 O(1)、インデックス O(1)。現行 adaptive は先頭32位置を昇格判定から除くため、このパターンに弱い。 |
-| contains / indexof の反復検索 | 更新世代と連動するハッシュ索引（**未実装**） | Scratch の数値文字列・大文字小文字・最初の出現位置の意味論を維持する必要がある。無条件ハッシュ化は危険。 |
-| 巨大リストで大量の分散中間編集と頻繁な参照 | Tiered Vector（**未実装**） | 定数時間 rank access と n の分数冪に依存する編集コストの両立が理論的に可能。ポインタ間接参照が JIT の負担。 |
-| 巨大リストで編集多、参照少 | Counted B+ Tree（**未実装**） | O(log n) の位置操作。追加メモリ、GC とアクセスのランダム性が難点。 |
+| パターン                                   | 候補                                                    | 主な計算量・制約                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| item / replace / append / 順次走査         | Flat（既定）                                            | O(1) read、償却 O(1) push。JIT 直接アクセス可。途中の挿入は O(n)。                                                           |
+| 同じ位置近辺で insert/delete               | Gap Buffer（adaptive）                                  | gap の移動距離に比例。局所的編集なら償却定数時間。離れた位置へ飛ぶ場合は O(n)。                                              |
+| 分散した insert/delete                     | Chunked Sequence（adaptive）、Tiered Vector（研究候補） | 現行 Chunked は128要素ブロック。rank索引 O(log(n/128))、編集の再索引 O(n/128)。                                              |
+| append＋delete(1) の FIFO キュー           | Circular Vector（**未実装**）                           | head offset＋2の冪容量で両端 O(1)、インデックス O(1)。現行 adaptive は先頭32位置を昇格判定から除くため、このパターンに弱い。 |
+| contains / indexof の反復検索              | 更新世代と連動するハッシュ索引（**未実装**）            | Scratch の数値文字列・大文字小文字・最初の出現位置の意味論を維持する必要がある。無条件ハッシュ化は危険。                     |
+| 巨大リストで大量の分散中間編集と頻繁な参照 | Tiered Vector（**未実装**）                             | 定数時間 rank access と n の分数冪に依存する編集コストの両立が理論的に可能。ポインタ間接参照が JIT の負担。                  |
+| 巨大リストで編集多、参照少                 | Counted B+ Tree（**未実装**）                           | O(log n) の位置操作。追加メモリ、GC とアクセスのランダム性が難点。                                                           |
 
 研究資料：
-- Goodrich & Kloss, *Tiered Vector: An Efficient Dynamic Array for JDSL* (1998), https://cs.brown.edu/cgc/jdsl/papers/tiered-vector.pdf
-- Bille et al., *Fast Dynamic Arrays*, ESA 2017, DOI 10.4230/LIPIcs.ESA.2017.16, https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ESA.2017.16
+
+- Goodrich & Kloss, _Tiered Vector: An Efficient Dynamic Array for JDSL_ (1998), https://cs.brown.edu/cgc/jdsl/papers/tiered-vector.pdf
+- Bille et al., _Fast Dynamic Arrays_, ESA 2017, DOI 10.4230/LIPIcs.ESA.2017.16, https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ESA.2017.16
 - Counted B-Trees, https://www.chiark.greenend.org.uk/~sgtatham/algorithms/cbtree.html
 
 ## 次に試すこと

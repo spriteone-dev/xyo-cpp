@@ -10,14 +10,14 @@ For causal results, use the original source-derived isolated `clonechurn.sb3`, a
 
 CPU14 and frozen prior executable `build/perf-clone-order-frozen-xyo`:
 
-| Mode | Median ops/ms | Change from default |
-|---|---:|---:|
-| Baseline | **1048.263** | — |
-| Disable Thread reuse (`XYO_THREAD_REUSE=0`) | 1019.795 | -2.7% |
-| Disable lazy root StackFrame (`XYO_LAZY_ROOT_FRAME=0`) | 1039.428 | -0.8% |
-| Disable caller-affine clone JIT code (`XYO_CLONE_SERIAL_CODEGEN=0`) | 1013.759 | -3.3% |
-| Disable parallelism | 1047.462 | -0.1% |
-| Eager instead of HotSpot JIT | 1046.957 | -0.1% |
+| Mode                                                                | Median ops/ms | Change from default |
+| ------------------------------------------------------------------- | ------------: | ------------------: |
+| Baseline                                                            |  **1048.263** |                   — |
+| Disable Thread reuse (`XYO_THREAD_REUSE=0`)                         |      1019.795 |               -2.7% |
+| Disable lazy root StackFrame (`XYO_LAZY_ROOT_FRAME=0`)              |      1039.428 |               -0.8% |
+| Disable caller-affine clone JIT code (`XYO_CLONE_SERIAL_CODEGEN=0`) |      1013.759 |               -3.3% |
+| Disable parallelism                                                 |      1047.462 |               -0.1% |
+| Eager instead of HotSpot JIT                                        |      1046.957 |               -0.1% |
 
 Existing Thread reuse and caller affinity help; disabling them is not a path to win.
 
@@ -83,13 +83,13 @@ SHA256 `7a58a15d889189c5dcd658db092b9dca7f6c184e4a1abf20986b9c467a1cb097`.
 
 24 alternating CPU14 pairs on the original source-derived clonechurn project:
 
-| Metric | Linked OFF | Linked ON |
-|---|---:|---:|
-| Median ops/ms | 1040.0745 | **1055.941** |
-| Mean ops/ms | 1041.0688 | **1052.7588** |
-| Standard deviation | 18.755 | 14.587 |
-| ON paired wins | — | **16/24** |
-| Geometric mean of paired ratios | — | **1.01129x** |
+| Metric                          | Linked OFF |     Linked ON |
+| ------------------------------- | ---------: | ------------: |
+| Median ops/ms                   |  1040.0745 |  **1055.941** |
+| Mean ops/ms                     |  1041.0688 | **1052.7588** |
+| Standard deviation              |     18.755 |        14.587 |
+| ON paired wins                  |          — |     **16/24** |
+| Geometric mean of paired ratios |          — |  **1.01129x** |
 
 Median improvement **+1.53%**, small and below the gap to the
 stored Scratch Everywhere! score of 1907.96. Raw:

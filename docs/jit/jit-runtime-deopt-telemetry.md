@@ -18,13 +18,13 @@ printed on normal process shutdown.
 
 ### Directly instrumented paths
 
-| path | Counted after | Successful outcome |
-| --- | --- | --- |
-| `native_handoff` | Source handoff capture or adoption attempted | Native continuation accepted into interpreter |
-| `numeric_cfg` | Numeric-kernel rollback selected | `restoreNumericInterpreter` succeeded |
-| `nested_outer` | Post-yield source proof failed at outer repeat | Outer counted-loop frame restored |
-| `nested_inner` | Post-yield source proof failed at inner repeat | Inner counted-loop frame restored |
-| `nested_triple` | Post-yield source proof failed at third-level repeat | Inner and deepest loop frames restored |
+| path             | Counted after                                        | Successful outcome                            |
+| ---------------- | ---------------------------------------------------- | --------------------------------------------- |
+| `native_handoff` | Source handoff capture or adoption attempted         | Native continuation accepted into interpreter |
+| `numeric_cfg`    | Numeric-kernel rollback selected                     | `restoreNumericInterpreter` succeeded         |
+| `nested_outer`   | Post-yield source proof failed at outer repeat       | Outer counted-loop frame restored             |
+| `nested_inner`   | Post-yield source proof failed at inner repeat       | Inner counted-loop frame restored             |
+| `nested_triple`  | Post-yield source proof failed at third-level repeat | Inner and deepest loop frames restored        |
 
 `attempts` includes **refused** transfers and therefore is not the count
 of successful deoptimizations. The report includes `resumed`, `refused`,

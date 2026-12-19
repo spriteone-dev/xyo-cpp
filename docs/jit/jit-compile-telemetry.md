@@ -16,20 +16,20 @@ short report to stderr when its JIT engine is destroyed:
 [jit-compile] publish accepted=N stale=N failed=N
 ```
 
-* `sync`: elapsed time in the synchronous backend `compile()` call;
+- `sync`: elapsed time in the synchronous backend `compile()` call;
   source-capture time is **not** included.
-* `prepare`: elapsed time in `prepareAsync()`, including work on the
+- `prepare`: elapsed time in `prepareAsync()`, including work on the
   main thread before the task is enqueued.
-* `finish`: elapsed time inside the asynchronous task's `finish()`,
+- `finish`: elapsed time inside the asynchronous task's `finish()`,
   including synchronous prefetch, **not** time spent waiting in its queue.
-* `lookup cache_hit`: already compiled code found in `compile()`.
+- `lookup cache_hit`: already compiled code found in `compile()`.
   It excludes fast-path lookups performed elsewhere in the runtime.
-* `lookup failed_hit`: rejected scripts encountered again in `compile()`.
-* `queue_full`: HotSpot asynchronous compilation declined at the
+- `lookup failed_hit`: rejected scripts encountered again in `compile()`.
+- `queue_full`: HotSpot asynchronous compilation declined at the
   32-script backpressure limit.
-* `publish accepted`: completed asynchronous code accepted by the runtime.
-* `publish stale`: completed code discarded because its generation changed.
-* `publish failed`: asynchronous compilation finished without executable code.
+- `publish accepted`: completed asynchronous code accepted by the runtime.
+- `publish stale`: completed code discarded because its generation changed.
+- `publish failed`: asynchronous compilation finished without executable code.
 
 All counters are atomic to support the compilation worker thread. They do not
 allocate or synchronously print in compilation paths. The elapsed time uses
@@ -46,7 +46,7 @@ independent.
 
 This patch deliberately does not modify `codegen.cpp`, `rt.cpp`,
 `sequencer.cpp`, or `thread.cpp`, which have concurrent OSR and scheduling
-work in progress. The next phase can add stable, shared *reason IDs* for
+work in progress. The next phase can add stable, shared _reason IDs_ for
 guard failure and deoptimization only after the relevant CallFrame/OSR owners
 approve an instrumentation boundary.
 

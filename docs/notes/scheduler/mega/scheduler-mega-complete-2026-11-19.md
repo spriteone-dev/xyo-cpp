@@ -33,7 +33,6 @@ XYO_JIT_MEGA=1 ./xyo run project.sb3
 実測（3D2, 90 frames, headless, 2 回）: Mega 既定 1327–1364ms /
 `--no-mega` 1259–1300ms。Eager 化の起動コストは約 5%。
 
-
 ## プリセットの契約
 
 - `XYO_JIT_MEGA=1` / `--mega` は、**未設定の** Mega 機能フラグだけを `1` にする。
@@ -51,16 +50,16 @@ XYO_JIT_MEGA=1 ./xyo run project.sb3
 
 ### 有効になるフラグ
 
-| 分類 | フラグ |
-|---|---|
-| スクリプト融合 | `MEGA_BATCH`, `MEGA_BATCH_YIELD`, `MEGA_DISPATCH`, `MEGA_PARTIAL`, `CORO_GENERAL` |
-| 送受信の融合 | `MEGA_SINGLE_SENDER`, `MEGA_BCAST_RECEIVERS`, `MEGA_SINGLE_RECEIVER` |
-| Sequencer 一括呼出し | `MEGA_SCALAR_BATCH`, `MEGA_DIRECT_SCALAR`, `MEGA_MULTI_PC_BATCH`, `MEGA_SINGLE_DISPATCH`, `MEGA_SINGLE_FAST_SCAN`, `MEGA_SINGLE_PREPROVE`, `MEGA_SINGLE_SPECIALIZE` |
-| 反復の融合 | `MEGA_REPEAT_BURST`, `MEGA_MULTI_REPEAT_BURST` |
-| 条件分岐 | `MEGA_IF_ELSE_BATCH`, `MEGA_BRANCH_PAIR` |
-| broadcast / until | `MEGA_UNTIL_BCAST`, `MEGA_UNTIL_OUTER`, `MEGA_UNTIL_POST_SET`, `MEGA_UNTIL_OUTER_POST_SET`, `MEGA_NORMALIZE_YIELD`, `MEGA_FAST_BCAST_LATCH`, `MEGA_FAST_VAR_PAIR_JOIN` |
-| ScratchBench 専用 | `MEGA_UNTIL_BENCH_ROUND`, `MEGA_UNTIL_BENCH_BEGIN`, `MEGA_UNTIL_BENCH_END`, `MEGA_UNTIL_VAR_PAIR` |
-| スケジューラ前段 | `MEGA_SCHED_PREFILTER` |
+| 分類                 | フラグ                                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| スクリプト融合       | `MEGA_BATCH`, `MEGA_BATCH_YIELD`, `MEGA_DISPATCH`, `MEGA_PARTIAL`, `CORO_GENERAL`                                                                                      |
+| 送受信の融合         | `MEGA_SINGLE_SENDER`, `MEGA_BCAST_RECEIVERS`, `MEGA_SINGLE_RECEIVER`                                                                                                   |
+| Sequencer 一括呼出し | `MEGA_SCALAR_BATCH`, `MEGA_DIRECT_SCALAR`, `MEGA_MULTI_PC_BATCH`, `MEGA_SINGLE_DISPATCH`, `MEGA_SINGLE_FAST_SCAN`, `MEGA_SINGLE_PREPROVE`, `MEGA_SINGLE_SPECIALIZE`    |
+| 反復の融合           | `MEGA_REPEAT_BURST`, `MEGA_MULTI_REPEAT_BURST`                                                                                                                         |
+| 条件分岐             | `MEGA_IF_ELSE_BATCH`, `MEGA_BRANCH_PAIR`                                                                                                                               |
+| broadcast / until    | `MEGA_UNTIL_BCAST`, `MEGA_UNTIL_OUTER`, `MEGA_UNTIL_POST_SET`, `MEGA_UNTIL_OUTER_POST_SET`, `MEGA_NORMALIZE_YIELD`, `MEGA_FAST_BCAST_LATCH`, `MEGA_FAST_VAR_PAIR_JOIN` |
+| ScratchBench 専用    | `MEGA_UNTIL_BENCH_ROUND`, `MEGA_UNTIL_BENCH_BEGIN`, `MEGA_UNTIL_BENCH_END`, `MEGA_UNTIL_VAR_PAIR`                                                                      |
+| スケジューラ前段     | `MEGA_SCHED_PREFILTER`                                                                                                                                                 |
 
 `XYO_JIT_CORO_GENERAL`（一般スクリプトの LLVM コルーチン化）は、`MEGA_BATCH_YIELD` の source proof が成立する形状には適用しない（既存バッチが優先）。詳細は `mega-general-coro-2026-11-19.md`。
 
@@ -115,21 +114,21 @@ broadcast_repeat / ifelse_pair     → 9/9 一致
 `tests/bench/algos/bench_mega_*.py` を `--runs 1` で実行（各ハーネスが
 期待する Scratch 状態を厳密に検査する）。13 本すべて PASS。
 
-| ハーネス | 速度比（1 ペア、参考） |
-|---|---:|
-| `bench_mega_yield` | 1.29× |
-| `bench_mega_batch` | 1.91× |
-| `bench_mega_goto` | 1.46× |
-| `bench_mega_ifelse` | 1.06× |
-| `bench_mega_two_scalar` | 1.55× |
-| `bench_mega_receiver` | 1.31× |
-| `bench_mega_broadcast` | 1.34× |
-| `bench_mega_multi_pc` | 1.21× |
-| `bench_mega_branch_pair` | 1.04× |
-| `bench_mega_multi_repeat_burst` | 4.21× |
-| `bench_mega_single_dispatch` | 1.17× |
-| `bench_mega_outer_until` | （時間依存の探索値。速度主張なし） |
-| `bench_mega_single_receiver` | （同上） |
+| ハーネス                        |             速度比（1 ペア、参考） |
+| ------------------------------- | ---------------------------------: |
+| `bench_mega_yield`              |                              1.29× |
+| `bench_mega_batch`              |                              1.91× |
+| `bench_mega_goto`               |                              1.46× |
+| `bench_mega_ifelse`             |                              1.06× |
+| `bench_mega_two_scalar`         |                              1.55× |
+| `bench_mega_receiver`           |                              1.31× |
+| `bench_mega_broadcast`          |                              1.34× |
+| `bench_mega_multi_pc`           |                              1.21× |
+| `bench_mega_branch_pair`        |                              1.04× |
+| `bench_mega_multi_repeat_burst` |                              4.21× |
+| `bench_mega_single_dispatch`    |                              1.17× |
+| `bench_mega_outer_until`        | （時間依存の探索値。速度主張なし） |
+| `bench_mega_single_receiver`    |                           （同上） |
 
 速度は 1 ペアの参考値で、マシン負荷で変わる。ここでの主目的は**正しさ**で、
 各ハーネスは ON/OFF 双方の最終 Scratch 状態が期待値と一致しなければ失敗する。

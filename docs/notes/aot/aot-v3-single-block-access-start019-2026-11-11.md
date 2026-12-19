@@ -78,6 +78,7 @@ interfaces and explicitly separates layout changes from semantic changes.
 ## Verification
 
 Verified on the final source state in the shared worktree:
+
 - Regular LLVM/JIT CLI and AOT test targets: build PASS.
 - Regular CTest set (editor source revision, native editor operations,
   native AOT cache, structural edit, parallel/serial/trim): **7/7 PASS**,

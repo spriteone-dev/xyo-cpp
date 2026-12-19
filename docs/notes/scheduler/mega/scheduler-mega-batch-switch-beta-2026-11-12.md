@@ -10,7 +10,7 @@ one script**. This next stage, `XYO_JIT_MEGA_BATCH=1`, extends the idea
 to **multiple distinct green-flag Scratch scripts** on the same Target.
 
 At green-flag startup, `JitEngine::installMegaDispatch` collects 2–8
-independent, eagerly compiled, *non-suspending* native scripts belonging to
+independent, eagerly compiled, _non-suspending_ native scripts belonging to
 the same target. The LLVM backend uses the source-certified code generator
 to construct one private LLVM function per script in a temporary Module,
 then constructs one externally exported dispatcher:
@@ -62,7 +62,7 @@ Threads**. Wait/event suspension still uses the existing scheduler.
 - Re-running green flag with unchanged source reuses the identical
   compiled batch. A changed source revision forbids reuse.
 - Before entering native code, the Sequencer rechecks the source
-  identity and revision. On a stale batch it starts the *fresh*
+  identity and revision. On a stale batch it starts the _fresh_
   interpreter source before running any native effects that have not yet
   executed.
 - `JitEngine::invalidate` clears the batch cache.
@@ -96,20 +96,21 @@ before the beta is expanded.
 ## Performance
 
 A/B setup:
+
 - 8 independent one-block scripts, one Stage target.
 - Identical frozen binary, source SB3, CPU16 affinity, eager JIT O1.
 - 8 alternating ON/OFF pairs.
 - Metric: **process total wall-clock startup plus full project run**,
   not scheduler cost per Scratch instruction.
 
-| Metric | OFF | Mega Batch ON |
-| --- | ---: | ---: |
-| Median process wall | 26.856 ms | 31.173 ms |
-| Geometric paired speed ratio | — | **0.8892x** |
-| Pairs Mega ON wins | — | 1 / 8 |
+| Metric                       |       OFF | Mega Batch ON |
+| ---------------------------- | --------: | ------------: |
+| Median process wall          | 26.856 ms |     31.173 ms |
+| Geometric paired speed ratio |         — |   **0.8892x** |
+| Pairs Mega ON wins           |         — |         1 / 8 |
 
 The cold run is ~11% slower because it must compile the ordinary
-independent JIT scripts *and then* generate, inline and optimize the
+independent JIT scripts _and then_ generate, inline and optimize the
 combined native function. The source-verified cache should reduce
 this compilation overhead on later green-flag restarts within the
 same Runtime; it does not eliminate cold compilation.
@@ -193,7 +194,7 @@ be handled and benchmarked.
 ## Additional boundary checks and final safety treatment
 
 - An automatically generated project with **nine** independent green-flag
-  scripts correctly *skips* the 2–8 slot experimental dispatcher and
+  scripts correctly _skips_ the 2–8 slot experimental dispatcher and
   runs all nine normal paths, resulting in variables v0..v8 = 5..13.
 - The dispatch guard rejects any mismatch of Blocks owner, source
   revision or PC range. It never executes the existing individual JIT

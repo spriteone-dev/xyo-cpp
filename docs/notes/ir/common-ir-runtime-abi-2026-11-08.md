@@ -25,6 +25,7 @@ src/ir/execution_abi.hpp defines the platform-neutral ABI:
     Completed = 0, Yielded = 1, Failed = 2
 
 Consumers:
+
 - src/ir/cfg_lower_llvm.hpp: LLVM return status and frame operations
 - src/ir/cfg_lower_wasm.hpp: WASM return status and linear-memory offsets
 - src/ir/scratch_continuation.hpp: staged frame, guard and commit
@@ -129,6 +130,7 @@ can mutate caller-visible Scratch variables. An active procedure set
 prevents recursive expansion. The entire lowering is transactional.
 
 The following are explicitly rejected by this common numerical path:
+
 - Nonwarp procedures, recursive procedures, 3+ arguments.
 - Heap strings and nonnumerical argument expressions.
 - Lists, drawing, audio, unknown extensions and other side effects.
@@ -141,6 +143,7 @@ ScratchCompilationUnit and compares the exact executable CFG so stale
 compiled code cannot attach after source edits.
 
 Verification:
+
 - tests/platform/scratch_ir_smoke.cpp: real Blocks-built transfer
   graph with Call/Return/Yield/Effect, source stability, invalid
   return-target rejection, and a preserved undefined call.

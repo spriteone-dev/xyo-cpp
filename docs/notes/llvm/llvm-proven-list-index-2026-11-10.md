@@ -4,7 +4,7 @@
 
 The existing `control_for_each` analysis can prove that its induction index is
 an exact, positive integer within a static `[1, ceil(bound)]` interval. Its
-legacy `finiteIndexBody` and `strictInductionBody`, however, rejected *all*
+legacy `finiteIndexBody` and `strictInductionBody`, however, rejected _all_
 list reads even when they could not mutate the induction variable. Consequently
 `data_itemoflist(values, i)` needed a round trip through numeric boxing and
 IEEE double-to-i64 conversion even when LLVM had already emitted the exact
@@ -21,7 +21,7 @@ i32 loop counter.
    list, mismatched ID, JIT AOT target, or unrelated reporter rejects the
    special case. No assumption is made about the list's element types or
    runtime length.
-2. `emitListBounds(d,len)` checks the compiler's *immutable SSA value*
+2. `emitListBounds(d,len)` checks the compiler's _immutable SSA value_
    `intInterval(d)`. For a proven exact interval inside `[1,INT32_MAX]` it
    emits an `fptoui double → i32`, `sub nuw nsw i32,1`, `icmp ult i32,len`
    and zero-extends the zero-based offset for the item pointer. For all
@@ -60,11 +60,11 @@ warp procedure in each measured interval, three intervals per program run,
 8 interleaved OFF/ON comparisons, CPU 8 fixed, Eager JIT release, same
 binary, timing inside the Scratch project using `daysSince2000`:
 
-| Kernel | OFF median | ON median | Geometric mean speedup | Wins |
-|---|---:|---:|---:|---:|
-| `list[i]` | 22 ms | 19 ms | **1.1579×** | 8/8 |
-| `list[i+1]` | 23 ms | 19 ms | **1.1951×** | 8/8 |
-| list length + `list[i]` | 38 ms | 37 ms | **1.0270×** | 8/8 |
+| Kernel                  | OFF median | ON median | Geometric mean speedup | Wins |
+| ----------------------- | ---------: | --------: | ---------------------: | ---: |
+| `list[i]`               |      22 ms |     19 ms |            **1.1579×** |  8/8 |
+| `list[i+1]`             |      23 ms |     19 ms |            **1.1951×** |  8/8 |
+| list length + `list[i]` |      38 ms |     37 ms |            **1.0270×** |  8/8 |
 
 All paired program checksums match. The project clock has approximately 1 ms
 resolution, which limits precision; the 8-pair geometric-mean estimates
@@ -74,7 +74,7 @@ are stronger than any individual reading. Raw results:
 Six additional alternating A/B comparisons of existing diagnostic workloads
 (`app_life`, `app_raycast`, `algo_primes`, `algo_sieve`, `list_append`,
 `math_mandel`) showed differences around ±1% to a few percent, with large
-intra-run timing variation and *no consistent demonstrated regression*.
+intra-run timing variation and _no consistent demonstrated regression_.
 These results are **not** evidence that unrelated kernels became faster.
 Raw `build/multi-bench-20261110/list-proven-i32/other-bench-ab.{json,log}`.
 

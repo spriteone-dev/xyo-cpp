@@ -1,0 +1,80 @@
+---
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { allLanguages, init, loadLanguages, renderSVGString, type RenderStyle } from '../src/ts/index';
+
+function resolveLocalesDir(): string {
+  const rel = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../locales');
+  if (fs.existsSync(rel)) return rel;
+  try {
+    const req = createRequire(import.meta.url);
+    return path.join(path.dirname(req.resolve('@xyo/render/package.json')), 'locales');
+  } catch {
+    return rel;
+  }
+}
+
+interface Props {
+  /** scratchblocks text syntax */
+  code: string;
+  /** Visual style: 'scratch3' | 'scratch3-high-contrast' | 'scratch2' | 'xyo' */
+  style?: RenderStyle;
+  /** Language lookup order, e.g. ['en', 'ja'] */
+  languages?: string[];
+  scale?: number;
+  inline?: boolean;
+  a11y?: string;
+  decorative?: boolean;
+  class?: string;
+}
+
+const {
+  code,
+  style = 'scratch3',
+  languages = ['en'],
+  scale = 1,
+  inline = false,
+  a11y,
+  decorative = false,
+  class: extra,
+} = Astro.props;
+
+await init();
+
+// Auto-load any bundled scratchblocks locale JSON files requested in `languages`
+const localesDir = resolveLocalesDir();
+for (const langCode of languages) {
+  if (!allLanguages[langCode] && /^[a-zA-Z0-9_-]+$/.test(langCode)) {
+    const file = path.join(localesDir, `${langCode}.json`);
+    if (fs.existsSync(file)) {
+      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      loadLanguages({ [langCode]: data });
+    }
+  }
+}
+
+const { svg } = renderSVGString(code, {
+  style,
+  languages,
+  scale,
+  inline,
+  includeStyle: true,
+});
+
+const Tag = inline ? 'span' : 'div';
+---
+<Tag
+  class:list={['scratchblocks', inline && 'scratchblocks-inline', 'not-content', extra]}
+  role={!decorative && a11y ? 'img' : undefined}
+  aria-label={decorative ? undefined : a11y}
+  aria-hidden={decorative ? 'true' : undefined}
+  set:html={svg}
+/>
+
+<style is:global>
+  .scratchblocks { display: block; width: fit-content; max-width: 100%; }
+  .scratchblocks > svg { display: block; max-width: 100%; height: auto; }
+  .scratchblocks-inline { display: inline-block; vertical-align: middle; }
+</style>

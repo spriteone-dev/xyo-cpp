@@ -8,16 +8,16 @@
 
 実装したもの：
 
-- [構造比較ハーネス](<../../tests/bench/algos/bench_structure_cliffs.py>)
-- [ハーネス単体テスト](<../../tests/bench/algos/test_structure_cliffs.py>)
-- [スカラーコピー差分テスト](<../../tests/differential/jit_numeric_repeat_copy.py>)
-- [数値repeat SSAの受理条件拡張](<../../src/jit/numeric_repeat_ssa.inc>)：**現在は既定ON**。`XYO_JIT_NUMERIC_REPEAT_COPY=0` で無効化できる。
+- [構造比較ハーネス](../../tests/bench/algos/bench_structure_cliffs.py)
+- [ハーネス単体テスト](../../tests/bench/algos/test_structure_cliffs.py)
+- [スカラーコピー差分テスト](../../tests/differential/jit_numeric_repeat_copy.py)
+- [数値repeat SSAの受理条件拡張](../../src/jit/numeric_repeat_ssa.inc)：**現在は既定ON**。`XYO_JIT_NUMERIC_REPEAT_COPY=0` で無効化できる。
 
 ユーザー指示により、初期試作の検証後に既定ONへ変更した。以下のリリース基準・初期試作の表は変更前に保存した測定結果であり、過去のmanifestや集計は書き換えていない。
 
 既定ON化後の再検証：環境変数未設定・明示0・明示1の3通りで357フィクスチャ、計1,071比較がインタプリタと一致。未設定で数値SSAが生成され、明示0では生成されないことも確認した。ハーネス単体テスト5/5、既存execute 116/116・assert 338/338。
-[既定ON検証記録](<../../scratch-bench/results/structure-cliffs-v121/default-on/validation.json>)、
-[回帰ログ](<../../scratch-bench/results/structure-cliffs-v121/default-on/execute.log>)。
+[既定ON検証記録](../../scratch-bench/results/structure-cliffs-v121/default-on/validation.json)、
+[回帰ログ](../../scratch-bench/results/structure-cliffs-v121/default-on/execute.log)。
 ビルド検証は引き続き隔離したv1.2.1＋変更パッチで実施し、共有dirtyツリー全体の統合ビルドは行っていない。
 
 ## 測定対象と条件
@@ -49,17 +49,17 @@ acc = (acc + x) mod 65521
 ただし、**最終状態が同じであることと、実行ブロック数・副作用・中断機会が同じであることは別**。
 分岐、呼び出し、コピー、入れ子の追加そのものにも費用がある。
 
-| ケース | 直接ループからの変更 |
-|---|---|
-| inline | 基準。係数17を式へ直接記述 |
-| scalar_coeff | 係数を数値型スカラーへ格納して参照 |
-| scalar_text_coeff | 同じ係数を数値文字列として格納して参照 |
-| list_coeff | 数値リストの第1要素から係数を参照 |
-| helper_body | 反復本体を引数なしwarp手続きへ切り出す |
-| empty_call | 同じ本体の後に空warp手続き呼び出しを追加 |
-| redundant_branch | 両分岐が同じ本体のif/elseで包む（負の対照） |
-| unrelated_write | 各反復の最後に `aux=x` を追加。終了後にも全変種で `aux=x` |
-| nested_repeat | 内側8回のrepeatへ分割。余りは末尾で実行 |
+| ケース            | 直接ループからの変更                                      |
+| ----------------- | --------------------------------------------------------- |
+| inline            | 基準。係数17を式へ直接記述                                |
+| scalar_coeff      | 係数を数値型スカラーへ格納して参照                        |
+| scalar_text_coeff | 同じ係数を数値文字列として格納して参照                    |
+| list_coeff        | 数値リストの第1要素から係数を参照                         |
+| helper_body       | 反復本体を引数なしwarp手続きへ切り出す                    |
+| empty_call        | 同じ本体の後に空warp手続き呼び出しを追加                  |
+| redundant_branch  | 両分岐が同じ本体のif/elseで包む（負の対照）               |
+| unrelated_write   | 各反復の最後に `aux=x` を追加。終了後にも全変種で `aux=x` |
+| nested_repeat     | 内側8回のrepeatへ分割。余りは末尾で実行                   |
 
 ### 係数のタグを分離した理由
 
@@ -71,20 +71,20 @@ Scratchの数値shadowは、代入後も数値文字列として保持される�
 
 ## 1. 未変更v1.2.1の結果
 
-[リリース基準の集計](<../../scratch-bench/results/structure-cliffs-v121/baseline/summary.json>)。
+[リリース基準の集計](../../scratch-bench/results/structure-cliffs-v121/baseline/summary.json)。
 時間は6プロセス中央値の中央値。比率はブロックごとの比率の中央値。
 
-| ケース | 既定 ms | 直接ループ比 | Numeric Repeat SSAを無効化 ms |
-|---|---:|---:|---:|
-| inline | 31 | 1.00× | 82 |
-| scalar_coeff | 43 | 1.39× | 99 |
-| scalar_text_coeff | 100 | 3.23× | 99 |
-| list_coeff | 97 | 3.13× | 97 |
-| helper_body | 115 | 3.71× | 115 |
-| empty_call | 109 | 3.52× | 108.5 |
-| redundant_branch | 108.5 | 3.50× | 109 |
-| unrelated_write | 82 | 2.65× | 82 |
-| nested_repeat | 39 | 1.26× | 82 |
+| ケース            | 既定 ms | 直接ループ比 | Numeric Repeat SSAを無効化 ms |
+| ----------------- | ------: | -----------: | ----------------------------: |
+| inline            |      31 |        1.00× |                            82 |
+| scalar_coeff      |      43 |        1.39× |                            99 |
+| scalar_text_coeff |     100 |        3.23× |                            99 |
+| list_coeff        |      97 |        3.13× |                            97 |
+| helper_body       |     115 |        3.71× |                           115 |
+| empty_call        |     109 |        3.52× |                         108.5 |
+| redundant_branch  |   108.5 |        3.50× |                           109 |
+| unrelated_write   |      82 |        2.65× |                            82 |
+| nested_repeat     |      39 |        1.26× |                            82 |
 
 対照プロファイルは `XYO_JIT_NUMERIC_REPEAT_SSA=0` と `XYO_JIT_NUMERIC_REPEAT_FLOAT=0`。
 この漸化式では他のCopy/Affine/Conditional専用経路には適合しないため、数値repeatの効果を比較できる。
@@ -102,11 +102,11 @@ Scratchの数値shadowは、代入後も数値文字列として保持される�
 
 以下のリンクは**v1.2.1タグ**のソースを指す。共有作業ツリーの行番号とは異なる。
 
-- [一般のループ昇格allowlist](<https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/codegen.cpp#L1975-L1995>)にはリスト読み・分岐・入れ子があるが、手続き呼び出しはない。
-- [数値repeatの式・文のパーサ](<https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/numeric_repeat_ssa.inc#L64-L152>)は、リスト・呼び出し・分岐・入れ子を受理しない。通常repeatのbare variable代入も拒否する。
-- [別のConditional SSAパーサ](<https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/conditional_ssa.inc#L153-L230>)も今回のmod代入を含む分岐本体は受理しない。
-- [手続きインライン化](<https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/codegen.cpp#L8910-L8929>)はLLVM IR生成後なので、先に拒否されたScratchブロック単位のSSA計画を復活させない。
-- [数値SSA入口ガード](<https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/numeric_repeat_ssa.inc#L411-L435>)はplain Numberと整数範囲などを検証する。
+- [一般のループ昇格allowlist](https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/codegen.cpp#L1975-L1995)にはリスト読み・分岐・入れ子があるが、手続き呼び出しはない。
+- [数値repeatの式・文のパーサ](https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/numeric_repeat_ssa.inc#L64-L152)は、リスト・呼び出し・分岐・入れ子を受理しない。通常repeatのbare variable代入も拒否する。
+- [別のConditional SSAパーサ](https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/conditional_ssa.inc#L153-L230)も今回のmod代入を含む分岐本体は受理しない。
+- [手続きインライン化](https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/codegen.cpp#L8910-L8929)はLLVM IR生成後なので、先に拒否されたScratchブロック単位のSSA計画を復活させない。
+- [数値SSA入口ガード](https://github.com/pnsk-lab/xyo-cpp/blob/v1.2.1/src/jit/numeric_repeat_ssa.inc#L411-L435)はplain Numberと整数範囲などを検証する。
 
 別プロセスのIRでは、直接ループ・数値型係数・内側repeatに `rep.numeric.*` を確認。
 コピー追加・呼び出し・リスト係数・冗長分岐では、当該カーネルの数値SSAがないことを確認した。
@@ -134,27 +134,27 @@ v1.2.1には整数キャリアの変換命令をPHI間に生成する既存の�
 **試作ON/OFFはどちらも同じPHI修正を含む同一バイナリ**なので、コピー受理条件だけを比較できる。
 初回の試作測定は最終結果として採用しない。
 
-最終パッチ：[タグからの全差分](<../../scratch-bench/results/structure-cliffs-v121/scalar-copy-with-phi.patch>)。
+最終パッチ：[タグからの全差分](../../scratch-bench/results/structure-cliffs-v121/scalar-copy-with-phi.patch)。
 共有作業ツリーに今回加えたのはコピー受理条件だけで、他担当のPHI修正を変更していない。
 
 ### 最終試作の結果
 
-[最終集計](<../../scratch-bench/results/structure-cliffs-v121/copy/summary.json>)、
-[生の測定値](<../../scratch-bench/results/structure-cliffs-v121/copy/results.json>)、
-[実行条件とSHA-256](<../../scratch-bench/results/structure-cliffs-v121/copy/manifest.json>)。
+[最終集計](../../scratch-bench/results/structure-cliffs-v121/copy/summary.json)、
+[生の測定値](../../scratch-bench/results/structure-cliffs-v121/copy/results.json)、
+[実行条件とSHA-256](../../scratch-bench/results/structure-cliffs-v121/copy/manifest.json)。
 試作バイナリのSHA-256は `fcdf834471075122c86467025c00ac5e341f7283ba42599cdb91b43230a80874`。
 
-| ケース | 試作OFF ms | 試作ON ms | 対応ある高速化倍率 |
-|---|---:|---:|---:|
-| inline | 31 | 31 | 1.00× |
-| unrelated_write（`aux=x` を追加） | 82 | 31 | **2.65×** |
-| scalar_coeff | 43 | 43 | 1.00× |
-| scalar_text_coeff | 100 | 100 | 約1.00× |
-| list_coeff | 97 | 96.5 | 約1.00× |
-| helper_body | 115 | 115 | 1.00× |
-| empty_call | 108 | 108 | 1.00× |
-| redundant_branch | 108 | 108 | 1.00× |
-| nested_repeat | 39 | 39 | 約1.00× |
+| ケース                            | 試作OFF ms | 試作ON ms | 対応ある高速化倍率 |
+| --------------------------------- | ---------: | --------: | -----------------: |
+| inline                            |         31 |        31 |              1.00× |
+| unrelated_write（`aux=x` を追加） |         82 |        31 |          **2.65×** |
+| scalar_coeff                      |         43 |        43 |              1.00× |
+| scalar_text_coeff                 |        100 |       100 |            約1.00× |
+| list_coeff                        |         97 |      96.5 |            約1.00× |
+| helper_body                       |        115 |       115 |              1.00× |
+| empty_call                        |        108 |       108 |              1.00× |
+| redundant_branch                  |        108 |       108 |              1.00× |
+| nested_repeat                     |         39 |        39 |            約1.00× |
 
 コピー追加ケースの6ブロックの高速化倍率は約2.64515〜2.64517倍。
 時間短縮率は約62%。ほかのケースの1ms程度の差は改善とは判定しない。
@@ -174,21 +174,21 @@ v1.2.1には整数キャリアの変換命令をPHI間に生成する既存の�
 
 実行結果：
 
-| 検証 | 結果 |
-|---|---|
-| ハーネス単体テスト | 5/5 PASS |
-| ベンチ境界・参照値照合 | 各実験216/216 PASS |
-| コピー専用差分 | 357フィクスチャ、ON/OFF計714比較がインタプリタと一致 |
-| 専用経路の生成 | 整数SSA・boxed SSA・浮動SSAのIR生成を確認 |
-| 既存executeフィクスチャ、試作ON | 116/116、assert 338/338 |
-| 既存executeフィクスチャ、試作OFF | 116/116、assert 338/338 |
-| コピーケースのAOT | 2 scripts / 18 slotsをオブジェクト化、実行結果がJITと一致 |
+| 検証                             | 結果                                                      |
+| -------------------------------- | --------------------------------------------------------- |
+| ハーネス単体テスト               | 5/5 PASS                                                  |
+| ベンチ境界・参照値照合           | 各実験216/216 PASS                                        |
+| コピー専用差分                   | 357フィクスチャ、ON/OFF計714比較がインタプリタと一致      |
+| 専用経路の生成                   | 整数SSA・boxed SSA・浮動SSAのIR生成を確認                 |
+| 既存executeフィクスチャ、試作ON  | 116/116、assert 338/338                                   |
+| 既存executeフィクスチャ、試作OFF | 116/116、assert 338/338                                   |
+| コピーケースのAOT                | 2 scripts / 18 slotsをオブジェクト化、実行結果がJITと一致 |
 
-[コピー差分の期待値一覧](<../../scratch-bench/results/structure-cliffs-v121/copy-parity.json>)、
-[execute ONログ](<../../scratch-bench/results/structure-cliffs-v121/execute-copy-on.log>)、
-[execute OFFログ](<../../scratch-bench/results/structure-cliffs-v121/execute-copy-off.log>)、
-[AOT生成ログ](<../../scratch-bench/results/structure-cliffs-v121/copy-aot.log>)、
-[AOT実行ログ](<../../scratch-bench/results/structure-cliffs-v121/copy-aot-run.log>)。
+[コピー差分の期待値一覧](../../scratch-bench/results/structure-cliffs-v121/copy-parity.json)、
+[execute ONログ](../../scratch-bench/results/structure-cliffs-v121/execute-copy-on.log)、
+[execute OFFログ](../../scratch-bench/results/structure-cliffs-v121/execute-copy-off.log)、
+[AOT生成ログ](../../scratch-bench/results/structure-cliffs-v121/copy-aot.log)、
+[AOT実行ログ](../../scratch-bench/results/structure-cliffs-v121/copy-aot-run.log)。
 
 専用テストは自動CMake登録していない。他担当が編集しているテスト定義へは変更を加えず、下記の独立コマンドで実行した。
 

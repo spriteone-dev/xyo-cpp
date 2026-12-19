@@ -68,11 +68,11 @@ bun run bench --runtime xyo-cpp --no-variants                       # hotspot �
 
 score はサイトの重み付き幾何平均（高いほど速い）。
 
-| runtime | overall | loops | vars | math | strings | lists | algorithms | apps | scheduler |
-|---|---|---|---|---|---|---|---|---|---|
-| TurboWarp (compiler) | 40,265 | 1,161,816 | 169,528 | 90,307 | 25,276 | 42,318 | 154,428 | 8,351 | 1,089 |
-| **xyo-cpp (JIT)** | **26,213** | 819,060 | 126,867 | 55,123 | 8,341 | 30,004 | 131,911 | 5,629 | 737 |
-| Scratch | 653 | 3,709 | 628 | 924 | 1,484 | 1,053 | 834 | 67 | 547 |
+| runtime              | overall    | loops     | vars    | math   | strings | lists  | algorithms | apps  | scheduler |
+| -------------------- | ---------- | --------- | ------- | ------ | ------- | ------ | ---------- | ----- | --------- |
+| TurboWarp (compiler) | 40,265     | 1,161,816 | 169,528 | 90,307 | 25,276  | 42,318 | 154,428    | 8,351 | 1,089     |
+| **xyo-cpp (JIT)**    | **26,213** | 819,060   | 126,867 | 55,123 | 8,341   | 30,004 | 131,911    | 5,629 | 737       |
+| Scratch              | 653        | 3,709     | 628     | 924    | 1,484   | 1,053  | 834        | 67    | 547       |
 
 最初の測定（JIT の比較バグ修正直後）は overall 14,835 / strings 715 /
 scheduler 93 / run 43.7 秒 / ピーク RSS 1,736MB。同じマシンで交互に測った
@@ -152,6 +152,7 @@ Scratch 631ms / 442MB。起動時間は hotspot JIT が緑旗スクリプトを�
    10 倍にするにはアロケータ側（bump/arena）の仕事になる。
    **注意**: 文字列を受けるループ変数には f64 の数値影を付けないようにした
    （代入のたびに `toNum` = flatten が走り、rope の意味が無くなるため）。
+
 6. **パリティスイートも回るようにした**（`xyo play --print-list` +
    SDL `offscreen` ドライバ + `--list-limit 200000`）。
    **2656/2656（100%）** — interp / JIT eager / AOT（`--aot obj`）の

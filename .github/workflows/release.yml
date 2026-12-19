@@ -2,14 +2,14 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ['v*']
 
 permissions:
   contents: write
 
 env:
   # リリースは Ubuntu 同梱の LLVM 18（静的アーカイブ付き）で静的リンクする。
-  LLVM_STATIC: "18"
+  LLVM_STATIC: '18'
 
 jobs:
   linux:

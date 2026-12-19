@@ -115,16 +115,16 @@ gas で trap する（`tests/fixtures/extensions/spin`）。ブラウザで信�
 
 ## 4. 実装メモ（Phase A で入れた差分）
 
-| 箇所 | 内容 |
-| --- | --- |
-| `cmake/emscripten.cmake` | emsdk の toolchain を読み込み `XYO_JIT=OFF` を強制 |
-| `CMakeLists.txt` | EMSCRIPTEN 分岐: zlib は `-sUSE_ZLIB=1`、SDL2 は `-sUSE_SDL=2`、Vulkan GPU executor を除外、CLI へ NODERAWFS / Asyncify / スタック増量 |
-| `src/engine/fiber.{hpp,cpp}` | wasm 用 `FiberRegs` スタブ + malloc 領域 + `xyo_fiber_switch`/`trampoline` を abort スタブ。**interp は fiber を使わない**（fiber は JIT 専用）ため Phase A では到達しない |
-| `src/core/gc.cpp` | wasm スタックの保守的スキャン（`emscripten_stack_get_base()` と現 SP）。**これが無いと GC がスタック上のルートを取りこぼし UAF になる** |
-| `src/jit/rtprof.hpp` | `__rdtsc`（x86 専用）を `rtProfNow()` に抽象化。非 x86 は `steady_clock` ns |
-| `src/model/blocks.{hpp,cpp}` | `Block::seq`（ロード順）を導入し、`getProcedureDefinition` / `getProcedureParamNamesIdsAndDefaults` を **seq 最小 = TW の「最初の出現」**で決定的に解決（下記 §6） |
-| `src/render/sdl_renderer.cpp` | 非 GL ビルドの `penStrokeGpu` スタブの引数個数不一致を修正（潜在バグ。Linux は常に `XYO_PEN_GL` のため未踏だった） |
-| `src/shell/gui.cpp` | `editor.hpp` を `#ifdef XYO_JIT` の外へ（JIT OFF でも `editorMain` を参照するため） |
+| 箇所                          | 内容                                                                                                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cmake/emscripten.cmake`      | emsdk の toolchain を読み込み `XYO_JIT=OFF` を強制                                                                                                                         |
+| `CMakeLists.txt`              | EMSCRIPTEN 分岐: zlib は `-sUSE_ZLIB=1`、SDL2 は `-sUSE_SDL=2`、Vulkan GPU executor を除外、CLI へ NODERAWFS / Asyncify / スタック増量                                     |
+| `src/engine/fiber.{hpp,cpp}`  | wasm 用 `FiberRegs` スタブ + malloc 領域 + `xyo_fiber_switch`/`trampoline` を abort スタブ。**interp は fiber を使わない**（fiber は JIT 専用）ため Phase A では到達しない |
+| `src/core/gc.cpp`             | wasm スタックの保守的スキャン（`emscripten_stack_get_base()` と現 SP）。**これが無いと GC がスタック上のルートを取りこぼし UAF になる**                                    |
+| `src/jit/rtprof.hpp`          | `__rdtsc`（x86 専用）を `rtProfNow()` に抽象化。非 x86 は `steady_clock` ns                                                                                                |
+| `src/model/blocks.{hpp,cpp}`  | `Block::seq`（ロード順）を導入し、`getProcedureDefinition` / `getProcedureParamNamesIdsAndDefaults` を **seq 最小 = TW の「最初の出現」**で決定的に解決（下記 §6）         |
+| `src/render/sdl_renderer.cpp` | 非 GL ビルドの `penStrokeGpu` スタブの引数個数不一致を修正（潜在バグ。Linux は常に `XYO_PEN_GL` のため未踏だった）                                                         |
+| `src/shell/gui.cpp`           | `editor.hpp` を `#ifdef XYO_JIT` の外へ（JIT OFF でも `editorMain` を参照するため）                                                                                        |
 
 ## 5. ロードマップ
 

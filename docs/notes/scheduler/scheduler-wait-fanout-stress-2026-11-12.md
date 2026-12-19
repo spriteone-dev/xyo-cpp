@@ -63,7 +63,7 @@ scans yet. This is a correctness test, not a throughput benchmark.
   complete. A notification-only ready scheduler must keep a safe
   fallback for unobservable writes.
 - Multiple writes can coalesce into a single notification per waiting
-  thread. Counts are *resume observations*, not unique writes.
+  thread. Counts are _resume observations_, not unique writes.
 - No speedup is claimed; no A/B benchmark has been conducted.
 
 ## Direct eager-JIT diagnostic observations
@@ -110,7 +110,7 @@ scheduler: 462 checks, 0 failures
 All tests passed. The unchanged/quiet count varies with scheduler timing;
 it counts diagnostic observations rather than unique writes or actual
 Scratch predicate evaluations. This confirms that the major remaining
-optimization target is reducing redundant *scheduler traversal*, not just
+optimization target is reducing redundant _scheduler traversal_, not just
 avoiding repeated predicate evaluation.
 
 ## Registry-off baseline parity check

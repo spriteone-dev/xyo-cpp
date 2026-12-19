@@ -56,11 +56,11 @@ block. GPU/PAR/PARFOR are OFF;
 ordinary warp budgeting remains ON. Project clocks, kernel bodies and operations
 per unit were not changed. All checksums agree.
 
-| Workload | Paired geometric-mean speed ratio | Winning blocks |
-|---|---:|---:|
-| `list_read` | **1.3471x** | **10/10** |
-| `algo_matmul` | **1.1527x** | **10/10** |
-| `list_replace` control | 0.9872x | 5/10 |
+| Workload               | Paired geometric-mean speed ratio | Winning blocks |
+| ---------------------- | --------------------------------: | -------------: |
+| `list_read`            |                       **1.3471x** |      **10/10** |
+| `algo_matmul`          |                       **1.1527x** |      **10/10** |
+| `list_replace` control |                           0.9872x |           5/10 |
 
 The write control does not select the modified arithmetic list-read path. Its
 **complete optimized IR** is byte-identical after normalizing only host pointers
@@ -75,11 +75,11 @@ prefix. [Control evidence](../../../build/llvm-helper-effects/control-ir/result-
 After removing both discarded experiments, a final independently frozen build
 repeated eight blocks on the same CPU:
 
-| Final retained build | Paired speed ratio | Winning blocks |
-|---|---:|---:|
-| `list_read` | **1.3690x** | **8/8** |
-| `algo_matmul` | **1.1984x** | **8/8** |
-| `list_replace` control | 0.9954x | 1/8 |
+| Final retained build   | Paired speed ratio | Winning blocks |
+| ---------------------- | -----------------: | -------------: |
+| `list_read`            |        **1.3690x** |        **8/8** |
+| `algo_matmul`          |        **1.1984x** |        **8/8** |
+| `list_replace` control |            0.9954x |            1/8 |
 
 [Final paired summary](../../../build/llvm-helper-effects/final-projection-paired/summary.json),
 [final frozen provenance](../../../build/llvm-helper-effects/final-projection-paired/manifest.json).
@@ -94,10 +94,10 @@ required for every run. The official `scoreRuntime` implementation (score v2)
 calculates the aggregate from per-item medians. Scheduler checksums are not
 compared because they intentionally depend on timing.
 
-| Batch | OFF aggregate | ON aggregate | Ratio | list_read | algo_matmul |
-|---|---:|---:|---:|---:|---:|
-| Initial, 3 pairs | 52,406 | 51,843 | 0.9892x | 1.3907x | 1.1677x |
-| Balanced order, 4 pairs | 57,939 | 58,324 | 1.0066x | 1.3595x | 1.2187x |
+| Batch                   | OFF aggregate | ON aggregate |   Ratio | list_read | algo_matmul |
+| ----------------------- | ------------: | -----------: | ------: | --------: | ----------: |
+| Initial, 3 pairs        |        52,406 |       51,843 | 0.9892x |   1.3907x |     1.1677x |
+| Balanced order, 4 pairs |        57,939 |       58,324 | 1.0066x |   1.3595x |     1.2187x |
 
 The local list-read/matmul improvement reproduces in both full-suite batches.
 The small aggregate change is **not established as a stable general speedup**:

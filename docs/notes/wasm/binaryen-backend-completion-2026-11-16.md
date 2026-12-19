@@ -12,7 +12,7 @@ What this does **not** claim (unchanged, tracked outside BE-001/IR-002):
 
 - Binaryen emits WASM, not native machine code. The native LLVM ORC JIT is a
   separate backend.
-- The shared *effectful* Scratch executable IR (strings/lists/GC/audio/
+- The shared _effectful_ Scratch executable IR (strings/lists/GC/audio/
   rendering/events/clones independent of the legacy lowerers) is IR-003 work.
 - Arbitrary recursive procedures and resumable yield/deopt continuation are
   RT-001 / IR-001 work. The Binaryen path keeps those regions
@@ -52,18 +52,18 @@ Native and Emscripten builds:
 - `build-wasm-int`: interpreter-only, links again.
 - `build`: native LLVM CLI.
 
-| Suite | Result |
-| --- | --- |
-| `wasm_binaryen_backend.py` (native builtin/Binaryen, standalone, host engines) | PASS |
-| `common_cfg_backend_parity.py` (Interpreter/LLVM/Builtin/Binaryen) | 33/33 |
-| `common_cfg_procedure_parity.py` (four-way Call/Return/deopt) | 55/55 |
-| `wasm_effect_fallback_parity.py` (broadcast, broadcast-and-wait, wait, looks, unknown in 3 positions) | 8/8 |
-| `wasm_hot_emitter_selection.py` (selection/fallback matrix) | 6/6 |
-| `wasm_hotspot_integration.py` | PASS (incl. unsupported string/procedure/wait) |
-| `wasm_compat_fuzz.py --cases 32` | PASS 32 seeds |
-| execute fixtures — native | 115/116 |
-| execute fixtures — WASM JIT | 115/116 |
-| execute fixtures — WASM interpreter | 115/116 |
+| Suite                                                                                                 | Result                                         |
+| ----------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `wasm_binaryen_backend.py` (native builtin/Binaryen, standalone, host engines)                        | PASS                                           |
+| `common_cfg_backend_parity.py` (Interpreter/LLVM/Builtin/Binaryen)                                    | 33/33                                          |
+| `common_cfg_procedure_parity.py` (four-way Call/Return/deopt)                                         | 55/55                                          |
+| `wasm_effect_fallback_parity.py` (broadcast, broadcast-and-wait, wait, looks, unknown in 3 positions) | 8/8                                            |
+| `wasm_hot_emitter_selection.py` (selection/fallback matrix)                                           | 6/6                                            |
+| `wasm_hotspot_integration.py`                                                                         | PASS (incl. unsupported string/procedure/wait) |
+| `wasm_compat_fuzz.py --cases 32`                                                                      | PASS 32 seeds                                  |
+| execute fixtures — native                                                                             | 115/116                                        |
+| execute fixtures — WASM JIT                                                                           | 115/116                                        |
+| execute fixtures — WASM interpreter                                                                   | 115/116                                        |
 
 The single fixture miss is `control-stop-all-leaks.sb2` (`pass=1 fail=0 end=0`)
 and is identical in the native interpreter, native JIT, WASM JIT and WASM

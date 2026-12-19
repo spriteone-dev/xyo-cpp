@@ -5,9 +5,11 @@
 This is a scheduler optimization for `control_wait_until`. It is **not** a general per-variable subscription/event bus. It intentionally avoids introducing write barriers in interpreter/JIT/GPU/UI paths.
 
 Opt-in:
+
 ```sh
 XYO_EVENT_SCHED=1 build/xyo run file.sb3 --jit eager
 ```
+
 Disabled by default. Diagnostics: `XYO_EVENT_SCHED_STATS=1` prints skipped/woken passes.
 
 ### Mechanism
@@ -30,6 +32,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 Synthetic fixtures:
+
 - No-writer pure wait (must remain waiting)
 - Writer script satisfies condition
 - Two waiters on the same variable
@@ -47,24 +50,24 @@ The tests include a warp procedure that re-enters the same wait site after progr
 
 On a CPU-pinned 60-frame test containing only `wait until ready > 0` with no writer (4 runs per mode; process startup and JIT compilation included):
 
-| Runtime | OFF (median) | ON (median) | speedup |
-|:--|--:|--:|--:|
-| Interpreter | 1510.98 ms | 11.10 ms | 136.2x |
-| Eager JIT | 1515.55 ms | 15.31 ms | 99.0x |
-| HotSpot | 1511.28 ms | 10.75 ms | 140.6x |
+| Runtime     | OFF (median) | ON (median) | speedup |
+| :---------- | -----------: | ----------: | ------: |
+| Interpreter |   1510.98 ms |    11.10 ms |  136.2x |
+| Eager JIT   |   1515.55 ms |    15.31 ms |   99.0x |
+| HotSpot     |   1511.28 ms |    10.75 ms |  140.6x |
 
 **These are idle waiting CPU/busy-loop elimination measurements**, not a general Scratch throughput speedup. The reported `--frames` count remains unchanged. Waiting scripts still check at least once per tick; the timing measures do not establish end-to-end latency for interactive input.
 
 No-wait and mixed-script workload A/B (10 random-order pairs per configuration, CPU-pinned):
 
-| Workload | Runtime | OFF | ON | OFF/ON |
-|:--|:--|--:|--:|--:|
-| numeric loop | interpreter | 18.64ms | 18.77ms | 0.993 |
-| numeric loop | eager JIT | 28.79ms | 29.16ms | 0.987 |
-| string loop | interpreter | 18.37ms | 18.43ms | 0.997 |
-| string loop | eager JIT | 28.92ms | 28.83ms | 1.003 |
-| wait + writer | interpreter | 11.20ms | 11.30ms | 0.991 |
-| wait + writer | eager JIT | 23.19ms | 23.56ms | 0.984 |
+| Workload      | Runtime     |     OFF |      ON | OFF/ON |
+| :------------ | :---------- | ------: | ------: | -----: |
+| numeric loop  | interpreter | 18.64ms | 18.77ms |  0.993 |
+| numeric loop  | eager JIT   | 28.79ms | 29.16ms |  0.987 |
+| string loop   | interpreter | 18.37ms | 18.43ms |  0.997 |
+| string loop   | eager JIT   | 28.92ms | 28.83ms |  1.003 |
+| wait + writer | interpreter | 11.20ms | 11.30ms |  0.991 |
+| wait + writer | eager JIT   | 23.19ms | 23.56ms |  0.984 |
 
 For such tiny programs the noise and process/JIT startup dominate; no consistent speed gain was established.
 

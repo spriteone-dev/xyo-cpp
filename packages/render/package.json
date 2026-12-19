@@ -1,0 +1,41 @@
+{
+  "name": "@xyo/render",
+  "version": "0.1.0",
+  "private": true,
+  "description": "C++/WASM Scratch blocks parser and SVG renderer — scratchblocks compatible & Astro monochrome geometry compatible",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/ts/index.ts",
+      "import": "./src/ts/index.ts"
+    },
+    "./geometry": {
+      "types": "./src/ts/geometry.ts",
+      "import": "./src/ts/geometry.ts"
+    },
+    "./locales/*": "./locales/*",
+    "./astro": "./astro/index.ts",
+    "./astro/ScratchBlock.astro": "./astro/ScratchBlock.astro",
+    "./astro/ScratchScript.astro": "./astro/ScratchScript.astro",
+    "./astro/ScratchBlock3D.astro": "./astro/ScratchBlock3D.astro",
+    "./astro/ScratchBlocks.astro": "./astro/ScratchBlocks.astro",
+    "./wasm": "./dist/xyo_render.mjs",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build:cpp": "cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j",
+    "test:cpp": "ctest --test-dir build --output-on-failure",
+    "build:wasm": "bash scripts/build-wasm.sh",
+    "test": "bun test tests/ts",
+    "test:all": "bun run test:cpp && bun run test",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "typescript": "^5.8.0"
+  }
+}

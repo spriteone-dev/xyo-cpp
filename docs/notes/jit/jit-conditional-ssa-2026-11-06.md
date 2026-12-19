@@ -15,13 +15,13 @@ src/jit/conditional_ssa.inc と src/jit/codegen.cpp に、条件付き repeat �
 
 同一バイナリの ON/OFF 比較。ScratchBench の実際の SB3 を使用。数値は ops/ms、高いほど高速。Eager JIT、CPU・GPU並列なし。
 
-| 項目 | OFF | ON | 倍率 | チェックサム |
-|---|---:|---:|---:|---|
-| If / else chain（条件付きSSA） | 396,206 | 988,856 | 2.50× | 16001 |
-| Empty loop（direct scheduler） | 3,510,116 | 93,469,744 | 26.63× | 40000 |
-| Repeat（direct scheduler だけ切替） | 19,882,584 | 19,998,836 | 1.006× | 20000 |
-| Nested loops（direct scheduler だけ切替） | 13,597,079 | 13,702,251 | 1.008× | 19600 |
-| Math compare（両機能のON/OFF） | 251,813 | 339,479 | 1.348× | 5738 |
+| 項目                                      |        OFF |         ON |   倍率 | チェックサム |
+| ----------------------------------------- | ---------: | ---------: | -----: | ------------ |
+| If / else chain（条件付きSSA）            |    396,206 |    988,856 |  2.50× | 16001        |
+| Empty loop（direct scheduler）            |  3,510,116 | 93,469,744 | 26.63× | 40000        |
+| Repeat（direct scheduler だけ切替）       | 19,882,584 | 19,998,836 | 1.006× | 20000        |
+| Nested loops（direct scheduler だけ切替） | 13,597,079 | 13,702,251 | 1.008× | 19600        |
+| Math compare（両機能のON/OFF）            |    251,813 |    339,479 | 1.348× | 5738         |
 
 条件付き SSA は各5回、空 scheduler は CPU12 固定で各7回実行。元データは build/conditional-ssa-ab.json と build/conditional-ssa-empty-nested-ab.json（ビルド生成物、git管理外）。倍率は対象ループの数値であり、任意の Scratch 作品の倍率ではない。
 
@@ -38,25 +38,24 @@ tests/differential/jit_empty_inline_scheduler.py にはネストの空 repeat、
 
 上記12項目のScratchBenchをCPU 12固定で、両機能 OFF/ON を各3回交互に測定した。全項目でチェックサム一致。生データ: build/conditional-ssa-crossbench.json。
 
-| 項目 | OFF (ops/ms) | ON (ops/ms) | 倍率 |
-|---|---:|---:|---:|
-| loops_empty | 3,315,762 | 89,092,657 | 26.869× |
-| loops_ifelse | 378,808 | 956,186 | 2.524× |
-| math_compare | 251,813 | 339,479 | 1.348× |
-| loops_repeat | 18,930,976 | 18,964,075 | 1.002× |
-| loops_until | 11,340,564 | 11,338,180 | 1.000× |
-| loops_while | 11,310,134 | 11,337,345 | 1.002× |
-| loops_foreach | 14,233,246 | 14,247,154 | 1.001× |
-| loops_nested | 12,915,330 | 12,898,651 | 0.999× |
-| vars_setchange | 12,282,452 | 12,299,471 | 1.001× |
-| algo_sort | 354,701 | 355,653 | 1.003× |
-| app_ast | 35,690 | 35,833 | 1.004× |
-| app_brainfuck | 133,817 | 133,488 | 0.998× |
+| 項目           | OFF (ops/ms) | ON (ops/ms) |    倍率 |
+| -------------- | -----------: | ----------: | ------: |
+| loops_empty    |    3,315,762 |  89,092,657 | 26.869× |
+| loops_ifelse   |      378,808 |     956,186 |  2.524× |
+| math_compare   |      251,813 |     339,479 |  1.348× |
+| loops_repeat   |   18,930,976 |  18,964,075 |  1.002× |
+| loops_until    |   11,340,564 |  11,338,180 |  1.000× |
+| loops_while    |   11,310,134 |  11,337,345 |  1.002× |
+| loops_foreach  |   14,233,246 |  14,247,154 |  1.001× |
+| loops_nested   |   12,915,330 |  12,898,651 |  0.999× |
+| vars_setchange |   12,282,452 |  12,299,471 |  1.001× |
+| algo_sort      |      354,701 |     355,653 |  1.003× |
+| app_ast        |       35,690 |      35,833 |  1.004× |
+| app_brainfuck  |      133,817 |     133,488 |  0.998× |
 
 set系の拡張は独立生成SB3で8構成（warp/nonwarp、Eager/HotSpot、O2、OFFとの比較）PASS。
 AOT オブジェクトを生成し、warpでは68変数、nonwarpでは66変数の値がインタプリタと一致。
 最適化後のLLVM IRダンプでも、i64 PHIと定数剰余の srem i64 が生成されることを確認（build/conditional-ssa-ir-run.err）。
-
 
 ## 評価上の留意事項と既定値変更
 

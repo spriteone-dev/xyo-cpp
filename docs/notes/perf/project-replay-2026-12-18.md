@@ -11,14 +11,14 @@ XYO_JIT_BACKEND=native XYO_SCRATCH_LISTS=0 XYO_BIN=build/xyo \
 
 `xyo-cpp (JIT (hotspot)): 6/6 replayed in full, 77,394 ms in total, 0 errors`
 
-| project | 結果（native backend） |
-|---|---|
-| 318213127 | 10,415 ms (4 long frames) |
-| 324569477 | 11,879 ms (4 long frames) |
-| 475073453 Navier-Stokes | 231,792/231,792 ticks, 9,443 ms |
+| project                 | 結果（native backend）                    |
+| ----------------------- | ----------------------------------------- |
+| 318213127               | 10,415 ms (4 long frames)                 |
+| 324569477               | 11,879 ms (4 long frames)                 |
+| 475073453 Navier-Stokes | 231,792/231,792 ticks, 9,443 ms           |
 | 1201938491 Linux RISC-V | 593/593 ticks, 21,487 ms (59 long frames) |
-| 1274137785 Game Boy | 3,099 ms (1 long frame) |
-| 1312523445 Glue3D Maze | 479/479 ticks, 19,542 ms (76 long frames) |
+| 1274137785 Game Boy     | 3,099 ms (1 long frame)                   |
+| 1312523445 Glue3D Maze  | 479/479 ticks, 19,542 ms (76 long frames) |
 
 直接確認では Glue3D は `XYO_GC_THRESHOLD` 未指定の既定でも
 `479/479 ticks`（~19.5s）、Linux は `--list-limit` を付けなければ

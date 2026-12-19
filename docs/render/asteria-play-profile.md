@@ -6,22 +6,22 @@
 
 XYO_PLAY_PROFILE を指定しなければフレーム統計取得は無効になる。
 
-~~~sh
+```sh
 cmake --build build --target xyo-cli -j4
 mkdir -p bench-output
 
 XYO_PLAY_PROFILE=bench-output/asteria-play.csv \
   build/xyo play 'debug/projects/【3D】ASTERIA(Ver.1.1).sb3' \
   --fps 30 2> bench-output/asteria-play.stderr.log
-~~~
+```
 
 自分で操作し、重い場面を含めてプレイしてから通常通り終了する。フレームごとの CSV は30フレームごとに書き出され、終了時にも flush される。さらに終了時には bench-output/asteria-play.csv.sprites.csv に、クローンを元のスプライト名で合算した描画時間と描画回数を保存する。ログを集計するコマンド:
 
-~~~sh
+```sh
 python3 tools/analyze_play_profile.py \
   bench-output/asteria-play.csv \
   --json bench-output/asteria-play-summary.json
-~~~
+```
 
 ## CSV 各列
 

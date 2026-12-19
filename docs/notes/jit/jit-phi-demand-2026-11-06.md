@@ -13,7 +13,7 @@ shadow for variables next used exclusively as strings.
 `src/jit/codegen.cpp` now provides a bounded per-branch cost analysis:
 `phiDemandAfter(branch)`. It inspects the linear stack chain following the
 branch (at most **32 statements**), in normal Scratch evaluation order:
-input reporters are evaluated *before* the assignment to that block's target.
+input reporters are evaluated _before_ the assignment to that block's target.
 The analysis follows reporter graphs, caps recursion at **32 levels** and
 the total reporter walk at **256 nodes**, and stops at control, procedure,
 broadcast or unknown-effect boundaries. It tracks which variable IDs have
@@ -46,10 +46,10 @@ interpreter parity for warp/nonwarp, eager/hotspot, default flag/explicit
 flags, JIT O2, and dumped IR. With `XYO_JIT_IF_PHI=1`:
 
 | PHI type (unoptimized LLVM IR) | Demand OFF | Demand ON |
-| --- | ---: | ---: |
-| i64 (boxed) | 25 | 20 |
-| double (numeric) | 20 | 10 |
-| total | 45 | 30 |
+| ------------------------------ | ---------: | --------: |
+| i64 (boxed)                    |         25 |        20 |
+| double (numeric)               |         20 |        10 |
+| total                          |         45 |        30 |
 
 Both warp and nonwarp fixtures give these counts. This is a **33% reduction
 in the counted PHIs of this fixture**, NOT a 33% runtime speedup.
@@ -64,14 +64,14 @@ Three modes (`if` PHI disabled, PHI always, demand-driven PHI); two
 wall-time measurements per mode, in a forward/reverse crossover order.
 All application correctness checks matched.
 
-| Workload | no if-PHI | all if-PHI | demand-driven |
-| --- | ---: | ---: | ---: |
-| dedicated warp mixed-type | 94.79 ms | 94.04 ms | 93.92 ms |
-| quicksort_4000 | 153.95 ms | 153.47 ms | 151.22 ms |
-| mergesort_4000 | 127.89 ms | 125.01 ms | 125.17 ms |
-| sieve_100000 | 102.14 ms | 103.14 ms | 100.83 ms |
-| fib_27 | 87.21 ms | 85.77 ms | 86.14 ms |
-| micro_loop_1000000 | 29.52 ms | 30.77 ms | 30.60 ms |
+| Workload                  | no if-PHI | all if-PHI | demand-driven |
+| ------------------------- | --------: | ---------: | ------------: |
+| dedicated warp mixed-type |  94.79 ms |   94.04 ms |      93.92 ms |
+| quicksort_4000            | 153.95 ms |  153.47 ms |     151.22 ms |
+| mergesort_4000            | 127.89 ms |  125.01 ms |     125.17 ms |
+| sieve_100000              | 102.14 ms |  103.14 ms |     100.83 ms |
+| fib_27                    |  87.21 ms |   85.77 ms |      86.14 ms |
+| micro_loop_1000000        |  29.52 ms |   30.77 ms |      30.60 ms |
 
 These timings include project loading, JIT compile, value serialization and
 runtime. Two measurements per mode are not enough to distinguish small

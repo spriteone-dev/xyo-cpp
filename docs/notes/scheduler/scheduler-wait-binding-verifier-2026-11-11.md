@@ -54,7 +54,7 @@ XYO_WAIT_DEADLINE_INDEX=1`, passed (70.01 sec).
   by callers outside the runtime lifecycle is not supported.
 - Concurrent unsynchronized external writes to `Target::variables` are not
   made safe by a generation check.
-- Direct changes to a variable's *value* with no generation change are
+- Direct changes to a variable's _value_ with no generation change are
   handled by the existing value comparison when a waiter is examined, not
   by the binding verifier.
 - Full event-driven wait-until scheduling is **not enabled**. The opt-in

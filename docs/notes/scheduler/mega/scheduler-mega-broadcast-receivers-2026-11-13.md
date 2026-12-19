@@ -38,6 +38,7 @@
 ## 検証
 
 `testMegaBroadcastReceiverFusion`（tests/unit/test_scheduler.cpp）:
+
 - 緑旗の送信者→実際に起動する4本の受信hat
 - 3本の受信hatが同じLLVM関数に統合、1本の2命令受信hatは通常経路
 - ThreadごとにPC=0,2,4。1回のstepでrepeat本体を1回だけ実行
@@ -49,6 +50,7 @@
 新規機能ONでxyo-tests全体PASS:
 `scheduler: 489 checks, 0 failures`。
 ログ例:
+
 ```text
 [mega-yield] slots=3 definitions=1 states=6
 [mega-receivers] installed=3 ... cache=miss
@@ -63,13 +65,14 @@ CPU16固定、同一バイナリとSB3、交互6組、eager LLVM O1、
 送信者が `repeat(N) { broadcast PING and wait }` を実行し、
 同じメッセージの受信hat3本が各2,3,4回の定数加算を行う。
 
-| 送信rounds | OFF中央値 | ON中央値 | 対応ペア速度比 OFF/ON | ON勝利 |
-|---|---:|---:|---:|---:|
-| 250（初回実装）| 91.697ms | 94.704ms | 0.9547x | 0/6 |
-| 250（直接キャッシュ命中追加） | 90.949ms | 95.034ms | 0.9504x | 0/6 |
-| 2000（直接キャッシュ命中）| 136.561ms | 149.334ms | 0.9285x | 1/6 |
+| 送信rounds                    | OFF中央値 |  ON中央値 | 対応ペア速度比 OFF/ON | ON勝利 |
+| ----------------------------- | --------: | --------: | --------------------: | -----: |
+| 250（初回実装）               |  91.697ms |  94.704ms |               0.9547x |    0/6 |
+| 250（直接キャッシュ命中追加） |  90.949ms |  95.034ms |               0.9504x |    0/6 |
+| 2000（直接キャッシュ命中）    | 136.561ms | 149.334ms |               0.9285x |    1/6 |
 
 元データ:
+
 - `build-scheduler-rewrite-20261111/mega-receivers/bench-250/results.json`
 - `build-scheduler-rewrite-20261111/mega-receivers/bench-250-fastcache/results.json`
 - `build-scheduler-rewrite-20261111/mega-receivers/bench-2000-fastcache/results.json`
@@ -101,6 +104,7 @@ Targetは異なるが同じBlocksを共有するため、Targetごとに分け�
 単独受信者となり1本も統合できなかった。
 
 改修:
+
 - `mega_yield::Source::Kind::Scalar`（単発の変数定数加算）を追加
 - 受信者のグループキーをTargetからBlocks所有者に変更
 - コンパイル時の変数ID検査は各ThreadのTargetを使う
@@ -109,6 +113,7 @@ Targetは異なるが同じBlocksを共有するため、Targetごとに分け�
   2回目以降の受信者ごとのAST解析とハッシュグループ生成を省略
 
 確認した生成ログ:
+
 ```text
 [mega-yield] slots=8 definitions=1 states=16
 [mega-receivers] installed=8 ... cache=miss
@@ -125,12 +130,13 @@ C++スケジューラのThread巡回自体はまだ残る。
 同一バイナリ、交互A/B。数値は**スループットで高いほど良い**。
 診断トレースは性能を大きく歪めるため、下表では無効。
 
-| 条件 | OFF中央値 | ON中央値 | ON/OFFの対応ペア幾何平均 | ON勝利 |
-|---|---:|---:|---:|---:|
-| 初期clone横断版（4組） | 815.008 | 608.756 | 0.7467x | 0/4 |
-| 同一hat群の高速キャッシュ追加後（4組） | 866.465 | 804.486 | 0.9292x | 0/4 |
+| 条件                                   | OFF中央値 | ON中央値 | ON/OFFの対応ペア幾何平均 | ON勝利 |
+| -------------------------------------- | --------: | -------: | -----------------------: | -----: |
+| 初期clone横断版（4組）                 |   815.008 |  608.756 |                  0.7467x |    0/4 |
+| 同一hat群の高速キャッシュ追加後（4組） |   866.465 |  804.486 |                  0.9292x |    0/4 |
 
 元データ:
+
 - `build-scheduler-rewrite-20261111/mega-receivers/sched-clone-scalar-no-trace/`
 - `build-scheduler-rewrite-20261111/mega-receivers/sched-clone-fast-no-trace/`
 

@@ -11,7 +11,7 @@ The goal is to preserve deferred object load without allowing `Blocks::getCached
 - `src/jit/aot_emit.hpp`: while emitting each script, capture every referenced `BlockCached` slot index, including reused indices and callees, and whether the script references a GPU Program. Sort/deduplicate at the script boundary.
 - `src/aot/aot.cpp`: persist per-script `lazySlots` and `gpuSlots` only in the experimental v3 metadata. v1 and default v2 remain unchanged.
 - `src/jit/codegen.cpp`: the v3 `xyo_rt_aot_cached` indirection itself no longer confers unconditional main-thread affinity; actual compat helpers and other side effects remain pinned.
-- `src/jit/jit.cpp`: validate each manifest index/type, associate descriptors with their owning compiled script and preserve a serial-only fallback when loading an *older* v3 object lacking the new metadata. GPU affinity is script-specific for new v3 objects instead of using a whole-object GPU-program check.
+- `src/jit/jit.cpp`: validate each manifest index/type, associate descriptors with their owning compiled script and preserve a serial-only fallback when loading an _older_ v3 object lacking the new metadata. GPU affinity is script-specific for new v3 objects instead of using a whole-object GPU-program check.
 - `src/jit/jit.hpp` / `src/engine/sequencer.cpp`: before a statically worker-safe script enters a CPU parallel batch, the scheduler thread materializes all referenced lazy caches. No cache-mutating first resolution is allowed on a native worker. Results are cached in the existing thread-level eligibility record.
 - `tests/platform/aot_lazy_cache_smoke.cpp`: repeated and shared slot reference recording checks.
 - `tests/platform/aot_lazy_parallel_smoke.cpp`: real compiled AOT v3 with 8 independent warp calculation scripts using lazy `BlockCached` references; assert no cache resolution at load, all cache slots resolved before worker execution, numerical parity, dispatch with XYO_PAR=1 and no dispatch with XYO_PAR=0. Two CTests.
@@ -34,11 +34,11 @@ alternating direction, native AOT load and full Scratch oracle verified.
 
 **Startup to first output**, 20 paired runs each:
 
-| Metric | v2 default | v3 START-012 |
-|---|---:|---:|
-| Median startup | 319.8 ms | 293.6 ms |
-| v3 wins | — | 20/20 |
-| Geometric speedup (v2/v3) | — | 1.0959x |
+| Metric                    | v2 default | v3 START-012 |
+| ------------------------- | ---------: | -----------: |
+| Median startup            |   319.8 ms |     293.6 ms |
+| v3 wins                   |          — |        20/20 |
+| Geometric speedup (v2/v3) |          — |      1.0959x |
 
 These absolute durations are specific to the current machine load, build and
 measurement harness; do not combine them with START-011's earlier absolute
@@ -46,11 +46,11 @@ times. Startup still improved despite v3 adding the script manifest.
 
 **Full 2656/2656 completion**, only 3 paired runs per version:
 
-| Metric | v2 | v3 |
-|---|---:|---:|
-| Median wall time | 17562.0 ms | 17798.1 ms |
+| Metric                       |         v2 |         v3 |
+| ---------------------------- | ---------: | ---------: |
+| Median wall time             | 17562.0 ms | 17798.1 ms |
 | Median sampled process VmHWM | 371540 KiB | 381316 KiB |
-| v3 faster pairs | — | 1/3 |
+| v3 faster pairs              |          — |        1/3 |
 
 The wall-time medians indicate a small regression, but one unusually slow
 v2 trial (19805.3 ms) makes the geometric average favor v3. This is

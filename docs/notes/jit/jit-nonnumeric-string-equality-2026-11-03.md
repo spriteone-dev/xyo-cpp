@@ -12,12 +12,12 @@
 
 ローカル Linux / i7-12700 / 同一Release実行ファイル `build/jit-eq-nonnumeric-frozen-xyo`。CPU12固定、ScratchBenchの既存ソースを複製して単独SB3へした5カテゴリから4カテゴリを選択。8セットの交互ON/OFF試験（セット間で実行順を反転）。各カテゴリの中央値、ops/ms（大きいほどよい）。
 
-| ワークロード | OFF | ON | ON/OFF |
-| --- | ---: | ---: | ---: |
-| `math_strcompare` | 2,666.666 | 3,819.040 | **1.4321倍** |
-| `math_compare` | 29,156.409 | 29,028.851 | 0.9956倍 |
-| `algo_primes` | 58,519.376 | 58,720.535 | 1.0034倍 |
-| `app_raycast` | 31,372.713 | 31,160.268 | 0.9932倍 |
+| ワークロード      |        OFF |         ON |       ON/OFF |
+| ----------------- | ---------: | ---------: | -----------: |
+| `math_strcompare` |  2,666.666 |  3,819.040 | **1.4321倍** |
+| `math_compare`    | 29,156.409 | 29,028.851 |     0.9956倍 |
+| `algo_primes`     | 58,519.376 | 58,720.535 |     1.0034倍 |
+| `app_raycast`     | 31,372.713 | 31,160.268 |     0.9932倍 |
 
 チェックサムは全8回×4カテゴリ×2条件で一致。負の差0.4～0.7%はこの反復数ではノイズと区別できない。元のScratchBenchは改変していない。
 
@@ -34,6 +34,7 @@
 フルScratchBench performance.sb3は全47カーネル完走・`DONE`、非scheduler39カーネルのチェックサム一致: `build/jit-eq-nonnumeric-full-20261103.log`。他のプロセスが走る時間帯ではCPU負荷による約2倍の変動を観測したため、全47項目の速度全体平均は**効果として主張しない**。
 
 最終回帰テスト:
+
 - **CTest 7/7成功**: `build/jit-eq-nonnumeric-final-ctest-20261103.log`
 - **HotSpot Parity 2123/2123**: `build/jit-eq-nonnumeric-final-hotspot-parity-20261103.log`
 - **Eager Parity 2123/2123**: `build/jit-eq-nonnumeric-frozen-eager-parity-20261103.log`

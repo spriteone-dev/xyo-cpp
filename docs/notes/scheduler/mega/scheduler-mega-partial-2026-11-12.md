@@ -24,6 +24,7 @@ IRサイズ512、3,000、12,000の全てでStageメインスクリプトに適�
 診断: CompiledScript::megaPartialInlined（実際にinlinedした呼出し件数）
 
 制約:
+
 - 対象は、proccodeがsched_で始まり、実際に定義があるScratch手続きだけ。
 - callerごとに最大8箇所、callee IR最大384、追加IR予算最大1200命令。
 - callerへの再帰経路が存在する場合は拒否。
@@ -55,7 +56,7 @@ XYO_JIT_MEGA_PARTIAL_SITES=1を指定すると
 
 Stageのsched_*手続き10個が選択され、16箇所の実際のLLVM
 CallInstが変換された。以前の全体融合では、同じStageの統合数は0だった。
-ScratchBenchのsched_*全8項目の出力とチェックサムを照合した。
+ScratchBenchのsched\_*全8項目の出力とチェックサムを照合した。
 
 ## 性能測定
 
@@ -63,16 +64,16 @@ ScratchBenchのsched_*全8項目の出力とチェックサムを照合した。
 XYO_YIELD_QMODE=off。変数の最終値とスイートのチェックサムを確認。
 下記の数値はスループットのペア速度比（ON/OFF、幾何平均）。
 
-| ScratchBench | scope=all | scope=pingpong,restart |
-| --- | ---: | ---: |
-| sched_looptick | 1.024x | 1.011x |
-| sched_pingpong | 1.059x | 1.015x |
-| sched_restart | 1.049x | 1.017x |
-| sched_clonechurn | 0.984x | 0.985x |
-| sched_threads | 0.974x | 1.022x |
-| sched_fanout | 0.917x | 1.019x |
-| sched_fanwait | 0.955x | 1.012x |
-| sched_waituntil | 0.931x | 1.038x |
+| ScratchBench     | scope=all | scope=pingpong,restart |
+| ---------------- | --------: | ---------------------: |
+| sched_looptick   |    1.024x |                 1.011x |
+| sched_pingpong   |    1.059x |                 1.015x |
+| sched_restart    |    1.049x |                 1.017x |
+| sched_clonechurn |    0.984x |                 0.985x |
+| sched_threads    |    0.974x |                 1.022x |
+| sched_fanout     |    0.917x |                 1.019x |
+| sched_fanwait    |    0.955x |                 1.012x |
+| sched_waituntil  |    0.931x |                 1.038x |
 
 初回にみられたpingpong +5.9%は対象を限定すると+1.5%となり、
 再現する大幅改善としては確認できていない。
@@ -81,6 +82,7 @@ XYO_YIELD_QMODE=off。変数の最終値とスイートのチェックサムを�
 sched_*の一貫した性能改善は確認できていない。
 
 生データ:
+
 - build-scheduler-rewrite-20261111/mega-partial-ab/results.json
 - build-scheduler-rewrite-20261111/mega-partial-ab-scope-ping-restart/results.json
 
@@ -90,6 +92,7 @@ tests/unit/test_scheduler.cppに独立したLLVM IRテストを追加。
 通常のScratchコンパイラが小さい自作ブロックを
 事前にインライン化する場合もあるため、
 テスト内では呼び出しを含むLLVM Moduleを直接構成して検証。
+
 - sched_partial -> partial_helperを正確に1箇所インライン化。
 - helper自体のORC公開シンボルを維持。
 - 相互再帰する呼び出しを変更しない。

@@ -60,7 +60,7 @@ it did not materially improve n-body and could introduce untested regressions.
 - XYO_JIT_NUMERIC_REPEAT_SSA=1 explicitly enables the pure floating SSA path
   even when no safe integer recurrence was proven.
 - XYO_JIT_NUMERIC_REPEAT_INT=0 disables i64 carriers when experimenting with
-  pure floating SSA. The default is enabled *only* on proven integer shapes.
+  pure floating SSA. The default is enabled _only_ on proven integer shapes.
 - Exact block counting or XYO_PROF also forces the original path.
 
 This is a code-generation selection: no environment check is emitted into
@@ -72,14 +72,15 @@ All comparisons were made from the unmodified ScratchBench source, using
 isolated real Scratch SB3s, the same native executable, pinned CPU 12, and
 shuffled ON/OFF order. Every compared checksum matched.
 
-| Benchmark | Control | Optimized | Paired speedup |
-| --- | ---: | ---: | ---: |
-| Arithmetic (6 pairs) | ~122,600 ops/ms | ~243,700 ops/ms | **1.9884x median** |
-| Many variables (6 pairs) | ~80,300 ops/ms | ~194,600 ops/ms | **2.4225x median** |
-| Arithmetic: i64 vs float SSA (8 pairs) | ~125,100 | ~243,500 | **1.9464x** |
-| N-body: i64 vs float SSA (8 pairs) | ~40,400 | ~40,400 | **0.9996x** |
+| Benchmark                              |         Control |       Optimized |     Paired speedup |
+| -------------------------------------- | --------------: | --------------: | -----------------: |
+| Arithmetic (6 pairs)                   | ~122,600 ops/ms | ~243,700 ops/ms | **1.9884x median** |
+| Many variables (6 pairs)               |  ~80,300 ops/ms | ~194,600 ops/ms | **2.4225x median** |
+| Arithmetic: i64 vs float SSA (8 pairs) |        ~125,100 |        ~243,500 |        **1.9464x** |
+| N-body: i64 vs float SSA (8 pairs)     |         ~40,400 |         ~40,400 |        **0.9996x** |
 
 Raw machine-readable samples:
+
 - build/math003-default-paired.json
 - build/math003-int-paired.json
 

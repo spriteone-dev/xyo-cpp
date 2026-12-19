@@ -31,6 +31,7 @@ does **not** call `Sequencer::stepThread` directly, start any broadcasts,
 mutate `Variable::value`, or inject `notifyWaitVariableWrite` calls.
 
 Assertions check:
+
 - Both native JIT scripts started separately.
 - Scheduler terminates without exceeding the step budget.
 - Final Scratch state: `done=2`, `v=0`, and no active threads.
@@ -61,14 +62,14 @@ previously observed LAYQ adaptive time-budget pass-count assertion.
   notification completeness for every write path or execution backend.
 - Runtime and host clocks can make per-pass timing vary. The test asserts
   outcome presence and final state, not exact frame numbers.
-- The reverse registry still records *advisory* wakeup candidates only.
+- The reverse registry still records _advisory_ wakeup candidates only.
   It does not remove wait-until threads from normal scheduler scans.
 - The test is not a performance benchmark. No speedup is claimed.
 
 ## Observed audit counters
 
 A direct CTest-equivalent eager-JIT run exited with code 0 and reported the
-following counters for the *autonomous* fixture (the preceding manually
+following counters for the _autonomous_ fixture (the preceding manually
 stepped fixture independently reports the same shape):
 
 ```

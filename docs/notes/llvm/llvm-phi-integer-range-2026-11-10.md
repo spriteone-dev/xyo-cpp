@@ -8,7 +8,7 @@ Existing JIT local SSA forwarding joins boxed `Value` objects from two
 Scratch IF predecessors as `typed.merge.bits` (`i64` PHI), and—only when
 both incoming producers already have Scratch `toNumber` shadows and dynamic
 numeric-comparison eligibility—as `typed.merge.number` (`f64` PHI). That
-numeric PHI discarded the *stronger* exact-integer interval facts previously
+numeric PHI discarded the _stronger_ exact-integer interval facts previously
 proved for its incoming SSA producers. Consequently, a `list[temp]` read
 immediately after the join could revert to a general float-to-i64 conversion
 even when both paths assigned bounded integers.
@@ -18,7 +18,7 @@ integer ranges to the merged numerical SSA value **only if** all of these
 conditions hold:
 
 1. The existing alias-safe local scalar forwarding produced a real merge
-   with *both* reachable predecessors and actual boxed/numeric PHIs. No
+   with _both_ reachable predecessors and actual boxed/numeric PHIs. No
    cross-loop or cross-yield proof is manufactured.
 2. Both boxed predecessor SSA values have canonical numeric identity
    (`knownNum`), independent `knownNumD` shadows and `knownNumOk` facts.
@@ -73,13 +73,13 @@ project's clock has ~1ms granularity. Runs used the same binary, CPU8
 affinity, a 100,000-element prepopulated list, 100 procedure invocations per
 measured interval, 3 intervals per process, and 10 alternated OFF/ON pairs.
 
-| Example | Geometric mean ON/OFF speed ratio | Faster pairs |
-|---|---:|---:|
-| Both branches write a *different* proven integer | 0.999997× | 0/10 |
-| Both branches write an *equivalent* proven integer | **1.076924×** | **10/10** |
-| A string and an integer on opposite branches | 1.000000× | 0/10 |
-| A fractional and an integer on opposite branches | 0.993958× | 1/10 |
-| Nonpositive index can arise on a branch | 0.999999× | 2/10 |
+| Example                                            | Geometric mean ON/OFF speed ratio | Faster pairs |
+| -------------------------------------------------- | --------------------------------: | -----------: |
+| Both branches write a _different_ proven integer   |                         0.999997× |         0/10 |
+| Both branches write an _equivalent_ proven integer |                     **1.076924×** |    **10/10** |
+| A string and an integer on opposite branches       |                         1.000000× |         0/10 |
+| A fractional and an integer on opposite branches   |                         0.993958× |         1/10 |
+| Nonpositive index can arise on a branch            |                         0.999999× |         2/10 |
 
 All checksums matched. Equal timestamps and ~1ms timer quantization limit
 precision, and machine load affects isolated samples. In particular,
@@ -87,7 +87,7 @@ precision, and machine load affects isolated samples. In particular,
 Raw: `build/multi-bench-20261110/phi-integer-range/benchmark.{json,log}`.
 
 A second, experimental native i32 PHI placed a separate `fptoui` on each
-predecessor edge, allowing LLVM to eliminate *both* original float-to-integer
+predecessor edge, allowing LLVM to eliminate _both_ original float-to-integer
 conversions in the different-integer case. Despite the cleaner IR, the
 10-pair ON/OFF geometric ratio was **0.9951×** for that workload, and it did
 not consistently outperform the range-only path. This **native i32 PHI variant
@@ -116,7 +116,7 @@ Raw: `phi-integer-range/unrelated-bench-ab.{json,log}`.
   **All 2656/2656 PASS** per mode, including with
   `XYO_JIT_IF_PHI=1` enabled alongside lazy typed SSA.
 
-A follow-up fixture reads `list[temp]` inside an additional IF *after* the
+A follow-up fixture reads `list[temp]` inside an additional IF _after_ the
 numeric join. Its comparison results match the interpreter, but the new CFG
 region invalidates the local forwarded scalar fact, so it retains the old
 index conversion in that inner IF. This is a **conservative limitation**, not

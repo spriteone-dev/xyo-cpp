@@ -19,18 +19,18 @@
 
 同一実行ファイル、CPU12固定、ScratchBenchから取得したSB3、各12ペア、HotSpot、チェックサム一致。ON/OFFはJITコード生成時の環境変数のみ切り替えた。
 
-| 作品 | ON/OFF 速度比（中央値） |
-| --- | ---: |
-| `loops_repeat` | 1.0114倍 |
-| `loops_foreach` | 0.9890倍 |
-| `loops_nested` | 0.9949倍 |
-| `vars_setchange` | 0.9744倍 |
-| `loops_while` | 0.9944倍 |
-| `algo_sort` | 1.0051倍 |
-| `list_replace` | 0.9875倍 |
-| `app_ast` | 0.9981倍 |
-| `app_brainfuck` | 1.0010倍 |
-| `math_compare` | 0.9987倍 |
+| 作品             | ON/OFF 速度比（中央値） |
+| ---------------- | ----------------------: |
+| `loops_repeat`   |                1.0114倍 |
+| `loops_foreach`  |                0.9890倍 |
+| `loops_nested`   |                0.9949倍 |
+| `vars_setchange` |                0.9744倍 |
+| `loops_while`    |                0.9944倍 |
+| `algo_sort`      |                1.0051倍 |
+| `list_replace`   |                0.9875倍 |
+| `app_ast`        |                0.9981倍 |
+| `app_brainfuck`  |                1.0010倍 |
+| `math_compare`   |                0.9987倍 |
 
 初期版はSSAチャンクの確認点を通常ループと同じ「1/64の低頻度」とマークしていた。実際のSSAチャンクは通常、次の確認点でちょうど終わるため、確認点を高頻度に訂正した。ただし別の8ペアの測定でも `loops_repeat` 1.0115倍以外のSSAループは横ばいまたは悪化した（`vars_setchange` 0.9633倍）。そこで構造別の保守的な自動選択を採用し、特定SB3名による分岐は実装していない。
 
@@ -48,23 +48,21 @@ AOTは `repeat-warp` (24変数)、`copy-warp` (80変数)、`foreach-warp` (52変
 
 通常のループに含まれるリストや任意のScratch命令の副作用を正しく認識するには、GC/リスト再配置、型変化、他スクリプトからの書換え、実行権の譲渡の解析を広げる必要がある。ループの観測可能な副作用を無視して、無条件にyieldやランタイム関数を削除することはしない。
 
-
 ## 自動選択の固定バイナリ最終測定
 
 SHA256: 391e817e0e26b593b82f577e62bf978aff55700261dad757029b52ac662bd099。
 CPU12固定、各12ペア、HotSpot、チェックサム全件一致。
 
-| 作品 | 自動選択 / OFF （中央値） |
-| --- | ---: |
-| loops_repeat | **1.0094倍**（12/12改善） |
-| loops_foreach | 0.9954倍 |
-| loops_nested | 1.0052倍 |
-| vars_setchange | 1.0035倍 |
-| loops_while | 0.9990倍 |
-| algo_sort | 0.9963倍 |
+| 作品           | 自動選択 / OFF （中央値） |
+| -------------- | ------------------------: |
+| loops_repeat   | **1.0094倍**（12/12改善） |
+| loops_foreach  |                  0.9954倍 |
+| loops_nested   |                  1.0052倍 |
+| vars_setchange |                  1.0035倍 |
+| loops_while    |                  0.9990倍 |
+| algo_sort      |                  0.9963倍 |
 
 loops_repeat以外は計測ノイズがあり、確定的な性能改善と解釈しない。一般のループ全体がO(1)になったわけではない。生データ build/ssa-scheduler-eval/default-ab.json、測定スクリプト build/ssa-scheduler-eval/bench_default.py。
-
 
 ## 最終検証
 

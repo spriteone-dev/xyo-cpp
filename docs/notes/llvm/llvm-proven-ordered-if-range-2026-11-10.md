@@ -4,7 +4,7 @@
 
 The existing xyo-cpp JIT could prove exact integer intervals for a
 `control_for_each` index and pass them through pure arithmetic/list reporters
-into LLVM SSA. It discarded the interval across *all* conditional controls.
+into LLVM SSA. It discarded the interval across _all_ conditional controls.
 A yield-free `if (round(i) < 250) { change sum by list[i] }` can nevertheless
 read the exact same `i`: the `control_if` itself does not write the induction
 variable and the entire condition/branch body can be statically checked.
@@ -45,11 +45,11 @@ No manual loop unrolling, fast-math or speculative type assumption is used.
 Standalone generated Scratch projects in
 `tests/differential/jit_proven_compare_induction.py` show:
 
-| Project | conversion calls before | with default ordered proof |
-|---|---:|---:|
-| `if (round(i) < 250) { list[i] }` | 1 | **0** |
-| `if (round(i) = 250) { list[i] }` | 1 | 1 |
-| `if (...) { set i = -100; list[i] }` | 0 | 0 |
+| Project                              | conversion calls before | with default ordered proof |
+| ------------------------------------ | ----------------------: | -------------------------: |
+| `if (round(i) < 250) { list[i] }`    |                       1 |                      **0** |
+| `if (round(i) = 250) { list[i] }`    |                       1 |                          1 |
+| `if (...) { set i = -100; list[i] }` |                       0 |                          0 |
 
 `call i64 @llvm.x86.sse2.cvttsd2si64` was counted in the optimized
 script's LLVM IR, not in unoptimized IR. The index-write fixture never
@@ -69,13 +69,13 @@ original Scratch program records elapsed time from `daysSince2000()`, with
 approximately **1 ms clock resolution**. Ratios below are geometric means
 of paired median-duration ratios, not a single-run claim:
 
-| Benchmark | Default ordered-proof speedup vs OFF | Faster pairs |
-|---|---:|---:|
-| `lt_round` | **1.07111×** | 8/8 |
-| `gt_floor` | **1.08853×** | 8/8 |
-| `if_else` | **1.05882×** | 8/8 |
-| `nested` | **1.07323×** | 8/8 |
-| `eq_round` (not eligible) | 0.98816× | 0/8 |
+| Benchmark                 | Default ordered-proof speedup vs OFF | Faster pairs |
+| ------------------------- | -----------------------------------: | -----------: |
+| `lt_round`                |                         **1.07111×** |          8/8 |
+| `gt_floor`                |                         **1.08853×** |          8/8 |
+| `if_else`                 |                         **1.05882×** |          8/8 |
+| `nested`                  |                         **1.07323×** |          8/8 |
+| `eq_round` (not eligible) |                             0.98816× |          0/8 |
 
 For `eq_round`, the medians were identical at about 10 ms and the difference
 is at the measurement-resolution scale. The equality path's generated IR

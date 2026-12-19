@@ -188,7 +188,7 @@ XYO_NATIVE_LSA_FENCE=1 で sha256 parity 達成済み（速度効果はノイズ
   `xyo.list.delete` を除外 — どちらも inline fast path を持ち、helper
   呼出しは cold 分岐だけ（list null / 非末尾 delete）。
 - **注意**: リスト item 読みは範囲外で空文字列を返すため、`numeric=1` /
-  `intvalued=1` 属性があっても *読み出し値* のタグ検査は省略しない
+  `intvalued=1` 属性があっても _読み出し値_ のタグ検査は省略しない
   （LLVM lower_llvm.cpp のコメントも「静的証明に過ぎずホストが文字列を
   挿入し得る」と明記）。intvalued は NaN 正規化省略にのみ使えるが、
   native の item.num は元々 plain 経路で heal しないため追加効果なし。

@@ -810,11 +810,7 @@ export class SoftwareCompositor {
       direction: 90,
       rotationStyle: "don't rotate",
     })
-    return SoftwareCompositor.fenceResolvedPosition(
-      resolved,
-      xOrSprite,
-      yOrDesiredX ?? 0,
-    )
+    return SoftwareCompositor.fenceResolvedPosition(resolved, xOrSprite, yOrDesiredX ?? 0)
   }
 
   private static fenceResolvedPosition(
@@ -864,7 +860,11 @@ export function getFencedPosition(
   width: number,
   height: number,
 ): [number, number]
-export function getFencedPosition(sprite: CompositorSprite, x?: number, y?: number): [number, number]
+export function getFencedPosition(
+  sprite: CompositorSprite,
+  x?: number,
+  y?: number,
+): [number, number]
 export function getFencedPosition(
   xOrSprite: number | CompositorSprite,
   y?: number,

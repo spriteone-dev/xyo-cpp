@@ -29,11 +29,11 @@ CPU16固定、Eager JIT、30fps、`XYO_PAR=0`、
 `XYO_YIELD_QMODE=off`、同一凍結バイナリをOFF/ON交互に16組。
 指標はScratchBench ops/ms（大きいほど良い）。
 
-| workload | OFF中央値 | ON中央値 | 対応ペア幾何平均 ON/OFF | ON勝利 |
-| --- | ---: | ---: | ---: | ---: |
-| **sched_clonechurn** | **410.3135** | **420.2735** | **1.02926倍** | **14/16** |
-| sched_pingpong（対照） | 428.7625 | 425.9650 | 0.99428倍 | 6/16 |
-| sched_fanout（対照） | 771.0340 | 762.4555 | 0.99865倍 | 7/16 |
+| workload               |    OFF中央値 |     ON中央値 | 対応ペア幾何平均 ON/OFF |    ON勝利 |
+| ---------------------- | -----------: | -----------: | ----------------------: | --------: |
+| **sched_clonechurn**   | **410.3135** | **420.2735** |           **1.02926倍** | **14/16** |
+| sched_pingpong（対照） |     428.7625 |     425.9650 |               0.99428倍 |      6/16 |
+| sched_fanout（対照）   |     771.0340 |     762.4555 |               0.99865倍 |      7/16 |
 
 3項目すべての値と実行順序、バイナリ/SB3のSHA256、各試行のstdout/stderrは
 `build-scheduler-rewrite-20261111/clone-hat-reverify-20261114/bench-paired-16/results.json`。
@@ -53,6 +53,7 @@ CPU16固定、Eager JIT、30fps、`XYO_PAR=0`、
 hash setによる1回のlive-array sweepへ切り替える方法を試した。
 
 12組交互測定：
+
 - sched_pingpong：OFF 416.211、ON 411.639 ops/ms、
   対応ペア 0.98381倍、5/12勝。
 - sched_fanwait：OFF 804.754、ON 789.872 ops/ms、
@@ -73,6 +74,7 @@ ON/OFFとも合格したが、実測が悪化したため実装・新規Runtime 
 ネスト時は従来のFiberローカルvectorに戻す実装は成功し、テスト（16件）も通った。
 
 16組交互測定：
+
 - sched_pingpong：OFF 431.571、ON 423.057 ops/ms、
   対応ペア 0.99037倍、5/16勝。
 - sched_fanwait：OFF 807.749、ON 804.766 ops/ms、
@@ -133,10 +135,10 @@ Fiber再開とLLVM内部の処理を含む区間の平均が数百ns級だった
 両条件で等しくONにし、**新しい既定ON**と
 `XYO_CLONE_NEW_HATS_FAST=0`をそれぞれ全量実行した。
 
-| 条件 | Scheduler | E2E | プロセス終了 |
-| --- | --- | --- | --- |
-| 既定ON | **638/638 PASS** | **99/99 PASS** | **0** |
-| 明示OFF | **638/638 PASS** | **99/99 PASS** | **0** |
+| 条件    | Scheduler        | E2E            | プロセス終了 |
+| ------- | ---------------- | -------------- | ------------ |
+| 既定ON  | **638/638 PASS** | **99/99 PASS** | **0**        |
+| 明示OFF | **638/638 PASS** | **99/99 PASS** | **0**        |
 
 全体テストの他グループでも失敗0件。
 ログは `build-scheduler-rewrite-20261111/clone-hat-reverify-20261114-full-default.{out,err}` と

@@ -14,8 +14,8 @@ Each iteration executes the same `control_wait_until (v > 0)` block, then
 changes `v` by -1 and increments `done`.
 
 The test uses deterministic host-side changes to the Scratch variable value
-and calls `Runtime::notifyWaitVariableWrite` to simulate an *observable
-notified write*. **The writer is not a separate Scratch script** in this
+and calls `Runtime::notifyWaitVariableWrite` to simulate an _observable
+notified write_. **The writer is not a separate Scratch script** in this
 fixture. Importantly, the waiter, its repeat body and its wait-condition
 evaluation are compiled Scratch code, not fabricated Thread states.
 
@@ -45,11 +45,13 @@ return counter.
 ## Verification
 
 Build:
+
 ```sh
 cmake --build build-scheduler-rewrite-20261111 --target xyo-tests -j4
 ```
 
 Run with matching CTest JIT environment:
+
 ```sh
 XYO_JIT_MODE=eager XYO_YIELD_QMODE=off \
 XYO_WAIT_NOTIFY_AUDIT=1 XYO_WAIT_WAKE_REGISTRY=1 \

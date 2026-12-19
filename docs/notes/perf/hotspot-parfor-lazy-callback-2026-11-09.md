@@ -92,12 +92,12 @@ not just the final counter.
 Real workload tests using the published performance fixture and the isolated
 corrected binary:
 
-| Run | Result | Elapsed |
-|---|---|---:|
-| Initial fixed A/B | DONE | 34.01 s |
-| Repeat 1 | DONE | 35.22 s |
-| Repeat 2 | DONE | 34.27 s |
-| Repeat 3 | DONE | 34.04 s |
+| Run               | Result | Elapsed |
+| ----------------- | ------ | ------: |
+| Initial fixed A/B | DONE   | 34.01 s |
+| Repeat 1          | DONE   | 35.22 s |
+| Repeat 2          | DONE   | 34.27 s |
+| Repeat 3          | DONE   | 34.04 s |
 
 Every fixed run confirmed the guard was exercised. Additional validation:
 
@@ -112,12 +112,12 @@ Every fixed run confirmed the guard was exercised. Additional validation:
   `e8bd5be3e7345088` and a custom binary pointing to the patched
   `build-hotfix/xyo`. All four variants: **1/1 PASS each**.
 
-  | Mode | Startup (ms) | Runtime (ms) | Peak RSS (MB) |
-  |---|---:|---:|---:|
-  | HotSpot JIT | 3246.5 | 31545.7 | 147.1 |
-  | Interpreter | 135.7 | 31984.6 | 115.1 |
-  | Eager JIT | 3277.9 | 31541.0 | 146.0 |
-  | AOT | 2862.0 | 31512.0 | 161.8 |
+  | Mode        | Startup (ms) | Runtime (ms) | Peak RSS (MB) |
+  | ----------- | -----------: | -----------: | ------------: |
+  | HotSpot JIT |       3246.5 |      31545.7 |         147.1 |
+  | Interpreter |        135.7 |      31984.6 |         115.1 |
+  | Eager JIT   |       3277.9 |      31541.0 |         146.0 |
+  | AOT         |       2862.0 |      31512.0 |         161.8 |
 
   Log: `build-hotfix/bug001-scratchbench.log`, JSON:
   `build-hotfix/scratchbench-results/performance-xyo-cpp*.json`.

@@ -19,12 +19,12 @@ Status: opt-in experimental native LLVM implementation. Defaults OFF. No commit.
 
 Single fixed 100,000-iteration Scratch scalar repeat fixture, identical native binary and SB3, CPU16 affinity, eager JIT, O1, XYO_YIELD_QMODE=off, 8 alternating ON/OFF paired measurements. Same compiled runtime work and final Scratch value 100000. No VM workload truncation.
 
-| Metric | LLVM with old Fiber | LLVM native stackless |
-| --- | ---: | ---: |
-| Median process wall-time | 55.44 ms | 34.03 ms |
-| Paired geometric speedup | — | **1.6818x** |
-| ON wins | — | **8/8** |
-| Verified final Scratch count | 100000 | 100000 |
+| Metric                       | LLVM with old Fiber | LLVM native stackless |
+| ---------------------------- | ------------------: | --------------------: |
+| Median process wall-time     |            55.44 ms |              34.03 ms |
+| Paired geometric speedup     |                   — |           **1.6818x** |
+| ON wins                      |                   — |               **8/8** |
+| Verified final Scratch count |              100000 |                100000 |
 
 Raw fixture, script, run records, and executable/project SHA256 are under:
 build-scheduler-rewrite-20261111/fiberless-coro/

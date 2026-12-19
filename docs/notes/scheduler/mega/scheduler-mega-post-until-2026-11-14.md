@@ -85,10 +85,10 @@ XYO_JIT_MEGA_NORMALIZE_YIELD=1
 Same final Release binary; existing Mega β flags held constant; only
 `XYO_JIT_MEGA_UNTIL_POST_SET` toggled:
 
-| Configuration | Scheduler | E2E |
-| --- | ---: | ---: |
-| Post-set ON | **815/815 PASS** | **99/99 PASS** |
-| Post-set OFF | **803/803 PASS** | **99/99 PASS** |
+| Configuration |        Scheduler |            E2E |
+| ------------- | ---------------: | -------------: |
+| Post-set ON   | **815/815 PASS** | **99/99 PASS** |
+| Post-set OFF  | **803/803 PASS** | **99/99 PASS** |
 
 New/old focused dynamic-until test **121/121 PASS**.
 Fiber/GC smoke **3/3 PASS**. Build, Python compilation and
@@ -104,11 +104,11 @@ Identical frozen Release binary, 18ms per-inner-loop time budget, outer
 repeat(5), two post-set snapshots, CPU16 fixed, interleaved 16 ON/OFF pairs.
 Every run verified output invariants.
 
-| Metric | Native Fiber | Mega snapshot continuation |
-| --- | ---: | ---: |
-| Median receptions/process-ms | 327.850 | 307.225 |
-| Paired geomean score ratio | — | **0.92300x** |
-| Mega wins | — | **1/16** |
+| Metric                       | Native Fiber | Mega snapshot continuation |
+| ---------------------------- | -----------: | -------------------------: |
+| Median receptions/process-ms |      327.850 |                    307.225 |
+| Paired geomean score ratio   |            — |               **0.92300x** |
+| Mega wins                    |            — |                   **1/16** |
 
 Because the inner workload is **time-bounded and performs a different
 number of receptions in each run**, this metric is exploratory and cannot

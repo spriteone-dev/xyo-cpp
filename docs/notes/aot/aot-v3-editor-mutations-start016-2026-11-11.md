@@ -58,7 +58,7 @@ mutation path is versioned.
 1. `Blocks::getBlock()` and `Blocks::allBlocks()` still expose mutable
    references. Any external caller can modify `Block::opcode`,
    `Block::inputs`, `Block::mutation`, etc. without notifying the model.
-   The AOT revision guard cannot detect such a *silent* edit.
+   The AOT revision guard cannot detect such a _silent_ edit.
 2. Editor structural actions (drag/drop, script graph rewrites, undo/redo)
    continue using their established `resetCache()`/`restoreState()`
    paths. They were audited but not all converted to a transaction API.

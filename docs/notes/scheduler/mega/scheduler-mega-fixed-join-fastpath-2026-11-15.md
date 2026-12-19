@@ -7,6 +7,7 @@
 reentry when the post-broadcast live comparison is still true.
 
 Flag:
+
 ```
 XYO_JIT_MEGA_FAST_VAR_PAIR_JOIN=1
 ```
@@ -58,13 +59,13 @@ The run-end summary includes:
 With 20,000 broadcasts per round, five rounds (100,000 broadcasts,
 200,000 scheduler entries), sample results:
 
-| Metric | Without fast pair | With fast pair |
-|---|---:|---:|
-| LLVM entry calls | 100,001 | 6 |
-| Mega step elapsed (instrumented) | ~142 ms | ~124 ms |
-| Broadcast launch elapsed | ~81 ms | ~82 ms |
-| Join recipient poll elapsed | ~4.7 ms | ~4.5 ms |
-| LLVM elapsed | ~12 ms | ~0.12 ms |
+| Metric                           | Without fast pair | With fast pair |
+| -------------------------------- | ----------------: | -------------: |
+| LLVM entry calls                 |           100,001 |              6 |
+| Mega step elapsed (instrumented) |           ~142 ms |        ~124 ms |
+| Broadcast launch elapsed         |            ~81 ms |         ~82 ms |
+| Join recipient poll elapsed      |           ~4.7 ms |        ~4.5 ms |
+| LLVM elapsed                     |            ~12 ms |       ~0.12 ms |
 
 Profiling itself has overhead; those timings must not be compared
 to uninstrumented elapsed times.
@@ -74,10 +75,10 @@ to uninstrumented elapsed times.
 Paired whole-process fixed-work runs on CPU 16,
 20,000 broadcasts/round, 5 rounds:
 
-| Comparison | Trials | Baseline median | Experimental median | Paired geometric mean speedup |
-|---|---:|---:|---:|---:|
-| Mega normal vs Mega fast pair (direct AB/BA) | 12 | 286.69 ms | 273.78 ms | **1.0503x** |
-| Fiber vs Mega fast pair (separate paired run) | 8 | 265.64 ms | 276.23 ms | 0.9641x |
+| Comparison                                    | Trials | Baseline median | Experimental median | Paired geometric mean speedup |
+| --------------------------------------------- | -----: | --------------: | ------------------: | ----------------------------: |
+| Mega normal vs Mega fast pair (direct AB/BA)  |     12 |       286.69 ms |           273.78 ms |                   **1.0503x** |
+| Fiber vs Mega fast pair (separate paired run) |      8 |       265.64 ms |           276.23 ms |                       0.9641x |
 
 The direct Mega-vs-Mega comparison alternates the two versions
 and verifies correct output on **every run**. All 12 pairs favor fast

@@ -12,12 +12,12 @@ has SHA256:
 8aa44401d8963bb5c0badcd03ea77a49cd3763087128ba9aabf9d3c75e9428e6
 ```
 
-| Mode | Result | Verification |
-| ---- | ------ | ------------ |
-| Interpreter (`off`) | **2656/2656, PASS** | `gui_scratch_parity_regression.py --modes off` |
-| HotSpot JIT (`hotspot`) | **2656/2656, PASS** | `gui_scratch_parity_regression.py --modes hotspot` |
-| Eager JIT (`eager`) | **2656/2656, PASS** | `gui_scratch_parity_regression.py --modes eager` |
-| HotSpot + `XYO_JIT_DAYS_FINITE_SSA=1` | **2656/2656, PASS** | earlier explicit ON A/B |
+| Mode                                  | Result              | Verification                                       |
+| ------------------------------------- | ------------------- | -------------------------------------------------- |
+| Interpreter (`off`)                   | **2656/2656, PASS** | `gui_scratch_parity_regression.py --modes off`     |
+| HotSpot JIT (`hotspot`)               | **2656/2656, PASS** | `gui_scratch_parity_regression.py --modes hotspot` |
+| Eager JIT (`eager`)                   | **2656/2656, PASS** | `gui_scratch_parity_regression.py --modes eager`   |
+| HotSpot + `XYO_JIT_DAYS_FINITE_SSA=1` | **2656/2656, PASS** | earlier explicit ON A/B                            |
 
 All runs set `SDL_VIDEODRIVER=offscreen`, `SDL_AUDIODRIVER=dummy`,
 `XYO_EXIT_ON_DONE=1`, `XYO_EVENT_SCHED=0`, and
@@ -51,7 +51,7 @@ it is not a claim of 100% compatibility across all Scratch projects.
 - Promise-next-tick: resolve no earlier than a new clock millisecond on
   both interpreter and LLVM helper paths; this prevents frame-frozen timers
   from staying identical when turbo GUI frames execute within one ms.
-- Native glide: the initial non-warp frame yields *before* any interpolation;
+- Native glide: the initial non-warp frame yields _before_ any interpolation;
   a Warp glide normally runs without another scheduler handoff until the
   warp budget expires. Infinite glides remain interruptible for clone
   deletion and cooperative scheduling.
@@ -70,7 +70,7 @@ Release SDL build with `-DXYO_BUILD_TESTS=ON`:
 - `ctest --test-dir ... -R '^xyo-gui-scratch-parity$'`: PASS
   (23.71 seconds).
 
-An additional, explicitly *conditional* `xyo-gui-scratch-parity-full`
+An additional, explicitly _conditional_ `xyo-gui-scratch-parity-full`
 CTest now registers when
 `scratch-bench/.cache/build/parity.sb3` is present at CMake configure
 time. It exercises the latest 2656 tests in **off, hotspot and eager**
@@ -99,7 +99,6 @@ Separate targeted verification:
 
 `git diff --check` passes. Additional agents' modifications remain untouched
 outside the bounded changes above. No commit or push performed.
-
 
 ## CI fixture pin and strict parity gate
 
@@ -137,7 +136,6 @@ in all three validated modes: **2656/2656 each** using the dedicated
 Release binary with SHA256
 `7f3e6a359daf5a87818b83317bc169de2af8da355297fbc864b5d3e9a16e12c1`.
 
-
 ## AOT completion and end-to-end ScratchBench verification
 
 The dedicated Release SDL+LLVM executable compiled
@@ -150,17 +148,17 @@ were registered when loading that object. A direct
 `aot: 479 scripts precompiled (8423 slots)` and
 `[aot-run] AOT ロード完了`, and returned **2656/2656 PASS**.
 
-A separate *complete* ScratchBench invocation generated the project
+A separate _complete_ ScratchBench invocation generated the project
 again from the currently pinned parity source and executed the actual
 four runtime variants with `XYO_BIN` pointing at the same Release
 binary, `--offline --suite parity --parity-runs 1 --timeout 180`:
 
-| Variant | Scratch oracle | Startup | Execution | Peak RSS |
-| --- | --- | ---: | ---: | ---: |
-| HotSpot | 2656/2656 | 854.7 ms | 14,441.7 ms | 637.5 MB |
-| Interpreter | 2656/2656 | 282.9 ms | 14,823.7 ms | 609.8 MB |
-| Eager | 2656/2656 | 12,060.3 ms | 19,314.6 ms | 573 MB |
-| **Native AOT** | **2656/2656** | **337 ms** | **14,129 ms** | **535.8 MB** |
+| Variant        | Scratch oracle |     Startup |     Execution |     Peak RSS |
+| -------------- | -------------- | ----------: | ------------: | -----------: |
+| HotSpot        | 2656/2656      |    854.7 ms |   14,441.7 ms |     637.5 MB |
+| Interpreter    | 2656/2656      |    282.9 ms |   14,823.7 ms |     609.8 MB |
+| Eager          | 2656/2656      | 12,060.3 ms |   19,314.6 ms |       573 MB |
+| **Native AOT** | **2656/2656**  |  **337 ms** | **14,129 ms** | **535.8 MB** |
 
 The end-to-end output is at
 `scratch-bench/results/parity001-final-2656/`; the actual ScratchBench

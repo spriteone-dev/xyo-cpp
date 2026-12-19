@@ -20,14 +20,15 @@ The compiled helpers `xyo_ctl_createclone` and `xyo_ctl_deleteclone` always muta
 
 Host i7-12700, same native Release binary, 30fps, isolated unmodified `clonechurn.sb3`, 12 alternating pairs (one process per case). Rates are `sched_clonechurn` ops/ms medians:
 
-| Variant | ops/ms median | Relative |
-|---|---:|---:|
-| `XYO_CLONE_SERIAL_CODEGEN=0` | 1,049.45 | 1.000× |
-| `XYO_CLONE_SERIAL_CODEGEN=1` | **1,078.38** | **1.0276×** |
+| Variant                      | ops/ms median |    Relative |
+| ---------------------------- | ------------: | ----------: |
+| `XYO_CLONE_SERIAL_CODEGEN=0` |      1,049.45 |      1.000× |
+| `XYO_CLONE_SERIAL_CODEGEN=1` |  **1,078.38** | **1.0276×** |
 
 All twelve paired comparisons favored the static caller-affinity hint, though the gain is modest. The workload counts events in a fixed time window, so checksums naturally vary and should **not** be compared for exact equality. Raw `build/perf-clone-serial-ab.json`.
 
 Whole 47-workload single-run comparisons on the same executable:
+
 - ON: `scratch-bench/results/perf-clone-serial-on-20261108/performance-xyo-cpp.json`: clonechurn **1,174.01** ops/ms, overall **100,513**.
 - OFF: `scratch-bench/results/perf-clone-serial-off-20261108/performance-xyo-cpp.json`: clonechurn **1,148.51** ops/ms, overall **101,585**.
 - Clonechurn alone improved by **2.2%** in the full suite. The full-suite overall **did not improve** in this single run, and other workloads varied by -10% to +2% due to clock/load/test-order effects. Do not ascribe them to this narrow clone change.

@@ -22,10 +22,10 @@ An earlier candidate generated an invalid LLVM PHI incoming block and crashed; t
 
 20 million list reads, JIT eager, GPU/parfor disabled:
 
-| Input | Baseline | Specialized | Result |
-|---|---:|---:|---|
-| Numeric-only | ~40.0 ms | ~36.0 ms | ~10% faster by internal benchmark median |
-| String-varying | ~224.9 ms | ~224.9 ms | Similar process wall time after compile-time filter |
+| Input          |  Baseline | Specialized | Result                                              |
+| -------------- | --------: | ----------: | --------------------------------------------------- |
+| Numeric-only   |  ~40.0 ms |    ~36.0 ms | ~10% faster by internal benchmark median            |
+| String-varying | ~224.9 ms |   ~224.9 ms | Similar process wall time after compile-time filter |
 
 The timing types differ across rows and should not be compared directly. Original 3D project not yet measured.
 

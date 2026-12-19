@@ -7,6 +7,7 @@ This experiment specializes the already-existing `xyo_yield_fast` native Fiber s
 does not eliminate any Scratch Yield or alter the source continuation PC.
 
 Code:
+
 - `src/engine/fiber.cpp`: `xyo_yield_fast_direct(Fiber*)` performs a direct
   `xyo_fiber_switch(f->regs(), &detail::gSchedulerRegs)`. Under ASan it
   falls back to `Fiber::yield()`.
@@ -51,12 +52,12 @@ with `XYO_FIBER_CHAIN=0` and `XYO_FIBER_DIRECT_YIELD=1` in both arms,
 Eager JIT, CPU16, 30 FPS, 8 alternating OFF/ON pairs.
 Only `XYO_JIT_DIRECT_SWITCH` changes.
 
-| Case | OFF median | ON median | Paired geometric mean | ON wins |
-|---|---:|---:|---:|---:|
-| sched_pingpong | 415.709 | 419.162 | 1.0102x | 5/8 |
-| sched_clonechurn | 404.225 | 408.201 | 1.0102x | 5/8 |
-| sched_threads | 6887.345 | 6966.229 | 1.0064x | 6/8 |
-| sched_fanwait | 765.342 | 769.057 | 1.0088x | 6/8 |
+| Case             | OFF median | ON median | Paired geometric mean | ON wins |
+| ---------------- | ---------: | --------: | --------------------: | ------: |
+| sched_pingpong   |    415.709 |   419.162 |               1.0102x |     5/8 |
+| sched_clonechurn |    404.225 |   408.201 |               1.0102x |     5/8 |
+| sched_threads    |   6887.345 |  6966.229 |               1.0064x |     6/8 |
+| sched_fanwait    |    765.342 |   769.057 |               1.0088x |     6/8 |
 
 Higher is better. Results:
 `build-scheduler-rewrite-20261111/fiber-20261113/bench-orc-direct-switch/results.json`.
@@ -65,20 +66,19 @@ The approximately 0.6–1% results are **preliminary** and not proof of a
 meaningful performance win. Do not enable by default without a stable
 improvement on more scheduler workloads and production projects.
 
-
 ### Independent 20-pair pingpong retest
 
 Same Release executable, CPU16, Eager JIT and common Fiber settings,
 with only `sched_pingpong` selected:
 
-| Case | OFF median | ON median | Paired geometric mean | ON wins |
-|---|---:|---:|---:|---:|
-| sched_pingpong (20 pairs) | 430.0545 | 431.1560 | 1.00446x | 11/20 |
+| Case                      | OFF median | ON median | Paired geometric mean | ON wins |
+| ------------------------- | ---------: | --------: | --------------------: | ------: |
+| sched_pingpong (20 pairs) |   430.0545 |  431.1560 |              1.00446x |   11/20 |
 
 Results:
 `build-scheduler-rewrite-20261111/fiber-20261113/bench-orc-direct-switch-pingpong/results.json`.
 
 **Decision:** the small improvement is within run-to-run noise; leave
-the new ORC switch specialization OFF by default.  The direct-yield
+the new ORC switch specialization OFF by default. The direct-yield
 experiment itself also requires disabling a beneficial Fiber chain, and
 its net end-to-end value is workload dependent.

@@ -27,12 +27,12 @@ First CPU8 16 alternating pairs had highly variable throughput (OFF median 644.4
 
 Second independent CPU14 (P-core, separate from CPU8), 24 alternating pairs, same binary and original fixture:
 
-| Metric | Legacy OFF | Fast path ON |
-|---|---:|---:|
-| Median ops/ms | 1050.1825 | **1076.6450** |
-| Mean ops/ms | 1045.4153 | **1071.1883** |
-| Standard deviation | 17.874 | 16.107 |
-| ON paired wins | — | **22/24** |
+| Metric             | Legacy OFF |  Fast path ON |
+| ------------------ | ---------: | ------------: |
+| Median ops/ms      |  1050.1825 | **1076.6450** |
+| Mean ops/ms        |  1045.4153 | **1071.1883** |
+| Standard deviation |     17.874 |        16.107 |
+| ON paired wins     |          — |     **22/24** |
 
 Thus ON has **+2.52%** median throughput under more stable pinned conditions. CPU14: `build/perf-clone-order-cpu14-ab.{log,json}`; CPU8: `build/perf-clone-order-ab.{log,json}`. Do not attribute differing absolute medians between CPUs to this code change.
 
@@ -53,13 +53,14 @@ The source tree remains shared with other agents; changes outside this micro-opt
 The original unmodified 47-case suite (source hash e8bd5be3e7345088) was run twice per mode with the same frozen executable, reversing mode order to reduce run-order confounding.
 
 | Run order | Fast path ON score | Legacy OFF score |
-|---|---:|---:|
-| ON → OFF | 109,704 | 110,573 |
-| OFF → ON | 110,177 | 110,395 |
+| --------- | -----------------: | ---------------: |
+| ON → OFF  |            109,704 |          110,573 |
+| OFF → ON  |            110,177 |          110,395 |
 
 Geometric mean of the two scores: ON about 109,940 vs OFF about 110,484 (~0.49% lower ON). For the 47 individual workloads, the per-workload two-run geometric means give an unweighted overall ON/OFF geometric ratio **0.99530**. The original full-suite `sched_clonechurn` result was **1115.00 ops/ms ON vs 1115.98 OFF** (ratio **0.9991**, i.e. no demonstrated win). The other 46 workloads did not all move in one direction; effects on unrelated workloads should not be attributed to this narrow branch.
 
 Full logs/results:
+
 - `build/perf-clone-order-full-{on,off,on2,off2}.log`
 - `scratch-bench/results/perf-clone-order-full-{on,off,on2,off2}-20261109/performance-xyo-cpp.json`
 - `scratch-bench/results/perf-clone-order-rivals-20261109.{md,json}`: one ON run wins **31/47** versus older five-rival reports; this is provisional and is not a drop caused by this branch.

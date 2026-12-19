@@ -14,7 +14,7 @@ xyo-cpp の既存ループ変数昇格 (src/jit/codegen.cpp) を改良したも�
 
 ### ガード
 
-~~~text
+```text
 beginLoopPromotion:
   promotedVar <- Variable::value
   dslot <- Scratch.toNumber(promotedVar)   // 初期化
@@ -34,18 +34,18 @@ loop body:
       comparison fact <- Scratch-compatible check
 loop exit:
   if written: Variable::value <- promotedVar
-~~~
+```
 
 **注**: 実装はJIT生成時にターゲットの初期値を読むため、文字列になり得るが初期値が数値だった変数はガード候補から外れる。これは効果の範囲に関する保守的制約で、正当性には影響しない。
 
 ## コマンド
 
-~~~sh
+```sh
 cmake --build build --target xyo xyo-tests -j4
 ctest --test-dir build --output-on-failure
 python3 tests/differential/epoch_guard.py
 XYO_JIT_EPOCH_GUARD=1 build/xyo test refs/scratch-vm/test/fixtures/execute --jit eager
-~~~
+```
 
 実験ON/OFFは環境変数で選択。既定はOFF。
 
@@ -63,12 +63,12 @@ XYO_JIT_EPOCH_GUARD=1 build/xyo test refs/scratch-vm/test/fixtures/execute --jit
 
 CPU 0固定、同じReleaseバイナリ、別プロセスをランダム順で各8回。20,000反復、ガードOFF/ON、プロセス起動・JIT時間を**含む** wall-clock 中央値。最終値はすべてON/OFF一致。
 
-| ケース | OFF | ON | OFF/ON (1超なら改善) |
-| --- | ---: | ---: | ---: |
-| numeric | 27.659ms | 27.746ms | 0.997 |
-| string | 27.323ms | 28.417ms | 0.961 |
-| whitespace | 27.262ms | 28.606ms | 0.953 |
-| other_script | 32.072ms | 33.081ms | 0.970 |
+| ケース       |      OFF |       ON | OFF/ON (1超なら改善) |
+| ------------ | -------: | -------: | -------------------: |
+| numeric      | 27.659ms | 27.746ms |                0.997 |
+| string       | 27.323ms | 28.417ms |                0.961 |
+| whitespace   | 27.262ms | 28.606ms |                0.953 |
+| other_script | 32.072ms | 33.081ms |                0.970 |
 
 **今回のガードは改善を示していない。実際、文字列では遅い。既定OFFが妥当。** 測定はコーパス中の代表性能ではなく、フィクスチャ用の対照実験である。
 

@@ -19,7 +19,7 @@ switch(pc)へ統合する。各Threadは独立した実行位置を保持する�
 
 1. 緑旗 → 固定ASCIIメッセージのbroadcast and wait → 数値変数の定数加算
 2. 緑旗 → repeat(非負の整数定数) {
-       固定ASCIIメッセージのbroadcast and wait
+   固定ASCIIメッセージのbroadcast and wait
    } → 数値変数の定数加算
 
 以前の「緑旗 → repeat(定数) { 数値変数の定数加算 }」とも
@@ -80,14 +80,17 @@ headless、固定ASCIIの event_broadcast_menu リテラル、
 ## 正しさの検証結果
 
 生成器:
+
 - tests/bench/algos/build_mega_broadcast_fixture.py
 - tests/bench/algos/build_mega_broadcast_repeat_fixture.py
 
 単体テスト:
+
 - testMegaBroadcastWaitContinuation
 - testMegaBroadcastRepeatContinuation
 
 具体的なSB3：
+
 - 2メッセージを1回ずつ送信し、各受信者が3・2回反復
   → 受信側3・4、送信後加算10・20（OFF/ON一致）
 - 受信者が1つだけ、0個、2個以上ある場合も一致
@@ -112,6 +115,7 @@ headless、固定ASCIIの event_broadcast_menu リテラル、
 修正後の全条件がPASSするまで性能評価に進まなかった。
 
 最終xyo-tests:
+
 - 新βをON: PASS 47.35秒（1回送信段階）
 - repeat対応後: PASS 46.06秒
 - 3つのMega機能をすべてON: PASS 46.09秒
@@ -126,10 +130,10 @@ XYO_YIELD_QMODE=off、8組交互ON/OFF。
 全ペアで受信側・送信側のScratch変数を検算。
 計測値は起動・追加コンパイルを含むプロセス総実行時間。
 
-| 条件 | OFF中央値 | ON中央値 | 対応ペア速度比 | ON勝利 |
-| --- | ---: | ---: | ---: | ---: |
-| 1回送信×2、受信側3000/4500回反復 | 77.339ms | 76.916ms | 0.9769x | 3/8 |
-| 150/200回送信、受信側2/3回反復 | 70.968ms | 73.900ms | 0.9478x | 1/8 |
+| 条件                             | OFF中央値 | ON中央値 | 対応ペア速度比 | ON勝利 |
+| -------------------------------- | --------: | -------: | -------------: | -----: |
+| 1回送信×2、受信側3000/4500回反復 |  77.339ms | 76.916ms |        0.9769x |    3/8 |
+| 150/200回送信、受信側2/3回反復   |  70.968ms | 73.900ms |        0.9478x |    1/8 |
 
 **この段階でbroadcast and waitは高速化できていない**。
 約5%の冷間総実行時間回帰がある。既定ONにしない。
@@ -142,9 +146,10 @@ XYO_STARTUP_TIMING=1の4組で、baseline緑旗準備が約13.7〜14.0ms、
 通常起動を阻害しない遅延コンパイル/共有キャッシュを検討する。
 
 生データ：
+
 - build-scheduler-rewrite-20261111/mega-bcast/ab-long/results.json
 - build-scheduler-rewrite-20261111/mega-bcast/ab-repeat/results.json
-- build-scheduler-rewrite-20261111/mega-bcast/timing-*-*.err
+- build-scheduler-rewrite-20261111/mega-bcast/timing-_-_.err
 
 ## 次の改善
 
@@ -161,6 +166,7 @@ XYO_STARTUP_TIMING=1の4組で、baseline緑旗準備が約13.7〜14.0ms、
 ## ScratchBench sched_* 本体への適用範囲
 
 scratch-bench/.cache/build/performance.sb3を実際に検査：
+
 - 4ターゲット、2,310ブロック
 - event_whenflagclicked: 1件
 - event_broadcastandwait: 5件
@@ -171,7 +177,7 @@ scratch-bench/.cache/build/performance.sb3を実際に検査：
 
 新βフラグをONにしたeager JITで実際に8個のsched_*結果行を
 出力できたが、[mega-yield]コンパイル件数は **0**。
-したがって **この実装はScratchBench sched_*を高速化していない**。
+したがって \*\*この実装はScratchBench sched\_*を高速化していない**。
 緑旗1本のみ＋自作ブロック・動的イベントを含むソース形が現行の
 単純2〜8スクリプト証明と異なることが主因。
 次に必要なのはイベント受信hatや自作ブロック内をまたぐ

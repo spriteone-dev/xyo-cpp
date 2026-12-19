@@ -249,12 +249,12 @@ python3 -m http.server -d build-wasm-web 8000   # → /xyo.html に sb3 をド�
 
 ## 参照コードの対応表
 
-| こちら | TurboWarp |
-| - | - |
-| `src/ir/` | `src/compiler/irgen.js`, `intermediate.js`, `enums.js`, `iroptimizer.js` |
-| `src/engine/execute.cpp` | `src/engine/execute.js`, `blocks-execute-cache.js` |
-| `src/engine/` | `src/engine/runtime.js`, `sequencer.js`, `thread.js`, `target.js` |
-| `src/jit/` | `src/compiler/jsgen.js`, `jsexecute.js`, `compile.js` |
-| `src/blocks/` | `src/blocks/*` |
-| `src/core/` | `src/util/cast.js`, `math-util.js`, `string-util.js`, `color.js` |
-| `src/load/sb3.cpp`, `sb2.cpp` | `src/serialization/sb3.js`, `sb2.js`, `sb2_specmap.js` |
+| こちら                        | TurboWarp                                                                |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| `src/ir/`                     | `src/compiler/irgen.js`, `intermediate.js`, `enums.js`, `iroptimizer.js` |
+| `src/engine/execute.cpp`      | `src/engine/execute.js`, `blocks-execute-cache.js`                       |
+| `src/engine/`                 | `src/engine/runtime.js`, `sequencer.js`, `thread.js`, `target.js`        |
+| `src/jit/`                    | `src/compiler/jsgen.js`, `jsexecute.js`, `compile.js`                    |
+| `src/blocks/`                 | `src/blocks/*`                                                           |
+| `src/core/`                   | `src/util/cast.js`, `math-util.js`, `string-util.js`, `color.js`         |
+| `src/load/sb3.cpp`, `sb2.cpp` | `src/serialization/sb3.js`, `sb2.js`, `sb2_specmap.js`                   |

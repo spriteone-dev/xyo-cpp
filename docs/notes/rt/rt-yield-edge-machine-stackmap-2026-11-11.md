@@ -33,11 +33,11 @@ LLVM JITの`xyo_rt_capture_llvm_ssa`直後にStackMapを発行しても、中断
 
 既存のSSAキャプチャ直後StackMapも同時にONにしたO3 CFIハーネスでは：
 
-| 機械位置（関数相対バイト） | 内容 |
-| ---: | --- |
-| 1897 | **新しいyield-edge StackMap**と引数レジスタ設定 `mov %rbx,%rdi` |
-| 1900 | x86-64 direct `call xyo_yield` |
-| 1905 | **中断中Fiberから正規CFIで巻き戻したJIT復帰先PC** |
+| 機械位置（関数相対バイト） | 内容                                                            |
+| -------------------------: | --------------------------------------------------------------- |
+|                       1897 | **新しいyield-edge StackMap**と引数レジスタ設定 `mov %rbx,%rdi` |
+|                       1900 | x86-64 direct `call xyo_yield`                                  |
+|                       1905 | **中断中Fiberから正規CFIで巻き戻したJIT復帰先PC**               |
 
 既存の捕捉StackMapをOFFにした通常CLIでは、同じ命令列でもレイアウトが異なり、最初のyield-edge StackMapは1840、その後のcallは1843、復帰先は1848だった。**オフセットはそのビルド内でのみ有効**であり、最適化・レジスタ割付・プローブ挿入によって変わる。比較は毎回、実際のORC ELF上で行う。
 

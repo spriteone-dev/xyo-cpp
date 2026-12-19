@@ -15,7 +15,7 @@ Enable with `XYO_WAIT_NOTIFY_AUDIT=1`; pair it with
 The new pure helper `classifyWaitResume()` in
 `src/engine/wait_resume_audit.hpp` compares an initial
 `{eventWaitArmed, eventWaitSite, eventWaitExitCount}` snapshot against the
-same fields *after* `Sequencer::stepThread()`:
+same fields _after_ `Sequencer::stepThread()`:
 
 - `RewaitSame`: same wait site and exit count; condition remained false
 - `Exited`: exit counter increased and no wait is currently armed
@@ -32,7 +32,7 @@ The classification is not based on arbitrary pointer dereferences.
 ## Notification correlation
 
 `Runtime::waitNotificationPending(thread)` samples the coalesced per-thread
-notification bit *after flushing the parallel work batch*, but
+notification bit _after flushing the parallel work batch_, but
 **before** `stepThread()`, because `xyo_wait_event_done()` unregisters
 and removes the pending notification. `auditWaitResumeOutcome()` then
 increments a separate pair of counters (notified/quiet) for each outcome.

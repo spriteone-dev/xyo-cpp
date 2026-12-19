@@ -51,7 +51,6 @@ HTTPクライアントに任意依存のlibcurlを使います。ビルドで`-D
 
 `tests/differential/translate_plamo_local.py`は、モデルをダウンロードせず**127.0.0.1に模擬OpenAI APIサーバー**を起動します。Interpreter/eager/hotspot経路について、無効時の通信ゼロ、非同期の翻訳結果、キャッシュ、数字のみの入力、言語指定を確認します。実際のPLaMoの翻訳品質・実推論速度はモデル未ダウンロードのため未検証です。テスト環境によってループバックソケットの許可が必要です。
 
-
 ## 実モデルによる統合確認（2026-11-09）
 
 ローカルで実際に起動されたPLaMo 3 Translate 2B Q4_K_M
@@ -94,7 +93,6 @@ python3 tests/differential/plamo_live_integration.py \
 **1/1 PASS（0.65秒）**。
 デバッグ環境変数`XYO_PLAMO_TRACE=1`はHTTPコードと応答サイズのみ表示し、
 翻訳文・入力文はログに出さない。
-
 
 ## 2026-11-09：実時間待ちのヘッドレス互換・JITの安全なフォールバック
 
@@ -148,7 +146,6 @@ xyo-cppの`-fno-exceptions`構成と両立する。
 この変更はモデルの同梱・自動ダウンロードを行わず、
 通常のモデルライセンスと配布方式を維持する。
 
-
 ## TRANSLATE-001：停止・再起動・クローン停止の通信キャンセル検証
 
 `TranslationService::Pending`に共有`std::atomic<bool>`のキャンセルフラグを追加。
@@ -190,7 +187,6 @@ libcurlの`CURLOPT_XFERINFOFUNCTION`でキャンセルを確認する。
 今後も必要。モデルはダウンロード・同梱していない。
 他担当の変更は保持し、未commit/未push。
 
-
 ## 2026-11-09：大量クローン・無応答サーバーの負荷安全性
 
 追加で発見した問題と対応：
@@ -226,7 +222,6 @@ tests/differential/plamo_lifecycle_delayed.py にて、
 モデル提供元の推論負荷管理は引き続き必要。
 モデル再ダウンロードなし、未commit・未push。
 
-
 ## 2026-11-09：Scratchクローンを用いた統合負荷テスト
 
 tests/differential/plamo_clone_stress.py を追加。
@@ -237,6 +232,7 @@ control_start_as_cloneで非同期のtranslate_getTranslateを実行。
 127.0.0.1の模擬APIは200ms遅延を持つ。
 
 実測結果（LLVM JIT有効構成のCLI）：
+
 - Interpreter: 32完了、翻訳成功4、原文復帰28、HTTP要求4、最大同時通信4
 - Eager: 同上
 - HotSpot: 同上
@@ -250,7 +246,6 @@ Interpreterフォールバックで実行されているため、LLVMネイテ�
 翻訳関連CTestは初回登録時に5/5 PASS（6.43秒）。
 クローン数32への拡張は独立実行で3/3 PASS。
 
-
 ## 2026-11-10：入れ子の自作ブロックに潜む非同期翻訳を検出
 
 LLVM JITの旧判定は、イベントスクリプトから捕捉した
@@ -262,6 +257,7 @@ translate_getTranslate」で、同期JIT内から非同期翻訳が
 実行される可能性があった。
 
 src/jit/codegen.cpp のコンパイル可否判定を変更。
+
 - トップレベルの捕捉済みノードを起点に
   procedures_call の proccode を収集し、
   Blocks::getProcedureDefinition から定義を引く。
@@ -290,7 +286,6 @@ LLVM JIT有効構成で翻訳関連CTest **6/6 PASS（6.86秒）**、
 ネイティブLLVMで非同期継続する機構は依然未実装。
 未commit・未push。
 
-
 ## 2026-11-10：実験的LLVM Fiberによるネイティブ非同期翻訳
 
 既存の xyo_rt_reporter はInterpreterのreporterをFiber上で評価するが、
@@ -298,6 +293,7 @@ STATUS_PROMISE_WAITをRUNNINGに戻してしまうため、
 通常は全スクリプトのInterpreterフォールバックを使っていた。
 
 新たに xyo_rt_async_reporter(JitCtx*, const char*) を追加した。
+
 - LLVM生成コードの翻訳レポータ呼び出しは、Interpreterの当該reporterを
   一度だけ評価し、非同期中はFiberをyieldする。
 - STATUS_PROMISE_WAITは維持し、main threadが非同期結果のresolveWaitを
@@ -311,6 +307,7 @@ STATUS_PROMISE_WAITをRUNNINGに戻してしまうため、
 
 tests/differential/plamo_native_fiber.py を追加し、
 127.0.0.1の80ms遅延HTTPモックで確認：
+
 1. 直接の非同期翻訳を含むスクリプトがLLVMに実際にコンパイルされ、
    返った訳文を変数へ保存する。
 2. 入れ子手続きA→Bの内部の翻訳でもLLVMコンパイル・Fiber復帰が成功。
@@ -323,17 +320,17 @@ XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1でも上記3ケースPASS。
 MATH-019・音楽関連CTest 3/3 PASS（12.11秒）。
 
 制限・未検証：
+
 - 明示GC・多量の文字列SSAルートが生存する最中の検証。
 - LLVM Fiberが翻訳待機中のstopAll/クローン削除/再起動の負荷検査。
 - 今回の実験経路での実PLaMoモデル推論（localhost:8000接続拒否）。
 - AOT・WebAssemblyの非同期継続ABI。
-以上のためデフォルトONにはしない。
+  以上のためデフォルトONにはしない。
 
 試験例：
-    XYO_PLAMO_TRANSLATE=1 XYO_JIT_PLAMO_FIBER=1 ./build/xyo run project.sb3 --jit eager --frames 300
+XYO_PLAMO_TRANSLATE=1 XYO_JIT_PLAMO_FIBER=1 ./build/xyo run project.sb3 --jit eager --frames 300
 
 モデルは取得・同梱しておらず、未commit/未push。
-
 
 ## 2026-11-10：ネイティブFiber待機中の停止・削除・文字列保持
 
@@ -358,9 +355,9 @@ MATH-019・音楽関連CTest 3/3 PASS（12.11秒）。
   XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1の厳格設定でも4ケースPASS。
 
 正式CTest:
-  xyo-plamo-native-stop-all、
-  xyo-plamo-native-clone-delete、
-  xyo-plamo-native-fiber-strict-gc
+xyo-plamo-native-stop-all、
+xyo-plamo-native-clone-delete、
+xyo-plamo-native-fiber-strict-gc
 を追加。翻訳関連CTest10/10 PASS（9.74秒）。
 変更後のネイティブ4ケース4/4 PASS（3.32秒）。
 MATH-019と音楽CTest3/3 PASS（9.91秒）。
@@ -369,7 +366,6 @@ MATH-019と音楽CTest3/3 PASS（9.91秒）。
 大量の明示GC実行を強制して全SSAルートの健全性を証明したものではない。
 実PLaMoでの新規検証も未実施。実験フラグは既定OFFを維持。
 未commit/未push。
-
 
 ## 2026-11-10: suspended LLVM Fiber explicit-GC regression
 
@@ -383,7 +379,7 @@ Verification: new GC CTest 1/1 PASS, all PLaMo CTests 11/11 PASS (10.46 s), runt
 
 Added `tests/platform/plamo_native_gc_multifiber.cpp` plus `tests/differential/plamo_native_gc_multifiber.py` as `xyo-plamo-native-gc-multifiber` CTest.
 
-The Python harness builds a real Scratch .sb3 with 32 clones and a localhost 600ms delayed OpenAI-compatible HTTP mock. The C++ harness uses one Runtime, eager native JIT, experimental `XYO_JIT_PLAMO_FIBER=1`, and strict `XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1`. In each of 128 green-flag cycles it waits for four actual `PROMISE_WAIT` native Fiber reporters; asks for 64 explicit collections (all deferred while FiberPool::unsafeCount() >= 4); stops exactly one thread; confirms the three remaining native activations still prevent GC; then calls `stopAll()` and confirms no unsafe/active Fiber remains, and the pending GC can be drained. It resets the *test's* TranslationService between cycles to invalidate the normal repeated-string cache and guarantee a fresh HTTP request; production caching code is unchanged.
+The Python harness builds a real Scratch .sb3 with 32 clones and a localhost 600ms delayed OpenAI-compatible HTTP mock. The C++ harness uses one Runtime, eager native JIT, experimental `XYO_JIT_PLAMO_FIBER=1`, and strict `XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1`. In each of 128 green-flag cycles it waits for four actual `PROMISE_WAIT` native Fiber reporters; asks for 64 explicit collections (all deferred while FiberPool::unsafeCount() >= 4); stops exactly one thread; confirms the three remaining native activations still prevent GC; then calls `stopAll()` and confirms no unsafe/active Fiber remains, and the pending GC can be drained. It resets the _test's_ TranslationService between cycles to invalidate the normal repeated-string cache and guarantee a fresh HTTP request; production caching code is unchanged.
 
 The 128 cycles also cross Runtime's existing 4096-thread reclamation threshold: peak owned Threads = 4092, final owned Threads = 131, peak recyclable pool = 2048, final reusable = 1949. Peak native Fibers = 4. The HTTP mock observed 431 accepted requests on the first successful run; exact HTTP count is not fixed because cancellation may race the server accept. All 128 cycles completed; CTest PASS (5.28s) and repeated PASS (6.40s). These values show thread ownership is reclaimed at the existing threshold, not that overall RSS or VM memory has been independently measured.
 
@@ -405,13 +401,11 @@ A 128-cycle CTest PASS: baseline 53,888 KiB, after first cycle 86,108 KiB, final
 
 Regression after instrumentation: PLaMo CTests 12/12 PASS (17.48s); clone journal, RT-001 GC deferral/multifiber, and Music tests 5/5 PASS (0.64s). No production runtime changes in this turn. Previous MATH-019 PHI failure was not rechecked. Experimental native-Fiber flag stays disabled by default; no commit/push or model re-download.
 
-
 ## 2026-11-10: suspended native Fiber string pressure
 
 Extended tests/platform/plamo_native_gc_wait.cpp with 10,000 distinct 160-character GC-managed SStr allocations while an actual native LLVM translation Fiber is suspended. Gc::bytesAllocated: before 8 KiB, suspended 3,855 KiB (+3,847 KiB), after stopAll/Fiber retirement and deferred collection 10 KiB. Explicit GC attempts every 500 allocations plus existing 128 attempts were deferred while unsafe SSA remained. CTest PASS.
 
 Extended tests/differential/plamo_native_fiber.py: generates a Scratch SB3 with 400 dynamic string concatenations, then LLVM async translation and native Fiber resume; checks full accumulated string and translated result against independent Python references. Strict generated SSA root mode and compiled LLVM code confirmed PASS. PLaMO CTest 12/12 PASS; RT-001 GC, clone journal, music CTest 5/5 PASS. GC is deferred until native Fiber retirement, not made safe during arbitrary live SSA. No production code changes, model downloads, commit, or push; experimental flag remains OFF.
-
 
 ## 2026-11-10: mandatory GC veto for experimental native translation Fiber
 
@@ -419,26 +413,25 @@ Safety review found that XYO_JIT_PLAMO_FIBER=1 previously enabled LLVM async tra
 
 Updated opt-in tests (plamo_native_fiber.py, plamo_native_stop_all.py, plamo_native_clone_delete.py) to explicitly request the native SSA GC guard. Added a negative case to plamo_jit_procedure_gate.py enabling Fiber=1 with GC guard=0, verifying Interpreter fallback and exact final values, with independent JIT-able scripts still compiled. LLVM build succeeded. PLaMO CTest 12/12 PASS (17.68s). Clone journal, RT-001 native GC, and music related CTest 5/5 PASS (0.75s). Default remains OFF, no commit or push. Native translation requires XYO_JIT_PLAMO_FIBER=1 plus XYO_RT_REQUIRE_GENERATED_SSA_ROOTS=1.
 
-
 ## 2026-11-10: LLVM async translation callsite SSA census (diagnostic only)
 
 Added opt-in `XYO_JIT_PLAMO_SSA_AUDIT=1` to `src/jit/codegen.cpp`. For each emitted `xyo_rt_async_reporter` call, before existing IR-001 spill instrumentation, reuse the existing conservative `analyzeLlvmCheckpointLiveness` and `analyzeExtraLiveSsa` to log numeric, float, argument, pointer, pointer region, and unknown-pointer origin counts. No raw pointers, boxed SSA words or GC handles are printed. Every row explicitly marks `gc_safe=0` regardless of `classification_complete`, because i64 Scratch Values and loaded/derived pointers can still retain unrooted SStr objects, and this is not a GC safepoint proof.
 
 Five LLVM-native mock-server SB3 integration cases passed, and `tests/differential/plamo_native_fiber.py` now enables audit and asserts that each emitted reporter has a diagnostic and matching nine-way unknown origin counts:
+
 - Direct reporter: numeric 0, unresolved pointers 6 (host-address region 1, unknown 5).
 - Nested procedure: numeric 2, unresolved pointers 2 (host 1, unknown 1).
 - Combined string expression: numeric 1, unresolved pointers 2 (unknown 2).
 - 400-step Scratch string churn: numeric 1, unresolved pointers 2 (unknown 2).
 - 32 clone reporters: numeric 0, unresolved pointers 5 (host 1, unknown 4).
-All unknown-region values in these fixtures have `load_unknown` origin. `classification_complete=1` means the static counters reconcile, NOT that all roots are captured or that GC is safe.
+  All unknown-region values in these fixtures have `load_unknown` origin. `classification_complete=1` means the static counters reconcile, NOT that all roots are captured or that GC is safe.
 
 LLVM JIT build PASS; PLaMO CTest 12/12 PASS (17.68 s); clone journal, RT-001 GC deferral/multifiber, and music tests 5/5 PASS (0.64 s). No collection policy change: `FiberPool::unsafeCount()` continues to veto GC until every unsafe Fiber retires. Next work is to trace the unknown load chains back to their actual storage owners and identify boxed i64 String values surviving this callsite; only then consider a roots-first safepoint protocol. The experimental native Fiber remains OFF by default; no commit or push.
-
 
 ## 2026-11-10: tracing native PLaMo load_unknown to JitCtx::varSlotData
 
 Extended the opt-in translation SSA diagnostic in `src/jit/codegen.cpp` to emit bounded per-callsite `[plamo-ssa-load-path]` records: compiler instruction ID, dereference count, GEP/cast derivations, terminal provenance and the exact native JitCtx field name (matched only by `offsetof`, with no pointer values). Also emits counts of host/stack/other terminals, known JitCtx field offsets and maximum dereference depth. This uses the preexisting IR-001 `tracePointerLoadChain`, remains diagnostic-only, and explicitly reports `gc_safe=0`. No change to collection policy.
 
-`tests/differential/plamo_native_fiber.py` checks each site reconciles origin counts with load-path counts, validates bounded paths, and compares guarded variable access (`XYO_RT_GUARD_NATIVE_VAR_SLOTS=1`) to unguarded in direct translation and 400-string churn. All inspected unknown load chains were two-level chains from the `JitCtx::varSlotData` field: across the five SB3 fixtures 12+2+2+2+4=22 logged load chains, all mapped to `varSlotData`. The unguarded direct script yielded six live pointers (five unresolved) and five unknown-load paths at its first reporter site; with the guarded var-slot mode it yielded one live host pointer, zero unresolved pointers and zero unknown load chains. The 400-concatenation script likewise dropped from two unresolved loads to zero and preserved the exact translated output. This is useful *pointer lifetime* provenance, NOT an SSA boxed i64 GC root proof. Since live i64 Scratch Value bits and heap ownership remain unproven, unsafeCount continues to veto any collection until Fiber retirement.
+`tests/differential/plamo_native_fiber.py` checks each site reconciles origin counts with load-path counts, validates bounded paths, and compares guarded variable access (`XYO_RT_GUARD_NATIVE_VAR_SLOTS=1`) to unguarded in direct translation and 400-string churn. All inspected unknown load chains were two-level chains from the `JitCtx::varSlotData` field: across the five SB3 fixtures 12+2+2+2+4=22 logged load chains, all mapped to `varSlotData`. The unguarded direct script yielded six live pointers (five unresolved) and five unknown-load paths at its first reporter site; with the guarded var-slot mode it yielded one live host pointer, zero unresolved pointers and zero unknown load chains. The 400-concatenation script likewise dropped from two unresolved loads to zero and preserved the exact translated output. This is useful _pointer lifetime_ provenance, NOT an SSA boxed i64 GC root proof. Since live i64 Scratch Value bits and heap ownership remain unproven, unsafeCount continues to veto any collection until Fiber retirement.
 
 LLVM build PASS, PLaMO CTests 12/12 PASS (18.53s), RT-001 GC/clone/music 5/5 PASS (1.03s), Python compile and git diff check PASS. No change to production collection policy or default opt-in flags, no commit or push.

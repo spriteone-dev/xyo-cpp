@@ -75,7 +75,7 @@ the non-resumption of a source-stale suspended native Fiber.
 - Native AOT v3, frozen full ScratchBench parity with worker dispatch and
   lazy materialization diagnostics: **2656/2656 PASS**.
 - Native no-JIT CLI build (XYO_JIT=OFF, XYO_SDL2=OFF): **PASS**.
-  Editor UI selftest is unavailable in this build *by design* because
+  Editor UI selftest is unavailable in this build _by design_ because
   SDL2 was disabled; the ordinary SDL editor CTest above passed.
 - Optional yyjson direct-metadata build: combined editor/AOT suite
   **7/7 PASS**, including fastmeta+parallel smoke.
@@ -90,7 +90,7 @@ build/start017-fastmeta-ctest.log.
   **after** worker batches have joined. This API is not a thread-safe graph
   transaction or an atomic concurrent editor/worker lock.
 - No runtime script execution or BlockCached cache resolution is permitted
-  *inside* an open StructuralEdit. The old revision remains visible until
+  _inside_ an open StructuralEdit. The old revision remains visible until
   the commit, so callers must not allow concurrent native execution.
 - Blocks::getBlock() and allBlocks() remain mutable; edits made through
   those raw references **outside** a StructuralEdit scope can still bypass

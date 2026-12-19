@@ -67,12 +67,12 @@ linear scan 割付（LSA）。成果は**部分採用**に留まった。
 
 ## ベンチ（reps 3、in-project days-since-2000 中央値）
 
-| algo | n | NOLSA | LSA | 
-|---|---|---|---|
-| quicksort | 200000 | 123ms | 125ms |
-| bubblesort | 5000 | 274ms | 264ms |
-| sieve | 1000000 | 50ms | 48ms |
-| sha256 | 65536 | 115ms | 117ms |
+| algo       | n       | NOLSA | LSA   |
+| ---------- | ------- | ----- | ----- |
+| quicksort  | 200000  | 123ms | 125ms |
+| bubblesort | 5000    | 274ms | 264ms |
+| sieve      | 1000000 | 50ms  | 48ms  |
+| sha256     | 65536   | 115ms | 117ms |
 
 純粋チェーンは範囲が狭く（sha256 の主対象だった `box.f→mod→setvar`
 チェーンは fence 接点なので対象外）、効果はノイズ水準。bubblesort/sieve

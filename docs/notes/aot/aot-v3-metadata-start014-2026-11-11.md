@@ -17,11 +17,11 @@ different binaries, workloads, or days are **not** interchangeable.
 
 Using `XYO_AOT_WORKER_DIAG=1`, native glibc malloc statistics show:
 
-| Step | AOT v2 used heap | AOT v3 used heap |
-|---|---:|---:|
-| After JSON metadata parse | 65,513,904 B | 66,793,616 B |
-| After slot binding | 99,669,616 B | 68,337,536 B |
-| After script registration | 100,062,576 B | 68,829,120 B |
+| Step                      | AOT v2 used heap | AOT v3 used heap |
+| ------------------------- | ---------------: | ---------------: |
+| After JSON metadata parse |     65,513,904 B |     66,793,616 B |
+| After slot binding        |     99,669,616 B |     68,337,536 B |
+| After script registration |    100,062,576 B |     68,829,120 B |
 
 The ~30 MiB gap appears in **slot binding**: v2 populates the full
 BlockCached cache, consuming many free malloc chunks left by parsing;
@@ -69,16 +69,16 @@ after metadata parsing. This saving is not a whole-run RSS claim.
 Same native binary (`build/start014-fastmeta/xyo`), same v3 AOT object,
 CPU 10 pinned, alternating control vs `XYO_AOT_FAST_META=1`:
 
-| Metric | Legacy metadata | Direct yyjson |
-|---|---:|---:|
-| First output median, 24 pairs | 259.03 ms | 254.65 ms |
-| First output wins | — | 17/24 |
-| Geometric control/yyjson speed ratio | — | 1.0230x |
-| Complete 2656/2656 median, 3 pairs | 17.526 s | 17.446 s |
-| Complete run wins | — | 3/3 |
-| Complete run peak RSS median | 378168 KiB | 378188 KiB |
+| Metric                               | Legacy metadata | Direct yyjson |
+| ------------------------------------ | --------------: | ------------: |
+| First output median, 24 pairs        |       259.03 ms |     254.65 ms |
+| First output wins                    |               — |         17/24 |
+| Geometric control/yyjson speed ratio |               — |       1.0230x |
+| Complete 2656/2656 median, 3 pairs   |        17.526 s |      17.446 s |
+| Complete run wins                    |               — |           3/3 |
+| Complete run peak RSS median         |      378168 KiB |    378188 KiB |
 
-The read-only metadata path improves *startup* by a modest few
+The read-only metadata path improves _startup_ by a modest few
 milliseconds. It provides no demonstrated whole-run memory saving.
 The three complete runs suggest similar completion times; they are too
 few to establish a robust performance gain at that magnitude.

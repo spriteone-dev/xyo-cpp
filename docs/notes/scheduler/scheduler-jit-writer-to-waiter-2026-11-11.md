@@ -3,7 +3,7 @@
 ## Goal
 
 Eliminate manually injected writes from the previous native wait-resume
-fixture, proving the LLVM-compiled *writer* can notify an independently
+fixture, proving the LLVM-compiled _writer_ can notify an independently
 LLVM-compiled Scratch wait-until script. This adds coverage at the real
 JIT variable-store boundary without changing any scheduler decisions.
 
@@ -30,10 +30,10 @@ Assertions after every trigger verify:
    demonstrating native JIT rather than interpreter fallback.
 3. The real Scratch assignment commits the expected scalar value.
 4. `Runtime::waitNotificationPending(waiter)` is true, demonstrating
-   that the *generated LLVM write callback* published its dependency.
+   that the _generated LLVM write callback_ published its dependency.
 5. The native wait's `WaitResumeAudit` classifies the outcomes:
    NEG -> `RewaitSame`; first POS -> `ExitedRearmed` at the
-   *same* wait site; second POS -> `Exited`.
+   _same_ wait site; second POS -> `Exited`.
 6. Final Scratch value `done=2`, no remaining threads.
 
 The test harness triggers broadcasts and controls when one script is
@@ -87,4 +87,4 @@ No missed notifications were seen in this fixture.
 Writer execution is deterministic and manually stepped by the test through
 `Sequencer::stepThread`, rather than by normal runtime iteration. **Waiting
 and wakeup** use `Runtime::step`. A future test should allow the runtime's
-ordinary scheduler to dispatch *both* writer and waiter and compare ordering.
+ordinary scheduler to dispatch _both_ writer and waiter and compare ordering.

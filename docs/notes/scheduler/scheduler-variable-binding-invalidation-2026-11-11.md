@@ -11,7 +11,7 @@ the reverse index could retain obsolete identities after deletion.
 ## Change
 
 - `Runtime::invalidateWaitVariableBinding(const Variable&)` detaches
-  *all* registered dependencies of each waiting thread that referenced
+  _all_ registered dependencies of each waiting thread that referenced
   the variable, invalidates its dependency snapshot, adds the thread
   to the coalesced candidate-wakeup set, and invalidates the scheduler
   ready-index generation.

@@ -8,12 +8,12 @@
 
 対象: `scratch-bench/parity/Scratch Parity Test.sb3`、`build/xyo`、描画なし。
 
-| 実行 | フレーム上限 | sampled peak RSS | heap RSS | anonymous RSS | LLVM-file RSS |
-|---|---:|---:|---:|---:|---:|
-| Interpreter | 20 | 129612 KiB | 55668 KiB | 27100 KiB | 30584 KiB |
-| HotSpot auto | 20 | 175652 KiB | 97052 KiB | 3468 KiB | 56976 KiB |
-| Interpreter | 1 | 140296 KiB | 66284 KiB | 27100 KiB | 30584 KiB |
-| HotSpot auto | 1 | 172648 KiB | 96140 KiB | 2260 KiB | 56976 KiB |
+| 実行         | フレーム上限 | sampled peak RSS |  heap RSS | anonymous RSS | LLVM-file RSS |
+| ------------ | -----------: | ---------------: | --------: | ------------: | ------------: |
+| Interpreter  |           20 |       129612 KiB | 55668 KiB |     27100 KiB |     30584 KiB |
+| HotSpot auto |           20 |       175652 KiB | 97052 KiB |      3468 KiB |     56976 KiB |
+| Interpreter  |            1 |       140296 KiB | 66284 KiB |     27100 KiB |     30584 KiB |
+| HotSpot auto |            1 |       172648 KiB | 96140 KiB |      2260 KiB |     56976 KiB |
 
 1フレームでもHotSpotはInterpreterよりRSSを多く消費した。ただし、測定順、OSページキャッシュ、アロケータの挙動、短時間のピークのサンプル漏れで揺れる。LLVM-fileにはLLVM共有ライブラリの実ページが含まれ、実行時JITが使用した容量そのものではない。GC・Scratchモデル・LLVM管理メモリはheap/anonymous内で区別できない。 `smaps` 集計はGPU VRAMを含まない。
 

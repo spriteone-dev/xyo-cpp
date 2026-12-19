@@ -6,7 +6,7 @@ Date: 2026-11-11 JST. Project: xyo-cpp.
 
 The existing JIT knows a finite, exact signed-i32 range for some immutable
 LLVM numeric SSA producers after a Scratch IF/ELSE merge. A subsequent
-comparison against a *constant numeric shadow* can prove a narrower
+comparison against a _constant numeric shadow_ can prove a narrower
 integer range in a successor. For example:
 
 ```
@@ -27,7 +27,7 @@ Implementation: `src/jit/codegen.cpp`.
 
 ### Safety and profitability preconditions
 
-- The operand is the *same immutable, canonical numeric boxed SSA* with a
+- The operand is the _same immutable, canonical numeric boxed SSA_ with a
   proven exact integer interval, not a profile prediction or mutable
   Scratch variable assertion.
 - The condition is a direct `operator_gt` / `operator_lt` comparing that
@@ -66,14 +66,14 @@ The fixture corpus in
 projects, covering ordinary and reversed comparisons and adversarial
 branches. Each tests Interpreter/Eager/HotSpot, OFF/ON/default.
 
-| Case | OFF `cvttsd2si64` | ON/default | Native `fptoui` change |
-|---|---:|---:|---:|
-| `temp > 0`, both arms read | 2 | **1** | 0 -> 1 |
-| `0 < temp`, both arms read | 1 | 1 | **0 -> 1** |
-| `temp < 1`, `1 > temp` | Unchanged | Unchanged | Unchanged |
-| Single-arm read | Unchanged | Unchanged | Unchanged |
-| Read again after join | Unchanged | Unchanged | Unchanged |
-| Fractional limit, string limit, numeric string variable, protected write | Unchanged | Unchanged | Unchanged |
+| Case                                                                     | OFF `cvttsd2si64` | ON/default | Native `fptoui` change |
+| ------------------------------------------------------------------------ | ----------------: | ---------: | ---------------------: |
+| `temp > 0`, both arms read                                               |                 2 |      **1** |                 0 -> 1 |
+| `0 < temp`, both arms read                                               |                 1 |          1 |             **0 -> 1** |
+| `temp < 1`, `1 > temp`                                                   |         Unchanged |  Unchanged |              Unchanged |
+| Single-arm read                                                          |         Unchanged |  Unchanged |              Unchanged |
+| Read again after join                                                    |         Unchanged |  Unchanged |              Unchanged |
+| Fractional limit, string limit, numeric string variable, protected write |         Unchanged |  Unchanged |              Unchanged |
 
 In the reversed case the static `cvttsd2si64` **count** remains one but
 the eligible true arm switches to the native i32 conversion, a distinction

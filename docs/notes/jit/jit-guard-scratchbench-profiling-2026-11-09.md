@@ -22,12 +22,12 @@ also retains IR names while profiling.
 - Binary SHA256: `991126e31c98f37c84775008463db7951c9575fd1d7945c53fd5de919ae70117`
 
 | LLVM slow-path category | Preoptimization IR sites | Native entries |
-| --- | ---: | ---: |
-| `typed_ssa_cache_miss` | 4 | 29,806,331 |
-| `numeric_profile` | 65 | 574,232 |
-| `numeric_equality` | 5 | 0 |
-| `plain_comparison` | 1 | 0 |
-| `induction` | 2 | 0 |
+| ----------------------- | -----------------------: | -------------: |
+| `typed_ssa_cache_miss`  |                        4 |     29,806,331 |
+| `numeric_profile`       |                       65 |        574,232 |
+| `numeric_equality`      |                        5 |              0 |
+| `plain_comparison`      |                        1 |              0 |
+| `induction`             |                        2 |              0 |
 
 Other audited categories had no reported instrumented site in this run.
 This instrumentation is selective: not all fast paths, comparison guards,
@@ -60,23 +60,24 @@ full Scratch parity suite.
 
 Nonzero fallback counts in the isolated corpus:
 
-| Case | Category | Count |
-| --- | --- | ---: |
-| `math_mandel` (`mandel`) | `typed_ssa_cache_miss` | 20,778,648 |
-| `app_ast` | `numeric_profile` | 452,760 |
-| `algo_ack` | `numeric_profile` | 46,291 |
-| `algo_fib` | `numeric_profile` | 27,295 |
-| `app_raycast` | `numeric_profile` | 56 |
-| `algo_matmul` | `numeric_profile` | 7 |
-| `algo_sort` | `numeric_profile` | 7 |
-| `list_search` | `numeric_profile` | 7 |
-| `sched_clonechurn` (`clonechurn`) | `numeric_profile` | 4 |
-| `sched_pingpong` (`pingpong`) | `numeric_profile` | 4 |
+| Case                              | Category               |      Count |
+| --------------------------------- | ---------------------- | ---------: |
+| `math_mandel` (`mandel`)          | `typed_ssa_cache_miss` | 20,778,648 |
+| `app_ast`                         | `numeric_profile`      |    452,760 |
+| `algo_ack`                        | `numeric_profile`      |     46,291 |
+| `algo_fib`                        | `numeric_profile`      |     27,295 |
+| `app_raycast`                     | `numeric_profile`      |         56 |
+| `algo_matmul`                     | `numeric_profile`      |          7 |
+| `algo_sort`                       | `numeric_profile`      |          7 |
+| `list_search`                     | `numeric_profile`      |          7 |
+| `sched_clonechurn` (`clonechurn`) | `numeric_profile`      |          4 |
+| `sched_pingpong` (`pingpong`)     | `numeric_profile`      |          4 |
 
 The remaining case-level observations registered zero entries in the
 audited named fallback blocks.
 
 **Interpretation:**
+
 - The `typed.ssa.convert` hot fallback appears concentrated in
   Mandelbrot. The full suite runs 168,347,011 Mandelbrot operations
   versus 117,187,117 in the `mandel` isolated run (about 1.44x);
@@ -162,7 +163,7 @@ bun test tools/jit-guard-profile.test.ts tools/jit-guard-analyze.test.ts
    assumption about mutable Scratch values is permitted.
 2. Map `numeric_profile` slow entries to AST, Ackermann and Fibonacci
    variables and inspect whether an alternative type-specialized
-   execution tier would reduce *actual* time without degrading parity.
+   execution tier would reduce _actual_ time without degrading parity.
 3. Run paired **uninstrumented** performance tests after any candidate
    optimization. Include Scratch parity, OSR/yield/GC tests, startup
    and memory measurements; do not report these instrumented

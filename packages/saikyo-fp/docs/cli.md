@@ -31,17 +31,17 @@ saikyo-fp version
 
 コマンドはグループ形式にする。
 
-| グループ | コマンド | 対応する主な API |
-| --- | --- | --- |
-| `expr` | `prove` | `engine::prove` / `analysis::prove` / `fp::prove` |
-| `expr` | `optimize` | `engine::optimize` / `analysis::optimize` |
-| `expr` | `guard` | `saturation::infer_guard` |
-| `expr` | `classify` | `engine::classify` |
-| `expr` | `emit` | `codegen::emit` |
-| `program` | `prove` | `flow::prove` |
-| `program` | `classify` | `flow::classify` |
-| `loop` | `analyze` | `closed` / `recurrence` / `invariants` / `piecewise` |
-| `loop` | `partition` | `piecewise::partition` |
+| グループ  | コマンド    | 対応する主な API                                     |
+| --------- | ----------- | ---------------------------------------------------- |
+| `expr`    | `prove`     | `engine::prove` / `analysis::prove` / `fp::prove`    |
+| `expr`    | `optimize`  | `engine::optimize` / `analysis::optimize`            |
+| `expr`    | `guard`     | `saturation::infer_guard`                            |
+| `expr`    | `classify`  | `engine::classify`                                   |
+| `expr`    | `emit`      | `codegen::emit`                                      |
+| `program` | `prove`     | `flow::prove`                                        |
+| `program` | `classify`  | `flow::classify`                                     |
+| `loop`    | `analyze`   | `closed` / `recurrence` / `invariants` / `piecewise` |
+| `loop`    | `partition` | `piecewise::partition`                               |
 
 ### 3.1 式・プログラムの指定
 
@@ -91,23 +91,23 @@ saikyo-fp version
 
 `expr prove` はドメイン指定で方式を選ぶ。
 
-| 指定 | 使用 API | 意味 |
-| --- | --- | --- |
-| `--grid` | `engine::prove` | 指定 dyadic grid 上での式等価性。反例入力は f64 bits。 |
-| `--int` | `analysis::prove` | 整数範囲・合同式上の縮約積証明。必要なら CEGAR / full-f64 にフォールバック。 |
-| `--full-fp` | `fp::prove` | 全 binary64 領域（`--finite` で有限のみ）の証明。 |
+| 指定        | 使用 API          | 意味                                                                         |
+| ----------- | ----------------- | ---------------------------------------------------------------------------- |
+| `--grid`    | `engine::prove`   | 指定 dyadic grid 上での式等価性。反例入力は f64 bits。                       |
+| `--int`     | `analysis::prove` | 整数範囲・合同式上の縮約積証明。必要なら CEGAR / full-f64 にフォールバック。 |
+| `--full-fp` | `fp::prove`       | 全 binary64 領域（`--finite` で有限のみ）の証明。                            |
 
 `--full-fp` は `--grid`/`--int` と併用できない。`--finite` と `--sat-only` は
 `--full-fp` のときだけ有効。
 
 ### 3.4 終了コード
 
-| コード | 意味 |
-| --- | --- |
-| 0 | 目標達成（`PROVED`、改善候補あり、全 SAFE、完全ガード、`emit` 成功など） |
-| 1 | 反証・BAD（`DISPROVED`、BAD 入力が 1 つ以上） |
-| 2 | 引数・入力・I/O・内部エラー |
-| 3 | `UNKNOWN` / 不完全 / 改善なし（証明できなかったが反証でもない） |
+| コード | 意味                                                                     |
+| ------ | ------------------------------------------------------------------------ |
+| 0      | 目標達成（`PROVED`、改善候補あり、全 SAFE、完全ガード、`emit` 成功など） |
+| 1      | 反証・BAD（`DISPROVED`、BAD 入力が 1 つ以上）                            |
+| 2      | 引数・入力・I/O・内部エラー                                              |
+| 3      | `UNKNOWN` / 不完全 / 改善なし（証明できなかったが反証でもない）          |
 
 `classify` 系は BAD が 1 つでもあれば 1、BAD がなく UNKNOWN があれば 3、全て SAFE なら 0。
 エラー時は標準エラーへ `error: ...` を出し、部分的な成功出力は出さない。
@@ -126,14 +126,14 @@ saikyo-fp version
 
 ### 3.6 共通オプション
 
-| オプション | 対象 | 既定 | 意味 |
-| --- | --- | --- | --- |
-| `--json` | 証明・解析系 | off | JSON 出力 |
-| `--time` | 全体 | off | `elapsed_ms` を出力 |
-| `--quiet` | 全体 | off | テキストの統計を省略し、status のみ |
-| `--help` | 全体 | - | 用法を表示して終了 0 |
-| `--budget N` | 各コマンド | API 既定 | 証明・探索の決定的予算 |
-| `--sat-budget N` | `--int` 系 | 0 | SAT/CEGAR の作業予算（0 は無効） |
+| オプション       | 対象         | 既定     | 意味                                |
+| ---------------- | ------------ | -------- | ----------------------------------- |
+| `--json`         | 証明・解析系 | off      | JSON 出力                           |
+| `--time`         | 全体         | off      | `elapsed_ms` を出力                 |
+| `--quiet`        | 全体         | off      | テキストの統計を省略し、status のみ |
+| `--help`         | 全体         | -        | 用法を表示して終了 0                |
+| `--budget N`     | 各コマンド   | API 既定 | 証明・探索の決定的予算              |
+| `--sat-budget N` | `--int` 系   | 0        | SAT/CEGAR の作業予算（0 は無効）    |
 
 `--budget` の対応先はコマンドごとに明記する。未対応のオプションを渡した場合はエラー（終了コード 2）。
 
@@ -243,12 +243,12 @@ saikyo-fp loop analyze FILE
 
 方式ごとの入力ドメインと API:
 
-| `--method` | 必要なドメイン | API | 主なオプション |
-| --- | --- | --- | --- |
-| `closed` | `--grid` | `closed::Compiled` / `certify` | `--budget`（4096） |
-| `recurrence` | `--grid` | `recurrence::certify` / `extract` | なし（固定上限） |
-| `polynomial` | `--int` | `invariants::certify` | `--budget`（4096） |
-| `piecewise` | `--int` | `piecewise::certify` | `--intervals`（20000）, `--phases`（64） |
+| `--method`   | 必要なドメイン | API                               | 主なオプション                           |
+| ------------ | -------------- | --------------------------------- | ---------------------------------------- |
+| `closed`     | `--grid`       | `closed::Compiled` / `certify`    | `--budget`（4096）                       |
+| `recurrence` | `--grid`       | `recurrence::certify` / `extract` | なし（固定上限）                         |
+| `polynomial` | `--int`        | `invariants::certify`             | `--budget`（4096）                       |
+| `piecewise`  | `--int`        | `piecewise::certify`              | `--intervals`（20000）, `--phases`（64） |
 
 - `--method auto`:
   - `--grid` があれば `closed` → `recurrence` の順に試す。
@@ -314,7 +314,7 @@ checks: 3
   "domain": {
     "kind": "int",
     "vars": {
-      "x": {"lo": 0, "hi": 1000, "residue": 1, "modulus": 4}
+      "x": { "lo": 0, "hi": 1000, "residue": 1, "modulus": 4 }
     }
   },
   "stats": {
@@ -342,18 +342,18 @@ checks: 3
 
 ## 6. 旧 CLI との対応
 
-| 旧 CLI | 新 CLI |
-| --- | --- |
-| `saikyo prove P Q ...` | `saikyo-fp expr prove --lhs P --rhs Q --grid ...` |
-| `saikyo optimize P ...` | `saikyo-fp expr optimize --expr P --grid ...` |
-| `saikyo classify P Q ...` | `saikyo-fp expr classify --lhs P --rhs Q --grid ...` |
-| `saikyo emit P Q ...` | `saikyo-fp expr emit --lhs P --rhs Q --grid ...` |
-| `saikyo prove-program A.sai B.sai ...` | `saikyo-fp program prove --lhs-file A.sai --rhs-file B.sai --grid ...` |
-| `saikyo classify-program A.sai B.sai ...` | `saikyo-fp program classify ...` |
-| `saikyo-fp P Q [--finite] [--sat-only]` | `saikyo-fp expr prove --lhs P --rhs Q --full-fp [--finite] [--sat-only]` |
-| `saikyo-recurrence file.sai ...` | `saikyo-fp loop analyze file.sai --method recurrence --grid ...` |
-| `saikyo-closed file.sai ...` | `saikyo-fp loop analyze file.sai --method closed --grid ...` |
-| `saikyo-hybrid P Q ...` | v1 では公開しない（`expr prove --int` の内部 CEGAR フォールバック） |
+| 旧 CLI                                    | 新 CLI                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------ |
+| `saikyo prove P Q ...`                    | `saikyo-fp expr prove --lhs P --rhs Q --grid ...`                        |
+| `saikyo optimize P ...`                   | `saikyo-fp expr optimize --expr P --grid ...`                            |
+| `saikyo classify P Q ...`                 | `saikyo-fp expr classify --lhs P --rhs Q --grid ...`                     |
+| `saikyo emit P Q ...`                     | `saikyo-fp expr emit --lhs P --rhs Q --grid ...`                         |
+| `saikyo prove-program A.sai B.sai ...`    | `saikyo-fp program prove --lhs-file A.sai --rhs-file B.sai --grid ...`   |
+| `saikyo classify-program A.sai B.sai ...` | `saikyo-fp program classify ...`                                         |
+| `saikyo-fp P Q [--finite] [--sat-only]`   | `saikyo-fp expr prove --lhs P --rhs Q --full-fp [--finite] [--sat-only]` |
+| `saikyo-recurrence file.sai ...`          | `saikyo-fp loop analyze file.sai --method recurrence --grid ...`         |
+| `saikyo-closed file.sai ...`              | `saikyo-fp loop analyze file.sai --method closed --grid ...`             |
+| `saikyo-hybrid P Q ...`                   | v1 では公開しない（`expr prove --int` の内部 CEGAR フォールバック）      |
 
 ## 7. 実装構成
 

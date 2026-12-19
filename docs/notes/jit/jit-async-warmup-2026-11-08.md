@@ -25,6 +25,7 @@ Scratch 命令をまだ一つも実行していない Thread の開始を最大�
 `XYO_JIT_ASYNC_WARMUP_LOG=1` でスクリプト単位の初回延期を記録できる。
 
 変更点：
+
 - `Thread::asyncJitWarmupDeadlineMs` は再利用／再構築時にゼロ化。
 - `JitEngine::isCompiling` はメインスレッド専用の読み取りAPI。
 - `Sequencer::stepThread` 冒頭で未実行・未コンパイル・worker保留中だけを判定。

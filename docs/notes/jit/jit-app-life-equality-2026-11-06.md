@@ -52,13 +52,13 @@ Five alternating A/B measurements with the final **production binary**
 (type profiler removed), switch off and on; checksums were identical (ops/ms, higher
 is faster). Raw results: `build/life-investigation-20261106/ab_final.json`.
 
-| ScratchBench | Off | On | Change |
-|---|---:|---:|---:|
-| `app_life` | 13,463 | 14,020 | **+4.14%** |
-| `app_ast` | 37,936 | 37,763 | -0.46% |
-| `app_brainfuck` | 137,646 | 137,143 | -0.37% |
-| `math_compare` | 263,234 | 261,275 | -0.74% |
-| `loops_ifelse` | 394,534 | 396,623 | +0.53% |
+| ScratchBench    |     Off |      On |     Change |
+| --------------- | ------: | ------: | ---------: |
+| `app_life`      |  13,463 |  14,020 | **+4.14%** |
+| `app_ast`       |  37,936 |  37,763 |     -0.46% |
+| `app_brainfuck` | 137,646 | 137,143 |     -0.37% |
+| `math_compare`  | 263,234 | 261,275 |     -0.74% |
+| `loops_ifelse`  | 394,534 | 396,623 |     +0.53% |
 
 The negative controls show no substantial regression; small differences are
 within the limits of five repeated runs. An earlier A/B with temporary type
@@ -74,7 +74,7 @@ performance speedup estimate: type-cache probes and branching also have cost.
 - A speculative extra type-guard in the existing slow branch created another
   layer of CFG and caused LLVM 23's `SimplifyCFG` to segfault on this project.
   That experiment was withdrawn; no such nested branch remains. Its first
-  non-crashing version was also approximately 4.4% *slower* in an A/B test.
+  non-crashing version was also approximately 4.4% _slower_ in an A/B test.
 - Caching a parsed string's number in the promoted variable's dslot/okslot
   did not produce a repeatable gain (14,152 vs 14,124 ops/ms in another five
   pairs). It adds mutation to an otherwise read-only check, so it was removed.

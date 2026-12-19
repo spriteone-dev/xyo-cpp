@@ -23,12 +23,12 @@
 
 同じi7-12700、Linux、同じScratchBenchパリティSB3（2123項目）。66個のJITモジュールをコンパイルした1回の測定。コンパイル時間のみで、プロジェクトロードなどは含めない。
 
-| LLVM IR / backend | emit | LLVM opt | ORC submit | lookup | 合計 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| O3 / default | 147.0 ms | 1476.3 ms | 0.5 ms | 2028.4 ms | **3657.2 ms** |
-| O2 / default | 140.4 ms | 1424.3 ms | 0.5 ms | 1960.1 ms | **3530.4 ms** |
-| O3 / Less | 147.1 ms | 1448.0 ms | 0.7 ms | 2071.5 ms | **3674.4 ms** |
-| O3 / None | 144.8 ms | 1415.7 ms | 0.4 ms | 334.9 ms | **1900.1 ms** |
+| LLVM IR / backend |     emit |  LLVM opt | ORC submit |    lookup |          合計 |
+| ----------------- | -------: | --------: | ---------: | --------: | ------------: |
+| O3 / default      | 147.0 ms | 1476.3 ms |     0.5 ms | 2028.4 ms | **3657.2 ms** |
+| O2 / default      | 140.4 ms | 1424.3 ms |     0.5 ms | 1960.1 ms | **3530.4 ms** |
+| O3 / Less         | 147.1 ms | 1448.0 ms |     0.7 ms | 2071.5 ms | **3674.4 ms** |
+| O3 / None         | 144.8 ms | 1415.7 ms |     0.4 ms |  334.9 ms | **1900.1 ms** |
 
 最大の単一JITモジュール（トップブロックID `~qC`）がdefaultで3197.3msを占めた。このトップブロックは、parityプロジェクトのSprite1にあり、直接到達可能ブロック1011個と手続き呼出し275個を含む。詳細は `build/jit-timing-parity.log` ほか。
 

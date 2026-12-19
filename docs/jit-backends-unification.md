@@ -53,7 +53,7 @@ the three outputs, not only their passed counts, must match.
 
 - Replace `src/jit/codegen.cpp`'s general-purpose Scratch semantics and
   `src/wasm/wasm_compile.cpp`'s independent expression/statement lowering
-  with one *effectful*, typed IR.
+  with one _effectful_, typed IR.
 - Add portable runtime ABI for strings, lists, costumes, audio, sensing,
   events, broadcast, clones and extensions; keep GC roots explicit.
 - Model general `wait`, nested yield, recursive procedures, warp and OSR

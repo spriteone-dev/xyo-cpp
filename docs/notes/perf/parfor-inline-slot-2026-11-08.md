@@ -9,6 +9,7 @@ The project is a real Scratch script, not a hand-coded benchmark shortcut: the e
 ## Root cause and changes
 
 Previously `emitListAdd()` inside a compiled ParFor body called the C helper `xyo_par_slot(SList*, index, Value.bits)` once per append. The ParFor runtime has already:
+
 1. validated trip count/counter/list limits;
 2. reserved exactly `base+trip` list positions before executing the body;
 3. disabled GC collection for the body lifetime through `Gc::DeferCollect`;
@@ -20,18 +21,18 @@ The old `xyo_list_reserve` also wrote zeros to every newly reserved position bef
 
 The existing safety checks still reject alternative SList modes (4-7), overflowing/invalid counters, over-limit lists, absent list storage and ineligible reporters. Invalid plans retain the ordinary interpreter/JIT loop. The source codegen and the Runtime/host effect ABI otherwise remain unchanged.
 
-A regression was added to `tests/unit/test_parfor.cpp`: a 1000-item warp procedure whose append value is a *new, dynamically generated string* `"v=" + i`. This checks the exact UTF-16 strings, tagged GC string references and element order, in addition to the pre-existing 1000-element serial batch and 4000-element worker-parallel numeric cases.
+A regression was added to `tests/unit/test_parfor.cpp`: a 1000-item warp procedure whose append value is a _new, dynamically generated string_ `"v=" + i`. This checks the exact UTF-16 strings, tagged GC string references and element order, in addition to the pre-existing 1000-element serial batch and 4000-element worker-parallel numeric cases.
 
 ## Measured performance
 
 The same Release binary and same isolated `list_append.sb3` fixture were used in each alternating A/B pair on i7-12700, HotSpot, 30fps. The workload's checksum was **11000** in every run.
 
-| Measurement | Baseline median | Optimized median | Factor | Trials |
-|---|---:|---:|---:|---:|
-| C helper vs direct LLVM slot store (zero fill unchanged) | 338,220 ops/ms | 609,114 ops/ms | **1.80×** | 12 alternating pairs |
-| Direct slot store, ordinary zero fill vs no zero fill | 708,891 ops/ms | 721,856 ops/ms | **1.018×** | 12 alternating pairs |
+| Measurement                                              | Baseline median | Optimized median |     Factor |               Trials |
+| -------------------------------------------------------- | --------------: | ---------------: | ---------: | -------------------: |
+| C helper vs direct LLVM slot store (zero fill unchanged) |  338,220 ops/ms |   609,114 ops/ms |  **1.80×** | 12 alternating pairs |
+| Direct slot store, ordinary zero fill vs no zero fill    |  708,891 ops/ms |   721,856 ops/ms | **1.018×** | 12 alternating pairs |
 
-Raw data: `build/perf-parslot-ab.json`, `build/perf-parslot-zero-ab.json`. Results come from *different build timestamps*, as other agents were concurrently editing LLVM math optimizations; the first comparison and second comparison are not interchangeable absolute baselines.
+Raw data: `build/perf-parslot-ab.json`, `build/perf-parslot-zero-ab.json`. Results come from _different build timestamps_, as other agents were concurrently editing LLVM math optimizations; the first comparison and second comparison are not interchangeable absolute baselines.
 
 ### Whole ScratchBench performance, all 47 workloads
 

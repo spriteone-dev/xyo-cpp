@@ -11,7 +11,7 @@ The new mode avoids global epoch scheduling completely. On native platforms, `XY
 - `src/jit/codegen.cpp`: compile `control_wait_until` with a pure reporter AST into the existing `xyo_wait_event_yield` and `xyo_wait_event_done` pair when the isolated dependency watcher or global event scheduler is enabled. AOT and `XYO_BLOCK_COUNT` instrumentation stay on the original `xyo_wait_yield` path: AOT may contain stale source Block addresses, and exact block-count instrumentation cannot elide repeated evaluations.
 - `src/engine/event_wait_dependency.hpp`: `isolatedEventWaitDependencyEnabled()` controls the independent watcher; `eventWaitDependencyEnabled()` also accepts legacy `XYO_EVENT_SCHED_DEP=1`. Existing snapshot logic validates that the wait condition is side-effect-free, has **exactly one scalar Variable*** (after aliases), and stores its exact `Value::bits`, source revision, Stage identity and local/Stage binding generations. Unproven, time-dependent, impure and multiple-variable predicates fall back to normal retry.
 - `src/engine/sequencer.cpp`: arm and check the existing `eventWaitArmed` state for the isolated watcher as well as the global scheduler. An unchanged, valid dependency skips resuming the suspended Fiber; a changed value/source/variable binding forces serial reevaluation in original receiver order. The global `eventProgressEpoch` is **not advanced** when using the isolated mode alone, so unrelated scripts retain their previous scheduling.
-- `tests/unit/test_scheduler.cpp`: direct-Fiber-chain *internal counter* assertion applies only to the ordinary polling path, because the watcher intentionally suppresses these passes. The exact 5-event receiver output/order assertions, scalar dependency invalidation tests and all other correctness assertions remain active.
+- `tests/unit/test_scheduler.cpp`: direct-Fiber-chain _internal counter_ assertion applies only to the ordinary polling path, because the watcher intentionally suppresses these passes. The exact 5-event receiver output/order assertions, scalar dependency invalidation tests and all other correctness assertions remain active.
 
 This is a **general Scratch AST optimization**, not a `sc_gate`/benchmark-specific rewrite. Every unproven condition remains in the original polling path.
 
@@ -19,11 +19,11 @@ This is a **general Scratch AST optimization**, not a `sc_gate`/benchmark-specif
 
 Same initial frozen native Release executable `build/perf-wait-deponly-frozen-xyo` (SHA256 `9944f7e995f16712b81a76fb5e3f99c45d7edf2cac90a687cc874e33bf34cf12`), 30fps, i7-12700, pinned CPU8, 12 alternating replications of each option, unchanged source-derived `waituntil.sb3`:
 
-| Variant | Median ops/ms | Versus baseline |
-|---|---:|---:|
-| Global event scheduler OFF, isolated watcher OFF | 180.149 | 1.00× |
-| **Only isolated watcher ON** | **1,063.050** | **5.901×** |
-| Previous global event + dependency scheduler | 1,052.548 | 5.843× |
+| Variant                                          | Median ops/ms | Versus baseline |
+| ------------------------------------------------ | ------------: | --------------: |
+| Global event scheduler OFF, isolated watcher OFF |       180.149 |           1.00× |
+| **Only isolated watcher ON**                     | **1,063.050** |      **5.901×** |
+| Previous global event + dependency scheduler     |     1,052.548 |          5.843× |
 
 The isolated watcher won **12/12 paired trials** against baseline. Raw `build/perf-wait-deponly-ab.{json,log}`. Checksums vary because the benchmark runs for a fixed duration and counts how many operations finish before the deadline.
 
@@ -31,12 +31,12 @@ The isolated watcher won **12/12 paired trials** against baseline. Raw `build/pe
 
 Same frozen executable and suite hash `e8bd5be3e7345088`, two sequential full runs, opt-in vs explicit OFF:
 
-| Metric | OFF | ON |
-|---|---:|---:|
-| `sched_waituntil` | 182.489 | **988.659 ops/ms** (5.42×) |
-| ScratchBench weighted overall | 102,205 | **103,229** (+1.0%) |
-| All-47 geomean ON/OFF | — | 1.0183× |
-| All-five-rival wins | — | **29/47**; 18 unfinished |
+| Metric                        |     OFF |                         ON |
+| ----------------------------- | ------: | -------------------------: |
+| `sched_waituntil`             | 182.489 | **988.659 ops/ms** (5.42×) |
+| ScratchBench weighted overall | 102,205 |        **103,229** (+1.0%) |
+| All-47 geomean ON/OFF         |       — |                    1.0183× |
+| All-five-rival wins           |       — |   **29/47**; 18 unfinished |
 
 Files: `scratch-bench/results/perf-wait-deponly-{on,off}-20261108/performance-xyo-cpp.json`. Rival comparison `scratch-bench/results/perf-wait-deponly-rivals-20261108.{md,json}`. Stored rival best for `sched_waituntil` was TurboWarp at **324.81 ops/ms**; the new watcher reaches ~3.04× that stored result.
 
@@ -57,7 +57,7 @@ These 47-case scores are single-run estimates taken amid concurrent work by othe
 After the default transition and additional compile-time guards for native
 AOT/accurate block-count instruments, the independent frozen executable
 `build/perf-wait-deponly-default-frozen-xyo` (SHA256 above) ran the original
-47-case ScratchBench suite with *no XYO_WAIT_DEP_FAST environment variable*:
+47-case ScratchBench suite with _no XYO_WAIT_DEP_FAST environment variable_:
 `scratch-bench/results/perf-wait-deponly-default-final-20261108/performance-xyo-cpp.json`.
 
 - `sched_waituntil` **1,083.61 ops/ms**, 3.336× stored TurboWarp best

@@ -16,16 +16,16 @@
 
 CPU 12固定、同じRelease実行ファイルの環境変数でON/OFFを切り替え、ScratchBenchの各SB3についてランダム順に8ペア実行した。各ペアのops/ms速度比の中央値（1超で速い）。すべてのペアでチェックサム一致。
 
-| ScratchBench | ON/OFF速度比 |
-| --- | ---: |
-| loops_repeat | 8.4315倍 |
-| loops_foreach | 7.2605倍 |
-| loops_nested | 5.8864倍 |
-| vars_setchange | 6.1457倍 |
-| algo_sort | 1.2117倍 |
-| math_compare | 1.0014倍 |
-| app_ast | 1.0128倍 |
-| app_brainfuck | 1.0046倍 |
+| ScratchBench   | ON/OFF速度比 |
+| -------------- | -----------: |
+| loops_repeat   |     8.4315倍 |
+| loops_foreach  |     7.2605倍 |
+| loops_nested   |     5.8864倍 |
+| vars_setchange |     6.1457倍 |
+| algo_sort      |     1.2117倍 |
+| math_compare   |     1.0014倍 |
+| app_ast        |     1.0128倍 |
+| app_brainfuck  |     1.0046倍 |
 
 SHA256: `84ccd9c678b0d91991c1b123c48b273652ee0c19783dcac839a13f8e669c1ca4`
 

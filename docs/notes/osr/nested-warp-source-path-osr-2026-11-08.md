@@ -48,16 +48,16 @@ XYO_JIT_OSR_TIMING=1 \
 
 `tests/differential/jit_nested_warp_stack_osr.py`: 実際の LLVM 移行と呼出し元への復帰をチェックし、すべての Scratch 変数を Interpreter と比較。
 
-| 対象 | 結果 |
-| --- | --- |
-| warp 3・5・7・8段 | reporter / 直接 / SSA の各方式で移行・復帰すべて PASS（計12ケース） |
-| 日本語・絵文字引数名 / 異なる階層の numeric 引数 | 完全一致 |
-| 内側 non-warp、未宣言引数名、深さ上限8段超過 | 途中移行拒否 PASS |
-| DEEP 無効時の4フレーム | 途中移行拒否 PASS |
-| 5段のブロック実行数 | Interpreter / reporter / direct / SSA とも **40,000,058** |
-| 8段 + 文字列をループ中に割当 + `XYO_GC_THRESHOLD=1` | 直接 / SSA とも **343 GC**、最終状態一致 |
-| 旧2/3フレーム OSR をバイナリ v2 で再実行 | 全ケース PASS。2フレームの count 24,000,015、GC368回、3フレームの count 40,000,024、GC341回 |
-| GUI Scratch parity（ソース revision 追加後の v2） | off / hotspot / eager 各 **2123/2123** |
+| 対象                                                | 結果                                                                                        |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| warp 3・5・7・8段                                   | reporter / 直接 / SSA の各方式で移行・復帰すべて PASS（計12ケース）                         |
+| 日本語・絵文字引数名 / 異なる階層の numeric 引数    | 完全一致                                                                                    |
+| 内側 non-warp、未宣言引数名、深さ上限8段超過        | 途中移行拒否 PASS                                                                           |
+| DEEP 無効時の4フレーム                              | 途中移行拒否 PASS                                                                           |
+| 5段のブロック実行数                                 | Interpreter / reporter / direct / SSA とも **40,000,058**                                   |
+| 8段 + 文字列をループ中に割当 + `XYO_GC_THRESHOLD=1` | 直接 / SSA とも **343 GC**、最終状態一致                                                    |
+| 旧2/3フレーム OSR をバイナリ v2 で再実行            | 全ケース PASS。2フレームの count 24,000,015、GC368回、3フレームの count 40,000,024、GC341回 |
+| GUI Scratch parity（ソース revision 追加後の v2）   | off / hotspot / eager 各 **2123/2123**                                                      |
 
 新規テストは `tests/CMakeLists.txt` に `xyo-nested-warp-stack-osr` として登録。引き続き旧 2・3 フレーム OSR を別の回帰テストでも確認する。
 

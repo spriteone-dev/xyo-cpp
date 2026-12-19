@@ -10,6 +10,7 @@ scheduler checkpoint.
 
 Recognition is structural; no benchmark names
 or project IDs are hardcoded. Added:
+
 - src/jit/numeric_until_ssa.inc: pure numeric repeat-until SSA
 - src/jit/affine_until_ssa.inc: guarded integer affine/parity SSA
 - src/jit/numeric_repeat_ssa.inc: exact variable-copy support in the
@@ -42,6 +43,7 @@ check. Impure reporters and floating modulo are not accepted.
 ## Integer affine semantics
 
 Recognized recurrence, not benchmark-specific:
+
 - until scalar n equals nonnegative literal stop;
 - if n modulo positive constant equals zero:
   set n = n / divisor;
@@ -78,10 +80,10 @@ Exact per-block counting or XYO_PROF disables both optimizations.
 Eight shuffled ON/OFF pairs on CPU 12, same executable, unchanged
 ScratchBench SB3s and matching checksums:
 
-| Workload | Baseline | Optimized | Median speed ratio |
-| --- | ---: | ---: | ---: |
-| Mandelbrot | about 155k ops/ms | about 320k ops/ms | 2.0568x |
-| Collatz | about 279k ops/ms | about 858k ops/ms | 3.0772x |
+| Workload   |          Baseline |         Optimized | Median speed ratio |
+| ---------- | ----------------: | ----------------: | -----------------: |
+| Mandelbrot | about 155k ops/ms | about 320k ops/ms |            2.0568x |
+| Collatz    | about 279k ops/ms | about 858k ops/ms |            3.0772x |
 
 Mandelbrot checksum: 1957; Collatz checksum: 3142.
 Raw measurements are preserved in build/math004-fast-paired.json and
@@ -113,18 +115,19 @@ Scratch reporters or observable scheduling boundaries.
 
 ## Final full-suite and default-on validation
 
-Both optimizers enabled *by default* on the rebuilt executable:
+Both optimizers enabled _by default_ on the rebuilt executable:
 HotSpot JIT, Interpreter, Eager JIT and AOT each completed the
 full ScratchBench parity suite at **2123/2123 (100%)**.
 See build/math004-default-parity.log.
 
 The same binary ran all 47 performance kernels with both until
 optimizations OFF and default ON. All non-scheduler checksums matched:
+
 - Mandelbrot: 141,552 -> 297,464 ops/ms (2.101x in this sequential run).
 - Collatz: 256,789 -> 709,905 ops/ms (2.765x in this sequential run).
-Other unrelated workloads showed clock/CPU-load drift; the interleaved
-eight-pair ratios above provide the more reliable causal comparison.
-Logs: build/math004-full-off.log and build/math004-full-default.log.
+  Other unrelated workloads showed clock/CPU-load drift; the interleaved
+  eight-pair ratios above provide the more reliable causal comparison.
+  Logs: build/math004-full-off.log and build/math004-full-default.log.
 
 No commit/push was performed; the worktree contains unrelated in-flight
 codegen changes owned by other agents and must not be staged wholesale.

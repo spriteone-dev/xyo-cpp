@@ -13,7 +13,7 @@ By default `XYO_JIT_STATIC_TYPE_SITES` is active. Set `XYO_JIT_STATIC_TYPE_SITES
 ## Scope and validation
 
 - Applies to the existing generic promotable-loop path, not a benchmark-specific pattern.
-- `xyo analyze` lists candidate write sites and source types. These are *not* proof that a variable is monomorphic at runtime, and cannot justify unconditional elimination of a value-type guard.
+- `xyo analyze` lists candidate write sites and source types. These are _not_ proof that a variable is monomorphic at runtime, and cannot justify unconditional elimination of a value-type guard.
 - Build: `cmake --build build --target xyo-cli -j4` succeeds.
 - Full CTest after the JIT classifier change: 32/32 passed.
 - The updated analysis unit test passed after adding type-site assertions.

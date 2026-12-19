@@ -7,11 +7,11 @@ TurboFan のマシンコードまで降ろし、xyo の LLVM IR / マシンコ�
 
 対象は 3 つ。
 
-| | 内容 | 得意な側 |
-|---|---|---|
+|              | 内容                                   | 得意な側  |
+| ------------ | -------------------------------------- | --------- |
 | `micro_loop` | `repeat n { change i by 1 }`（50M 回） | TurboWarp |
-| `micro_read` | `sum += item i of L`（50M 回） | TurboWarp |
-| `fib` | 素朴な再帰（430 万呼び出し） | xyo |
+| `micro_read` | `sum += item i of L`（50M 回）         | TurboWarp |
+| `fib`        | 素朴な再帰（430 万呼び出し）           | xyo       |
 
 ## 方法（再現手順は末尾）
 
@@ -46,17 +46,17 @@ llvm-objdump -d --no-show-raw-insn v8out/micro_loop.o
 `micro_loop` のホットな手続き（`bench`）はこうなる。
 
 ```js
-(function factory1(thread) {
-  const target = thread.target;
-  const runtime = target.runtime;
-  const b0 = target.variables["v_i"];          // 変数は Variable オブジェクト
-  return function fun0_bench_ (p0) {
-    b0.value = 0;
+;(function factory1(thread) {
+  const target = thread.target
+  const runtime = target.runtime
+  const b0 = target.variables['v_i'] // 変数は Variable オブジェクト
+  return function fun0_bench_(p0) {
+    b0.value = 0
     for (var a0 = toNotNaN(+p0); a0 >= 0.5; a0--) {
-      b0.value = (b0.value + 1);               // ← 毎回プロパティ読み書き
+      b0.value = b0.value + 1 // ← 毎回プロパティ読み書き
     }
-    return "";
-  };
+    return ''
+  }
 })
 ```
 
@@ -64,9 +64,11 @@ llvm-objdump -d --no-show-raw-insn v8out/micro_loop.o
 
 ```js
 for (var a0 = toNotNaN(+p0); a0 >= 0.5; a0--) {
-  b0.value = (b0.value + 1);
-  if ((b0.value > 1000)) { b0.value = 1; }
-  b1.value = (toNotNaN(+b1.value) + toNotNaN(+(b2.value[b0.value - 1] ?? "")));
+  b0.value = b0.value + 1
+  if (b0.value > 1000) {
+    b0.value = 1
+  }
+  b1.value = toNotNaN(+b1.value) + toNotNaN(+(b2.value[b0.value - 1] ?? ''))
 }
 ```
 
@@ -184,28 +186,28 @@ xyo はループ内変数を**レジスタへ昇格してはいる**（メモリ
 
 `micro_loop`（50M 回、1 反復あたり）:
 
-| | TurboWarp (V8) | xyo |
-|---|---:|---:|
-| 命令数 | 約 13〜14 | 16 |
-| 条件分岐 | 2（+ 割り込み 0.25） | 5 |
-| 無条件ジャンプ | 0（ループバックのみ） | 2（レイアウト） |
-| 実際に成立する分岐 | 1〜2 | 2 |
-| GP↔FP 移動 | 0 | 2 |
-| 演算の表現 | Smi `addl`（1c） | f64 `vaddsd`（4c） |
-| アンロール | 4 倍 | なし |
-| 実測 | 1.06 ns/回 | 2.98 ns/回 |
+|                    |        TurboWarp (V8) |                xyo |
+| ------------------ | --------------------: | -----------------: |
+| 命令数             |             約 13〜14 |                 16 |
+| 条件分岐           |  2（+ 割り込み 0.25） |                  5 |
+| 無条件ジャンプ     | 0（ループバックのみ） |    2（レイアウト） |
+| 実際に成立する分岐 |                  1〜2 |                  2 |
+| GP↔FP 移動         |                     0 |                  2 |
+| 演算の表現         |      Smi `addl`（1c） | f64 `vaddsd`（4c） |
+| アンロール         |                  4 倍 |               なし |
+| 実測               |            1.06 ns/回 |         2.98 ns/回 |
 
 `micro_read`（50M 回）。1 反復のうち**リスト読み出し区間だけ**を
 両者の逆アセンブルから数えると:
 
-| | TurboWarp (V8) | xyo |
-|---|---:|---:|
-| 命令数 | 7 | 13 |
-| 条件分岐 | 2（どちらも deopt） | 4 |
-| インデックス変換 | `sarq`/`subl`（整数） | タグ検査 + `vmovq` |
-| 境界検査 | `cmpl r15,r11` + `jnc`（整数 1 回） | `vucomisd 1.0` と `vucomisd len+1` の 2 回 |
-| 要素ロード | `movq [rbx+r15*8+0xf]` | `vcvttsd2si` → `movq -0x8(%rcx,%rax,8)` |
-| 実測（1 反復全体） | 1.80 ns | 4.36 ns |
+|                    |                      TurboWarp (V8) |                                        xyo |
+| ------------------ | ----------------------------------: | -----------------------------------------: |
+| 命令数             |                                   7 |                                         13 |
+| 条件分岐           |                 2（どちらも deopt） |                                          4 |
+| インデックス変換   |               `sarq`/`subl`（整数） |                         タグ検査 + `vmovq` |
+| 境界検査           | `cmpl r15,r11` + `jnc`（整数 1 回） | `vucomisd 1.0` と `vucomisd len+1` の 2 回 |
+| 要素ロード         |              `movq [rbx+r15*8+0xf]` |    `vcvttsd2si` → `movq -0x8(%rcx,%rax,8)` |
+| 実測（1 反復全体） |                             1.80 ns |                                    4.36 ns |
 
 V8 側（`optcode_read.txt`, 0x28a〜0x2a8）:
 
@@ -351,15 +353,15 @@ else {
 
 結果（同じベンチマーク、xyo JIT）:
 
-| | 改善前 | 改善後 | TurboWarp |
-|---|---:|---:|---:|
-| `micro_loop`（1 反復） | 2.98 ns | **0.78 ns** | 1.02 ns |
-| `micro_read`（1 反復） | 4.36 ns | **4.06 ns** | 1.76 ns |
-| `micro_write`（1 反復） | 3.50 ns | **3.10 ns** | 2.18 ns |
-| quicksort | 52 ms | **44 ms** | 32 ms |
-| mergesort | 97 ms | **83 ms** | 39 ms |
-| bubblesort | 153 ms | **119 ms** | 53 ms |
-| sieve | 26 ms | **21 ms** | 14 ms |
+|                         |  改善前 |      改善後 | TurboWarp |
+| ----------------------- | ------: | ----------: | --------: |
+| `micro_loop`（1 反復）  | 2.98 ns | **0.78 ns** |   1.02 ns |
+| `micro_read`（1 反復）  | 4.36 ns | **4.06 ns** |   1.76 ns |
+| `micro_write`（1 反復） | 3.50 ns | **3.10 ns** |   2.18 ns |
+| quicksort               |   52 ms |   **44 ms** |     32 ms |
+| mergesort               |   97 ms |   **83 ms** |     39 ms |
+| bubblesort              |  153 ms |  **119 ms** |     53 ms |
+| sieve                   |   26 ms |   **21 ms** |     14 ms |
 
 `micro_loop` は TurboWarp を追い越した。数値影の後のループは 8 命令・
 分岐 3・キャリー `vaddsd` 4 サイクルで、V8 の「Smi の `addl` + 4 倍

@@ -37,16 +37,16 @@ LLVM23で実際のScratch Fiberの`xyo_yield`／`xyo_yield_fast`直前に、従�
 
 ## 実測データ（各値は4地点での合計）
 
-| JIT | SSA診断 | i64 SSA | pointer SSA | ELF location数照合 | Interpreter一致 |
-| --- | --- | ---: | ---: | --- | --- |
-| O3 Eager | i64のみ | 160 | 454 | 4/4 | PASS |
-| O3 Lazy | i64のみ | 160 | 454 | 4/4 | PASS |
-| O3 Eager | pointerのみ | 160 | 454 | 4/4 | PASS |
-| O3 Lazy | pointerのみ | 160 | 454 | 4/4 | PASS |
-| O2 Eager | i64のみ | 160 | 454 | 4/4 | PASS |
-| O2 Lazy | i64のみ | 160 | 454 | 4/4 | PASS |
-| O2 Eager | pointerのみ | 160 | 454 | 4/4 | PASS |
-| O2 Lazy | pointerのみ | 160 | 454 | 4/4 | PASS |
+| JIT      | SSA診断     | i64 SSA | pointer SSA | ELF location数照合 | Interpreter一致 |
+| -------- | ----------- | ------: | ----------: | ------------------ | --------------- |
+| O3 Eager | i64のみ     |     160 |         454 | 4/4                | PASS            |
+| O3 Lazy  | i64のみ     |     160 |         454 | 4/4                | PASS            |
+| O3 Eager | pointerのみ |     160 |         454 | 4/4                | PASS            |
+| O3 Lazy  | pointerのみ |     160 |         454 | 4/4                | PASS            |
+| O2 Eager | i64のみ     |     160 |         454 | 4/4                | PASS            |
+| O2 Lazy  | i64のみ     |     160 |         454 | 4/4                | PASS            |
+| O2 Eager | pointerのみ |     160 |         454 | 4/4                | PASS            |
+| O2 Lazy  | pointerのみ |     160 |         454 | 4/4                | PASS            |
 
 `i64/pointer SSA`欄はいずれも**検出値の合計**を表し、各構成で実際にStackMapへ挿入したoperand数そのものではない。分離モードでは指定した種類のみを挿入する。整数/ポインタの合計が一定だからといって、GCルート集合が完全だと判断しない。
 

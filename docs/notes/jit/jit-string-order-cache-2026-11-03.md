@@ -15,12 +15,12 @@
 
 i7-12700/Linux上で `build/jit-string-order-frozen-xyo` の同一Releaseバイナリを使い、ScratchBenchの単独SB3をCPU固定で各6回ずつ交互測定。元のSB3は一切書換えていない。表はops/msの中央値ON/OFF比。
 
-| ワークロード | ON/OFF |
-| --- | ---: |
+| ワークロード      |       ON/OFF |
+| ----------------- | -----------: |
 | `math_strcompare` | **1.2627倍** |
-| `math_compare` | 0.9901倍 |
-| `algo_primes` | 0.9963倍 |
-| `app_raycast` | 0.9976倍 |
+| `math_compare`    |     0.9901倍 |
+| `algo_primes`     |     0.9963倍 |
+| `app_raycast`     |     0.9976倍 |
 
 4ケース計48実行のチェックサムは各ケースですべて一致。小差は測定ノイズと区別できない。生データ `build/jit-string-order-ab-20261103.json`。
 

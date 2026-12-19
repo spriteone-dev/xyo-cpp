@@ -17,8 +17,8 @@ env:
   # 動的リンクの Linux ジョブは apt.llvm.org の最新版で検証する（llvm_compat が
   # LLVM 18〜23 の API 差を吸収する）。静的リンクは Ubuntu 同梱の 18 を使う —
   # 静的アーカイブを同梱しているのは Ubuntu の llvm-18-dev だけのため。
-  LLVM_LATEST: "23"
-  LLVM_STATIC: "18"
+  LLVM_LATEST: '23'
+  LLVM_STATIC: '18'
 
 jobs:
   macos:
@@ -98,7 +98,7 @@ jobs:
         uses: ./.github/actions/linux-deps
         with:
           llvm: ${{ env.LLVM_LATEST }}
-          llvm_apt: "true"
+          llvm_apt: 'true'
           extra: libsdl2-dev librsvg2-dev libgl-dev glslc libcurl4-openssl-dev qt6-base-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtqml-workerscript qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtquick-shapes
 
       - name: Configure
@@ -169,7 +169,7 @@ jobs:
         uses: ./.github/actions/linux-deps
         with:
           llvm: ${{ env.LLVM_LATEST }}
-          llvm_apt: "true"
+          llvm_apt: 'true'
           extra: libsdl2-dev libgl-dev glslc libcurl4-openssl-dev
 
       # A clean checkout must contain all 38 CTest fixtures and 9 native
@@ -433,7 +433,7 @@ jobs:
       XYO_BIN: ${{ github.workspace }}/.bench/bin/xyo
       XYO_VIDEODRIVER: offscreen
       SDL_AUDIODRIVER: dummy
-      LIBGL_ALWAYS_SOFTWARE: "1"
+      LIBGL_ALWAYS_SOFTWARE: '1'
     steps:
       - uses: actions/checkout@v5
 
@@ -447,7 +447,7 @@ jobs:
         uses: ./.github/actions/linux-deps
         with:
           llvm: ${{ env.LLVM_LATEST }}
-          llvm_apt: "true"
+          llvm_apt: 'true'
           extra: libsdl2-2.0-0 librsvg2-2 libgl1 xvfb fonts-liberation libqt6core6 libqt6gui6 libqt6qml6 libqt6quick6
 
       - name: Verify built xyo
@@ -473,7 +473,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.4"
+          bun-version: '1.4.4'
 
       - name: Install scratch-bench
         working-directory: scratch-bench
@@ -489,7 +489,6 @@ jobs:
 
       - name: Verify native AOT startup A/B measurement harness
         run: bun test packages/xyo-cpp/tools/bench-startup-aot-ab.test.ts
-
 
       - name: Performance (xyo-cpp, all variants)
         working-directory: scratch-bench

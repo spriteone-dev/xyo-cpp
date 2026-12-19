@@ -60,16 +60,16 @@
 
 ### 2.2 足りないもの
 
-| 領域 | 現状 | 必要なこと |
-|---|---|---|
-| 登録 | `registerCoreBlocks` に C++ で直書き | 実行時レジストリ + マニフェスト |
-| 状態 | `PrimFn` にコンテキストが無い | 拡張インスタンスへのポインタ |
-| ブロック定義 | `src/blockly/catalog.hpp` の静的配列 | 実行時カタログ（stable な storage） |
-| ロード | `extensions` は読むだけ。`extensionURLs` 未読 | id → 拡張の解決、欠落時の警告 |
-| 保存 | `extensionStorage` を書かない（モデルにはある） | global / target の storage を往復 |
-| deps | 未登録 = unknown | マニフェストの access 宣言 |
-| エディタ | Add Extension は pen/music 固定 | インストール済み一覧 + ファイル読み込み |
-| 配布 | 無し | `.xyoext` パッケージ + 検証 |
+| 領域         | 現状                                            | 必要なこと                              |
+| ------------ | ----------------------------------------------- | --------------------------------------- |
+| 登録         | `registerCoreBlocks` に C++ で直書き            | 実行時レジストリ + マニフェスト         |
+| 状態         | `PrimFn` にコンテキストが無い                   | 拡張インスタンスへのポインタ            |
+| ブロック定義 | `src/blockly/catalog.hpp` の静的配列            | 実行時カタログ（stable な storage）     |
+| ロード       | `extensions` は読むだけ。`extensionURLs` 未読   | id → 拡張の解決、欠落時の警告           |
+| 保存         | `extensionStorage` を書かない（モデルにはある） | global / target の storage を往復       |
+| deps         | 未登録 = unknown                                | マニフェストの access 宣言              |
+| エディタ     | Add Extension は pen/music 固定                 | インストール済み一覧 + ファイル読み込み |
+| 配布         | 無し                                            | `.xyoext` パッケージ + 検証             |
 
 ## 3. 設計
 
@@ -109,9 +109,7 @@ project.sb3 (extensions: ["myext"])
       "opcode": "myext_turn",
       "label": "turn %1 degrees",
       "shape": "stack",
-      "args": [
-        {"name": "DEG", "type": "number", "default": "15"}
-      ]
+      "args": [{ "name": "DEG", "type": "number", "default": "15" }]
     },
     {
       "opcode": "myext_angle",
@@ -129,15 +127,13 @@ project.sb3 (extensions: ["myext"])
       "opcode": "myext_menu_mode",
       "label": "mode %1",
       "shape": "reporter",
-      "args": [
-        {"name": "MODE", "type": "dropdown", "options": ["fast", "safe"]}
-      ]
+      "args": [{ "name": "MODE", "type": "dropdown", "options": ["fast", "safe"] }]
     }
   ],
   "access": {
-    "myext_turn":  {"writes": ["target.heading"]},
-    "myext_angle": {"reads":  ["target.heading"]},
-    "myext_ready": {"reads":  [], "edge": true}
+    "myext_turn": { "writes": ["target.heading"] },
+    "myext_angle": { "reads": ["target.heading"] },
+    "myext_ready": { "reads": [], "edge": true }
   }
 }
 ```
@@ -244,12 +240,12 @@ public:
 
 ### 3.4 プロバイダ
 
-| プロバイダ | 用途 | 実装 |
-|---|---|---|
+| プロバイダ   | 用途                                 | 実装                     |
+| ------------ | ------------------------------------ | ------------------------ |
 | NativeStatic | 組み込み（pen/music/translate/demo） | 直接 `ExtensionInstance` |
-| Wasm | 第三者の配布物。本命 | §5 |
-| Js | TurboWarp 互換が必要なとき | QuickJS + `Scratch` シム |
-| Native | 信頼済みの高速拡張 | `.so` / `.bc`。既定 off |
+| Wasm         | 第三者の配布物。本命                 | §5                       |
+| Js           | TurboWarp 互換が必要なとき           | QuickJS + `Scratch` シム |
+| Native       | 信頼済みの高速拡張                   | `.so` / `.bc`。既定 off  |
 
 同じマニフェストで複数プロバイダを持てるようにする。
 
@@ -382,11 +378,11 @@ xyo_http_get / xyo_http_post        （permission: network）
 
 ### 5.5 エンジン
 
-| エンジン | 長所 | 短所 |
-|---|---|---|
-| wasm3 | MIT、小さい、組み込みやすい | メンテが緩い、メータリングが弱い |
-| WAMR | Apache-2.0、活発、AOT/JIT、制限機能 | やや大きい |
-| wasmtime | 堅牢、JIT、fuel | 重い（Rust/C++ ツールチェーン） |
+| エンジン | 長所                                | 短所                             |
+| -------- | ----------------------------------- | -------------------------------- |
+| wasm3    | MIT、小さい、組み込みやすい         | メンテが緩い、メータリングが弱い |
+| WAMR     | Apache-2.0、活発、AOT/JIT、制限機能 | やや大きい                       |
+| wasmtime | 堅牢、JIT、fuel                     | 重い（Rust/C++ ツールチェーン）  |
 
 **実装は wasm3 0.9.2 を vendored**（`third_party/wasm3`、MIT）。
 `XYO_WASM_EXT=ON`（native 既定、Emscripten では自動 OFF）で有効になり、
@@ -430,12 +426,12 @@ xyo_http_get / xyo_http_post        （permission: network）
 
 ## 7. セキュリティ
 
-| プロバイダ | 信頼モデル | 既定 |
-|---|---|---|
-| NativeStatic | xyo 本体と同じ | 有効 |
-| WASM | サンドボックス（import allowlist） | 有効 |
-| JS | サンドボックス（QuickJS + 権限） | 任意 |
-| `.so` / `.bc` | 任意コード実行 | 明示時のみ |
+| プロバイダ    | 信頼モデル                         | 既定       |
+| ------------- | ---------------------------------- | ---------- |
+| NativeStatic  | xyo 本体と同じ                     | 有効       |
+| WASM          | サンドボックス（import allowlist） | 有効       |
+| JS            | サンドボックス（QuickJS + 権限）   | 任意       |
+| `.so` / `.bc` | 任意コード実行                     | 明示時のみ |
 
 - プロジェクト内の URL から拡張を自動ロードしない。
 - `permissions` に無いホスト関数は import 時点で拒否する。

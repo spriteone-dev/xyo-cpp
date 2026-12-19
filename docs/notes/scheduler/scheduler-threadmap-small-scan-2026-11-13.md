@@ -13,7 +13,7 @@ map_size_0=0、map_size_1=1、map_size_2=831,228、map_size_3_4=26,202、map_siz
 
 `src/engine/sequencer.cpp`で`XYO_SCHED_THREADMAP_SMALL_SCAN=1`を追加。既定OFF。
 mapサイズ4以下の場合だけ`unordered_map`をiteratorで走査し、
-**Thread*と完全なScript IDの両方**が一致する場合だけerase(iterator)を使う。
+**Thread\*と完全なScript IDの両方**が一致する場合だけerase(iterator)を使う。
 5要素以上では従来と同じhash lookupを継続する。
 同じIDの新旧Threadを誤削除しないガードは維持する。
 
@@ -30,10 +30,10 @@ mapサイズ4以下の場合だけ`unordered_map`をiteratorで走査し、
 
 同一CLI・CPU16固定・12組の交互測定。スコアは高いほどよい。
 
-| 対象 | OFF中央値 | ON中央値 | 対応ペアON/OFF | ON勝利 |
-|---|---:|---:|---:|---:|
-| sched_clonechurn | 367.742 | 361.464 | 0.9856倍 | 4/12 |
-| sched_threads | 12062.087 | 12133.063 | 0.9996倍 | 6/12 |
+| 対象             | OFF中央値 |  ON中央値 | 対応ペアON/OFF | ON勝利 |
+| ---------------- | --------: | --------: | -------------: | -----: |
+| sched_clonechurn |   367.742 |   361.464 |       0.9856倍 |   4/12 |
+| sched_threads    | 12062.087 | 12133.063 |       0.9996倍 |   6/12 |
 
 結果: `build-scheduler-rewrite-20261111/compact-suffix/bench-small-map-scan/results.json`。
 実際の処理では改善せず、**既定OFF**を維持する。
@@ -63,6 +63,7 @@ src/engine/runtime.cpp の既存XYO_PROFに未計測だったmapNs加算を追�
 さらにtryCompile()とinitializeThreadRoot()を独立した計時区間とした。
 
 約154万回のpushThread()、XYO_JIT_MODE=eager、clonechurn選択SB3:
+
 - alloc=182.8ms
 - map insert=114.5ms
 - tryCompile=339.8ms
@@ -91,15 +92,16 @@ Thread::peekStackFrame()/pushStack()/popStack()の遅延生成に従う。
 同一通常Releaseバイナリ、Eager、CPU16固定、12組の交互測定。
 スコアは大きいほどよい。いずれも明確な速度改善なし。
 
-| 実験フラグ | 項目 | OFF中央値 | ON中央値 | ペアON/OFF | ON勝利 |
-|---|---|---:|---:|---:|---:|
-| READY_EAGER_FAST | sched_clonechurn | 385.838 | 385.608 | 1.0032倍 | 7/12 |
-| READY_EAGER_FAST | sched_threads | 12363.430 | 12349.007 | 0.9965倍 | 5/12 |
-| LAZY_ROOT_NATIVE_WIDE | sched_clonechurn | 400.000 | 400.380 | 0.9983倍 | 7/12 |
-| LAZY_ROOT_NATIVE_WIDE | sched_threads | 12212.205 | 12248.133 | 1.0056倍 | 7/12 |
-| LAZY_ROOT_NATIVE_WIDE | sched_pingpong | 448.961 | 460.052 | 1.0248倍 | 7/12 |
+| 実験フラグ            | 項目             | OFF中央値 |  ON中央値 | ペアON/OFF | ON勝利 |
+| --------------------- | ---------------- | --------: | --------: | ---------: | -----: |
+| READY_EAGER_FAST      | sched_clonechurn |   385.838 |   385.608 |   1.0032倍 |   7/12 |
+| READY_EAGER_FAST      | sched_threads    | 12363.430 | 12349.007 |   0.9965倍 |   5/12 |
+| LAZY_ROOT_NATIVE_WIDE | sched_clonechurn |   400.000 |   400.380 |   0.9983倍 |   7/12 |
+| LAZY_ROOT_NATIVE_WIDE | sched_threads    | 12212.205 | 12248.133 |   1.0056倍 |   7/12 |
+| LAZY_ROOT_NATIVE_WIDE | sched_pingpong   |   448.961 |   460.052 |   1.0248倍 |   7/12 |
 
 結果:
+
 - build-scheduler-rewrite-20261111/compact-suffix/bench-eager-ready-fast/results.json
 - build-scheduler-rewrite-20261111/compact-suffix/bench-wide-native-root/results.json
 
@@ -109,6 +111,7 @@ Thread::peekStackFrame()/pushStack()/popStack()の遅延生成に従う。
 ## 全体回帰
 
 同一Releaseバイナリ、JIT=eager、Mega一括・if/else・branch pair、compaction suffix、small-map scan、Eager ready fast、広域lazy-rootを同時にON:
+
 - Scheduler **628/628 PASS**
 - その他の全テスト群も0失敗、終了コード0
 - build-scheduler-rewrite-20261111/compact-suffix/full-extended-on.out

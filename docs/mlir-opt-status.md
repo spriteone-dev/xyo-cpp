@@ -2,16 +2,17 @@
 
 ## 検証済みの改善（controlled A/B＋IR＋チェックサム＋gates）
 
-| 施策 | 効果 | 検証方法 | 状態 |
-|------|------|----------|------|
-| box-repeat | sort 1.8x、sieve 1.1x | GUARD on/off A/B (3x交互) | ✅ 完了・有効 |
-| box-while | collatz 5.9x | GUARD on/off A/B | ✅ 完了・有効（既存実装の検証） |
-| hoisting（純粋式＋item、選択的 bail、拡張 read、post-hoist CSE） | sort +15% | 3x交互A/B＋IR (11→7 items) | ✅ 完了・有効（sort型に特化） |
-| ULE inrange | 簡素化（1命令化） | 等価性証明＋gates | ✅ 完了・無害 |
-| intValued＋NaN skip | list_read ミニ +6〜26% | 複数回交互A/B | ✅ 完了・ミニのみ有効（suite では不発） |
-| 手動 unroll | +20〜55% | controlled A/B（変動添字でも再現） | ✅ 方向付け確定・自動化は未着手 |
+| 施策                                                             | 効果                   | 検証方法                           | 状態                                    |
+| ---------------------------------------------------------------- | ---------------------- | ---------------------------------- | --------------------------------------- |
+| box-repeat                                                       | sort 1.8x、sieve 1.1x  | GUARD on/off A/B (3x交互)          | ✅ 完了・有効                           |
+| box-while                                                        | collatz 5.9x           | GUARD on/off A/B                   | ✅ 完了・有効（既存実装の検証）         |
+| hoisting（純粋式＋item、選択的 bail、拡張 read、post-hoist CSE） | sort +15%              | 3x交互A/B＋IR (11→7 items)         | ✅ 完了・有効（sort型に特化）           |
+| ULE inrange                                                      | 簡素化（1命令化）      | 等価性証明＋gates                  | ✅ 完了・無害                           |
+| intValued＋NaN skip                                              | list_read ミニ +6〜26% | 複数回交互A/B                      | ✅ 完了・ミニのみ有効（suite では不発） |
+| 手動 unroll                                                      | +20〜55%               | controlled A/B（変動添字でも再現） | ✅ 方向付け確定・自動化は未着手         |
 
 ## 検証ゲート（全て緑・継続確認済み）
+
 - xcheck 45/45（box 5種＋0/負/大 trip 含む、guard/int 発火も検証。chunked warp math の回帰を追加）
 - differential 19/19（Mega/HotSpot/interpreter の3モード）
 - unit 既存 7件のみ（pre-existing、他エージェント領域または既知 issue）
@@ -20,6 +21,7 @@
 ## 残件と優先順（証拠ベース）
 
 ### P0（正確性）
+
 - **解決済み（Round 230）**
   - `expsqrt` 727708→718102: 64 反復チャンク展開が `numShadow_`（to_num の f64 影）を
     コピー間で共有していた。同じ基本ブロックへ 64 コピーを並べるためブロック判定の
@@ -35,15 +37,18 @@
     use を差し替え・未使用判定するよう修正。これでスイートが完走（チェックサム全一致）。
 
 ### P1（効果大・要大規模実装）
+
 - **item fast path 抜本**（推定 2〜5x）: list_read/list_replace 0.2x の主因。item 読み＋k_acc boxing＋warp_yield が支配的。index int 化では届かない（Amdahl 則で確認）。要 lowering 書き換え＋perf tools での検証。
 - **自動アンロール**（推定 1.2〜1.5x）: 手動で +20〜55% を実証（変動添字でも有効、チェックサム一致）。実装に必要な要素を特定済み（§64.41/64.44）: loop body 複製基盤（新設、~100行）、trip 調整、PHI 連鎖、yield/inrange 複製、ヒューリスティクス、box 版との相互作用。単独ラウンド規模を超えるため別途計画が必要。
 
 ### P2（効果中・要慎重検証）
+
 - **d-only 運搬**: per-iter box.f 除去で +5〜10% と推定。過去に hang した履歴あり。要慎重な検証（suspend/resume の正しさ）。
 - **ネストループ対応**: sieve/matmul/primes の外側ループが未昇格（Round 233 で原因を `scanBlock` の region 打ち切りと特定、下節に設計）。legacy 比 sieve 0.43x の主因。
 - **flow-sensitive intValued**: suite での NaN skip 発火に必要（現状はミニのみ）。到達定義解析 or fill パターン認識。設計済み（§64.45）。
 
 ### P3（調査・要 perf tools）
+
 - **スイート文脈効果**: exact-match ミニ（同一コード＋データ、checksum 一致）で parity（0.96x）を確認。一方 suite では 0.22x。GC/モード/予算/fps/box/folding/コード差分/データ差分/ハーネス/単一カーネル文脈/thermal/コア割当では説明できず、I-cache 圧力・allocator・分岐予測・OS スケジューリングのいずれかと推定（要 perf tools、本環境では不可）。
 
 ## バッチ yield（Round 232、`XYO_MLIR_NOBATCH=1` で A/B）
@@ -71,17 +76,17 @@
 
 ## 同一バイナリでのスイート A/B（2026-11-22、hotspot、runs=1）
 
-| 部門 | MLIR | legacy | 比 |
-|------|------|--------|----|
-| overall | 319,875 | 154,022 | 2.08x |
-| Loops & control | 599,564,635 | 163,290,154 | 3.67x |
-| Variables | 123,707,475 | 1,440,890 | 85.9x |
-| Math & comparison | 1,161,768 | 178,635 | 6.50x |
-| Strings | 201,327 | 76,679 | 2.63x |
-| Lists | 100,286 | 119,151 | 0.84x |
-| Algorithms | 125,482 | 219,070 | 0.57x |
-| Applications | 8,409 | 16,856 | 0.50x |
-| Scheduler | 1,719 | 1,864 | 0.92x |
+| 部門              | MLIR        | legacy      | 比    |
+| ----------------- | ----------- | ----------- | ----- |
+| overall           | 319,875     | 154,022     | 2.08x |
+| Loops & control   | 599,564,635 | 163,290,154 | 3.67x |
+| Variables         | 123,707,475 | 1,440,890   | 85.9x |
+| Math & comparison | 1,161,768   | 178,635     | 6.50x |
+| Strings           | 201,327     | 76,679      | 2.63x |
+| Lists             | 100,286     | 119,151     | 0.84x |
+| Algorithms        | 125,482     | 219,070     | 0.57x |
+| Applications      | 8,409       | 16,856      | 0.50x |
+| Scheduler         | 1,719       | 1,864       | 0.92x |
 
 - 大幅な上振れは **定数ループのコンパイル時畳み込み**（`xyo.repeat` の trip と
   入力が全て定数で副作用なし → 最終値を literal 化）による。チェックサムは
@@ -91,6 +96,7 @@
   上がる。残る弱点は Lists 0.84x・Algorithms 0.57x・Applications 0.50x。
 
 ## 中央値・勝数について
+
 - r22-current: 中央値 0.89→1.00、勝数 18→21（参考値）。
 - ただしスイート間比較は時間的交絡（±10% ノイズ、数時間離れた実行）を含むため、小効果の主張には使えない。信頼できるのは controlled mini A/B のみ。
 
@@ -102,12 +108,12 @@
 MLIR+`XYO_MLIR_NOYIELD=1` / MLIR+`XYO_MLIR_NOBATCH=1` を測った（sieve の
 チェックサムは全構成で 669 一致）:
 
-| カーネル | legacy | MLIR | NOYIELD | NOBATCH |
-|---|---|---|---|---|
-| algo_sieve | 196,672 | 83,882 (0.43x) | 90,323 (0.46x) | 80,894 (0.41x) |
+| カーネル    | legacy  | MLIR            | NOYIELD         | NOBATCH         |
+| ----------- | ------- | --------------- | --------------- | --------------- |
+| algo_sieve  | 196,672 | 83,882 (0.43x)  | 90,323 (0.46x)  | 80,894 (0.41x)  |
 | algo_matmul | 363,084 | 192,559 (0.53x) | 201,206 (0.55x) | 160,226 (0.44x) |
-| algo_primes | 55,386 | 27,140 (0.49x) | 33,002 (0.60x) | 26,499 (0.48x) |
-| algo_sort | 444,123 | 324,110 (0.73x) | 384,450 (0.87x) | 234,133 (0.53x) |
+| algo_primes | 55,386  | 27,140 (0.49x)  | 33,002 (0.60x)  | 26,499 (0.48x)  |
+| algo_sort   | 444,123 | 324,110 (0.73x) | 384,450 (0.87x) | 234,133 (0.53x) |
 
 - **sieve は yield が主因ではない**: 検査を丸ごと外しても +7.7% だけ。
   （sort は +18.6%、list_append は +15% と、バッチが効く形では yield が
@@ -175,7 +181,7 @@ Round 233 で「sieve の外側 `repeat` が昇格されない」原因は `scan
 - 内側ループの昇格は従来どおり（外側の昇格後も独立に走る）。外側の
   spill/reload は実メモリ経由なので、両者が干渉しない。
 - 2 段階にしたのは、外側優先を全ループに適用すると無関係なベンチまで
- 昇格順が変わってしまうため。**入れ子を持つループだけ**先に処理し、
+  昇格順が変わってしまうため。**入れ子を持つループだけ**先に処理し、
   残りは従来どおり内側から。
 
 ### 副産物として直した潜在バグ 2 件
@@ -190,14 +196,14 @@ Round 233 で「sieve の外側 `repeat` が昇格されない」原因は `scan
 
 ### 効果（同一バイナリ・3x 交互・スイート全体 hotspot）
 
-| ベンチ | nest | nonest | legacy | nest/legacy | nest/nonest |
-|---|---|---|---|---|---|
-| algo_sieve | 100,960 | 88,159 | 190,895 | 0.53x | **1.15x** |
-| math_mandel | 534,627 | 274,561 | 284,928 | 1.88x | **1.95x** |
-| app_raycast | 29,725 | 22,803 | 27,931 | 1.06x | **1.30x** |
-| algo_sort | 2,048,513 | 327,290 | 414,010 | 4.95x | **6.26x** |
-| algo_primes | 27,346 | 28,374 | 50,727 | 0.54x | 0.96x |
-| algo_matmul | 184,802 | 184,327 | 361,628 | 0.51x | 1.00x |
+| ベンチ      | nest      | nonest  | legacy  | nest/legacy | nest/nonest |
+| ----------- | --------- | ------- | ------- | ----------- | ----------- |
+| algo_sieve  | 100,960   | 88,159  | 190,895 | 0.53x       | **1.15x**   |
+| math_mandel | 534,627   | 274,561 | 284,928 | 1.88x       | **1.95x**   |
+| app_raycast | 29,725    | 22,803  | 27,931  | 1.06x       | **1.30x**   |
+| algo_sort   | 2,048,513 | 327,290 | 414,010 | 4.95x       | **6.26x**   |
+| algo_primes | 27,346    | 28,374  | 50,727  | 0.54x       | 0.96x       |
+| algo_matmul | 184,802   | 184,327 | 361,628 | 0.51x       | 1.00x       |
 
 - 47 ベンチ: 中央値 **+0.8%**、幾何平均 **+7.0%**。最良は mandel +95%、
   sort +526%（定数ループ畳み込みが効く形になったため。ops の値としては
@@ -213,6 +219,7 @@ Round 233 で「sieve の外側 `repeat` が昇格されない」原因は `scan
   スイート内では 0.53x のままで、この乖離は既知の「スイート文脈効果」。
 
 ### ゲート
+
 - xcheck 45/45（eager / hotspot）、unit 全パス、differential 19/19（3 モード）。
 - ミニのチェックサム: sorth 150504、sieve 669、trig 421876、exp 一致。
 
@@ -264,15 +271,15 @@ if/else の select 化（前節）で collatz は片付いた。残りの大き�
 
 ### 残りの差の内訳（ミニで再現、legacy 比）
 
-| ベンチ | MLIR | legacy | 比 | 主因（推定） |
-|---|---|---|---|---|
-| app_brainfuck | 28.1K | 107.3K | 0.26x | 1 ステップあたり letterof 1 回 + letter_eq 6 回 + リスト操作。legacy は typed SSA で変換を挟まない |
-| str_letter | 64.0K | 143.0K | 0.45x | letterof/to_num が融合後も残る（上記 3） |
-| app_ast | 14.8K | 32.3K | 0.46x | 文字列 reporter の呼び出し |
-| list_replace | 248.6K | 415.7K | 0.60x | `list.replace.i` の bounds/extra チェックと書き込み |
-| algo_matmul | 198.9K | 332.6K | 0.60x | 内側 repeat の昇格とリスト書き |
-| list_read | 100.5K | 138.9K | 0.72x | `to_int(list.item.i)` の毎反復変換 |
-| math_expsqrt | 53.8K | 105.0K | 0.51x | exp/ln/pow10 がソフトウェア実装（legacy も同じだが変換が少ない） |
+| ベンチ        | MLIR   | legacy | 比    | 主因（推定）                                                                                       |
+| ------------- | ------ | ------ | ----- | -------------------------------------------------------------------------------------------------- |
+| app_brainfuck | 28.1K  | 107.3K | 0.26x | 1 ステップあたり letterof 1 回 + letter_eq 6 回 + リスト操作。legacy は typed SSA で変換を挟まない |
+| str_letter    | 64.0K  | 143.0K | 0.45x | letterof/to_num が融合後も残る（上記 3）                                                           |
+| app_ast       | 14.8K  | 32.3K  | 0.46x | 文字列 reporter の呼び出し                                                                         |
+| list_replace  | 248.6K | 415.7K | 0.60x | `list.replace.i` の bounds/extra チェックと書き込み                                                |
+| algo_matmul   | 198.9K | 332.6K | 0.60x | 内側 repeat の昇格とリスト書き                                                                     |
+| list_read     | 100.5K | 138.9K | 0.72x | `to_int(list.item.i)` の毎反復変換                                                                 |
+| math_expsqrt  | 53.8K  | 105.0K | 0.51x | exp/ln/pow10 がソフトウェア実装（legacy も同じだが変換が少ない）                                   |
 
 いずれも「legacy の typed SSA（数値と分かっている値の変換を省く）」と
 「インライン文字列 fast path」の差で、1 ベンチあたり +20〜40% が見込める
@@ -312,26 +319,26 @@ mandel の `(k_i*3-24)/12` が `…/0` に化けていた（IR で確認）。
 
 ### 良かった点（既定 on で確認）
 
-| ゲート | 結果 |
-|---|---|
-| parity（Scratch Parity Test、レンダラ経路 `play`） | **2656/2656**（通る回では 100%） |
-| differential（Mega / HotSpot / interpreter の 3 経路） | 19/19 一致 |
-| mega suite（5 経路パリティ + paired bench） | **PASSED** |
-| xcheck | 45/45（eager / hotspot） |
-| unit | 全パス |
-| performance suite | overall **2.11x** legacy（Lists 0.58x / Apps 0.43x が弱点） |
+| ゲート                                                 | 結果                                                        |
+| ------------------------------------------------------ | ----------------------------------------------------------- |
+| parity（Scratch Parity Test、レンダラ経路 `play`）     | **2656/2656**（通る回では 100%）                            |
+| differential（Mega / HotSpot / interpreter の 3 経路） | 19/19 一致                                                  |
+| mega suite（5 経路パリティ + paired bench）            | **PASSED**                                                  |
+| xcheck                                                 | 45/45（eager / hotspot）                                    |
+| unit                                                   | 全パス                                                      |
+| performance suite                                      | overall **2.11x** legacy（Lists 0.58x / Apps 0.43x が弱点） |
 
 ### 実プロジェクト（projects suite、6 本を実時間再生）
 
-| プロジェクト | legacy | MLIR | 差 |
-|---|---|---|---|
-| Bloons TD | 10,393 ms | 10,702 ms | +3% |
-| Doom v0.2.4 | 10,855 ms | 10,909 ms | +0.5% |
-| Navier-Stokes fluid | 174,902 ticks | **231,656 ticks** | **+32%** |
-| Linux 6.1.14-rv32ima | 64 ticks | 63 ticks | ±0% |
-| SGBE Gameboy | 8,137 ms | 8,353 ms | +2.7% |
-| （1312523445） | 334 ticks | 190 ticks | **-43%** |
-| 合計 | 29,385 ms | 29,964 ms | +2% |
+| プロジェクト         | legacy        | MLIR              | 差       |
+| -------------------- | ------------- | ----------------- | -------- |
+| Bloons TD            | 10,393 ms     | 10,702 ms         | +3%      |
+| Doom v0.2.4          | 10,855 ms     | 10,909 ms         | +0.5%    |
+| Navier-Stokes fluid  | 174,902 ticks | **231,656 ticks** | **+32%** |
+| Linux 6.1.14-rv32ima | 64 ticks      | 63 ticks          | ±0%      |
+| SGBE Gameboy         | 8,137 ms      | 8,353 ms          | +2.7%    |
+| （1312523445）       | 334 ticks     | 190 ticks         | **-43%** |
+| 合計                 | 29,385 ms     | 29,964 ms         | +2%      |
 
 計算主体（流体シム）は大きく勝ち、レンダラ/リスト主体はわずかに負ける。
 合計ではほぼ互角なので、既定化の是非は「弱点を許容できるか」の判断になる。
@@ -378,27 +385,27 @@ legacy/MLIR とも同じ値（45）を返すので、clone + broadcast + wait_un
 
 ### 検証（すべて既定 on の状態で）
 
-| ゲート | 結果 |
-|---|---|
-| parity（2656 テスト、play/レンダラ経路） | **2656/2656 を 3 連続** |
-| mega suite（5 経路 + paired bench） | **PASSED** |
-| differential（Mega / HotSpot / interp） | 19/19 |
-| xcheck | 45/45（eager / hotspot） |
-| unit | 全パス |
+| ゲート                                   | 結果                     |
+| ---------------------------------------- | ------------------------ |
+| parity（2656 テスト、play/レンダラ経路） | **2656/2656 を 3 連続**  |
+| mega suite（5 経路 + paired bench）      | **PASSED**               |
+| differential（Mega / HotSpot / interp）  | 19/19                    |
+| xcheck                                   | 45/45（eager / hotspot） |
+| unit                                     | 全パス                   |
 
 ### 性能（hotspot、チェックサム全一致）
 
-| 部門 | MLIR | legacy | 比 |
-|---|---|---|---|
-| overall | 5.33e9 | 3.11e9 | **1.72x** |
-| Loops & control | | | 1.24x |
-| Variables | | | 10.4x |
-| Math & comparison | | | 169x |
-| Strings | | | 159x |
-| Lists | | | 0.46x |
-| Algorithms | | | 0.63x |
-| Applications | | | 0.33x |
-| Scheduler | | | 0.84x |
+| 部門              | MLIR   | legacy | 比        |
+| ----------------- | ------ | ------ | --------- |
+| overall           | 5.33e9 | 3.11e9 | **1.72x** |
+| Loops & control   |        |        | 1.24x     |
+| Variables         |        |        | 10.4x     |
+| Math & comparison |        |        | 169x      |
+| Strings           |        |        | 159x      |
+| Lists             |        |        | 0.46x     |
+| Algorithms        |        |        | 0.63x     |
+| Applications      |        |        | 0.33x     |
+| Scheduler         |        |        | 0.84x     |
 
 （Round 238 の 2.11x は CSE バグが偶然作っていた畳み込みを含む値。
 修正後は 1.72x が正しい。）
@@ -469,11 +476,11 @@ legacy 29,385 ms → MLIR 29,964 ms（+2%）〜 31,906 ms（+9%）。
 
 ### 効いたもの（同一 sb3・`--fps 0`・プロジェクト内 `times` 計測）
 
-| ミニ | legacy | MLIR 前 | MLIR 後 |
-|------|--------|---------|---------|
-| `micro_loop`（`change i by 1` 50M） | 29 | **111** | **32（= 1.1x、ほぼ parity）** |
-| `abl_acc_const`（`sum += 7` 50M） | 29 | 32 | 32 |
-| `abl_read_const`（`sum += item 1 of L`、NOFUSENUM） | 90 | 282 | 121 |
+| ミニ                                                | legacy | MLIR 前 | MLIR 後                       |
+| --------------------------------------------------- | ------ | ------- | ----------------------------- |
+| `micro_loop`（`change i by 1` 50M）                 | 29     | **111** | **32（= 1.1x、ほぼ parity）** |
+| `abl_acc_const`（`sum += 7` 50M）                   | 29     | 32      | 32                            |
+| `abl_read_const`（`sum += item 1 of L`、NOFUSENUM） | 90     | 282     | 121                           |
 
 `change i by 1` の 3.4 倍差は「ループ運搬の非 NaN 証明」が無く、
 毎反復 `vcmpord+blend` がキャリーに乗っていたことが原因だった。修正後は
@@ -523,10 +530,10 @@ list_read +7.1% / list_insdel +15.9% / str_cast +5.0% / math_expsqrt -2.7%。
 スイート IR の yield 形を legacy と同じ基準で数えると差がはっきり出る
 （`performance.sb3`、post-opt IR の出現数）:
 
-| | `xyo_yield_fast` | `xyo_warp_yield_due` | `xyo_loop_yield` |
-|---|---|---|---|
-| legacy | 202 | **214** | **0** |
-| MLIR | 244 | **58** | **357** |
+|        | `xyo_yield_fast` | `xyo_warp_yield_due` | `xyo_loop_yield` |
+| ------ | ---------------- | -------------------- | ---------------- |
+| legacy | 202              | **214**              | **0**            |
+| MLIR   | 244              | **58**               | **357**          |
 
 - legacy は warp ループを**全数**「`warp_due` で問い合わせ → 真のときだけ
   spill+yield」で lowering する。
@@ -538,12 +545,12 @@ list_read +7.1% / list_insdel +15.9% / str_cast +5.0% / math_expsqrt -2.7%。
 - したがって次ラウンドの本命は「**バッチが使えない warp ループでも、
   spill を稀分岐側へ出す**」— `emitWarpLoopYield` を
   「`xyo_warp_yield_due` で問い合わせ → 真のときだけ spill + `xyo_yield`
-  + reload」に置き換える（legacy と同形）。現在の形は 64 反復ごとに
-  `xyo_loop_yield` を呼び、その呼出しが yield し得るため運搬値を
-  呼出し境界で spill せざるを得ない。
-  正しさの条件（yield 後に他スレッドが同じ変数を書く可能性）を
-  `recomputeHoisted` と同じ枠組みで満たす必要があり、
-  `d`/`b` 運搬の reload 契約とセットで設計する。
+  - reload」に置き換える（legacy と同形）。現在の形は 64 反復ごとに
+    `xyo_loop_yield` を呼び、その呼出しが yield し得るため運搬値を
+    呼出し境界で spill せざるを得ない。
+    正しさの条件（yield 後に他スレッドが同じ変数を書く可能性）を
+    `recomputeHoisted` と同じ枠組みで満たす必要があり、
+    `d`/`b` 運搬の reload 契約とセットで設計する。
 
 ## Round 242: warp yield 検査を sampled clock + 稀分岐ハンドオフへ
 
@@ -792,7 +799,7 @@ collatz の内側 while は `if (n mod 2 == 0) n = n/2 else n = 3n+1`。
 ### 効果
 
 - collatz_nest_50 の while が `int loop: 2 vars` に
- （acc + n。従来は acc のみ）。
+  （acc + n。従来は acc のみ）。
 - `XYO_JIT_MEGA=1 xyo-tests` 0 FAIL、`xcheck` 45/45、
   numeric promotion 1514 checks 0 FAIL。
 
@@ -822,7 +829,6 @@ verify 落ち → スクリプト全体が fallback。
   suite list_read が 0.2x）は fallback の典型症状。
 - r249/r250 の数値は legacy 測定であり、最適化効果の評価には
   使えない。r251（修正後）で取り直す。
-
 
 ## Round 249/250/251: ガード全滅バグと even-div の確定
 

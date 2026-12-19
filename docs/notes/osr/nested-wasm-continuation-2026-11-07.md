@@ -3,7 +3,7 @@
 An opt-in, interpreter-owned continuation for Emscripten/Binaryen HotSpot.
 The interpreter retains the real Thread stack, procedure frames, repeat
 counters, warp timer and yield decisions. Nested WASM runs only atomic
-subranges at the *current* statement; it never changes source Blocks.
+subranges at the _current_ statement; it never changes source Blocks.
 
 Enable `XYO_NESTED_WASM=1` to try numeric-only hot subranges.
 `XYO_NESTED_WASM_ALL=1` additionally permits mixed tagged Values,
@@ -14,7 +14,7 @@ warp-specific deoptimization counts. Neither mode is enabled by default.
 ## Execution rules
 
 - A nonwarp repeat must yield at the original interpreter frame boundary.
-  Each eligible numeric body fragment can execute in WASM, but *one*
+  Each eligible numeric body fragment can execute in WASM, but _one_
   iteration is performed per scheduler pass.
 - A **warp** repeat is eligible for whole-loop compilation when the entire
   body is pure scalar numeric arithmetic, assignments and increments.
@@ -32,7 +32,7 @@ warp-specific deoptimization counts. Neither mode is enabled by default.
   mode is explicitly opt-in.
 - Scalar-only fast execution copies raw Value bits to the WASM slot buffer
   and commits after success, avoiding mixed-list journals and GC deferral.
-  Variable* bindings are cached *per Thread and compiled region*, and
+  Variable* bindings are cached _per Thread and compiled region_, and
   validated against local/stage VariableMap structural generation.
   Blocks::resetCache() advances a globally unique revision and invalidates
   compiled nested regions on source edits.
@@ -76,12 +76,12 @@ frames. This avoids one extra JIT attempt per ordinary interpreted block.
 
 Renderer-free scratch-bench performance, one run per configuration:
 
-| Configuration | Overall score | Peak RSS |
-|---|---:|---:|
-| Nested disabled | 666.1 | 151.6 MB |
-| Experimental full mixed-type nested dispatch | 657.3 | 149.7 MB |
-| Restricted numeric fragments + whole warp repeat | 665.8 | 133.9 MB |
-| Warp-only with nonwarp dispatch bypass | 655.9 | 142.9 MB |
+| Configuration                                    | Overall score | Peak RSS |
+| ------------------------------------------------ | ------------: | -------: |
+| Nested disabled                                  |         666.1 | 151.6 MB |
+| Experimental full mixed-type nested dispatch     |         657.3 | 149.7 MB |
+| Restricted numeric fragments + whole warp repeat |         665.8 | 133.9 MB |
+| Warp-only with nonwarp dispatch bypass           |         655.9 | 142.9 MB |
 
 With restricted numeric fragments and whole-warp batching, loops_nested
 improved from 3,303 to 127,935 ops/ms (38.7x) and math_nbody from
@@ -110,7 +110,7 @@ transactional bailout with no published writes.
 For-each uses a private induction counter independent of the named
 Scratch variable: on each header it evaluates the current numeric
 VALUE reporter, compares `index < limit`, increments the counter and
-stages its new value in the named variable *before* running the body.
+stages its new value in the named variable _before_ running the body.
 This handles fractional bounds, numeric-string bounds, runtime changes
 to the bound, and scripts that mutate the named iteration variable
 inside the body. The named iteration variable is marked writable for
@@ -127,12 +127,13 @@ actual full-loop WASM executions and overflow guard bailouts.
 
 Process-level A/B timing, alternating 4 pairs (including Node startup):
 
-| Focused fixture | Nested off median | Nested on median | Ratio |
-|---|---:|---:|---:|
-| 210 warp while calls | 95.51 ms | 73.72 ms | 1.30x |
-| 210 warp until calls | 82.68 ms | 67.47 ms | 1.23x |
+| Focused fixture      | Nested off median | Nested on median | Ratio |
+| -------------------- | ----------------: | ---------------: | ----: |
+| 210 warp while calls |          95.51 ms |         73.72 ms | 1.30x |
+| 210 warp until calls |          82.68 ms |         67.47 ms | 1.23x |
 
 For-each (5 alternating pairs):
+
 - Fixed bound: 76.58 ms vs 68.08 ms (1.13x).
 - Dynamic bound: 78.92 ms vs 68.84 ms (1.15x).
 
@@ -162,18 +163,18 @@ project is edited.
 
 Sequential, non-overlapping, one-run scratch-bench performance A/B:
 
-| Version | Nested OFF | Warp-only ON |
-|---|---:|---:|
-| Before cached opcode candidates | 652.5 | 581.7 |
-| After precomputed opcode candidates | 668.6 | 655.1 |
-| After negative-cache elimination | 681.5 | 682.1 |
+| Version                             | Nested OFF | Warp-only ON |
+| ----------------------------------- | ---------: | -----------: |
+| Before cached opcode candidates     |      652.5 |        581.7 |
+| After precomputed opcode candidates |      668.6 |        655.1 |
+| After negative-cache elimination    |      681.5 |        682.1 |
 
 Last pair peak RSS: 150.1 MB disabled vs 145.5 MB warp-only enabled.
 The overall 0.1% difference is within likely benchmark noise,
 **not** evidence of a reliable overall acceleration. The loops_nested
 workload rose from 3,303.73 to 130,320.51 ops/ms (39.4x), but app_life
 fell from 71.77 to 61.81 ops/ms (0.86x). All 39 deterministic
-performance checksums matched. This is a measured *tradeoff*, so
+performance checksums matched. This is a measured _tradeoff_, so
 warp-only nested JIT remains opt-in, not a new default.
 
 The code retains fast negative results only within a specific Blocks
@@ -228,13 +229,13 @@ interpreted. These additions remain **off by default**, gated by
 Five alternating A/B pairs, including Node process startup, actual
 host-Binaryen optimization and full scratch variable dumps:
 
-| Script | Nested JIT off | Nested JIT on | Ratio |
-|---|---:|---:|---:|
-| Two-level numeric repeat | 101.431 ms | 76.905 ms | 1.319x |
-| Repeat containing a conditional loop | 98.980 ms | 79.020 ms | 1.253x |
-| Repeat with no-arg warp helper | 112.228 ms | 90.607 ms | 1.239x |
-| No-arg warp helper containing repeat | 87.534 ms | 74.226 ms | 1.179x |
-| Nonwarp if-else with interleaved writer | 73.664 ms | 76.255 ms | 0.966x |
+| Script                                  | Nested JIT off | Nested JIT on |  Ratio |
+| --------------------------------------- | -------------: | ------------: | -----: |
+| Two-level numeric repeat                |     101.431 ms |     76.905 ms | 1.319x |
+| Repeat containing a conditional loop    |      98.980 ms |     79.020 ms | 1.253x |
+| Repeat with no-arg warp helper          |     112.228 ms |     90.607 ms | 1.239x |
+| No-arg warp helper containing repeat    |      87.534 ms |     74.226 ms | 1.179x |
+| Nonwarp if-else with interleaved writer |      73.664 ms |     76.255 ms | 0.966x |
 
 Source timings and individual samples:
 `scratch-bench/results/nested-warp-tree-timing-20261108.json`.
@@ -294,7 +295,7 @@ Scratch warp procedure and convert it to a guarded WebAssembly do/while:
    discards the entire speculative scalar transaction. The original
    interpreter then starts at the same warp root with unchanged values.
 5. Next-frame arguments are eagerly evaluated into separate WASM i64
-   locals before *any* argument local is changed. This preserves
+   locals before _any_ argument local is changed. This preserves
    simultaneous binding when updates depend on each other, e.g.
    factorial or Fibonacci-style argument shuffles. All argument
    values are numeric, with no GC-managed string lifetime issues.
@@ -311,6 +312,7 @@ in XYO_NESTED_WASM_STATS=1. These counters separately prove actual
 Binaryen compiled tail recursion and budget-triggered rollback.
 
 Tests:
+
 - 47/47 deterministic 5-way continuation cases in
   tests/differential/wasm_nested_continuation.py, including one-,
   two- and four-argument recursion, eager simultaneous updates,
@@ -335,13 +337,13 @@ Reproduce:
 Focused five-alternating-pair process-level A/B, inclusive of Node
 startup, for the small deterministic recursion fixtures:
 
-| Case | Disabled median | Enabled median | Speedup |
-|---|---:|---:|---:|
-| Zero-argument tail recursion | 61.974 ms | 61.544 ms | 1.007x |
-| Recursive prefix with nested loop | 63.373 ms | 70.063 ms | 0.905x |
-| One numeric argument | 63.910 ms | 65.151 ms | 0.981x |
-| Two arguments, eager swap | 65.519 ms | 65.379 ms | 1.002x |
-| Four numeric arguments | 63.169 ms | 72.040 ms | 0.877x |
+| Case                              | Disabled median | Enabled median | Speedup |
+| --------------------------------- | --------------: | -------------: | ------: |
+| Zero-argument tail recursion      |       61.974 ms |      61.544 ms |  1.007x |
+| Recursive prefix with nested loop |       63.373 ms |      70.063 ms |  0.905x |
+| One numeric argument              |       63.910 ms |      65.151 ms |  0.981x |
+| Two arguments, eager swap         |       65.519 ms |      65.379 ms |  1.002x |
+| Four numeric arguments            |       63.169 ms |      72.040 ms |  0.877x |
 
 Raw process timings are in
 scratch-bench/results/binaryen-tail-recursion-ab-20261108.json.
@@ -381,6 +383,7 @@ fuel overflow: a compiled module is tried, then two guarded bailouts
 leave execution to the interpreter.
 
 Validation (2026-11-08):
+
 - tests/differential/wasm_nested_continuation.py exercises ordinary,
   nested-prefix/suffix, overflow, side-effect and malformed non-tail
   recursion. The five-mode comparisons use Interpreter, nested-off,
@@ -417,10 +420,10 @@ xyo-tests), all passing. The WASM build also completes.
 Single-run sequential scratch-bench performance A/B, using the
 current headless performance project and the actual Binaryen host:
 
-| Mode | Overall score | loops_nested ops/ms | Peak RSS |
-|---|---:|---:|---:|
-| Nested JIT disabled | 679.9 | 3,430.79 | 142.1 MB |
-| Numeric warp-only nested JIT | 690.7 | 128,647.28 | 147.9 MB |
+| Mode                         | Overall score | loops_nested ops/ms | Peak RSS |
+| ---------------------------- | ------------: | ------------------: | -------: |
+| Nested JIT disabled          |         679.9 |            3,430.79 | 142.1 MB |
+| Numeric warp-only nested JIT |         690.7 |          128,647.28 | 147.9 MB |
 
 All 39 deterministic performance checksums match. The 1.6% aggregate
 score difference comes from one run of each configuration, and is
@@ -428,6 +431,7 @@ too noisy to claim a reliable overall improvement. Some individual
 tasks still regress with nested JIT enabled.
 
 Seven alternating, process-level A/B pairs for short non-tail cases:
+
 - Ordinary non-tail recursion: off 62.23 ms, on 67.38 ms (0.92x).
 - Nested prefix/suffix: off 66.63 ms, on 70.92 ms (0.94x).
 - Source file: scratch-bench/results/nested-return-stack-ab-20261108.json.

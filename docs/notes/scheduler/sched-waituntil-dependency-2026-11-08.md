@@ -4,7 +4,7 @@
 
 Continue `PERF-001` to beat five other Scratch runtimes independently on all 47 `scratch-bench` performance cases. The hardest scheduler gap was `sched_waituntil` at ~0.53× the stored TurboWarp best. The workload starts 101 `wait_until sc_gate == 1` receivers while an unrelated warp script increments a different variable repeatedly. All 101 waiters were re-entered via native Fiber in most sequencer passes despite `sc_gate` remaining 0.
 
-The existing `XYO_EVENT_SCHED=1` merely records a global progress epoch. Each unrelated script execution still increments that epoch, and **5 paired trials** showed `sched_waituntil` *regressing* from **179.33** to **111.84 ops/ms**. `XYO_PAR=0` was similarly slow at **115.54**. Interpreter was **57.22**. Raw `build/perf-wait-flags.json`.
+The existing `XYO_EVENT_SCHED=1` merely records a global progress epoch. Each unrelated script execution still increments that epoch, and **5 paired trials** showed `sched_waituntil` _regressing_ from **179.33** to **111.84 ops/ms**. `XYO_PAR=0` was similarly slow at **115.54**. Interpreter was **57.22**. Raw `build/perf-wait-flags.json`.
 
 ## Implemented opt-in design
 
@@ -26,11 +26,11 @@ An experiment routing every source-proven single-variable predicate through the 
 
 Same binary / i7-12700 / 30fps, eight alternating trials, isolated unmodified `sched_waituntil.sb3`, median ops/ms:
 
-| Option | ops/ms | Relative to baseline |
-|---|---:|---:|
-| `XYO_EVENT_SCHED=0` | 147.24 | 1.00× |
-| `XYO_EVENT_SCHED=1` only | 93.40 | 0.63× |
-| Both event and dep flags ON | **840.03** | **5.71×** |
+| Option                      |     ops/ms | Relative to baseline |
+| --------------------------- | ---------: | -------------------: |
+| `XYO_EVENT_SCHED=0`         |     147.24 |                1.00× |
+| `XYO_EVENT_SCHED=1` only    |      93.40 |                0.63× |
+| Both event and dep flags ON | **840.03** |            **5.71×** |
 
 Raw `build/perf-wait-dep-ab.json`.
 

@@ -22,7 +22,7 @@ The final Release binary passes full ScratchBench parity with all four modes.
 ## Controlled experiments
 
 Machine i7-12700, CPU 8 fixed, native HotSpot JIT, same executable, 14
-alternating A/B pairs, isolated *unmodified* `app_life` source-derived fixture:
+alternating A/B pairs, isolated _unmodified_ `app_life` source-derived fixture:
 
 - Old path: median **27.353** diagnostic ops/ms
 - Fast path: median **27.8455** diagnostic ops/ms
@@ -36,11 +36,11 @@ Original unmodified 47-workload ScratchBench, one run per mode with same
 Release executable and CPU 0–15 affinity (source hash
 `e8bd5be3e7345088`):
 
-| Indicator | OFF | ON |
-|---|---:|---:|
+| Indicator                  |       OFF |        ON |
+| -------------------------- | --------: | --------: |
 | app_life (official ops/ms) | 15,846.68 | 16,157.56 |
-| overall weighted score | 110,734 | 111,027 |
-| app_life checksum | 53 | 53 |
+| overall weighted score     |   110,734 |   111,027 |
+| app_life checksum          |        53 |        53 |
 
 Original full-suite outputs:
 `scratch-bench/results/perf-life-20261110-{off,on}/performance-xyo-cpp.json`.
@@ -50,12 +50,12 @@ The aggregate score change and other case changes are only one sample each;
 Controls, 8 paired runs each on unchanged source-derived workloads, no
 checksum mismatches:
 
-| Workload | ON/OFF geometric mean | ON wins |
-|---|---:|---:|
-| algo_sieve | 1.00067x | 3/8 |
-| algo_primes | 1.00080x | 6/8 |
-| list_append | 1.00297x | 6/8 |
-| app_raycast | 1.00086x | 4/8 |
+| Workload    | ON/OFF geometric mean | ON wins |
+| ----------- | --------------------: | ------: |
+| algo_sieve  |              1.00067x |     3/8 |
+| algo_primes |              1.00080x |     6/8 |
+| list_append |              1.00297x |     6/8 |
+| app_raycast |              1.00086x |     4/8 |
 
 No clear reproducible loss was found in these targeted controls; their small
 measured differences should not be claimed as speedups.

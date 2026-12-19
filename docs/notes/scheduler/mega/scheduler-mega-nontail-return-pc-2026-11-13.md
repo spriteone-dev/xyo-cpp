@@ -10,10 +10,11 @@
 をソース証明済みの条件として受け入れる。
 
 手続き本体は旧Mega-Yieldの以下3形式のみ。
+
 - 非warp repeat(非負の整数リテラル) { 定数変数加算 }
 - 固定ASCIIメッセージの broadcast and wait → 定数変数加算
 - 非warp repeat(非負の整数リテラル) {
-    固定ASCIIメッセージの broadcast and wait
+  固定ASCIIメッセージの broadcast and wait
   } → 定数変数加算
 
 ソース解析 `src/jit/mega_yield_source.hpp` で後続の
@@ -56,6 +57,7 @@ XYO_JIT_MODE=eager XYO_JIT_MEGA_BATCH_YIELD=1 \
 ## 回帰テスト
 
 `testMegaNonTailProcedureReturnPc` を `tests/unit/test_scheduler.cpp` に追加。
+
 - 2本の独立した非末尾repeat→caller後続加算
 - broadcast-and-wait→callee末尾加算→caller後続加算
 - repeat(0)が本体を書き込まず即座にcallerを実行
@@ -73,4 +75,3 @@ XYO_JIT_MODE=eager XYO_JIT_MEGA_BATCH_YIELD=1 \
 
 既存のMega-relatedフラグは個別の独立したβ機能。
 ユーザーや別エージェントの共有未コミット変更は保持し、commit/pushはしない。
-

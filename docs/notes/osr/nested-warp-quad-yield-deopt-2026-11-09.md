@@ -37,10 +37,10 @@ export XYO_JIT_OSR_NESTED_QUAD_YIELD=1
 
 実 native phase-4 yield の1回目と4回目で、エディタ相当の `Blocks::resetCache()` により leaf の `data_changevariableby` 対象を `sum` から `branchCount` に変更する。**最終 sum == 編集直前 sum**、**branchCount == 全加算数 − 編集直前 sum**、全その他の Scratch 変数とブロック計数が Interpreter と一致することを必須条件とする。
 
-| 入力 | 期待加算量 | 最深部回数 |
-|---|---:|---:|
-| 整数：`times−15`・`times` | 16,320,000 | 17 |
-| 小数：`times−15.5`・`times+0.5` | 17,280,000 | 18 |
+| 入力                            | 期待加算量 | 最深部回数 |
+| ------------------------------- | ---------: | ---------: |
+| 整数：`times−15`・`times`       | 16,320,000 |         17 |
+| 小数：`times−15.5`・`times+0.5` | 17,280,000 |         18 |
 
 明示的フラグ無効の拒否、旧 triple フラグをONにし quad のみOFFにした拒否、5階層の拒否をいずれも Interpreter 完全一致で検証する。
 

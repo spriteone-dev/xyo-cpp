@@ -26,7 +26,7 @@ The original `b_chk` variable reporter is encoded as an SB3
 primitive (`[12, "b_n", "b_n"]`), which `src/load/sb3.cpp`
 deserializes into a `data_variable` block. The already-implemented
 `innerAfterSetter` source proof can recognize that form. It does
-*not* authorize skipping the following `bench_end` statement.
+_not_ authorize skipping the following `bench_end` statement.
 
 ## Executable original-source test added
 

@@ -11,11 +11,12 @@ src/jit/mega_yield_source.hpp に、引数なし・非warpの
 最初に解決される procedures_definition の本体を検査する。
 
 本体が、従来のMega-Yieldで既に安全性を検証していた
+
 - 非warp repeat(整数リテラル) { 変数を有限定数だけ加算 }
 - 固定ASCIIのbroadcast and wait → 変数を有限定数だけ加算
 - 非warp repeat(整数リテラル) { 固定ASCIIのbroadcast and wait }
   → 変数を有限定数だけ加算
-のいずれかに該当する場合に限り、LLVMの共通switch(pc)へ直接入れる。
+  のいずれかに該当する場合に限り、LLVMの共通switch(pc)へ直接入れる。
 
 Source.tailProcedure は診断用ソース証明メタデータ。
 LLVMコードにはC++呼出しスタック、手続きFrameや戻りアドレスを
@@ -84,10 +85,10 @@ testMegaTailProcedureResumeをtests/unit/test_scheduler.cppに追加。
 eager JIT。オフの通常コンパイル＋Fiber経路と
 Mega-Yieldオンを比較。コンパイルと起動を含むプロセス総壁時計。
 
-| プロジェクト | OFF中央値 | ON中央値 | ペア速度比 | ON勝利 |
-| --- | ---: | ---: | ---: | ---: |
-| 自作ブロック3本、各10,000回の数値repeat | 133.137ms | 129.921ms | 1.0134x | 5/8 |
-| 自作ブロック2本、150回・200回のbroadcast-and-wait | 75.944ms | 80.074ms | 0.9624x | 2/8 |
+| プロジェクト                                      | OFF中央値 |  ON中央値 | ペア速度比 | ON勝利 |
+| ------------------------------------------------- | --------: | --------: | ---------: | -----: |
+| 自作ブロック3本、各10,000回の数値repeat           | 133.137ms | 129.921ms |    1.0134x |    5/8 |
+| 自作ブロック2本、150回・200回のbroadcast-and-wait |  75.944ms |  80.074ms |    0.9624x |    2/8 |
 
 結果:
 build-scheduler-rewrite-20261111/mega-tailproc/ab-3x/results.json

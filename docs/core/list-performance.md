@@ -25,7 +25,7 @@
 
 ### 再計測
 
-[専用ランナー](<../../tests/bench/algos/bench_list_read.py>)は、同一／異なる数値と数値文字列を分けて計測する。各プロセス内でウォームアップ後3回計測し、プロセスを3回実行する。変更前・変更後・TurboWarpの順を毎回rotateし、全checksumをPythonで計算した期待値と照合する。
+[専用ランナー](../../tests/bench/algos/bench_list_read.py)は、同一／異なる数値と数値文字列を分けて計測する。各プロセス内でウォームアップ後3回計測し、プロセスを3回実行する。変更前・変更後・TurboWarpの順を毎回rotateし、全checksumをPythonで計算した期待値と照合する。
 
 ```sh
 python3 tests/bench/algos/bench_list_read.py \
@@ -43,12 +43,12 @@ CPU番号は環境に合わせる。今回の比較は同一のP-core（CPU 8）
 
 同一P-coreで、変更前・変更後・TurboWarpをrotateしながら各3プロセス×3回測定した。`--json`の出力（`results-list-read.json` と `results-list-read-no-memo.json`）は `.gitignore` 対象の計測結果で、手元に保存される。
 
-| 要素の種類 | 第2段階後 | 第3段階後・既定 | TurboWarp compiled |
-|---|---:|---:|---:|
-| 同じ数値文字列 | 124 ms | **85 ms** | 94 ms |
-| 同じ数値double | 119 ms | **86 ms** | 94 ms |
-| 異なる数値double（1..10） | 124 ms | **89 ms** | 98 ms |
-| 異なる数値文字列（1..10） | 134 ms | **160 ms** | 342 ms |
+| 要素の種類                | 第2段階後 | 第3段階後・既定 | TurboWarp compiled |
+| ------------------------- | --------: | --------------: | -----------------: |
+| 同じ数値文字列            |    124 ms |       **85 ms** |              94 ms |
+| 同じ数値double            |    119 ms |       **86 ms** |              94 ms |
+| 異なる数値double（1..10） |    124 ms |       **89 ms** |              98 ms |
+| 異なる数値文字列（1..10） |    134 ms |      **160 ms** |             342 ms |
 
 元のreadベンチは約31%短縮し、TurboWarpより約10%短い時間になった。数値doubleの2ケースもTurboWarpより約9%短い。計測した4ケースでは既定版がTurboWarpを上回ったが、異なる数値文字列では第2段階後の自分自身に対して約19%の回帰が残る。このケースは`XYO_LIST_READ_MEMO=0`で **134ms**（同じ計測で変更前134ms、TurboWarp329ms）となる。単一キーの変換メモは万能ではない。
 
@@ -58,7 +58,7 @@ CPU番号は環境に合わせる。今回の比較は同一のP-core（CPU 8）
 
 ### 検証
 
-[専用回帰テスト](<../../tests/unit/test_list_read_memo.cpp>)では、memo有効JIT／無効JIT／interpを比較し、数値文字列・混合型・非有限値・NaNからの復帰・ゼロ反復・再入・raw Value不変性を確認する。非warp yield中の別スクリプトによるreplace／resize／clear、およびGCを実行した後の再開も含む。GCの実行は検証するが、保守的ルートが残るため旧ポインタが必ず回収・再利用されたとは主張しない。
+[専用回帰テスト](../../tests/unit/test_list_read_memo.cpp)では、memo有効JIT／無効JIT／interpを比較し、数値文字列・混合型・非有限値・NaNからの復帰・ゼロ反復・再入・raw Value不変性を確認する。非warp yield中の別スクリプトによるreplace／resize／clear、およびGCを実行した後の再開も含む。GCの実行は検証するが、保守的ルートが残るため旧ポインタが必ず回収・再利用されたとは主張しない。
 
 最終版は専用テスト **836 checks / 0 failures**、全ctest **6/6 PASS**、Scratch差分 **19/19一致**（HotSpot / interp両方）。既存10ベンチと型別read 4ケースの計14プロジェクトは、AOT生成・実ロード・実行後のchecksumもすべて期待値と一致した。
 
@@ -78,22 +78,22 @@ CPU番号は環境に合わせる。今回の比較は同一のP-core（CPU 8）
 
 前回完了時の実行ファイルを保存し、今回版と交互に実行した。各プロセスでウォームアップ後3回計測し、その中央値を採用。プロセスを3回起動し、3個の中央値の中央値を表に示す。各組の間に TurboWarp compiled も実行した。全モードの checksum を Python 参照実装と照合し、全て一致した。JIT は既定の HotSpot、warp 予算は通常設定であり、danger は使用していない。
 
-| 処理 | 今回変更前 | 今回変更後 | TurboWarp compiled |
-|---|---:|---:|---:|
-| read（50M） | 178 ms | **124 ms** | 93 ms |
-| replace（50M） | 128 ms | **72 ms** | 115 ms |
-| append（20M） | 25 ms | 24 ms | 198 ms |
-| quicksort（200000） | 47 ms | **29 ms** | 33 ms |
-| mergesort（200000） | 83 ms | **45 ms** | 42 ms |
-| bubblesort（5000） | 115 ms | **89 ms** | 58 ms |
-| sieve（2000000） | 21 ms | **16 ms** | 16 ms |
-| fib（31） | 36 ms | **30 ms** | 56 ms |
-| sha256（65536） | 61 ms | 60 ms | 91 ms |
-| change loop（50M） | 35 ms | 35 ms | 53 ms |
+| 処理                | 今回変更前 | 今回変更後 | TurboWarp compiled |
+| ------------------- | ---------: | ---------: | -----------------: |
+| read（50M）         |     178 ms | **124 ms** |              93 ms |
+| replace（50M）      |     128 ms |  **72 ms** |             115 ms |
+| append（20M）       |      25 ms |      24 ms |             198 ms |
+| quicksort（200000） |      47 ms |  **29 ms** |              33 ms |
+| mergesort（200000） |      83 ms |  **45 ms** |              42 ms |
+| bubblesort（5000）  |     115 ms |  **89 ms** |              58 ms |
+| sieve（2000000）    |      21 ms |  **16 ms** |              16 ms |
+| fib（31）           |      36 ms |  **30 ms** |              56 ms |
+| sha256（65536）     |      61 ms |      60 ms |              91 ms |
+| change loop（50M）  |      35 ms |      35 ms |              53 ms |
 
 read は約30%、replace は約44%、quicksort は約38%、mergesort は約46%の時間短縮。replace は TurboWarp の約1.6倍、quicksort は約1.14倍の速度になった。一方、read は依然として TurboWarp の約1.33倍の時間を要し、bubblesort も未達である。すべてのリスト処理で逆転したわけではない。
 
-各プロセスの中央値は[交互計測結果](<../../tests/bench/algos/results-list-round2.json>)に保存した。再計測には既存のベンチランナーを使い、`--xyo` に変更前／変更後の実行ファイルを指定する。最終 IR で micro_read の `xyo_truthy` 呼び出しが消えていることも確認した。
+各プロセスの中央値は[交互計測結果](../../tests/bench/algos/results-list-round2.json)に保存した。再計測には既存のベンチランナーを使い、`--xyo` に変更前／変更後の実行ファイルを指定する。最終 IR で micro_read の `xyo_truthy` 呼び出しが消えていることも確認した。
 
 ### 不採用の実験
 
@@ -103,7 +103,7 @@ read は約30%、replace は約44%、quicksort は約38%、mergesort は約46%�
 
 ### 回帰テスト
 
-[数値昇格と真偽値のテスト](<../../tests/unit/test_numeric_promotion.cpp>)で、raw 文字列／bool／NaN／Infinity の保持、動的 delta の加算、条件付き更新、ゼロ反復、非warp yield 中の別スクリプトの書き換え、16種類の値に対する16種類の真偽分岐を interp / eager JIT と独立した期待値で検証する。数値 NaN の符号・payload は Scratch から観測できないため同一視するが、文字列 `"NaN"` と数値 NaN は区別し、−0を含む他の数値はビット単位で比較する。
+[数値昇格と真偽値のテスト](../../tests/unit/test_numeric_promotion.cpp)で、raw 文字列／bool／NaN／Infinity の保持、動的 delta の加算、条件付き更新、ゼロ反復、非warp yield 中の別スクリプトの書き換え、16種類の値に対する16種類の真偽分岐を interp / eager JIT と独立した期待値で検証する。数値 NaN の符号・payload は Scratch から観測できないため同一視するが、文字列 `"NaN"` と数値 NaN は区別し、−0を含む他の数値はビット単位で比較する。
 
 最終版の検証結果:
 
@@ -116,7 +116,7 @@ read は約30%、replace は約44%、quicksort は約38%、mergesort は約46%�
 
 ### 変更
 
-[コード生成](<../../src/jit/codegen.cpp>)の `item of list` と `replace item of list` で、x86-64 の数値索引を `CVTTSD2SI64` → wrapping subtraction → unsigned の長さ比較で処理する。従来の浮動小数点による下限・上限比較を整数比較1回に置き換える。
+[コード生成](../../src/jit/codegen.cpp)の `item of list` と `replace item of list` で、x86-64 の数値索引を `CVTTSD2SI64` → wrapping subtraction → unsigned の長さ比較で処理する。従来の浮動小数点による下限・上限比較を整数比較1回に置き換える。
 
 通常の LLVM `fptosi` を無条件に使う方法とは異なり、x86 intrinsic は NaN・無限大・範囲外を `INT64_MIN` にする。1を引くと `INT64_MAX` となり、最大でも `UINT32_MAX` のリスト長との unsigned 比較で必ず拒否される。負値・ゼロ・1未満も拒否され、有効な正の小数は従来どおり切り捨てられる。通常の masked FP 例外環境を前提とする。
 
@@ -126,29 +126,29 @@ AOT の検証中に、リストヘッダ昇格の未使用 `len64` PHI が別の
 
 ## 計測
 
-[既存ベンチランナー](<../../tests/bench/algos/bench.py>)を使用。ウォームアップ後のプロジェクト内時間（ms）を測り、各プロセス3サンプルの中央値を取り、3プロセスの中央値で比較した。checksum は独立した Python の期待値と照合した。
+[既存ベンチランナー](../../tests/bench/algos/bench.py)を使用。ウォームアップ後のプロジェクト内時間（ms）を測り、各プロセス3サンプルの中央値を取り、3プロセスの中央値で比較した。checksum は独立した Python の期待値と照合した。
 
 x86-64 / Intel Core i7-12700 / LLVM 23。既定設定での変更前と最終版の計測:
 
-| 処理 | 変更前 | 最終版 | 最終版と同時に測った TurboWarp |
-|---|---:|---:|---:|
-| read（50M） | 181 ms | 176 ms | 92 ms |
-| replace（50M） | 140.5 ms | 125 ms | 114 ms |
-| change loop（50M） | 35 ms | 35 ms | 53 ms |
+| 処理               |   変更前 | 最終版 | 最終版と同時に測った TurboWarp |
+| ------------------ | -------: | -----: | -----------------------------: |
+| read（50M）        |   181 ms | 176 ms |                          92 ms |
+| replace（50M）     | 140.5 ms | 125 ms |                         114 ms |
+| change loop（50M） |    35 ms |  35 ms |                          53 ms |
 
 変更前は2プロセス、最終版は3プロセス。replace は約11%短縮、read は約3%短縮だが、後者は小差である。最終版では intrinsic が読まない上位レーンを未定義値にし、不要なゼロ化も避けた。
 
 以下は、その最終調整前に行った交互実行での観測値:
 
-| 処理 | 変更前側 | 整数境界チェック | TurboWarp compiled |
-|---|---:|---:|---:|
-| read（50M） | 185 ms | 181 ms | 92 ms |
-| replace（50M） | 137 ms | 127 ms | 115 ms |
-| bubblesort（5000） | 125 ms | 118 ms | 58 ms |
-| mergesort（200000） | 88 ms | 84 ms | 42 ms |
-| quicksort（200000） | 46 ms | 46 ms | 33 ms |
-| sieve（2000000） | 22 ms | 22 ms | 20 ms |
-| change loop（50M） | 35 ms | 35 ms | 54 ms |
+| 処理                | 変更前側 | 整数境界チェック | TurboWarp compiled |
+| ------------------- | -------: | ---------------: | -----------------: |
+| read（50M）         |   185 ms |           181 ms |              92 ms |
+| replace（50M）      |   137 ms |           127 ms |             115 ms |
+| bubblesort（5000）  |   125 ms |           118 ms |              58 ms |
+| mergesort（200000） |    88 ms |            84 ms |              42 ms |
+| quicksort（200000） |    46 ms |            46 ms |              33 ms |
+| sieve（2000000）    |    22 ms |            22 ms |              20 ms |
+| change loop（50M）  |    35 ms |            35 ms |              54 ms |
 
 比較用バイナリは、先に試した SLP 無効化実験時のもの。SLP 無効化単独では micro read は181→187 ms、replace は140.5→136 msで改善が安定せず、採用していない。上表は厳密に境界チェックだけの A/B ではないため、小差を断定的な改善率として扱わない。別途、既定設定の変更前計測では read 181 ms / replace 140.5 ms、整数境界チェック版の独立計測では read 174 ms / replace 124 msだった。主に replace に改善があり、read の大幅な高速化や TurboWarp との逆転は未達。
 
@@ -162,10 +162,10 @@ python3 tests/bench/algos/bench.py --micro \
 
 ## 検証
 
-- [境界テスト](<../../tests/unit/test_list_codegen_bounds.cpp>): NaN、±Inf、正負の巨大値、2^63 / 2^64 と周辺値、ゼロ、小数、文字列索引、読み出し・置換の結果を interp/JIT で検証。
-- [AOT テスト](<../../tests/unit/test_aot.cpp>): リストを読む昇格可能ループの IR 検証と JIT/AOT の状態一致を確認。
+- [境界テスト](../../tests/unit/test_list_codegen_bounds.cpp): NaN、±Inf、正負の巨大値、2^63 / 2^64 と周辺値、ゼロ、小数、文字列索引、読み出し・置換の結果を interp/JIT で検証。
+- [AOT テスト](../../tests/unit/test_aot.cpp): リストを読む昇格可能ループの IR 検証と JIT/AOT の状態一致を確認。
 - 最終ビルドで ctest **6/6 PASS**。AOTリスト回帰ケースを含む。
-- [Scratch 差分テスト](<../../tests/differential/run_repros.py>)は **19/19** が HotSpot / interp とも参照実装に一致（最終版で再実行済み）。
+- [Scratch 差分テスト](../../tests/differential/run_repros.py)は **19/19** が HotSpot / interp とも参照実装に一致（最終版で再実行済み）。
 - リスト読み出しベンチの AOT オブジェクト生成とロード実行を確認し、checksum は `350000000` で一致。
 
 ## 残る課題

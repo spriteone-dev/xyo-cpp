@@ -40,7 +40,7 @@ new real shortcut:
 - Real shortcut median **33.6215 ops/ms**.
 - Per-pair geometric-mean ratio **1.1113633 (+11.14%)**; **14/14 wins**.
 - Every project checksum remained **53**.
-- Before *both* modulo optimizations, integer-only OFF median **27.850**;
+- Before _both_ modulo optimizations, integer-only OFF median **27.850**;
   resulting cumulative improvement is approximately **20.7%** for this
   diagnostic metric.
 
@@ -49,11 +49,11 @@ new real shortcut:
 Official unchanged 47-case ScratchBench source hash `e8bd5be3e7345088`,
 CPU0-15 fixed; clean, non-overlapping re-run after GUI Parity finished:
 
-| Source configuration | app_life ops/ms |
-|---|---:|
-| Previous baseline (small-mod shortcut disabled) | 16,157.564 |
-| Guarded integer-only small-mod shortcut | 17,514.983 |
-| New default guarded real shortcut, clean run | **19,401.549** |
+| Source configuration                            | app_life ops/ms |
+| ----------------------------------------------- | --------------: |
+| Previous baseline (small-mod shortcut disabled) |      16,157.564 |
+| Guarded integer-only small-mod shortcut         |      17,514.983 |
+| New default guarded real shortcut, clean run    |  **19,401.549** |
 
 An earlier concurrent run also gave `19,416.833 ops/ms`, but ran alongside
 GUI parity and should not support aggregate comparisons. The clean run gives

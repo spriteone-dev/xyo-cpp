@@ -62,6 +62,7 @@ dynamic names, timers or reporter expressions.
 ## Runtime semantics
 
 Thread state:
+
 - PC even: not entered; LLVM validates initial until condition.
 - PC odd: must join the current launch, or launch one new receiver group.
 - `Thread::megaBroadcastPending` and `megaJoinRefs` distinguish
@@ -97,11 +98,11 @@ CPU 16 pinned, same Release binary, Eager, `XYO_PAR=0`,
 10,000 dynamic-until iterations, each receiver executes `repeat(3)`
 before returning; 16 alternating pairs, exact Scratch Stage equality.
 
-| Metric | Original Fiber | New Mega until |
-|---|---:|---:|
-| Median total elapsed | 84.441 ms | 87.922 ms |
-| paired geomean OFF/ON | — | **0.99372×** |
-| Mega wins | — | **3/16** |
+| Metric                | Original Fiber | New Mega until |
+| --------------------- | -------------: | -------------: |
+| Median total elapsed  |      84.441 ms |      87.922 ms |
+| paired geomean OFF/ON |              — |   **0.99372×** |
+| Mega wins             |              — |       **3/16** |
 
 This is a successful correctness implementation, not a demonstrated
 performance win. Do not enable by default.
@@ -147,6 +148,7 @@ returns through two saved PCs.
   expected: real source is more complex than this static proof.
 
 Logs:
+
 - `build-scheduler-rewrite-20261111/mega-until-20261114-full-final-1.out`
 - `build-scheduler-rewrite-20261111/mega-until-20261114-full-final-0.out`
 - `build-scheduler-rewrite-20261111/mega-until-20261114/real-sched_pingpong.err`

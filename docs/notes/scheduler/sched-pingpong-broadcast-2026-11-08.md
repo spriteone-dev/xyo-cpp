@@ -9,6 +9,7 @@ The user requested that all 47 workloads exceed the highest measured value of Mi
 ## Root cause and implementation
 
 The LLVM JIT host helper `xyo_broadcast_wait_v()` repeatedly did the following:
+
 1. copied the Scratch message into a GC-safe owned UTF-16 string;
 2. searched the Stage broadcast variables by name, lowercasing many entries;
 3. dispatched the event through an already indexed, uppercased receiver table.
@@ -24,10 +25,10 @@ For ordinary ASCII Stage namespaces step 2 can be eliminated without changing th
 
 All rates are `ops/ms` of the unchanged isolated `sched_pingpong` fixture; CPU i7-12700, HotSpot, 30fps, same Release executable for each A/B, ten alternating pairs. The checksum changes between timed rounds by design.
 
-| Change | Old median | New median | Ratio | Raw data |
-|---|---:|---:|---:|---|
-| ASCII canonical lookup eliminated | 709.24 | 1,396.54 | **1.969×** | `build/perf-ping-ascii-ab.json` |
-| last receiver lookup cached (ASCII fast path enabled) | 1,403.18 | 1,477.11 | **1.053×** | `build/perf-ping-receiver-ab.json` |
+| Change                                                | Old median | New median |      Ratio | Raw data                           |
+| ----------------------------------------------------- | ---------: | ---------: | ---------: | ---------------------------------- |
+| ASCII canonical lookup eliminated                     |     709.24 |   1,396.54 | **1.969×** | `build/perf-ping-ascii-ab.json`    |
+| last receiver lookup cached (ASCII fast path enabled) |   1,403.18 |   1,477.11 | **1.053×** | `build/perf-ping-receiver-ab.json` |
 
 The improvements are separate toggles on freshly rebuilt versions; multiplying their medians is not an exact one-binary combined A/B result.
 

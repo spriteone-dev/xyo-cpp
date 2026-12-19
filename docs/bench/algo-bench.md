@@ -9,14 +9,14 @@ JIT 側で修正し、[最適化](#最適化計測後に直したもの)の節�
 
 ## 結論
 
-| アルゴリズム | n | TurboWarp (compiled) | xyo JIT | xyo / TW | xyo interp | TW interp |
-|---|---:|---:|---:|---:|---:|---:|
-| `quicksort` | 200000 | 33.0 ms | 46.0 ms | **0.72x** | 3398 ms | 3411 ms |
-| `mergesort` | 200000 | 41.0 ms | 85.0 ms | **0.48x** | 8362 ms | 8189 ms |
-| `bubblesort` | 5000 | 58.0 ms | 123.0 ms | **0.47x** | 14231 ms | 13920 ms |
-| `sieve` | 2000000 | 15.0 ms | 21.0 ms | **0.71x** | 2959 ms | 2957 ms |
-| `fib` | 31 | 54.0 ms | 36.0 ms | **1.50x** | 4833 ms | 3747 ms |
-| `sha256` | 65536 | 87.0 ms | 61.0 ms | **1.43x** | 16128 ms | 4554 ms |
+| アルゴリズム |       n | TurboWarp (compiled) |  xyo JIT |  xyo / TW | xyo interp | TW interp |
+| ------------ | ------: | -------------------: | -------: | --------: | ---------: | --------: |
+| `quicksort`  |  200000 |              33.0 ms |  46.0 ms | **0.72x** |    3398 ms |   3411 ms |
+| `mergesort`  |  200000 |              41.0 ms |  85.0 ms | **0.48x** |    8362 ms |   8189 ms |
+| `bubblesort` |    5000 |              58.0 ms | 123.0 ms | **0.47x** |   14231 ms |  13920 ms |
+| `sieve`      | 2000000 |              15.0 ms |  21.0 ms | **0.71x** |    2959 ms |   2957 ms |
+| `fib`        |      31 |              54.0 ms |  36.0 ms | **1.50x** |    4833 ms |   3747 ms |
+| `sha256`     |   65536 |              87.0 ms |  61.0 ms | **1.43x** |   16128 ms |   4554 ms |
 
 （`xyo / TW` は TurboWarp / xyo。1 より大きいほど xyo が速い。
 全 6 アルゴリズム × 5 モードで checksum が Python 参照実装と一致した。）
@@ -38,14 +38,14 @@ TurboWarp より速い、という結果にはならなかった。
 
 ## 環境
 
-| | |
-|---|---|
-| CPU | 12th Gen Intel Core i7-12700 |
-| OS | Linux (x86-64) |
-| TurboWarp | `refs/scratch-vm` 2.1.46（TurboWarp フォーク）、`setCompilerOptions({enabled:true})`（TW の既定） |
-| scratch-vm interp | 同フォーク、`enabled:false` |
-| JS | Node v26.4.0 (V8) |
-| xyo | `build/xyo`（RelWithDebInfo, LLVM 23.1.4, HotSpot JIT, 下記の最適化込み） |
+|                   |                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------- |
+| CPU               | 12th Gen Intel Core i7-12700                                                                      |
+| OS                | Linux (x86-64)                                                                                    |
+| TurboWarp         | `refs/scratch-vm` 2.1.46（TurboWarp フォーク）、`setCompilerOptions({enabled:true})`（TW の既定） |
+| scratch-vm interp | 同フォーク、`enabled:false`                                                                       |
+| JS                | Node v26.4.0 (V8)                                                                                 |
+| xyo               | `build/xyo`（RelWithDebInfo, LLVM 23.1.4, HotSpot JIT, 下記の最適化込み）                         |
 
 TurboWarp は GUI/Electron ではなく、その VM 本体（`scratch-vm`）を Node で
 ヘッドレスに回している。コンパイラのコードは TurboWarp デスクトップと同じで、
@@ -89,14 +89,14 @@ TurboWarp compiled の値は実行間で 10〜20% 動く（`bubblesort` は
 
 ### アルゴリズムとサイズ
 
-| 名前 | 実装 | 主な負荷 | n |
-|---|---|---|---|
-| `quicksort` | in-place Hoare、中央ピボット、再帰 | リスト読み書き・比較・再帰 | 200000 |
-| `mergesort` | 再帰 + 補助リストへのマージ | リスト読み書き・再帰 | 200000 |
-| `bubblesort` | 早期終了つき O(n²) | リスト読み書き・ループ | 5000 |
-| `sieve` | エラトステネス（0/1 フラグ） | リスト読み書き・ループ | 2000000 |
-| `fib` | 素朴な再帰（明示スタック） | 手続き呼び出し・再帰 | 31 |
-| `sha256` | FIPS 180-4 圧縮関数 | 32bit 演算・テーブル参照・呼び出し | 65536 バイト |
+| 名前         | 実装                               | 主な負荷                           | n            |
+| ------------ | ---------------------------------- | ---------------------------------- | ------------ |
+| `quicksort`  | in-place Hoare、中央ピボット、再帰 | リスト読み書き・比較・再帰         | 200000       |
+| `mergesort`  | 再帰 + 補助リストへのマージ        | リスト読み書き・再帰               | 200000       |
+| `bubblesort` | 早期終了つき O(n²)                 | リスト読み書き・ループ             | 5000         |
+| `sieve`      | エラトステネス（0/1 フラグ）       | リスト読み書き・ループ             | 2000000      |
+| `fib`        | 素朴な再帰（明示スタック）         | 手続き呼び出し・再帰               | 31           |
+| `sha256`     | FIPS 180-4 圧縮関数                | 32bit 演算・テーブル参照・呼び出し | 65536 バイト |
 
 Scratch にはローカル変数もビット演算も無い。再帰の途中状態はリストの
 スタックへ退避し、SHA-256 の XOR は 64 KiB のバイト XOR 表を引く
@@ -108,12 +108,12 @@ Scratch にはローカル変数もビット演算も無い。再帰の途中状
 勝敗がアルゴリズム固有なのか、ブロック実行そのものの差なのかを見るため、
 同じ形の極小プロジェクトも測った（`bench.py --micro`）。
 
-| 対照 | 内容 | n | TurboWarp | xyo JIT | xyo / TW |
-|---|---|---|---:|---:|---:|
-| `micro_loop` | `repeat n { change i by 1 }` | 50000000 | 53.0 ms | 35.0 ms | **1.51x** |
-| `micro_read` | `sum += item i of L`（i は 1..1000 を巡回） | 50000000 | 91.0 ms | 180.0 ms | **0.51x** |
-| `micro_write` | `replace item i of L with k` | 50000000 | 114.0 ms | 135.0 ms | **0.84x** |
-| `micro_append` | `add k to L`（空リストから n 個） | 20000000 | 180.0 ms | 25.0 ms | **7.2x** |
+| 対照           | 内容                                        | n        | TurboWarp |  xyo JIT |  xyo / TW |
+| -------------- | ------------------------------------------- | -------- | --------: | -------: | --------: |
+| `micro_loop`   | `repeat n { change i by 1 }`                | 50000000 |   53.0 ms |  35.0 ms | **1.51x** |
+| `micro_read`   | `sum += item i of L`（i は 1..1000 を巡回） | 50000000 |   91.0 ms | 180.0 ms | **0.51x** |
+| `micro_write`  | `replace item i of L with k`                | 50000000 |  114.0 ms | 135.0 ms | **0.84x** |
+| `micro_append` | `add k to L`（空リストから n 個）           | 20000000 |  180.0 ms |  25.0 ms |  **7.2x** |
 
 1 反復あたりに直すと、`micro_loop` は TurboWarp 1.1 ns・xyo 0.7 ns、
 `micro_append` は TurboWarp 9.0 ns・xyo 1.3 ns。
@@ -195,7 +195,7 @@ quicksort は比較と再帰が多く、mergesort は要素ごとのリスト読
     いずれかなら、cast::compare は必ず数値比較になるので、リテラルを
     コンパイル時に数値へ畳める（空白のみの文字列は `cast::isWhiteSpace`
     で除外）。`micro_read` の `if i > 1000` から ~8 命令が消えた。
-11. **`change` の正規化省略**（有限定数デルタ）は 2 の一般化。
+12. **`change` の正規化省略**（有限定数デルタ）は 2 の一般化。
 
 **不採用（実測付き）**:
 
@@ -228,17 +228,17 @@ quicksort は比較と再帰が多く、mergesort は要素ごとのリスト読
 
 同じベンチマークでの前後（xyo JIT、ms）:
 
-| アルゴリズム | 最適化前 | 後 | 改善 |
-|---|---:|---:|---:|
-| `quicksort` | 60 | 46 | −23% |
-| `mergesort` | 114 | 85 | −25% |
-| `bubblesort` | 183 | 123 | −33% |
-| `sieve` | 37 | 21 | −43% |
-| `fib` | 43 | 36 | −16% |
-| `sha256` | 64 | 61 | −5% |
-| `micro_loop` | 161 | 35 | **−78%** |
-| `micro_read` | 285 | 180 | −37% |
-| `micro_write` | 247 | 135 | −45% |
+| アルゴリズム  | 最適化前 |  後 |     改善 |
+| ------------- | -------: | --: | -------: |
+| `quicksort`   |       60 |  46 |     −23% |
+| `mergesort`   |      114 |  85 |     −25% |
+| `bubblesort`  |      183 | 123 |     −33% |
+| `sieve`       |       37 |  21 |     −43% |
+| `fib`         |       43 |  36 |     −16% |
+| `sha256`      |       64 |  61 |      −5% |
+| `micro_loop`  |      161 |  35 | **−78%** |
+| `micro_read`  |      285 | 180 |     −37% |
+| `micro_write` |      247 | 135 |     −45% |
 
 検証: `ctest` 6/6（`literal context` 219,850 checks、`e2e` 99 checks、
 parfor/pen/minify/deps 等を含む）、scratch-vm 差分 repro 19/19（HotSpot と

@@ -572,7 +572,11 @@ describe('AOT compilation', () => {
     ])
     const raw = projectOf(
       stageTarget({}),
-      spriteTarget('Sprite1', blocks, { [vW]: ['w', 0], [vDone]: ['done', 0], [vBefore]: ['before', 0] }),
+      spriteTarget('Sprite1', blocks, {
+        [vW]: ['w', 0],
+        [vDone]: ['done', 0],
+        [vBefore]: ['before', 0],
+      }),
     )
     const rt = instantiate(compileSb3(raw))
     rt.greenFlag()
@@ -899,14 +903,29 @@ describe('AOT compilation', () => {
       inputs: { NUM1: inp(String(outVar._id)), NUM2: lit(255) },
     })
     const roundColor = blk('operator_round', { inputs: { NUM: inp(String(mul255._id)) } })
-    const setColor = blk('pen_setPenColorToColor', { inputs: { COLOR: inp(String(roundColor._id)) } })
+    const setColor = blk('pen_setPenColorToColor', {
+      inputs: { COLOR: inp(String(roundColor._id)) },
+    })
     const setSize = blk('pen_setPenSizeTo', { inputs: { SIZE: lit(1) } })
     const hide = blk('looks_hide')
     const gotoOrigin = blk('motion_gotoxy', { inputs: { X: lit(0), Y: lit(0) } })
     const penDown = blk('pen_penDown')
     const penUp = blk('pen_penUp')
 
-    const chain = [idxInit, add1, add2, addIdx, rep, setOut, hide, setColor, setSize, gotoOrigin, penDown, penUp]
+    const chain = [
+      idxInit,
+      add1,
+      add2,
+      addIdx,
+      rep,
+      setOut,
+      hide,
+      setColor,
+      setSize,
+      gotoOrigin,
+      penDown,
+      penUp,
+    ]
     hatChain(chain)
     const hat = blk('event_whenflagclicked', { topLevel: true, next: String(idxInit._id) })
     const { blocks } = assemble([
@@ -923,7 +942,11 @@ describe('AOT compilation', () => {
       roundColor,
     ])
     const raw = projectOf(
-      stageTarget({}, { v_idx: ['idx', 0], v_out: ['out', 0] }, { l_R: ['R', []], l_idxMap: ['idxMap', []] }),
+      stageTarget(
+        {},
+        { v_idx: ['idx', 0], v_out: ['out', 0] },
+        { l_R: ['R', []], l_idxMap: ['idxMap', []] },
+      ),
       spriteTarget('Sprite1', blocks),
     )
     const rt = instantiate(compileSb3(raw))
@@ -981,7 +1004,19 @@ describe('AOT compilation', () => {
     hatChain([setEmpty, repeat, addOut])
     // repeat body has no next (single-statement substack)
     setJoin.next = null
-    const { blocks } = assemble([hat, setEmpty, repeat, setJoin, sVar, abText, join, addOut, sVar2, halfText, joinTail])
+    const { blocks } = assemble([
+      hat,
+      setEmpty,
+      repeat,
+      setJoin,
+      sVar,
+      abText,
+      join,
+      addOut,
+      sVar2,
+      halfText,
+      joinTail,
+    ])
     const raw = projectOf(
       stageTarget({}, { [vS]: ['s', ''] }, { [lOut]: ['output', []] }),
       spriteTarget('Sprite1', blocks),
@@ -1051,40 +1086,40 @@ describe('AOT compilation', () => {
     const item2 = blk('data_itemoflist', {
       fields: { LIST: ['L', 'lid2'] },
       inputs: { INDEX: lit(2) },
-    });
+    })
     const eq2Y = blk('operator_equals', {
       inputs: { OPERAND1: inp(String(item2._id)), OPERAND2: lit('Y') },
-    });
+    })
     const setR1 = blk('data_setvariableto', {
       fields: { VARIABLE: ['r1', 'vid-r1'] },
       inputs: { VALUE: inp(String(eq2Y._id)) },
-    });
+    })
     const item1 = blk('data_itemoflist', {
       fields: { LIST: ['L', 'lid2'] },
       inputs: { INDEX: lit(1) },
-    });
+    })
     const eq1N = blk('operator_equals', {
       inputs: { OPERAND1: inp(String(item1._id)), OPERAND2: lit('N') },
-    });
+    })
     const setR2 = blk('data_setvariableto', {
       fields: { VARIABLE: ['r2', 'vid-r2'] },
       inputs: { VALUE: inp(String(eq1N._id)) },
-    });
+    })
     const item1Y = blk('data_itemoflist', {
       fields: { LIST: ['L', 'lid2'] },
       inputs: { INDEX: lit(1) },
-    });
+    })
     const eq1Y = blk('operator_equals', {
       inputs: { OPERAND1: inp(String(item1Y._id)), OPERAND2: lit('Y') },
-    });
+    })
     const setR3 = blk('data_setvariableto', {
       fields: { VARIABLE: ['r3', 'vid-r3'] },
       inputs: { VALUE: inp(String(eq1Y._id)) },
-    });
-    const chain = [setR1, setR2, setR3];
-    hatChain(chain);
-    const hat = blk('event_whenflagclicked', { topLevel: true, next: String(setR1._id) });
-    const { blocks } = assemble([hat, ...chain, item2, eq2Y, item1, eq1N, item1Y, eq1Y]);
+    })
+    const chain = [setR1, setR2, setR3]
+    hatChain(chain)
+    const hat = blk('event_whenflagclicked', { topLevel: true, next: String(setR1._id) })
+    const { blocks } = assemble([hat, ...chain, item2, eq2Y, item1, eq1N, item1Y, eq1Y])
     const raw = projectOf(
       stageTarget({}, {}, { lid2: ['L', ['N', 'Y']] }),
       spriteTarget('Sprite1', blocks, {
@@ -1092,18 +1127,18 @@ describe('AOT compilation', () => {
         'vid-r2': ['r2', 0],
         'vid-r3': ['r3', 0],
       }),
-    );
-    const rt = instantiate(compileSb3(raw));
-    rt.greenFlag();
-    rt.steps(5);
+    )
+    const rt = instantiate(compileSb3(raw))
+    rt.greenFlag()
+    rt.steps(5)
     // item 2 ("Y") == "Y" should be true (was false before fix)
-    expect(rt.getVar('r1', 'Sprite1')).toBe(true);
+    expect(rt.getVar('r1', 'Sprite1')).toBe(true)
     // item 1 ("N") == "N" should be true (was false before fix)
-    expect(rt.getVar('r2', 'Sprite1')).toBe(true);
+    expect(rt.getVar('r2', 'Sprite1')).toBe(true)
     // item 1 ("N") == "Y" should be false
-    expect(rt.getVar('r3', 'Sprite1')).toBe(false);
-    rt.dispose();
-  });
+    expect(rt.getVar('r3', 'Sprite1')).toBe(false)
+    rt.dispose()
+  })
 })
 
 function hatChain(blocks: Rec[]): void {

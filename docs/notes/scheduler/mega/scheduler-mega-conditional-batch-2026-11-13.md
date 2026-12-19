@@ -79,11 +79,11 @@ ifのみの条件分岐も含む全体テストはScheduler **562/562件PASS**�
 
 最終ソースで、同じCLI・テスト実行ファイルを使った3条件の全体回帰：
 
-| 条件 | Scheduler | 終了コード |
-|---|---:|---:|
-| すべてのMega数値フラグ＋if/else・if ON | **562/562 PASS** | 0 |
-| 条件分岐フラグOFF（従来Mega） | **536/536 PASS** | 0 |
-| 条件分岐要求ON＋変数待機通知レジストリON | **509/509 PASS** | 0 |
+| 条件                                     |        Scheduler | 終了コード |
+| ---------------------------------------- | ---------------: | ---------: |
+| すべてのMega数値フラグ＋if/else・if ON   | **562/562 PASS** |          0 |
+| 条件分岐フラグOFF（従来Mega）            | **536/536 PASS** |          0 |
+| 条件分岐要求ON＋変数待機通知レジストリON | **509/509 PASS** |          0 |
 
 OFF/Wakeログ：tests-final-feature-off.out、tests-final-wait-registry.out（上記mega-ifelseディレクトリ）。
 
@@ -94,18 +94,20 @@ OFF/Wakeログ：tests-final-feature-off.out、tests-final-wait-registry.out（�
 通常MegaとLLVM一括実行で一致することを検査。
 プロセス全体の壁時計時間（ms、小さいほど高速）。
 
-| ケース | OFF中央値 | ON中央値 | 対応ペア速度比 | ON勝利 |
-|---|---:|---:|---:|---:|
-| if/else、v > 0、6組 | 448.78 | 378.25 | 1.2037倍 | 5/6 |
-| if/else、0 < v、12組・単独測定 | 475.53 | 394.54 | 1.1276倍 | 10/12 |
-| if、0 < v、8組・単独測定 | 436.69 | 353.21 | 1.1986倍 | 8/8 |
+| ケース                         | OFF中央値 | ON中央値 | 対応ペア速度比 | ON勝利 |
+| ------------------------------ | --------: | -------: | -------------: | -----: |
+| if/else、v > 0、6組            |    448.78 |   378.25 |       1.2037倍 |    5/6 |
+| if/else、0 < v、12組・単独測定 |    475.53 |   394.54 |       1.1276倍 |  10/12 |
+| if、0 < v、8組・単独測定       |    436.69 |   353.21 |       1.1986倍 |    8/8 |
 
 元データ：
+
 - `build-scheduler-rewrite-20261111/mega-ifelse/bench-40000x8/results.json`
 - `build-scheduler-rewrite-20261111/mega-ifelse/bench-reversed-40000x8-isolated/results.json`
 - `build-scheduler-rewrite-20261111/mega-ifelse/bench-if-only-40000x8/results.json`
 
 再現コード：
+
 - `tests/bench/algos/build_mega_ifelse_fixture.py`（`--reverse`、`--no-else`を指定可）
 - `tests/bench/algos/bench_mega_ifelse.py`
 

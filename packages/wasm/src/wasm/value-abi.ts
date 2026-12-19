@@ -163,7 +163,7 @@ export function isNumberValue(bits: bigint): boolean {
 /** Port of `Value::isString`: `TAG_STR` pointers plus the `""` singleton. */
 export function isStringValue(bits: bigint): boolean {
   const b = BigInt.asUintN(64, bits)
-  return (b >> 48n) === 0x7ff9n || b === VAL_EMPTY_STR
+  return b >> 48n === 0x7ff9n || b === VAL_EMPTY_STR
 }
 
 export function isBoolValue(bits: bigint): boolean {
@@ -172,7 +172,7 @@ export function isBoolValue(bits: bigint): boolean {
 }
 
 export function isColorValue(bits: bigint): boolean {
-  return (BigInt.asUintN(64, bits) >> 48n) === 0x7ffan
+  return BigInt.asUintN(64, bits) >> 48n === 0x7ffan
 }
 
 export function isUndefinedValue(bits: bigint): boolean {
@@ -210,10 +210,7 @@ export interface PooledString {
   value: bigint
 }
 
-function encodeWStrInto(
-  out: number[],
-  str: string,
-): { latin1: boolean; alignedSize: number } {
+function encodeWStrInto(out: number[], str: string): { latin1: boolean; alignedSize: number } {
   const latin1 = isLatin1Encodable(str)
   const len = str.length
   const header = new DataView(new ArrayBuffer(WSTR_HEADER_BYTES))
@@ -371,7 +368,9 @@ function checkRange(memory: WebAssembly.Memory, ptr: number, size: number): void
   assertU32(ptr, 'ptr')
   if (!Number.isInteger(size) || size < 0) throw new RangeError(`size must be >= 0: ${size}`)
   if (ptr + size > memory.buffer.byteLength) {
-    throw new RangeError(`WStr [${ptr}, ${ptr + size}) exceeds memory (${memory.buffer.byteLength})`)
+    throw new RangeError(
+      `WStr [${ptr}, ${ptr + size}) exceeds memory (${memory.buffer.byteLength})`,
+    )
   }
 }
 

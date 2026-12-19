@@ -34,12 +34,12 @@
 
 変更前の`i64`専用診断（4 machine StackMap）：
 
-| machine location | 個数 |
-| --- | ---: |
-| `Indirect [RBP + negative]`（8バイト整列、Fiberスタック内） | 138 |
-| `RBX/R12–15`などcallee-saved | 12 |
-| `RAX` volatile（直接yield内部での復元不可） | **2** |
-| 合計 | **152** |
+| machine location                                            |    個数 |
+| ----------------------------------------------------------- | ------: |
+| `Indirect [RBP + negative]`（8バイト整列、Fiberスタック内） |     138 |
+| `RBX/R12–15`などcallee-saved                                |      12 |
+| `RAX` volatile（直接yield内部での復元不可）                 |   **2** |
+| 合計                                                        | **152** |
 
 2つのRAX locationは双方ともLLVM SSA ID198、opcode `add`に由来し、`scheduler_tick`の構造的分類に成功。元のLLVM IRではこの値の少なくとも一時的なコピーが`movq %r12,%rax`と`movq %r12,-0x50(%rbp)`として呼び出し前に見えており、呼び出し後にはスタックコピーの参照がある。ただしこのバイトコード形状は最適化・フラグ依存であり一般のGC証明には利用できない。
 
@@ -49,12 +49,12 @@
 
 実停止Fiberを正規DWARF FDEで巻き戻した結果（LLVM O2/O3、2 Fiber・4地点）：
 
-| machine location | i64 mode | i64_no_tick mode |
-| --- | ---: | ---: |
-| RBP相対スタック | 138 | **136** |
-| callee-saved registers | 12 | **12** |
-| volatile（復元不能） | 2 | **0** |
-| 合計 | 152 | **148** |
+| machine location       | i64 mode | i64_no_tick mode |
+| ---------------------- | -------: | ---------------: |
+| RBP相対スタック        |      138 |          **136** |
+| callee-saved registers |       12 |           **12** |
+| volatile（復元不能）   |        2 |            **0** |
+| 合計                   |      152 |          **148** |
 
 LLVM実JIT Eager/Lazyの通常CLIでも4地点それぞれ**ちょうど1件を除外**し、Interpreterの結果と一致した。ただし通常CLIでは元からvolatileが0件の場合があり、**中断中Fiberのハーネスを使った比較と区別**する。
 

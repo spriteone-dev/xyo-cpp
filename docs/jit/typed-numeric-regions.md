@@ -35,12 +35,12 @@ XYO_JIT_NUMERIC_REGION=1
 
 ### ファイルの役割
 
-| 層 | 実装 | 役割 |
-|---|---|---|
-| 共通IR | [numeric_region.hpp](<../../src/ir/numeric_region.hpp>) | 既存SsaGraph/ControlFlow/Phiを再利用したbackend-neutral数値命令、検証、区間解析 |
-| Scratch frontend | [numeric_region_lower.hpp](<../../src/analysis/numeric_region_lower.hpp>) | 命令からSSAを構成、状態転送・Phi・引数束縛、未知効果の拒否 |
-| LLVM adapter | [numeric_region_ssa.inc](<../../src/jit/numeric_region_ssa.inc>) | 型特化、CFG/PHI生成、ガード、反復単位rollback、状態公開 |
-| 接続 | [numeric_repeat_ssa.inc](<../../src/jit/numeric_repeat_ssa.inc>) | フラグ付きの計画選択と既存64tickスケジューラへの接続 |
+| 層               | 実装                                                                    | 役割                                                                            |
+| ---------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| 共通IR           | [numeric_region.hpp](../../src/ir/numeric_region.hpp)                   | 既存SsaGraph/ControlFlow/Phiを再利用したbackend-neutral数値命令、検証、区間解析 |
+| Scratch frontend | [numeric_region_lower.hpp](../../src/analysis/numeric_region_lower.hpp) | 命令からSSAを構成、状態転送・Phi・引数束縛、未知効果の拒否                      |
+| LLVM adapter     | [numeric_region_ssa.inc](../../src/jit/numeric_region_ssa.inc)          | 型特化、CFG/PHI生成、ガード、反復単位rollback、状態公開                         |
+| 接続             | [numeric_repeat_ssa.inc](../../src/jit/numeric_repeat_ssa.inc)          | フラグ付きの計画選択と既存64tickスケジューラへの接続                            |
 
 既存の共通ExecutableやLLVM/WASM共通ABIは変更していない。
 数値区間IRはLLVM依存を持たないが、**今回実装した実行adapterはLLVMのみ**。
@@ -114,17 +114,17 @@ String literalの正確なコピーや、空白/不正文字列を数値比較�
 時間は各プロセス内の中央値を取り、さらに6プロセスの中央値を取る。
 倍率は対応するブロックの時間比の中央値なので、表の中央値同士の割り算とは一致しない場合がある。
 
-| 構造 | 従来 ms | 前回2試作を併用 ms | 共通CFG ms | 対応ある高速化 |
-|---|---:|---:|---:|---:|
-| 直接記述 | 33.0 | 33.0 | 33.0 | 1.00× |
-| if/elseで包む | 142.5 | 146.5 | 32.5 | 4.47× |
-| 分岐先で一時変数を設定して合流 | 163.0 | 167.5 | 35.0 | 4.91× |
-| 引数付き手続き | 171.0 | 165.5 | 33.0 | 5.32× |
-| 手続き内に分岐 | 178.5 | 178.5 | 33.0 | 5.24× |
-| 入れ子の手続き呼び出し | 167.5 | 160.0 | 34.5 | 5.00× |
-| 分岐の片側で手続きを呼ぶ | 236.5 | 226.0 | 33.0 | 7.33× |
-| 変更前の変数を引数へ捕捉 | 118.5 | 115.0 | 35.0 | 3.40× |
-| String係数＋分岐＋入れ子手続き | 258.0 | 260.0 | 48.0 | 5.17× |
+| 構造                           | 従来 ms | 前回2試作を併用 ms | 共通CFG ms | 対応ある高速化 |
+| ------------------------------ | ------: | -----------------: | ---------: | -------------: |
+| 直接記述                       |    33.0 |               33.0 |       33.0 |          1.00× |
+| if/elseで包む                  |   142.5 |              146.5 |       32.5 |          4.47× |
+| 分岐先で一時変数を設定して合流 |   163.0 |              167.5 |       35.0 |          4.91× |
+| 引数付き手続き                 |   171.0 |              165.5 |       33.0 |          5.32× |
+| 手続き内に分岐                 |   178.5 |              178.5 |       33.0 |          5.24× |
+| 入れ子の手続き呼び出し         |   167.5 |              160.0 |       34.5 |          5.00× |
+| 分岐の片側で手続きを呼ぶ       |   236.5 |              226.0 |       33.0 |          7.33× |
+| 変更前の変数を引数へ捕捉       |   118.5 |              115.0 |       35.0 |          3.40× |
+| String係数＋分岐＋入れ子手続き |   258.0 |              260.0 |       48.0 |          5.17× |
 
 最後のケースには動的な係数・追加状態があり、直接literalのループと生成命令まで同じではない。
 それでも、新しい専用パターンを組み合わせごとに追加することなく、共通経路で高速化できた。
@@ -135,22 +135,22 @@ CPU固定はCPU隔離ではない。数%の差や完全な無回帰は断定し�
 引数付き手続きは4.82〜5.52×、分岐＋手続きは6.22〜7.92×だった。
 コンパイル費用・RSS・実作品のFPS/p99との損益評価は未実施。
 
-[集計](<../../scratch-bench/results/typed-numeric-region-v121/summary.json>)、
-[生データ](<../../scratch-bench/results/typed-numeric-region-v121/results.json>)、
-[manifestとソース来歴](<../../scratch-bench/results/typed-numeric-region-v121/manifest.json>)、
-[タグからの再現用パッチ](<../../scratch-bench/results/typed-numeric-region-v121/source.patch>)を保存した。
+[集計](../../scratch-bench/results/typed-numeric-region-v121/summary.json)、
+[生データ](../../scratch-bench/results/typed-numeric-region-v121/results.json)、
+[manifestとソース来歴](../../scratch-bench/results/typed-numeric-region-v121/manifest.json)、
+[タグからの再現用パッチ](../../scratch-bench/results/typed-numeric-region-v121/source.patch)を保存した。
 
 ## 正しさと実際の中断の検証
 
-| 検証 | 結果 |
-|---|---|
-| [共通CFG差分](<../../tests/differential/jit_numeric_region.py>) | 991フィクスチャ、1,982比較がインタプリタと一致 |
-| CFG検証・区間解析の[standalone smoke](<../../tests/platform/numeric_region_smoke.cpp>) | C++20 / -Wall -Wextra -Werror -pedantic でPASS |
-| [native checkpoint smoke](<../../tests/platform/numeric_region_checkpoint_smoke.cpp>) | 2構造×ON/OFFで、それぞれ16回の実yieldと1,025反復を検証 |
-| 既存execute | ON/OFF各116/116、assert 338/338 |
-| 既存Numeric Repeat/Until | eager/hotspot、warp/nonwarpを含む16 runで一致 |
-| AOT | 整数CFG5ケース＋NaN復帰/負のゼロ2ケースで生成・ロード・実行結果一致 |
-| 本測定 | 全162プロセスの結果を独立Python参照値と照合 |
+| 検証                                                                                 | 結果                                                                |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| [共通CFG差分](../../tests/differential/jit_numeric_region.py)                        | 991フィクスチャ、1,982比較がインタプリタと一致                      |
+| CFG検証・区間解析の[standalone smoke](../../tests/platform/numeric_region_smoke.cpp) | C++20 / -Wall -Wextra -Werror -pedantic でPASS                      |
+| [native checkpoint smoke](../../tests/platform/numeric_region_checkpoint_smoke.cpp)  | 2構造×ON/OFFで、それぞれ16回の実yieldと1,025反復を検証              |
+| 既存execute                                                                          | ON/OFF各116/116、assert 338/338                                     |
+| 既存Numeric Repeat/Until                                                             | eager/hotspot、warp/nonwarpを含む16 runで一致                       |
+| AOT                                                                                  | 整数CFG5ケース＋NaN復帰/負のゼロ2ケースで生成・ロード・実行結果一致 |
+| 本測定                                                                               | 全162プロセスの結果を独立Python参照値と照合                         |
 
 差分テストは型タグ、String literal、空白比較、負のゼロ、Infinity、Number NaN、
 63/64/65/66/129反復、Phiでの変数発見、引数の評価順・字句的束縛を含む。
@@ -161,11 +161,11 @@ String/Number、空白・不正文字列、負のゼロ、整数入口範囲外�
 各yieldで独立計算した状態と一致すること、元のString型と綴りを壊さないことを確認した。
 単に「64回のループを実行した」だけの試験ではない。
 
-[差分期待値](<../../scratch-bench/results/typed-numeric-region-v121/parity.json>)、
-[実中断ログ](<../../scratch-bench/results/typed-numeric-region-v121/checkpoint.log>)、
-[execute ONログ](<../../scratch-bench/results/typed-numeric-region-v121/execute-region-1.log>)、
-[AOT結果](<../../scratch-bench/results/typed-numeric-region-v121/aot.json>)、
-[f64 AOT結果](<../../scratch-bench/results/typed-numeric-region-v121/aot-f64.json>)を保存。
+[差分期待値](../../scratch-bench/results/typed-numeric-region-v121/parity.json)、
+[実中断ログ](../../scratch-bench/results/typed-numeric-region-v121/checkpoint.log)、
+[execute ONログ](../../scratch-bench/results/typed-numeric-region-v121/execute-region-1.log)、
+[AOT結果](../../scratch-bench/results/typed-numeric-region-v121/aot.json)、
+[f64 AOT結果](../../scratch-bench/results/typed-numeric-region-v121/aot-f64.json)を保存。
 
 ## まだ実装していないこと
 

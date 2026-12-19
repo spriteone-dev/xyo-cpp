@@ -34,16 +34,16 @@
 
 `ssa_budget_cross_fiber_two_hats`。LLVM O3/正規FDEプラグインとyield-edge StackMapを同時に有効化。
 
-| 指標 | Fiber b0017 | Fiber b0021 |
-|---|---|---|
-| 実JIT戻り先関数内オフセット | 1905 | 1905 |
-| 対応するyield-edge StackMap | 1897 | 1897 |
-| 実x86-64 callオフセット | 1900 | 1900 |
-| StackMapのlocation | DWARF R#13 | DWARF R#13 |
-| FDEが認証したJITフレーム | 正規 | 正規 |
-| JITフレームでunwindしたR13と`Thread::jitCtx` | 一致 | 一致 |
-| Machine rootの完全性 | **未証明** | **未証明** |
-| GC許可 | **なし** | **なし** |
+| 指標                                         | Fiber b0017 | Fiber b0021 |
+| -------------------------------------------- | ----------- | ----------- |
+| 実JIT戻り先関数内オフセット                  | 1905        | 1905        |
+| 対応するyield-edge StackMap                  | 1897        | 1897        |
+| 実x86-64 callオフセット                      | 1900        | 1900        |
+| StackMapのlocation                           | DWARF R#13  | DWARF R#13  |
+| FDEが認証したJITフレーム                     | 正規        | 正規        |
+| JITフレームでunwindしたR13と`Thread::jitCtx` | 一致        | 一致        |
+| Machine rootの完全性                         | **未証明**  | **未証明**  |
+| GC許可                                       | **なし**    | **なし**    |
 
 `R13`や関数オフセットはO2/O3や別のSSA probeを有効化した場合に変化しうる。比較の度に**実際に出力された**機械StackMapとELF再配置、最新のFiberRegsを用いる。レジスタがR13と決め打ちされるコードではない。
 

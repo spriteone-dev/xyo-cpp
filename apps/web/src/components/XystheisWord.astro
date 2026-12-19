@@ -1,0 +1,257 @@
+---
+interface Props {
+  variant?: 'hero' | 'inline';
+  class?: string;
+}
+
+const { variant = 'hero', class: className } = Astro.props;
+const greek = Array.from('ξυσθείς');
+const english = Array.from('Scratched');
+---
+<span
+  class:list={[
+    'xystheis',
+    variant === 'inline' ? 'xystheis--inline' : 'xystheis--hero',
+    className,
+  ]}
+  tabindex="0"
+  data-xystheis
+  data-xystheis-variant={variant}
+  aria-label="ξυσθείς (Scratched)"
+>
+  <span class="sr-only">ξυσθείς</span>
+  <span class="xystheis-stage" aria-hidden="true">
+    <span class="xystheis-word xystheis-greek">
+      {greek.map((ch, i) => (
+        <span class="xystheis-char" style={`--i:${i};--r:${greek.length - 1 - i}`}>{ch}</span>
+      ))}
+    </span>
+    <span class="xystheis-word xystheis-en">
+      {english.map((ch, i) => (
+        <span class="xystheis-char" style={`--i:${i};--r:${english.length - 1 - i}`}>{ch}</span>
+      ))}
+    </span>
+    <span class="xystheis-slash"></span>
+  </span>
+</span>
+
+<script>
+  const nodes = Array.from(document.querySelectorAll<HTMLElement>('[data-xystheis]'));
+
+  function measureInline(node: HTMLElement) {
+    if (node.dataset.xystheisVariant !== 'inline') return;
+    const stage = node.querySelector<HTMLElement>('.xystheis-stage');
+    const greek = node.querySelector<HTMLElement>('.xystheis-greek');
+    const en = node.querySelector<HTMLElement>('.xystheis-en');
+    if (!stage || !greek || !en) return;
+    const wGreek = greek.getBoundingClientRect().width;
+    const wEn = en.getBoundingClientRect().width;
+    if (wGreek > 0 && wEn > 0) {
+      stage.style.setProperty('--xystheis-w-greek', `${wGreek}px`);
+      stage.style.setProperty('--xystheis-w-en', `${wEn}px`);
+      stage.dataset.measured = 'true';
+    }
+  }
+
+  for (const node of nodes) {
+    measureInline(node);
+
+    node.addEventListener('pointerup', (event) => {
+      if (event.pointerType === 'mouse') return;
+      const next = node.dataset.scratched === 'true' ? 'false' : 'true';
+      node.dataset.scratched = next;
+    });
+
+    node.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        const next = node.dataset.scratched === 'true' ? 'false' : 'true';
+        node.dataset.scratched = next;
+      } else if (event.key === 'Escape') {
+        node.dataset.scratched = 'false';
+      }
+    });
+
+    node.addEventListener('blur', () => {
+      node.dataset.scratched = 'false';
+    });
+  }
+
+  if (document.fonts?.ready) {
+    document.fonts.ready.then(() => {
+      for (const node of nodes) measureInline(node);
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    for (const node of nodes) measureInline(node);
+  }, { passive: true });
+</script>
+
+<style>
+  .xystheis {
+    position: relative;
+    display: inline-block;
+    cursor: pointer;
+    border-radius: 4px;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .xystheis:focus-visible {
+    outline: 2px solid #9ff7ec;
+    outline-offset: 4px;
+  }
+
+  .xystheis-stage {
+    position: relative;
+    display: inline-grid;
+    grid-template-columns: max-content;
+    align-items: baseline;
+    justify-items: start;
+    vertical-align: baseline;
+    user-select: none;
+    /* Preserve Greek descenders (ξ, ς) and acute accent (ί) while clipping vertical swap */
+    clip-path: inset(-0.14em -0.1em -0.22em -0.06em);
+  }
+
+  .xystheis--inline .xystheis-stage[data-measured='true'] {
+    width: var(--xystheis-w-greek);
+    transition: width 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .xystheis--inline:is(:hover, :focus-visible, [data-scratched='true']) .xystheis-stage[data-measured='true'] {
+    width: var(--xystheis-w-en);
+  }
+
+  .xystheis-word {
+    position: relative;
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: baseline;
+    white-space: nowrap;
+  }
+
+  .xystheis-en {
+    pointer-events: none;
+    color: #d8ccff;
+  }
+
+  .xystheis--inline .xystheis-en {
+    color: #ad99ff;
+  }
+
+  .xystheis-char {
+    display: inline-block;
+    letter-spacing: 0;
+    transform-origin: 50% 60%;
+    transition-property: transform, opacity, filter;
+    transition-duration: 420ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .xystheis--hero .xystheis-char:not(:first-child) {
+    margin-left: -0.072em;
+  }
+
+  .xystheis--hero {
+    --xystheis-blur: 3px;
+  }
+
+  .xystheis--inline {
+    --xystheis-blur: 1px;
+  }
+
+  /* Default (unhovered) state */
+  .xystheis-greek .xystheis-char {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+    filter: none;
+    transition-delay: calc(var(--r) * 16ms + 25ms);
+  }
+
+  .xystheis-en .xystheis-char {
+    transform: translateY(125%) rotate(7deg);
+    opacity: 0;
+    filter: blur(var(--xystheis-blur));
+    transition-delay: calc(var(--r) * 14ms);
+  }
+
+  /* Active (hover / keyboard focus / touch toggle) state */
+  .xystheis:is(:hover, :focus-visible, [data-scratched='true']) .xystheis-greek .xystheis-char {
+    transform: translateY(-125%) rotate(-7deg);
+    opacity: 0;
+    filter: blur(var(--xystheis-blur));
+    transition-delay: calc(var(--i) * 20ms);
+  }
+
+  .xystheis:is(:hover, :focus-visible, [data-scratched='true']) .xystheis-en .xystheis-char {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+    filter: none;
+    transition-delay: calc(var(--i) * 22ms + 35ms);
+  }
+
+  /* Diagonal scratch sheen that sweeps across as the word transforms */
+  .xystheis-slash {
+    position: absolute;
+    inset: -15% -20%;
+    pointer-events: none;
+    background: linear-gradient(
+      108deg,
+      transparent 38%,
+      rgba(173, 153, 255, 0.25) 45%,
+      rgba(237, 233, 255, 0.85) 50%,
+      rgba(159, 247, 236, 0.55) 53%,
+      transparent 60%
+    );
+    transform: translateX(-115%);
+    opacity: 0;
+    mix-blend-mode: screen;
+  }
+
+  .xystheis:is(:hover, :focus-visible, [data-scratched='true']) .xystheis-slash {
+    animation: xystheis-scratch-sheen 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  @keyframes xystheis-scratch-sheen {
+    0% {
+      transform: translateX(-110%);
+      opacity: 0;
+    }
+    18% {
+      opacity: 1;
+    }
+    78% {
+      opacity: 0.85;
+    }
+    100% {
+      transform: translateX(110%);
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .xystheis--inline .xystheis-stage[data-measured='true'] {
+      transition: none;
+    }
+
+    .xystheis-char {
+      transition-property: opacity;
+      transition-duration: 150ms;
+      transition-delay: 0ms !important;
+      filter: none !important;
+    }
+
+    .xystheis-greek .xystheis-char,
+    .xystheis-en .xystheis-char,
+    .xystheis:is(:hover, :focus-visible, [data-scratched='true']) .xystheis-greek .xystheis-char,
+    .xystheis:is(:hover, :focus-visible, [data-scratched='true']) .xystheis-en .xystheis-char {
+      transform: none;
+    }
+
+    .xystheis-slash {
+      display: none;
+    }
+  }
+</style>

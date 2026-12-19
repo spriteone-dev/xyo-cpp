@@ -17,13 +17,13 @@ ScratchBench `algo_sort` は、100個の疑似乱数をバブルソートする�
 
 独立したScratchBenchの`algo_sort.sb3`を使用。**同一の固定バイナリ**を使い、環境変数だけを変更し、CPU 12に固定して、OFF/ONをランダム順に16ペア実行した。ScratchBenchが出力した`ops_per_ms`比のペア中央値。起動／JITコンパイル時間を含まないベンチマーク内部の数値。チェックサムはON/OFF一致。
 
-| ケース | ON/OFF ops/ms（中央値） | 備考 |
-|---|---:|---|
-| `algo_sort` | **1.0671倍** | 16ペアすべて改善、checksum `150504` |
-| `math_compare` | 1.0065倍 | ほぼ同等 |
-| `math_strcompare` | 1.0021倍 | ほぼ同等 |
-| `list_read` | 0.9867倍 | 少量の計測変動、比較経路を使用しない |
-| `algo_matmul` | 0.9934倍 | ほぼ同等 |
+| ケース            | ON/OFF ops/ms（中央値） | 備考                                 |
+| ----------------- | ----------------------: | ------------------------------------ |
+| `algo_sort`       |            **1.0671倍** | 16ペアすべて改善、checksum `150504`  |
+| `math_compare`    |                1.0065倍 | ほぼ同等                             |
+| `math_strcompare` |                1.0021倍 | ほぼ同等                             |
+| `list_read`       |                0.9867倍 | 少量の計測変動、比較経路を使用しない |
+| `algo_matmul`     |                0.9934倍 | ほぼ同等                             |
 
 元データ: `build/algo-sort-eval/paired.json`。再現:
 

@@ -33,11 +33,10 @@
 
 既存の `xyo-tests`、`xyo-jit-repeat-ssa`、`xyo-jit-osr`、`xyo-wasm-binaryen-backend` を回帰テストとして使用する。
 
-
 ## Backend-neutral node effects (2026-11-07)
 
-`src/ir/scratch_effect.hpp` adds a backend-neutral *annotated execution
-graph* on top of the lossless Source IR snapshot. Every node retains its
+`src/ir/scratch_effect.hpp` adds a backend-neutral _annotated execution
+graph_ on top of the lossless Source IR snapshot. Every node retains its
 opcode, branch/next edge, ordered Scratch operands (active reporter and
 shadow fallback), scalar/list IDs and a conservative local effect mask:
 
@@ -66,7 +65,6 @@ and effect barrier for subsequent lowering work.
 The shared-node smoke tests check variable writes, numeric arithmetic,
 shadow fallback, opaque side effects, subtree effect unions and the
 existing real-SB3 corpus.
-
 
 ## Strict exact-integer executable Scratch kernel (2026-11-07)
 
@@ -105,7 +103,6 @@ Next stages: conservatively widen numeric value types from i64 to
 guarded f64 and tagged `Value`, add actual Scratch variable slot bindings
 and safe GC/Deopt contracts, then build region-based CFG with conditional
 branches and yield barriers before switching the production JIT over.
-
 
 ## f64 / NaN-boxed slots and guarded live Variable ABI (2026-11-07)
 
@@ -160,7 +157,6 @@ production JIT continuation. Until a scheduler-aware region boundary,
 deoptimization checkpoint and GC-root lifetime contract are wired in,
 this subset must not silently replace normal per-block Scratch execution.
 
-
 ## 共通CFGへの限定的な repeat Lowering（2026-11-07）
 
 `lowerNumericF64Script()` は、検証専用の明示オプション
@@ -191,7 +187,6 @@ warpでも時間制限の監視が必要。この共通CFGには正確なyield/r
 LLVM `lli` とNode WASMの差分テストでは、0回・3回、分岐あり、
 入れ子ループ、無効な回数・過大な作業量の拒否を確認している。
 LLVM O2 / wasm-opt O2 を適用した後も結果を比較する。
-
 
 ## 共通CFGの停止・再開ABI（2026-11-07）
 
@@ -230,7 +225,6 @@ LLVM O2 / wasm-opt O2と照合する。
 この変更は独立した共通CFGとホスト呼出し口の実行検証であり、
 既存の本番LLVM JITやWASM HotSpotはまだ置き換えていない。
 
-
 ## 実Thread / Sequencerへの明示登録経路（2026-11-07）
 
 `src/engine/numeric_thread.hpp` に `NumericThreadSession` と
@@ -267,7 +261,6 @@ LLVM O2 / wasm-opt O2と照合する。
 明示的なC++ APIである。一般的な手続き、複数ループ、
 動的count、任意位置のDeopt、実際のwarp手続きの継続復帰は
 まだ未対応。新しい機能をデフォルトで有効化しない。
-
 
 ## JitEngineからの共通CFG自動選択（試験的、2026-11-07）
 
@@ -306,7 +299,6 @@ LLVM O2 / wasm-opt O2と照合する。
 実用化にはスクリプト全体の可変型対応、複数ループと手続き、
 任意箇所のDeopt、warp手続き、性能測定が必要。
 
-
 ## 順次実行する複数repeatへの共通JIT拡張（2026-11-07）
 
 XYO_JIT_COMMON_CFG=1 の実験経路を、**最大16個のトップレベル・順次実行される静的回数repeat** に拡張した。
@@ -318,7 +310,6 @@ XYO_JIT_COMMON_CFG=1 の実験経路を、**最大16個のトップレベル・�
 - LLVM lliとNode WebAssemblyの差分テストで2つのループの各yieldとSSA値を照合し、LLVM O2 / Binaryen O2でも検証する。
 
 通常の実行はデフォルトOFF。対象は数値型のスクリプトのみであり、動的回数、手続き、任意位置のyieldや複雑なDeopt、一般Scratchとの完全互換はまだ提供しない。
-
 
 ## 数値共通CFGのyield管理高速化（2026-11-07）
 
@@ -336,12 +327,11 @@ cmake --build build-ir-nogpu --target xyo-numeric-continuation-overhead -j4
 ./build-ir-nogpu/tests/xyo-numeric-continuation-overhead 10000
 
 今回の実測例（同一マシン、各方式3回の最小ns/iteration）:
-  legacy : 670.7 ns / iteration
-  reused : 15.5 ns / iteration
-  43.4x
+legacy : 670.7 ns / iteration
+reused : 15.5 ns / iteration
+43.4x
 
 これはホスト側yield管理コストだけを分離した比較で、Scratch全体の処理速度やLLVM関数呼出し時間、Renderer/GC/scheduler込みの性能ではない。実行前後の公平なE2E比較は別途必要。
-
 
 ## 動的repeat回数 / Scratch Math.round 互換の共通CFG（2026-11-07）
 
@@ -383,7 +373,6 @@ repeatのTIMESに数値変数reporterまたは+,-,*,/の数値式を指定でき
 限定される。文字列変換、リスト、カスタムブロック等を含む
 Scratchの全仕様にはまだ対応していない。
 
-
 ## Target変数マップ世代管理と変数束縛キャッシュ（2026-11-07）
 
 共通Source IRの数値スクリプトで、従来ScratchNumericSlotsのrefreshとcommitが各スロットに対して毎回行っていたID検索を最適化した。
@@ -401,6 +390,7 @@ Scratchの全仕様にはまだ対応していない。
     ./build-ir-nogpu/tests/xyo-numeric-binding-cache 100000
 
 100,000スライス、各構成5回の最良値:
+
 - 1変数: 毎回ID検索10.7 ns/slice → 世代キャッシュ8.5 ns/slice（1.3倍）
 - 8変数: 毎回ID検索241.7 ns/slice → 世代キャッシュ24.1 ns/slice（10.0倍）
 - 32変数: 毎回ID検索1934.3 ns/slice → 世代キャッシュ85.7 ns/slice（22.6倍）

@@ -6,11 +6,11 @@ fixed configuration so the runtime does not branch on experiment flags.
 
 ## Factors and configurations
 
-| Bit | Factor | `OFF` | `ON` |
-|---|---|---|---|
-| A (bit 0) | Cons allocation | Cons and flat strings share the existing small-string slab pools. | Cons cells use a distinct pool domain, class-specific TLS caches and available lists. |
-| B (bit 1) | Dynamic join lowering | `operator_join` uses the generic tagged-value helper. | JIT checks both operands for string tags / the exact empty-string immediate, branches to a string-only helper, and preserves the generic tagged-value fallback. |
-| C (bit 2) | Optional profiling | Profiler code is present and gated by runtime enable checks. | Runtime profiler timers, counters and reporting are omitted from the relevant translation units at compile time. |
+| Bit       | Factor                | `OFF`                                                             | `ON`                                                                                                                                                            |
+| --------- | --------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A (bit 0) | Cons allocation       | Cons and flat strings share the existing small-string slab pools. | Cons cells use a distinct pool domain, class-specific TLS caches and available lists.                                                                           |
+| B (bit 1) | Dynamic join lowering | `operator_join` uses the generic tagged-value helper.             | JIT checks both operands for string tags / the exact empty-string immediate, branches to a string-only helper, and preserves the generic tagged-value fallback. |
+| C (bit 2) | Optional profiling    | Profiler code is present and gated by runtime enable checks.      | Runtime profiler timers, counters and reporting are omitted from the relevant translation units at compile time.                                                |
 
 Variants are named `V0` through `V7` in bit order. The allocator’s mark/sweep
 reclaimer remains one physical pass: while flat strings and cons cells share slabs,
@@ -82,18 +82,18 @@ per-workload analysis (bootstrap seed 918273) is in
 Ratios below are **ON/OFF duration ratios**: below 1 favors enabling the factor.
 Per-workload intervals resample the 15 complete blocks for that workload.
 
-| Workload | A: dedicated cons pool | B: specialized join | C: profiler compiled out |
-|---|---:|---:|---:|
-| `join` | 1.121 [1.082, 1.166] | 0.967 [0.908, 1.035] | 0.938 [0.898, 0.977] |
-| `join_number` | 1.101 [1.071, 1.134] | 1.016 [0.984, 1.047] | 0.891 [0.872, 0.908] |
-| `join_observe` | 0.987 [0.949, 1.020] | 0.990 [0.967, 1.014] | 0.994 [0.960, 1.033] |
-| `join_observe_last` | 1.019 [0.989, 1.053] | 0.964 [0.932, 0.995] | 0.864 [0.825, 0.899] |
-| `short_join` | 1.003 [1.000, 1.009] | 1.003 [1.000, 1.009] | 1.003 [1.000, 1.009] |
-| `short_dynamic` | 1.007 [0.991, 1.022] | 1.022 [1.008, 1.039] | 0.963 [0.951, 0.975] |
-| `prefix_fraction` | 1.001 [0.993, 1.008] | 0.997 [0.985, 1.010] | 0.986 [0.980, 0.994] |
-| `cast` | 1.006 [0.998, 1.013] | 0.993 [0.983, 1.001] | 0.993 [0.982, 1.003] |
-| `letter` | 0.993 [0.985, 1.001] | 1.064 [1.050, 1.079] | 0.829 [0.818, 0.840] |
-| `contains` | 1.000 [0.998, 1.002] | 0.995 [0.993, 0.997] | 1.000 [0.999, 1.002] |
+| Workload            | A: dedicated cons pool |  B: specialized join | C: profiler compiled out |
+| ------------------- | ---------------------: | -------------------: | -----------------------: |
+| `join`              |   1.121 [1.082, 1.166] | 0.967 [0.908, 1.035] |     0.938 [0.898, 0.977] |
+| `join_number`       |   1.101 [1.071, 1.134] | 1.016 [0.984, 1.047] |     0.891 [0.872, 0.908] |
+| `join_observe`      |   0.987 [0.949, 1.020] | 0.990 [0.967, 1.014] |     0.994 [0.960, 1.033] |
+| `join_observe_last` |   1.019 [0.989, 1.053] | 0.964 [0.932, 0.995] |     0.864 [0.825, 0.899] |
+| `short_join`        |   1.003 [1.000, 1.009] | 1.003 [1.000, 1.009] |     1.003 [1.000, 1.009] |
+| `short_dynamic`     |   1.007 [0.991, 1.022] | 1.022 [1.008, 1.039] |     0.963 [0.951, 0.975] |
+| `prefix_fraction`   |   1.001 [0.993, 1.008] | 0.997 [0.985, 1.010] |     0.986 [0.980, 0.994] |
+| `cast`              |   1.006 [0.998, 1.013] | 0.993 [0.983, 1.001] |     0.993 [0.982, 1.003] |
+| `letter`            |   0.993 [0.985, 1.001] | 1.064 [1.050, 1.079] |     0.829 [0.818, 0.840] |
+| `contains`          |   1.000 [0.998, 1.002] | 0.995 [0.993, 0.997] |     1.000 [0.999, 1.002] |
 
 Equal-weighting the ten workload kinds (geometric mean; not a real-world duration
 mix) gives main-effect ratios A **1.0228 [1.0157, 1.0299]**, B **1.0007

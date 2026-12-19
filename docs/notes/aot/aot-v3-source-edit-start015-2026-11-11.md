@@ -7,7 +7,7 @@ descriptors, parallel worker prewarm and an optional fast metadata reader.
 This checkpoint addresses editor changes **after** loading an AOT object.
 
 Previously, an unresolved descriptor would resolve its block identifier from
-the *current* Blocks cache even after the source changed. Already resolved
+the _current_ Blocks cache even after the source changed. Already resolved
 descriptors retained pointers to previous cache generations. Both cases
 could run stale native instructions, and a missing block could yield a null
 BlockCached* to a generated compatibility helper that assumes non-null.
@@ -46,7 +46,7 @@ CompiledScript and each lazy BlockCached descriptor.
 - The low-level xyo_rt_aot_cached() now requires a mandatory source revision;
   even previously resolved entries return nullptr if that source revision
   is stale or missing. The scheduler must reject stale generated code
-  *before* a null resolver result could flow into a native compat caller.
+  _before_ a null resolver result could flow into a native compat caller.
 
 The guard is v3-specific. Existing v1/v2 AOT formats and their semantics
 were not redefined. Default AOT remains v2; v3 stays explicitly opt-in.

@@ -64,17 +64,18 @@ structural generation検査後の1スケジューラslice内に限り使用す�
 スイート呼び出しを除外。同一実行ファイル、CPU16固定、eager LLVM JIT、
 8組交互測定。数値はスループット（大きいほど良い）。
 
-| 条件 | 変数 | 中央値 | ペア幾何平均速度比 |
-|---|---|---:|---:|
-| Mega受信側統合・従来ヘルパー | `DIRECT_SCALAR=0` | 804.6185 | 基準 |
-| Mega受信側統合・LLVM直接更新 | `DIRECT_SCALAR=1` | 885.3075 | **1.0988x** |
-| 通常JIT | `MEGA_BCAST_RECEIVERS=0` | 857.9335 | 基準 |
-| Mega受信側統合＋LLVM直接更新 | `MEGA_BCAST_RECEIVERS=1` | 890.4515 | **1.0365x** |
+| 条件                         | 変数                     |   中央値 | ペア幾何平均速度比 |
+| ---------------------------- | ------------------------ | -------: | -----------------: |
+| Mega受信側統合・従来ヘルパー | `DIRECT_SCALAR=0`        | 804.6185 |               基準 |
+| Mega受信側統合・LLVM直接更新 | `DIRECT_SCALAR=1`        | 885.3075 |        **1.0988x** |
+| 通常JIT                      | `MEGA_BCAST_RECEIVERS=0` | 857.9335 |               基準 |
+| Mega受信側統合＋LLVM直接更新 | `MEGA_BCAST_RECEIVERS=1` | 890.4515 |        **1.0365x** |
 
 ONが勝ったペアはそれぞれ4/4、8/8。なお比較対象ごとに
 実行した組数が違い、中央値を横断して一意の速度比にしていない。
 
 測定データ:
+
 - `build-scheduler-rewrite-20261111/mega-direct/sched-fanwait-direct-ab/results.json`
 - `build-scheduler-rewrite-20261111/mega-direct/sched-fanwait-normal-ab/results.json`
 

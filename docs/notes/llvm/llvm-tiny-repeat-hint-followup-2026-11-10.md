@@ -36,15 +36,15 @@ Same xyo-cpp native binary, i7-12700 CPU8 affinity, eight interleaved
 triples cycling `0→2→1` / `1→2→0`. ScratchBench-derived projects, checked
 identical final checksums within each triple. Geometric mean of pair ratios:
 
-| Workload | mode 1 vs OFF | new mode 2 vs OFF | mode 2 wins |
-|---|---:|---:|---:|
-| app_life | 1.0756× | **1.1045×** | 8/8 |
-| algo_primes | 1.0410× | **1.0337×** | 6/8 |
-| math_mandel | 1.0082× | **1.0140×** | 6/8 |
-| algo_sieve | 0.9908× | 1.0021× | 5/8 |
-| app_ast | 0.9883× | 0.9920× | 4/8 |
-| list_append | 1.0085× | 0.9902× | 5/8 |
-| app_raycast | 1.0126× | **0.9739×** | 2/8 |
+| Workload    | mode 1 vs OFF | new mode 2 vs OFF | mode 2 wins |
+| ----------- | ------------: | ----------------: | ----------: |
+| app_life    |       1.0756× |       **1.1045×** |         8/8 |
+| algo_primes |       1.0410× |       **1.0337×** |         6/8 |
+| math_mandel |       1.0082× |       **1.0140×** |         6/8 |
+| algo_sieve  |       0.9908× |           1.0021× |         5/8 |
+| app_ast     |       0.9883× |           0.9920× |         4/8 |
+| list_append |       1.0085× |           0.9902× |         5/8 |
+| app_raycast |       1.0126× |       **0.9739×** |         2/8 |
 
 The full raw results are at `build/multi-bench-20261110/tiny-loop-hint/ab.json`
 and reprocessed summary at `summary.json`.

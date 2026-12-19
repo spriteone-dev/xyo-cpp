@@ -42,7 +42,7 @@ Variable* argument maps to the registered waiting Thread.
 This is still NOT complete write coverage: specialized transient
 string paths, other direct variable-address writes, AOT/WASM compiled
 writes and arbitrary host mutations require further audit. The
-registry remains opt-in, only records wakeup *candidates*, and does
+registry remains opt-in, only records wakeup _candidates_, and does
 not yet control Ready Queue membership or guarantee exact write
 ordering under concurrent native workers.
 

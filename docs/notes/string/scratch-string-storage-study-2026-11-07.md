@@ -28,16 +28,16 @@ Syntactic self-append (`s = join(s, x)`) is found in
 189 places.
 Selected opcode counts:
 
-| Opcode | Static count |
-|---|---:|
-| `operator_join` | 1346 |
-| `operator_letter_of` | 411 |
-| `operator_contains` | 252 |
-| `operator_length` | 157 |
-| `operator_equals` | 5369 |
-| `operator_lt` | 3061 |
-| `operator_gt` | 1715 |
-| `data_listcontents` | 0 |
+| Opcode               | Static count |
+| -------------------- | -----------: |
+| `operator_join`      |         1346 |
+| `operator_letter_of` |          411 |
+| `operator_contains`  |          252 |
+| `operator_length`    |          157 |
+| `operator_equals`    |         5369 |
+| `operator_lt`        |         3061 |
+| `operator_gt`        |         1715 |
+| `data_listcontents`  |            0 |
 
 These counts alone do not measure runtime hotness, and `operator_equals`
 may compare numbers, not just strings.
@@ -57,36 +57,37 @@ not be treated as significant.
 
 ### Raw storage policy (XYO_JIT_TRANSIENT_STRINGS=0)
 
-| Workload | Rope | Flat | Append-log |
-|---|---:|---:|---:|
-| 自己追記（読み取りなし） | 3 | 34 | 11 |
-| 自己追記＋先頭文字 | 9 | 34 | 13 |
-| 自己追記＋末尾文字 | 5 | 35 | 14 |
-| 自己追記＋contains | 13 | 12 | 16 |
-| 旧文字列から分岐 | 6 | 57 | 283 |
-| 連結で構築後の位置アクセス | 7 | 6 | 7 |
-| 数字の文字列追記 | 3 | 36 | 11 |
-| 短い文字列の動的連結 | 14 | 13 | 15 |
-| リスト内容の文字列化 | 4 | 4 | 4 |
+| Workload                   | Rope | Flat | Append-log |
+| -------------------------- | ---: | ---: | ---------: |
+| 自己追記（読み取りなし）   |    3 |   34 |         11 |
+| 自己追記＋先頭文字         |    9 |   34 |         13 |
+| 自己追記＋末尾文字         |    5 |   35 |         14 |
+| 自己追記＋contains         |   13 |   12 |         16 |
+| 旧文字列から分岐           |    6 |   57 |        283 |
+| 連結で構築後の位置アクセス |    7 |    6 |          7 |
+| 数字の文字列追記           |    3 |   36 |         11 |
+| 短い文字列の動的連結       |   14 |   13 |         15 |
+| リスト内容の文字列化       |    4 |    4 |          4 |
 
 ### Realistic JIT policy (XYO_JIT_TRANSIENT_STRINGS=1)
 
-| Workload | Rope | Flat | Append-log |
-|---|---:|---:|---:|
-| 自己追記（読み取りなし） | 1 | 37 | 1 |
-| 自己追記＋先頭文字 | 10 | 36 | 14 |
-| 自己追記＋末尾文字 | 5 | 37 | 13 |
-| 自己追記＋contains | 13 | 13 | 16 |
-| 旧文字列から分岐 | 6 | 61 | 289 |
-| 連結で構築後の位置アクセス | 6 | 6 | 6 |
-| 数字の文字列追記 | 1 | 35 | 1 |
-| 短い文字列の動的連結 | 14 | 13 | 14 |
-| リスト内容の文字列化 | 4 | 4 | 4 |
+| Workload                   | Rope | Flat | Append-log |
+| -------------------------- | ---: | ---: | ---------: |
+| 自己追記（読み取りなし）   |    1 |   37 |          1 |
+| 自己追記＋先頭文字         |   10 |   36 |         14 |
+| 自己追記＋末尾文字         |    5 |   37 |         13 |
+| 自己追記＋contains         |   13 |   13 |         16 |
+| 旧文字列から分岐           |    6 |   61 |        289 |
+| 連結で構築後の位置アクセス |    6 |    6 |          6 |
+| 数字の文字列追記           |    1 |   35 |          1 |
+| 短い文字列の動的連結       |   14 |   13 |         14 |
+| リスト内容の文字列化       |    4 |    4 |          4 |
 
 Key observations:
+
 - Global Rope is consistently competitive and usually fastest here.
 - Flat copies every growing prefix; very poor at incremental building.
-  It is competitive on repeated `contains` and on *already-flat* inputs.
+  It is competitive on repeated `contains` and on _already-flat_ inputs.
 - Global append-log supports sequential append but introduces a mutex/
   segmented lookup per join/read. More importantly, appending to two
   branches of the same immutable prefix forces a fork and copy; the
@@ -107,24 +108,25 @@ Key observations:
 
 ## Architectural candidates (not experimentally measured)
 
-| Candidate | Why it may help | Why not to adopt blindly | Priority |
-|---|---|---|---|
-| Existing Rope + JIT transient builder | Persistent snapshots; O(1) composition; proven self-append optimization | Very deep paths / flatten-on-observation | **Keep as default** |
-| 8-bit Latin-1/ASCII leaves + 16-bit UTF-16 leaves | Reduces leaf memory and bandwidth for mostly-ASCII text; cheap short numeric strings | Requires safe lazy UTF-16 materialization and GC/JIT ABI audit | **High: prototype** |
-| Small-string immediate / interning | Avoids many GC objects for short generated strings | NaN-box payload/ABI and intern table GC/concurrency concerns | High: measure first |
-| Balanced/chunked Rope | Depth-limited indexing and better random reads after repeated append | More balancing overhead on join; no Scratch substring/splice block | Medium: benchmark |
-| Finger tree / RRB tree | Efficient end operations + persistence + random access | Scratch lacks common middle insertion/split operation; pointer overhead | Low |
-| Charguéraud–Pottier transient sequences (2026) | Supports both immutable and mutable access with shared chunks | O(K log_K n) indexed access, complex, and no need for general split | Research-only |
-| Global append-log | Fast pure single-owner append | O(length) fork fallback, synchronization, poor persistence | **Do not default** |
+| Candidate                                         | Why it may help                                                                      | Why not to adopt blindly                                                | Priority            |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | ------------------- |
+| Existing Rope + JIT transient builder             | Persistent snapshots; O(1) composition; proven self-append optimization              | Very deep paths / flatten-on-observation                                | **Keep as default** |
+| 8-bit Latin-1/ASCII leaves + 16-bit UTF-16 leaves | Reduces leaf memory and bandwidth for mostly-ASCII text; cheap short numeric strings | Requires safe lazy UTF-16 materialization and GC/JIT ABI audit          | **High: prototype** |
+| Small-string immediate / interning                | Avoids many GC objects for short generated strings                                   | NaN-box payload/ABI and intern table GC/concurrency concerns            | High: measure first |
+| Balanced/chunked Rope                             | Depth-limited indexing and better random reads after repeated append                 | More balancing overhead on join; no Scratch substring/splice block      | Medium: benchmark   |
+| Finger tree / RRB tree                            | Efficient end operations + persistence + random access                               | Scratch lacks common middle insertion/split operation; pointer overhead | Low                 |
+| Charguéraud–Pottier transient sequences (2026)    | Supports both immutable and mutable access with shared chunks                        | O(K log_K n) indexed access, complex, and no need for general split     | Research-only       |
+| Global append-log                                 | Fast pure single-owner append                                                        | O(length) fork fallback, synchronization, poor persistence              | **Do not default**  |
 
 Research pointers:
+
 - V8 string representations: <https://chromium.googlesource.com/v8/v8/+/refs/heads/main/docs/objects/strings.md>
-- Boehm et al., *Ropes: An Alternative to Strings* (1995),
+- Boehm et al., _Ropes: An Alternative to Strings_ (1995),
   <https://doi.org/10.1002/spe.4380251203>
-- Hinze & Paterson, *Finger Trees* (2006),
+- Hinze & Paterson, _Finger Trees_ (2006),
   <https://doi.org/10.1017/S0956796805005769>
-- Charguéraud & Pottier, *A Catenable, Splittable, Transient Sequence Data
-  Structure* (ICFP 2026), <https://doi.org/10.1145/3828706>
+- Charguéraud & Pottier, _A Catenable, Splittable, Transient Sequence Data
+  Structure_ (ICFP 2026), <https://doi.org/10.1145/3828706>
 
 ## Reproduction
 
@@ -145,7 +147,7 @@ raw per-process timings in its `results.json`.
 
 ## Next experiments
 
-1. Add an optional instrumentation mode to log *executed* string op counts
+1. Add an optional instrumentation mode to log _executed_ string op counts
    and join input/output length histograms for representative real projects;
    current static counts are not dynamic profiles.
 2. Prototype one-byte immutable leaves with a fallback UTF-16 view (without
@@ -156,4 +158,3 @@ raw per-process timings in its `results.json`.
 4. Profile real ScratchBench text workloads alongside these synthetic
    controlled SB3 microbenchmarks. Avoid treating a single synthetic benchmark
    as an overall performance winner.
-

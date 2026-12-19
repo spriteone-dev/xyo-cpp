@@ -109,16 +109,16 @@ node tools/web-aot/test-svg-browser.cjs .xyo-web-aot/svg-demo --http-origin
 
 **入力の固定 50 MiB 制限を撤廃しました。** 出力・ZIP 展開量・JSON・件数・AOT バンドルの旧固定上限も、任意の運用ポリシーへ移しました。既定の `0` はアプリケーションによる上限なしです。
 
-| 環境変数 | 既定値 | 任意に制限する対象 |
-| --- | ---: | --- |
-| `XYO_WEB_AOT_MAX_INPUT_BYTES` | 0 | 圧縮 SB3 のサイズ |
-| `XYO_WEB_AOT_MAX_EXPANDED_BYTES` | 0 | ZIP 内の展開サイズ合計 |
-| `XYO_WEB_AOT_MAX_ZIP_ENTRIES` | 0 | ZIP エントリ数 |
-| `XYO_WEB_AOT_MAX_PROJECT_JSON_BYTES` | 0 | プロジェクト JSON のサイズ |
-| `XYO_WEB_AOT_MAX_TARGETS` | 0 | ターゲット数 |
-| `XYO_WEB_AOT_MAX_BUNDLE_BYTES` | 0 | AOT コンテナのサイズ |
-| `XYO_WEB_AOT_MAX_OUTPUT_BYTES` | 0 | 出力合計サイズ（Lambda は ZIP サイズも検査） |
-| `XYO_WEB_AOT_MAX_OUTPUT_FILES` | 0 | 出力ファイル数 |
+| 環境変数                             | 既定値 | 任意に制限する対象                           |
+| ------------------------------------ | -----: | -------------------------------------------- |
+| `XYO_WEB_AOT_MAX_INPUT_BYTES`        |      0 | 圧縮 SB3 のサイズ                            |
+| `XYO_WEB_AOT_MAX_EXPANDED_BYTES`     |      0 | ZIP 内の展開サイズ合計                       |
+| `XYO_WEB_AOT_MAX_ZIP_ENTRIES`        |      0 | ZIP エントリ数                               |
+| `XYO_WEB_AOT_MAX_PROJECT_JSON_BYTES` |      0 | プロジェクト JSON のサイズ                   |
+| `XYO_WEB_AOT_MAX_TARGETS`            |      0 | ターゲット数                                 |
+| `XYO_WEB_AOT_MAX_BUNDLE_BYTES`       |      0 | AOT コンテナのサイズ                         |
+| `XYO_WEB_AOT_MAX_OUTPUT_BYTES`       |      0 | 出力合計サイズ（Lambda は ZIP サイズも検査） |
+| `XYO_WEB_AOT_MAX_OUTPUT_FILES`       |      0 | 出力ファイル数                               |
 
 正の値を設定した場合だけ上限を適用します。任意設定例:
 

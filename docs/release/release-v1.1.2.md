@@ -24,12 +24,12 @@ v1.1.1の安定したリリースコミット上に、Scratchの意味論を維�
 
 ## ベンチマーク（ローカル）
 
-| ScratchBench | 最適化なし | あり | 比率 |
-|---|---:|---:|---:|
-| math_strcompare（SIMD等値比較） | 31,748 ops/ms | 41,358 ops/ms | **1.303倍** |
-| app_life（数値文字列キャッシュ比較） | 13,463 ops/ms | 14,020 ops/ms | **1.041倍** |
-| app_brainfuck（SIMD経路を限定した状態） | 134,382 ops/ms | 134,704 ops/ms | 1.002倍 |
-| algo_sort（同上） | 356,925 ops/ms | 356,605 ops/ms | 0.999倍 |
+| ScratchBench                            |     最適化なし |           あり |        比率 |
+| --------------------------------------- | -------------: | -------------: | ----------: |
+| math_strcompare（SIMD等値比較）         |  31,748 ops/ms |  41,358 ops/ms | **1.303倍** |
+| app_life（数値文字列キャッシュ比較）    |  13,463 ops/ms |  14,020 ops/ms | **1.041倍** |
+| app_brainfuck（SIMD経路を限定した状態） | 134,382 ops/ms | 134,704 ops/ms |     1.002倍 |
+| algo_sort（同上）                       | 356,925 ops/ms | 356,605 ops/ms |     0.999倍 |
 
 測定方法とサンプルは `../notes/jit/jit-vectorized-string-equality-2026-11-06.md`、
 `../notes/jit/jit-app-life-equality-2026-11-06.md` を参照。

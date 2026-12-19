@@ -20,7 +20,7 @@ workload in the algo bench matrix. Legacy is reachable only via
 - **numericOnly elision (`numguard`)**: replace/add/insert fast paths
   skip the `SList::numericOnly` read-modify-write when `numFacts` proves
   the written value is numeric (`box.f`/`from_num` of a non-NaN f64).
-  `micro_write` 73 → **44 ms** — now *faster* than legacy (59 ms).
+  `micro_write` 73 → **44 ms** — now _faster_ than legacy (59 ms).
 - **const-int mod fast path (`mod.c32`)**: `a mod c` with a positive i32
   constant divisor uses `fptosi→srem` (`and` for powers of two) when `a`
   is a proven i32 integer, with `copysign` preserving Scratch's -0.0

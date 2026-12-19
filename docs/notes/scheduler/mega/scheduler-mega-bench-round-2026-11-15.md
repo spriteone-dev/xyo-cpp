@@ -102,11 +102,11 @@ CPU 16 pinned, same frozen Release binary and same generated .sb3,
 Every run checks correct final `b_round`, post-until snapshots,
 numeric suffix and nonnegative accounting totals.
 
-| Metric | Normal native Fiber | New Mega |
-| --- | ---: | ---: |
-| Median receptions/process-ms | 304.517 | 277.195 |
-| Pairwise geometric mean score ratio | — | **0.90342×** |
-| Mega wins | — | **0/16** |
+| Metric                              | Normal native Fiber |     New Mega |
+| ----------------------------------- | ------------------: | -----------: |
+| Median receptions/process-ms        |             304.517 |      277.195 |
+| Pairwise geometric mean score ratio |                   — | **0.90342×** |
+| Mega wins                           |                   — |     **0/16** |
 
 Because work is **time-bounded and the number of receptions varies**,
 this is exploratory and does not establish a fixed-work throughput
@@ -134,10 +134,10 @@ All changes remain uncommitted. Other agents' work is preserved.
 
 All compiled against the final hardened AST-proof implementation.
 
-| Configuration | Scheduler | E2E | Exit |
-| --- | ---: | ---: | ---: |
-| `XYO_JIT_MEGA_UNTIL_BENCH_ROUND=1` | **815/815 PASS** | **99/99 PASS** | 0 |
-| `XYO_JIT_MEGA_UNTIL_BENCH_ROUND=0` | **815/815 PASS** | **99/99 PASS** | 0 |
+| Configuration                      |        Scheduler |            E2E | Exit |
+| ---------------------------------- | ---------------: | -------------: | ---: |
+| `XYO_JIT_MEGA_UNTIL_BENCH_ROUND=1` | **815/815 PASS** | **99/99 PASS** |    0 |
+| `XYO_JIT_MEGA_UNTIL_BENCH_ROUND=0` | **815/815 PASS** | **99/99 PASS** |    0 |
 
 Focused original-SB3 source/effects test: **69/69 PASS**.
 Native Fiber and RT001 GC smoke: **3/3 PASS**.
@@ -150,6 +150,7 @@ This is intentionally different from the grafted original-procedure
 fixture, which **does** prove and execute the bench_round LLVM path.
 
 Files:
+
 - `build-scheduler-rewrite-20261111/mega-bench-round-20261115/full-1.out`
 - `build-scheduler-rewrite-20261111/mega-bench-round-20261115/full-0.out`
 - `build-scheduler-rewrite-20261111/mega-bench-round-20261115/source-parity.log`

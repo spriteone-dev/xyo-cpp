@@ -1,7 +1,7 @@
 {
   "name": "xyo-web",
-  "private": true,
   "version": "0.0.1",
+  "private": true,
   "type": "module",
   "scripts": {
     "dev": "node scripts/sync-docs.mjs && astro dev",
@@ -13,6 +13,7 @@
     "@astrojs/starlight": "^0.43.3",
     "@tailwindcss/vite": "^4.3.3",
     "@xyo-cpp/browser-llvm-jit": "workspace:*",
+    "@xyo/render": "workspace:*",
     "astro": "^7.3.5",
     "tailwindcss": "^4.3.3",
     "vite-plus": "^1.0.0"

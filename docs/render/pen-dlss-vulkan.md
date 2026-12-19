@@ -118,18 +118,18 @@ Override with `XYO_DLSS_COST_MEAN` and `XYO_DLSS_COST_FRACTION`
 By default the cost is read after the existing end-of-frame GPU fence,
 and DLSS history is reset on the **next** frame if tracking failed.
 `XYO_DLSS_SCENE_CUT_SYNC=1` adds an optical-flow fence wait, permitting
-a decision on the *current* frame before NGX evaluation. It trades
+a decision on the _current_ frame before NGX evaluation. It trades
 extra CPU/GPU synchronization for fewer ghosting artifacts at scene cuts.
 
 Synthetic RTX 3070 measurements:
 
-| Frame transition | Mean cost | Fraction cost >=8 | Rejected? |
-|---|---:|---:|---|
-| 6px horizontal translation | 0.19 | 1.5% | No |
-| 24px translation | 0.48 | 5.0% | No |
-| 48px translation | 0.88 | 10.0% | No |
-| 96px translation (tracking failure) | 11.07 | 86.1% | Yes |
-| Uncorrelated frame | 13.75 | 100% | Yes |
+| Frame transition                    | Mean cost | Fraction cost >=8 | Rejected? |
+| ----------------------------------- | --------: | ----------------: | --------- |
+| 6px horizontal translation          |      0.19 |              1.5% | No        |
+| 24px translation                    |      0.48 |              5.0% | No        |
+| 48px translation                    |      0.88 |             10.0% | No        |
+| 96px translation (tracking failure) |     11.07 |             86.1% | Yes       |
+| Uncorrelated frame                  |     13.75 |              100% | Yes       |
 
 SDL/NGX end-to-end tests with immediate classification detected 10/10
 uncorrelated frames after warm-up, and did not misclassify any of the
@@ -253,14 +253,13 @@ recommended preset for Performance and was about 7% faster than K
 in this short synthetic test; measure the visual result on actual
 projects before selecting a permanent default.
 
-
 With K at the same output size, 180-frame sample tests measured:
 
-| Mode | NGX GPU average | Total test average |
-|---|---:|---:|
-| Quality | 0.987 ms | 1.363 ms/frame |
-| Balanced | 0.917 ms | 1.386 ms/frame |
-| Performance | 0.928 ms | 1.299 ms/frame |
+| Mode        | NGX GPU average | Total test average |
+| ----------- | --------------: | -----------------: |
+| Quality     |        0.987 ms |     1.363 ms/frame |
+| Balanced    |        0.917 ms |     1.386 ms/frame |
+| Performance |        0.928 ms |     1.299 ms/frame |
 
 These numbers are not direct game FPS measurements. They include different
 setup conditions, and the total test average includes input updates and
@@ -288,18 +287,18 @@ A deterministic 45-frame run of `debug/projects/3D2.sb3` displayed its
 **obj importer instruction page** (static text), not the 3D game scene.
 The GUI was 960×720, with the stage rendered at 480×360 for the four
 upscale variants. The native-resolution (`XYO_RENDER_SCALE=1`) image
-was used as a pixel-error reference. This is a text/UI comparison, *not*
+was used as a pixel-error reference. This is a text/UI comparison, _not_
 a temporal ghosting or motion-quality benchmark.
 
-| Rendering mode | Mean draw ms (frames 3–45) | PSNR vs native |
-|---|---:|---:|
-| Legacy OpenGL upscale | 0.447 | 15.628 dB |
-| NVIDIA NGX DLSS M/Performance, no Optical Flow | 0.588 | 15.680 dB |
-| DLSS M/Performance + Optical Flow + history | 1.700 | 15.739 dB |
-| DLSS + Optical Flow + history + local cost mask | 1.546 | 15.745 dB |
+| Rendering mode                                  | Mean draw ms (frames 3–45) | PSNR vs native |
+| ----------------------------------------------- | -------------------------: | -------------: |
+| Legacy OpenGL upscale                           |                      0.447 |      15.628 dB |
+| NVIDIA NGX DLSS M/Performance, no Optical Flow  |                      0.588 |      15.680 dB |
+| DLSS M/Performance + Optical Flow + history     |                      1.700 |      15.739 dB |
+| DLSS + Optical Flow + history + local cost mask |                      1.546 |      15.745 dB |
 
 The first two frames are excluded to reduce initialization distortion.
-Values are from *one* short run, without confidence intervals. The
+Values are from _one_ short run, without confidence intervals. The
 DLSS/local-mask PSNR differences are small, and the rasterization
 scale changes how fonts are drawn. They do **not** establish that DLSS
 or cost masking looks better in moving scenes. The underlying Scratch
@@ -311,12 +310,12 @@ The test samples the trailing 6-pixel strip left behind by its motion
 (7,560 sampled pixels over 30 frames) and measures excess red above
 the expected background. This is not a full perceptual quality metric.
 
-| Moving rectangle mode | Mean residual red, 0–255 |
-|---|---:|
-| DLSS spatial, Optical Flow off | 0.000 |
-| DLSS + Optical Flow, history off | 0.000 |
-| DLSS + Optical Flow + temporal history | 0.007 |
-| DLSS + Optical Flow + history + cost mask | 0.007 |
+| Moving rectangle mode                     | Mean residual red, 0–255 |
+| ----------------------------------------- | -----------------------: |
+| DLSS spatial, Optical Flow off            |                    0.000 |
+| DLSS + Optical Flow, history off          |                    0.000 |
+| DLSS + Optical Flow + temporal history    |                    0.007 |
+| DLSS + Optical Flow + history + cost mask |                    0.007 |
 
 Neither the temporal mode nor the local cost mask showed a material
 improvement on this opaque shape. Alpha blending, depth discontinuities,
@@ -367,11 +366,11 @@ foreground occluder, advancing 6 input pixels per frame. After 90 frames,
 the residual red channel in the trailing-background strip, on a 0–255
 scale, was:
 
-| Configuration | Mean residual red |
-|---|---:|
-| DLSS + Optical Flow + temporal history | 0.037 |
-| Same with per-frame alpha-safe history reset | 0.008 |
-| DLSS without temporal history | 0.008 |
+| Configuration                                | Mean residual red |
+| -------------------------------------------- | ----------------: |
+| DLSS + Optical Flow + temporal history       |             0.037 |
+| Same with per-frame alpha-safe history reset |             0.008 |
+| DLSS without temporal history                |             0.008 |
 
 Three independent runs returned the same displayed scores. This is
 about 78% less trailing red on this **synthetic** scene, not a general
@@ -392,16 +391,16 @@ also missing. The alpha-safe flag remains OFF by default.
 
 GPU-verified synthetic Scratch projects, with no ghost effects:
 
-| Costume/state | Temporal reset | Test |
-|---|---|---|
-| PNG alpha 255 | No | PASS |
-| PNG interior alpha 128 | Yes | PASS |
-| Opaque PNG with 1px antialiased alpha border | No | PASS |
-| PNG alpha 128 entirely outside stage | No | PASS |
-| Opaque SVG | No | PASS |
-| SVG fill-opacity=0.5 | Yes | PASS |
-| Opaque SVG circle with antialiased edge | No | PASS |
-| SVG alpha 128 with sprite hidden | No | PASS |
+| Costume/state                                | Temporal reset | Test |
+| -------------------------------------------- | -------------- | ---- |
+| PNG alpha 255                                | No             | PASS |
+| PNG interior alpha 128                       | Yes            | PASS |
+| Opaque PNG with 1px antialiased alpha border | No             | PASS |
+| PNG alpha 128 entirely outside stage         | No             | PASS |
+| Opaque SVG                                   | No             | PASS |
+| SVG fill-opacity=0.5                         | Yes            | PASS |
+| Opaque SVG circle with antialiased edge      | No             | PASS |
+| SVG alpha 128 with sprite hidden             | No             | PASS |
 
 Real NVIDIA NGX on RTX 3070 passed all eight cases. Including the
 standalone CPU classifier, aggregate unit suite, SDL renderer suite and
@@ -449,13 +448,13 @@ occlusion scene was run for 90 frames, DLSS Performance/M,
 at 480×360 → 960×720, with Optical Flow enabled and temporal history
 retained. The residual red metric was:
 
-| NGX configuration | Residual red |
-|---|---:|
-| Temporal history, no bias mask | 0.037 |
-| Local rectangle, R8 mask strength 1 | 0.037 |
-| Full-frame R8 mask strength 1 | 0.037 |
-| Full-frame R8 mask strength 0 | 0.037 |
-| Forced full-frame history reset | 0.008 |
+| NGX configuration                   | Residual red |
+| ----------------------------------- | -----------: |
+| Temporal history, no bias mask      |        0.037 |
+| Local rectangle, R8 mask strength 1 |        0.037 |
+| Full-frame R8 mask strength 1       |        0.037 |
+| Full-frame R8 mask strength 0       |        0.037 |
+| Forced full-frame history reset     |        0.008 |
 
 Captured full-frame BMP outputs for **local bias**, **full bias 1**
 and **full bias 0** were byte-for-byte equal to the no-mask temporal
@@ -485,7 +484,7 @@ ghosting mitigation, with the whole-frame detail tradeoff noted above.
 
 `XYO_DLSS_RIGID_MOTION=1` is an **opt-in experimental**
 extension to `XYO_DLSS_OPTICAL_FLOW=1` that combines
-NVIDIA hardware Optical Flow with *known Scratch sprite positions*.
+NVIDIA hardware Optical Flow with _known Scratch sprite positions_.
 
 The SDL renderer caches each drawable's costume identity, current
 position, size, direction, rotation style, opaque coverage and bounding
@@ -539,10 +538,10 @@ sprite overlap and fractional moves.
 same synthetic moving opaque sprite, relative to the
 `XYO_RENDER_SCALE=1` output:
 
-| Mode | PSNR vs native | Median draw ms (frames 3–28) |
-|---|---:|---:|
-| NGX + Optical Flow, temporal | 50.05 dB | 1.463 |
-| Same plus rigid motion | 49.97 dB | 1.506 |
+| Mode                         | PSNR vs native | Median draw ms (frames 3–28) |
+| ---------------------------- | -------------: | ---------------------------: |
+| NGX + Optical Flow, temporal |       50.05 dB |                        1.463 |
+| Same plus rigid motion       |       49.97 dB |                        1.506 |
 
 The two output images differed at 773 pixels. This simple scene
 demonstrates correct integration but **does not show an image-quality
@@ -605,10 +604,10 @@ No geometry override occurred with the feature disabled.
 native 960x720 as PSNR reference, excluding first two
 draw timings:
 
-| Scene | OF-only PSNR | Affine PSNR | Median draw ms (OF -> affine) |
-|---|---:|---:|---:|
-| +15 degrees/frame | 50.493 dB | 50.633 dB | 1.594 -> 1.717 |
-| +2% sprite size/frame | 38.666 dB | 38.773 dB | 1.595 -> 1.650 |
+| Scene                 | OF-only PSNR | Affine PSNR | Median draw ms (OF -> affine) |
+| --------------------- | -----------: | ----------: | ----------------------------: |
+| +15 degrees/frame     |    50.493 dB |   50.633 dB |                1.594 -> 1.717 |
+| +2% sprite size/frame |    38.666 dB |   38.773 dB |                1.595 -> 1.650 |
 
 The differences are small and the experimental path adds work,
 so no robust visual-quality gain is established. New CPU, Vulkan
@@ -624,7 +623,7 @@ Rebuild the embedded motion shader with
 containing transparency, without reprojecting the transparent pixels.
 The decoded RGBA costume is scanned **once per skin** and a
 **128×128 conservative bitmask** is cached. A tile is considered opaque
-only if *all* original texels it covers, plus a one-source-texel guard
+only if _all_ original texels it covers, plus a one-source-texel guard
 border, have alpha 255. This avoids interpolating transparent or
 antialiased edges as geometric motion.
 
@@ -648,8 +647,8 @@ XYO_DLSS_FEATURE_DIR="$HOME/.cache/xyo-dlss-sdk/lib/Linux_x86_64/rel" \
 "$HOME/.cache/xyo-dlss-build/play/xyo" play examples/fx_demo.sb3 --scale 2
 ```
 
-**Limitations and performance:** This is a *conservative
-128×128 coverage approximation*, not a lossless full-resolution
+**Limitations and performance:** This is a _conservative
+128×128 coverage approximation_, not a lossless full-resolution
 alpha texture: narrow solid strokes and small opaque islands can
 be rejected when the original costume exceeds 128 pixels.
 The one-texel guard also intentionally excludes sprite borders.
@@ -752,7 +751,7 @@ This is an expensive GPU readback intended solely for testing.
 - The identical rotating PNG Scratch project produced
   **79 changed input image pixels (237 RGB bytes)** at
   frame three between jitter OFF and ON. Thus the SDL
-  input raster *actually changed*, not just the NGX
+  input raster _actually changed_, not just the NGX
   metadata. Disabling temporal history restored input
   byte equality with the no-jitter baseline.
 - New standalone CPU and GPU tests plus all existing
@@ -762,12 +761,12 @@ This is an expensive GPU readback intended solely for testing.
 vs native 960×720 renderer. Median draw times exclude the
 initial two frames:
 
-| Scene | Optical Flow PSNR | With jitter PSNR | Draw median ms (OF → jitter) |
-|---|---:|---:|---:|
-| Opaque +6px/frame sprite | 50.08 dB | 48.97 dB | 2.027 → 2.088 |
-| Rotating PNG with transparent hole | 42.37 dB | 42.58 dB | 2.034 → 2.518 |
+| Scene                              | Optical Flow PSNR | With jitter PSNR | Draw median ms (OF → jitter) |
+| ---------------------------------- | ----------------: | ---------------: | ---------------------------: |
+| Opaque +6px/frame sprite           |          50.08 dB |         48.97 dB |                2.027 → 2.088 |
+| Rotating PNG with transparent hole |          42.37 dB |         42.58 dB |                2.034 → 2.518 |
 
-The first scene *regressed*, so do **not** enable this
+The first scene _regressed_, so do **not** enable this
 experiment by default. These times and PSNRs are single
 runs and are not sufficient to establish general quality
 or speed improvements.
@@ -803,7 +802,7 @@ Both additions below are optional extensions of the real
 default renderer nor disables the underlying NVIDIA Optical Flow.
 
 **Adaptive jitter** (`XYO_DLSS_ADAPTIVE_JITTER=1`) samples
-visible Scratch sprite centers each rendered frame in *input pixel*
+visible Scratch sprite centers each rendered frame in _input pixel_
 coordinates. `XYO_DLSS_JITTER_MAX_MOTION` sets the maximum
 accepted per-axis motion, default 3 input pixels (valid values
 0.1–32). The actual jitter becomes (0,0) on fast translations,
@@ -823,7 +822,7 @@ to `SDL_ScaleModeLinear` during fractional
 Immediately after the copy, the previous texture filter is
 restored. The existing nearest-neighbor path and normal Pen APIs
 are unchanged when the flag is absent. This is fractional **display
-sampling of a persistent pen texture**; it is *not* per-stroke
+sampling of a persistent pen texture**; it is _not_ per-stroke
 re-rasterization at jittered sample locations.
 
 Sample configuration:
@@ -858,13 +857,13 @@ then restores the old mode. The pre-NGX input differs in
 **Synthetic scene quality vs native 960×720** (24-frame runs,
 NGX Performance/M + Optical Flow):
 
-| Scene/mode | PSNR |
-|---|---:|
-| Opaque moving +6px/frame, no jitter | 50.08317 dB |
-| Same, unconditionally jittered | 48.9727 dB |
-| Same, motion-adaptive jitter | **50.08317 dB** |
-| Pen drawing, jitter with default pen sampler | 37.43147 dB |
-| Same, jitter with linear pen sampler | **41.49635 dB** |
+| Scene/mode                                   |            PSNR |
+| -------------------------------------------- | --------------: |
+| Opaque moving +6px/frame, no jitter          |     50.08317 dB |
+| Same, unconditionally jittered               |      48.9727 dB |
+| Same, motion-adaptive jitter                 | **50.08317 dB** |
+| Pen drawing, jitter with default pen sampler |     37.43147 dB |
+| Same, jitter with linear pen sampler         | **41.49635 dB** |
 
 For moving sprites, the adaptive output and no-jitter image
 were **pixel-identical** after withholding jitter on the
@@ -897,7 +896,7 @@ After each observed `penClear`, the renderer records
 Pen line/point commands in a bounded ledger and computes analytic
 capsule coverage into a separate, low-resolution straight-RGBA
 SDL texture. This texture is composited **without a second jitter
-offset**. The original Pen FBO and CPU pixels are *unchanged*;
+offset**. The original Pen FBO and CPU pixels are _unchanged_;
 collision, stamping and persistence continue using their original
 Pen image.
 
@@ -939,11 +938,11 @@ overflow guards. The targeted DLSS/SDL CTest suite passed
 native 960×720 is the PSNR reference; other modes use NGX
 Performance/M and NVIDIA Optical Flow:
 
-| Pen display approach | PSNR |
-|---|---:|
-| Fractional texture shift, nearest sampler | 37.43147 dB |
-| Fractional texture shift, linear sampler | 41.49635 dB |
-| Analytic jittered Pen primitive replay | **42.96385 dB** |
+| Pen display approach                      |            PSNR |
+| ----------------------------------------- | --------------: |
+| Fractional texture shift, nearest sampler |     37.43147 dB |
+| Fractional texture shift, linear sampler  |     41.49635 dB |
+| Analytic jittered Pen primitive replay    | **42.96385 dB** |
 
 This is a **+1.46750 dB** difference relative to the previous
 linear sampler **on this scene only**. Three deterministic
@@ -1023,10 +1022,10 @@ including **30 GPU-dependent tests**.
 
 **24-frame synthetic Pen project, output 960×720:**
 
-| Mode | PSNR vs native | Median draw ms (runs 1 / 2 / 3) |
-|---|---:|---|
-| CPU analytic replay | **42.96385 dB** | 1.8388 / 2.1765 / 1.9196 |
-| GPU instanced replay | 42.17704 dB | 1.5362 / 1.7718 / 2.4761 |
+| Mode                 |  PSNR vs native | Median draw ms (runs 1 / 2 / 3) |
+| -------------------- | --------------: | ------------------------------- |
+| CPU analytic replay  | **42.96385 dB** | 1.8388 / 2.1765 / 1.9196        |
+| GPU instanced replay |     42.17704 dB | 1.5362 / 1.7718 / 2.4761        |
 
 Both PSNR results were exactly reproducible over three runs,
 but GPU final output was **0.79 dB worse** than CPU replay in
@@ -1122,13 +1121,13 @@ XYO_DLSS_FEATURE_DIR="$HOME/.cache/xyo-dlss-sdk/lib/Linux_x86_64/rel" \
 
 **RTX 3070, 32-frame opaque Pen comparison:**
 
-| Metric vs CPU analytic replay | Standard GPU | FP64 GPU |
-|---|---:|---:|
-| Total different pre-NGX pixels over 32 frames | 2,202 | 766 |
-| Total absolute RGB difference over 32 inputs | 4,186 | 1,476 |
-| Different pixels at input frame 32 | 401 | 29 |
-| Final NGX output absolute RGB difference | 96,045 | 10,569 |
-| Final NGX output PSNR vs CPU | 45.85 dB | **64.06 dB** |
+| Metric vs CPU analytic replay                 | Standard GPU |     FP64 GPU |
+| --------------------------------------------- | -----------: | -----------: |
+| Total different pre-NGX pixels over 32 frames |        2,202 |          766 |
+| Total absolute RGB difference over 32 inputs  |        4,186 |        1,476 |
+| Different pixels at input frame 32            |          401 |           29 |
+| Final NGX output absolute RGB difference      |       96,045 |       10,569 |
+| Final NGX output PSNR vs CPU                  |     45.85 dB | **64.06 dB** |
 
 The final-output PSNR here is a measure of **agreement with
 the CPU replay**, not the native Scratch full-resolution
@@ -1183,12 +1182,12 @@ assignments resolved the issue.
 **RTX 3070, real NGX, 480x360 input → 960x720 output, 32 frames
 per generated Scratch project:**
 
-| Scratch Pen case | Prior FP64 input abs RGB delta | Quantized input delta | Prior FP64 final delta | Quantized final delta |
-|---|---:|---:|---:|---:|
-| Opaque 3px | 1,476 | **0** | 10,569 | **0** |
-| 50% transparency, 3px | 7,545 | **0** | 85,519 | **0** |
-| 25% transparency, 1px | 571 | **0** | 10,376 | **0** |
-| 75% transparency, 5px | 2,213 | **0** | 82,651 | **0** |
+| Scratch Pen case      | Prior FP64 input abs RGB delta | Quantized input delta | Prior FP64 final delta | Quantized final delta |
+| --------------------- | -----------------------------: | --------------------: | ---------------------: | --------------------: |
+| Opaque 3px            |                          1,476 |                 **0** |                 10,569 |                 **0** |
+| 50% transparency, 3px |                          7,545 |                 **0** |                 85,519 |                 **0** |
+| 25% transparency, 1px |                            571 |                 **0** |                 10,376 |                 **0** |
+| 75% transparency, 5px |                          2,213 |                 **0** |                 82,651 |                 **0** |
 
 All 128 tested pre-NGX frames and four final NGX outputs are
 byte-identical to the CPU analytic replay. This measures agreement
@@ -1249,6 +1248,7 @@ The registered hardware CTest is
 `tests/render/dlss_pen_gpu_quantized_smoke.py`.
 Manual alternating A/B measurements are implemented in
 `tests/render/dlss_pen_gpu_quantized_benchmark.py`.
+
 ### Experimental 16x16 GPU Pen tile masks (2026-11-09)
 
 Enable **both** `XYO_DLSS_PEN_REPLAY_QUANTIZED=1` and
@@ -1266,6 +1266,7 @@ The limit remains unchanged for the untiled path. The 64-stroke
 and general CPU-replay preflight limits remain in force.
 
 Real RTX3070/NGX tests:
+
 - All four existing transparency/diameter scenes, 32 input frames
   each and final NGX image, exactly matched CPU analytic replay in
   tiled and untiled modes (zero summed RGB byte difference).
@@ -1279,10 +1280,10 @@ Real RTX3070/NGX tests:
 Two ABBA/BAAB blocks (8 runs, 32 frames/run, first 2 excluded);
 average of per-run `draw_ms` medians:
 
-| Scene | Baseline | Tiled GPU | Difference |
-|---|---:|---:|---:|
+| Scene                                        |  Baseline | Tiled GPU |   Difference |
+| -------------------------------------------- | --------: | --------: | -----------: |
 | 61 scattered strokes (baseline CPU fallback) | 2.5672 ms | 2.2909 ms | 10.76% lower |
-| 64 nearby strokes (baseline untiled GPU) | 2.0274 ms | 1.9527 ms | 3.68% lower |
+| 64 nearby strokes (baseline untiled GPU)     | 2.0274 ms | 1.9527 ms |  3.68% lower |
 
 The measurements include the full renderer, GL/Vulkan handoff
 and NGX; they are **not** isolated GPU shader times. The nearby
@@ -1330,7 +1331,7 @@ showing an interactive window. A separate SDL/EGL offscreen mode
 is available as documented below.
 
 A screenshot bug surfaced during hidden-window validation:
-`XYO_SHOT` previously read the SDL back buffer *after*
+`XYO_SHOT` previously read the SDL back buffer _after_
 `SDL_RenderPresent`, when its contents are undefined. For opt-in
 shots on the final frame, `xyo play` now takes the capture using
 `SdlRenderer::setFrameCapture()` **before** presentation. A failed screenshot or a missing final-frame draw is now reported
@@ -1402,8 +1403,8 @@ visual quality and no performance baseline was recorded.
 
 ### Per-frame post-NGX screenshot series (2026-11-09)
 
-For temporal artifacts, enable `XYO_SHOT_SERIES` to save *final
-reconstructed* display frames rather than only pre-NGX raster inputs:
+For temporal artifacts, enable `XYO_SHOT_SERIES` to save _final
+reconstructed_ display frames rather than only pre-NGX raster inputs:
 
 ```sh
 unset DISPLAY WAYLAND_DISPLAY
@@ -1451,11 +1452,11 @@ At 960x720, an interleaved 40-frame `3D2.sb3` benchmark on
 RTX 3070, using median `draw_ms` of frames 3-40 (the full render
 path, including screenshot capture) found:
 
-| Capture | Before buffered writer | After buffered writer |
-|---|---:|---:|
-| Disabled | 0.6479 ms | 0.7203 ms |
-| Every 8th frame | 0.7095 ms | 0.7164 ms |
-| Every frame | 32.5327 ms | 4.6820 ms |
+| Capture         | Before buffered writer | After buffered writer |
+| --------------- | ---------------------: | --------------------: |
+| Disabled        |              0.6479 ms |             0.7203 ms |
+| Every 8th frame |              0.7095 ms |             0.7164 ms |
+| Every frame     |             32.5327 ms |             4.6820 ms |
 
 The every-frame capture reduces mean trial-median time by
 **85.6%**, roughly **6.95x** faster than the per-byte writer.
@@ -1529,11 +1530,11 @@ An alternating 12-run test (two 6-run blocks, 40 frames/run,
 2 warmup frames excluded) on RTX3070 using
 `debug/projects/3D2.sb3` at `--fps 1000` measured:
 
-| Capture mode | Mean run-median draw_ms | Mean full process wall time |
-|---|---:|---:|
-| Disabled | 1.8889 ms | 1.0596 s |
-| Buffered synchronous PPM | 4.8997 ms | 1.2499 s |
-| PBO + background writer | 2.1431 ms | 1.1024 s |
+| Capture mode             | Mean run-median draw_ms | Mean full process wall time |
+| ------------------------ | ----------------------: | --------------------------: |
+| Disabled                 |               1.8889 ms |                    1.0596 s |
+| Buffered synchronous PPM |               4.8997 ms |                    1.2499 s |
+| PBO + background writer  |               2.1431 ms |                    1.1024 s |
 
 The PBO mode reduced measured draw time **56.3%** compared with
 the optimized synchronous writer, and process wall time about
@@ -1613,7 +1614,7 @@ the same PBO/fence/worker pipeline using `GL_PACK_ALIGNMENT=1`.
 The background writer reverses the GL row order and writes each
 RGB row directly to the PPM file, avoiding RGBA-to-RGB packing.
 
-The feature is *opt-in* because direct RGB GPU readback performance
+The feature is _opt-in_ because direct RGB GPU readback performance
 depends on the driver and framebuffer pixel format; the original
 RGBA path remains default. Both modes produce exactly the same P6
 images. Use `XYO_SHOT_ASYNC_STATS=1` to inspect transfer format,
@@ -1622,7 +1623,7 @@ queue/backpressure metrics.
 
 At 960x720 over 32 frames on RTX 3070, transferred PBO bytes were
 **88,473,600 (RGBA)** versus **66,355,200 (RGB)**, exactly **25% less**.
-The RGBA-to-RGB *copy/packing step* is removed in RGB mode;
+The RGBA-to-RGB _copy/packing step_ is removed in RGB mode;
 the PPM output size itself remains unchanged. All **32/32** output
 frames were byte-identical among synchronous SDL capture, RGBA
 PBO capture, and RGB PBO capture. `xyo-dlss-offscreen-pbo-parity`
@@ -1631,10 +1632,10 @@ now asserts full image parity and actual transferred byte counts.
 Interleaved end-to-end `3D2.sb3` rendering benchmarks, all PBO
 captures enabled, `--fps 1000`:
 
-| Scale / output | RGBA PBO mean run-median draw_ms | RGB PBO | Difference |
-|---|---:|---:|---:|
-| 2 / 960x720 (12 runs, 48 frames each) | 1.4341 ms | 1.2360 ms | -13.81% |
-| 4 / 1920x1440 (8 runs, 40 frames each) | 5.0329 ms | 4.6799 ms | -7.01% |
+| Scale / output                         | RGBA PBO mean run-median draw_ms |   RGB PBO | Difference |
+| -------------------------------------- | -------------------------------: | --------: | ---------: |
+| 2 / 960x720 (12 runs, 48 frames each)  |                        1.4341 ms | 1.2360 ms |    -13.81% |
+| 4 / 1920x1440 (8 runs, 40 frames each) |                        5.0329 ms | 4.6799 ms |     -7.01% |
 
 Process wall times averaged 1.0067 vs 0.9847 s at 960x720,
 and 1.0723 vs 1.0420 s at 1920x1440 (RGBA vs RGB).
@@ -1708,12 +1709,12 @@ the pool was enabled in the new test configurations.
 Interleaved `3D2.sb3` A/B comparisons (`--fps 1000`;
 mean of each run's median draw_ms) showed **variable** results:
 
-| Output and run window | No pool | Pool | Change |
-|---|---:|---:|---:|
-| 960x720 / 48 frames / 12 runs | 1.3951 ms | 1.3004 ms | -6.8% |
-| 960x720 / 96 frames / 8 runs | 0.7631 ms | 0.7664 ms | +0.4% |
-| 1920x1440 / 40 frames / 12 runs | 4.6543 ms | 4.6634 ms | +0.2% |
-| 1920x1440 / 64 frames / 8 runs | 2.9981 ms | 2.2524 ms | -24.9% |
+| Output and run window           |   No pool |      Pool | Change |
+| ------------------------------- | --------: | --------: | -----: |
+| 960x720 / 48 frames / 12 runs   | 1.3951 ms | 1.3004 ms |  -6.8% |
+| 960x720 / 96 frames / 8 runs    | 0.7631 ms | 0.7664 ms |  +0.4% |
+| 1920x1440 / 40 frames / 12 runs | 4.6543 ms | 4.6634 ms |  +0.2% |
+| 1920x1440 / 64 frames / 8 runs  | 2.9981 ms | 2.2524 ms | -24.9% |
 
 The peak RSS sampled by the play profiler in the latter two
 8-run comparisons differed by roughly 1–2 MiB between modes,
@@ -1760,7 +1761,7 @@ No commit/push.
 
 Fine-grained measurement of 64-frame real NGX screenshot runs
 using `XYO_SHOT_ASYNC_STAGE_PROFILE=1` showed the GPU-to-CPU
-*memcpy* to be a major cost even after using three-byte GL_RGB:
+_memcpy_ to be a major cost even after using three-byte GL_RGB:
 64 frames at 960x720 involved 132,710,400 copied bytes and
 11.74 ms of cumulative CPU copy time; at 1920x1440 it
 involved 530,841,600 bytes and 54.09 ms. The separate
@@ -1769,7 +1770,7 @@ these 64 frames (different thread, not additive to draw_ms).
 `glReadPixels` command/fence/flush calls accounted
 for 2.37 ms and 4.98 ms cumulatively.
 
-`XYO_SHOT_ASYNC_DIRECT_MAP=1` enables an *experimental*
+`XYO_SHOT_ASYNC_DIRECT_MAP=1` enables an _experimental_
 zero-intermediate-copy path. Once a PBO fence signals, the
 renderer maps the PBO on the GL thread and transfers the
 read-only CPU mapping to the disk worker, which writes PPM
@@ -1794,10 +1795,10 @@ drivers, and may reduce performance on other GPU architectures.
 RTX3070 interleaved A/B tests using `3D2.sb3`
 (64 frames/run, 12 runs, `--fps 1000`):
 
-| Output | RGB PBO with memcpy | Direct mapped RGB PBO | Draw reduction | Wall-time reduction |
-|---|---:|---:|---:|---:|
-| 960x720 | 0.8293 ms | 0.4796 ms | 42.17% | 2.04% |
-| 1920x1440 | 2.5444 ms | 0.8833 ms | 65.28% | 5.11% |
+| Output    | RGB PBO with memcpy | Direct mapped RGB PBO | Draw reduction | Wall-time reduction |
+| --------- | ------------------: | --------------------: | -------------: | ------------------: |
+| 960x720   |           0.8293 ms |             0.4796 ms |         42.17% |               2.04% |
+| 1920x1440 |           2.5444 ms |             0.8833 ms |         65.28% |               5.11% |
 
 These are mean run-median CPU `draw_ms` values, not isolated
 GPU timestamp measurements. Process wall times include loading,
@@ -1923,7 +1924,7 @@ driver failure is triggered.
 
 The earlier `xyo-dlss-offscreen-pbo-failure-race`
 test intermittently assumed that the writer failure
-would necessarily occur *while* a mapped PBO was between
+would necessarily occur _while_ a mapped PBO was between
 the GPU and writer queues; on one run the test failed when
 failure occurred after all
 PBOs had already been handed off, even though all GL
@@ -1970,6 +1971,7 @@ context test also refuses GL operations when no context is
 available.
 
 Test-only switches:
+
 - `XYO_SHOT_ASYNC_TEST_FOREIGN_CONTEXT=1` makes the independent
   GL Pen context current immediately before flush.
 - `XYO_SHOT_ASYNC_TEST_SKIP_RESTORE=1` prevents re-binding the
@@ -1979,7 +1981,7 @@ Test-only switches:
 `finish()` cannot explicitly unmap/delete GPU PBOs; it
 stops the disk worker and returns failure, leaving GPU resource
 reclamation to the driver when the owning context or share group is
-destroyed. A deliberately skipped restoration in tests is *not*
+destroyed. A deliberately skipped restoration in tests is _not_
 equivalent to a GPU device loss, and cannot establish safe
 recovery from a real driver reset. The experiment does not alter
 normal capture behavior.
@@ -2000,7 +2002,7 @@ The asynchronous PBO worker normally opens each final screenshot
 path directly for writing, which may leave a truncated or corrupted
 `.ppm` file if the disk reports an error partway through a
 frame. The experimental `XYO_SHOT_ASYNC_ATOMIC=1` path
-prevents partially written *final* files. On Linux it creates an
+prevents partially written _final_ files. On Linux it creates an
 exclusive unique sibling with `mkstemp` (for example
 `frame-000042.ppm.part.xxxxxx`), writes the full P6 image,
 closes it, and only then uses a same-directory `rename` to
@@ -2009,7 +2011,7 @@ rename operation fails, it deletes the staging file and reports
 a capture failure (process exit code 2). An existing final image
 is preserved when a replacement fails. The temporary filename
 is chosen securely with O_EXCL and has mode 0600, which also
-means successfully published *new* files have mode 0600 rather
+means successfully published _new_ files have mode 0600 rather
 than the ordinary create-mode/umask behavior.
 
 ```sh
@@ -2040,19 +2042,19 @@ GPU run with rename-failure coverage passed.
 An interleaved RTX 3070 `3D2.sb3` comparison with direct
 RGB PBO, using only short runs, measured:
 
-| Output | Plain mean wall/run | Atomic mean wall/run | Atomic overhead |
-|---|---:|---:|---:|
-| 960x720, 64 frames, 12 runs | 1.488 s | 1.414 s | -5.0% |
-| 1920x1440, 48 frames, 8 runs | 1.470 s | 1.450 s | -1.4% |
+| Output                       | Plain mean wall/run | Atomic mean wall/run | Atomic overhead |
+| ---------------------------- | ------------------: | -------------------: | --------------: |
+| 960x720, 64 frames, 12 runs  |             1.488 s |              1.414 s |           -5.0% |
+| 1920x1440, 48 frames, 8 runs |             1.470 s |              1.450 s |           -1.4% |
 
-There was no reproducible *penalty* in these samples; the
+There was no reproducible _penalty_ in these samples; the
 observed speed differences are probably environmental noise.
 Atomic rename does not improve GPU throughput, nor does it
 imply a speedup. The path remains opt-in because publishing semantics
 and file permissions differ from direct writing.
 
 **Important limits:** This provides atomic **visibility** of a
-complete final path on the same filesystem, *not* crash-proof
+complete final path on the same filesystem, _not_ crash-proof
 durability: no file/directory `fsync` is issued. A crash or
 kill during a frame can leave a `.part.*` staging file
 for later cleanup, but will not publish it as the final
@@ -2116,7 +2118,7 @@ file fsync and directory fsync. Test-only
 `XYO_SHOT_ASYNC_TEST_FAIL_SYNC=file` rejects publication
 and preserves a pre-existing final file;
 `XYO_SHOT_ASYNC_TEST_FAIL_SYNC=dir` rejects completion
-*after* publishing complete images. Both failure modes
+_after_ publishing complete images. Both failure modes
 return exit 2 without leaving partial files or GPU PBOs
 outstanding. Do not enable either fault flag in production.
 
@@ -2128,10 +2130,10 @@ tempfiles. PBO created/deleted counts were 4/4.
 Paired `3D2.sb3` RTX3070 measurements (each 32 frames,
 8 alternating runs per size; whole-process wall time):
 
-| Output | Atomic only | Atomic + fsync | Difference |
-|---|---:|---:|---:|
-| 960x720 | 0.8321 s | 0.8446 s | +1.51% |
-| 1920x1440 | 0.8862 s | 0.8820 s | -0.48% |
+| Output    | Atomic only | Atomic + fsync | Difference |
+| --------- | ----------: | -------------: | ---------: |
+| 960x720   |    0.8321 s |       0.8446 s |     +1.51% |
+| 1920x1440 |    0.8862 s |       0.8820 s |     -0.48% |
 
 These short measurements do not establish a reliable
 performance advantage. On slower or networked storage,
@@ -2143,7 +2145,7 @@ on `tests/render/dlss_offscreen_pbo_benchmark.py`.
 **Guarantee limitations:** `fsync` is a request to the
 operating system and storage stack, not proof against faulty
 hardware, filesystems, controller caches, or all crash windows.
-A kill/crash *before rename* can leave a `.part.*`
+A kill/crash _before rename_ can leave a `.part.*`
 file; the normal successful/error-return paths remove these.
 Rename and directory fsync do not make a set of multiple
 frames transactional: only each individual PPM is published
@@ -2292,7 +2294,7 @@ cross-process collision and stale-file recovery cases.
    actual `xyo play` writer with a flushed, partially written
    `.part.*` file and its exclusive `flock` held.
    While the writer is alive, the test backdates the file's
-   modification time by 48 hours and starts a *second* NGX
+   modification time by 48 hours and starts a _second_ NGX
    capture process with `XYO_SHOT_ASYNC_RECOVER_STALE=1`.
    Recovery observes `checked=1 removed=0 locked=1`:
    the artificially old but active file is not unlinked.
@@ -2373,7 +2375,7 @@ limited number of entries **per captured frame**:
 - At most **128 directory entries** in a single capture call.
 - A **soft target of 1 ms** of scanning per call. A single
   blocking filesystem syscall or candidate-file metadata
-  operation can exceed this time; it is *not* a real-time
+  operation can exceed this time; it is _not_ a real-time
   deadline.
 - The directory cursor is retained across frames, preserving
   progress without materializing filenames in memory.
@@ -2402,15 +2404,15 @@ A new native test,
 creates 3,200 unrelated files and three old matching
 temporary files. In real NVIDIA NGX/RTX3070 tests:
 
-| Metric | Copied RGB-PBO | Direct-mapped RGB-PBO |
-|---|---:|---:|
-| Single-frame directory entries | 128 | 128 |
-| Entries in complete scan | 3,206 | 3,206 |
-| Captured frames needed to finish scan | 26 | 26 |
-| Maximum entries per step | 128 | 128 |
-| Maximum observed step duration | 0.218 ms | 0.518 ms |
-| Old PPM files recovered | 3/3 | 3/3 |
-| PPM frames saved in long run | 48/48 | 48/48 |
+| Metric                                | Copied RGB-PBO | Direct-mapped RGB-PBO |
+| ------------------------------------- | -------------: | --------------------: |
+| Single-frame directory entries        |            128 |                   128 |
+| Entries in complete scan              |          3,206 |                 3,206 |
+| Captured frames needed to finish scan |             26 |                    26 |
+| Maximum entries per step              |            128 |                   128 |
+| Maximum observed step duration        |       0.218 ms |              0.518 ms |
+| Old PPM files recovered               |            3/3 |                   3/3 |
+| PPM frames saved in long run          |          48/48 |                 48/48 |
 
 The one-frame capture verifies `complete=0,pending=1`;
 the 48-frame capture verifies eventual completion, zero
@@ -2471,7 +2473,7 @@ one frame with each PBO mode, and asserts that no more
 than 128 entries are scanned per run. A representative
 RTX3070 invocation measured 0.157 ms (copied PBO) and
 0.145 ms (direct PBO); a later repeat measured 0.385 and
-0.786 ms. All remained below 1 ms *in these runs*,
+0.786 ms. All remained below 1 ms _in these runs_,
 but filesystem stalls may exceed the target, and the
 test does **not** demonstrate a repeatable A/B speedup
 over the old allocation-heavy scanner.
@@ -2487,7 +2489,7 @@ is already enabled. No commit/push.
 
 The bounded incremental cleanup above remains the default whenever
 `XYO_SHOT_ASYNC_RECOVER_STALE=1`. A new, **separate opt-in**
-`XYO_SHOT_ASYNC_RECOVERY_THREAD=1` moves *all*
+`XYO_SHOT_ASYNC_RECOVERY_THREAD=1` moves _all_
 recovery `opendir/readdir/fstatat/openat/flock/unlinkat`
 work onto one dedicated SDL thread. The render thread only
 launches it once on the first asynchronous captured frame.
@@ -2536,10 +2538,10 @@ outputs succeeded. With a **test-only** simulated
 (`XYO_SHOT_ASYNC_TEST_RECOVERY_PAUSE_MS=250`),
 the time spent by the render thread on recovery changed:
 
-| RGB PBO | Foreground recovery | Recovery in separate SDL thread |
-|---|---:|---:|
-| Copied PBO | 250.2 ms | 0.070 ms |
-| Direct-mapped PBO | 250.2 ms | 0.165 ms |
+| RGB PBO           | Foreground recovery | Recovery in separate SDL thread |
+| ----------------- | ------------------: | ------------------------------: |
+| Copied PBO        |            250.2 ms |                        0.070 ms |
+| Direct-mapped PBO |            250.2 ms |                        0.165 ms |
 
 These values are the accumulated render-thread time in
 the recovery call path, **not** full frame wall-clock time.
@@ -2605,11 +2607,11 @@ recovery time. `--output-csv` preserves complete trial
 statistics for later analysis, separately from any checked-in
 source artifacts.
 
-| Workload | Off step p95 | Foreground step p95 | Background step p95 |
-|---|---:|---:|---:|
-| 960x720, 64 frames, atomic, 600 old + 3,200 unrelated | 13.846 ms | 13.713 ms | 13.717 ms |
-| 1920x1440, 48 frames, durable fsync, 600 old + 3,200 unrelated | 14.286 ms | 14.352 ms | 14.161 ms |
-| 960x720, 96 frames, durable fsync, 3,500 old + 1,000 unrelated | 13.682 ms | 14.078 ms | 13.962 ms |
+| Workload                                                       | Off step p95 | Foreground step p95 | Background step p95 |
+| -------------------------------------------------------------- | -----------: | ------------------: | ------------------: |
+| 960x720, 64 frames, atomic, 600 old + 3,200 unrelated          |    13.846 ms |           13.713 ms |           13.717 ms |
+| 1920x1440, 48 frames, durable fsync, 600 old + 3,200 unrelated |    14.286 ms |           14.352 ms |           14.161 ms |
+| 960x720, 96 frames, durable fsync, 3,500 old + 1,000 unrelated |    13.682 ms |           14.078 ms |           13.962 ms |
 
 The first two rows are means of four interleaved runs per
 condition; the high-deletion row has only two per condition.
@@ -2730,7 +2732,7 @@ unnecessary metadata/deletion traffic to continue while
 the final screenshots were being saved.
 
 `GlAsyncPpmCapture::finish()` now signals
-`requestRecoveryStop()` immediately, *before*
+`requestRecoveryStop()` immediately, _before_
 draining final PBO readbacks; it then **joins the recovery
 thread before joining the disk writer**. Destruction
 and the no-valid-GL-context path also join the
@@ -2759,9 +2761,9 @@ are still queued, the recovery thread joins safely,
 and every final PPM is published correctly:
 
 | RGB PBO mode | Images not yet saved at scanner stop | Scanner join | Durable output |
-|---|---:|---:|---:|
-| Copied PBO | 10/16 | 0.01 ms | 16/16 PASS |
-| Direct PBO | 4/16 | 4.22 ms | 16/16 PASS |
+| ------------ | -----------------------------------: | -----------: | -------------: |
+| Copied PBO   |                                10/16 |      0.01 ms |     16/16 PASS |
+| Direct PBO   |                                 4/16 |      4.22 ms |     16/16 PASS |
 
 These are one representative run's measurements,
 not guarantees about thread scheduling or hard
@@ -2788,13 +2790,13 @@ with 2,500 old matching temporary files and 800
 unrelated entries per run, measured:
 
 | PBO mode | Idle join mean | Stressed join mean | Stressed join maximum |
-|---|---:|---:|---:|
-| Copied | 0.005 ms | 0.004 ms | 0.004 ms |
-| Direct | 0.003 ms | 0.003 ms | 0.004 ms |
+| -------- | -------------: | -----------------: | --------------------: |
+| Copied   |       0.005 ms |           0.004 ms |              0.004 ms |
+| Direct   |       0.003 ms |           0.003 ms |              0.004 ms |
 
 The stressed runs issued ~304–336 MiB of real
 `fdatasync` writes and ~59,000–62,000 metadata
-create and unlink operations *per trial*. All 4 PPM
+create and unlink operations _per trial_. All 4 PPM
 frames/trial were atomically published and fsynced;
 the old-file scanner was **still pending** on
 every run of this post-fix comparison. Its
@@ -2809,7 +2811,7 @@ and independent quantized GPU Pen parity
 passed (38.13 seconds), for **21/21** relevant
 RTX3070 regression checks.
 
-Reproduce the *capped* I/O contention experiment:
+Reproduce the _capped_ I/O contention experiment:
 
 ```sh
 XYO_DLSS_FEATURE_DIR="$HOME/.cache/xyo-dlss-sdk/lib/Linux_x86_64/rel" \
@@ -2919,7 +2921,7 @@ but does not falsely claim `synced_removals`. It is
 reported as a **best-effort cleanup error** rather than
 a screenshot-write failure: the unlink has already
 become visible and completed output PPMs remain valid.
-Failure does *not* roll back a completed deletion.
+Failure does _not_ roll back a completed deletion.
 A separate test-only
 `XYO_SHOT_ASYNC_TEST_FAIL_RECOVERY_SYNC=1`
 forces this error without affecting the existing per-frame
@@ -2932,7 +2934,7 @@ The real RTX3070 integration regression
   PPMs, the full recovery scan unlinks both files and
   performs **one** deletion-directory `fsync`, while
   preserving recent/locked/link candidates.
-- A controlled stop *after* `unlinkat` but before
+- A controlled stop _after_ `unlinkat` but before
   finishing the scan persists exactly one deletion
   with one directory sync on shutdown.
   `XYO_SHOT_ASYNC_TEST_POST_UNLINK_PAUSE_MS=2500`

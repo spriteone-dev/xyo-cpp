@@ -44,7 +44,7 @@ Instrumented example output:
 [push-phase-prof] count=100000 alloc_ns=22280894 map_ns=9062482 jit_ns=38055617 root_ns=9689868
 ```
 
-These are aggregate *instrumented* values, not uninstrumented
+These are aggregate _instrumented_ values, not uninstrumented
 scheduler throughput timings.
 
 The outcome is specific: this workload calls `pushThread` 100,000

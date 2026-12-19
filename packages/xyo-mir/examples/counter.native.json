@@ -32,10 +32,7 @@
       "isStage": false,
       "name": "Sprite1",
       "variables": {
-        "ts_var_score": [
-          "score",
-          ""
-        ]
+        "ts_var_score": ["score", ""]
       },
       "lists": {},
       "broadcasts": {
@@ -58,19 +55,10 @@
           "next": "b0_stmt_1",
           "parent": "event_0_0",
           "inputs": {
-            "VALUE": [
-              1,
-              [
-                4,
-                "0"
-              ]
-            ]
+            "VALUE": [1, [4, "0"]]
           },
           "fields": {
-            "VARIABLE": [
-              "score",
-              "ts_var_score"
-            ]
+            "VARIABLE": ["score", "ts_var_score"]
           },
           "shadow": false,
           "topLevel": false
@@ -80,13 +68,7 @@
           "next": "b0_stmt_2",
           "parent": "b0_stmt_0",
           "inputs": {
-            "MESSAGE": [
-              1,
-              [
-                10,
-                "xyo-mir counter"
-              ]
-            ]
+            "MESSAGE": [1, [10, "xyo-mir counter"]]
           },
           "fields": {},
           "shadow": false,
@@ -98,10 +80,7 @@
           "parent": "b0_expr_5",
           "inputs": {},
           "fields": {
-            "VARIABLE": [
-              "score",
-              "ts_var_score"
-            ]
+            "VARIABLE": ["score", "ts_var_score"]
           },
           "shadow": false,
           "topLevel": false
@@ -111,21 +90,8 @@
           "next": null,
           "parent": "b0_expr_4",
           "inputs": {
-            "OPERAND1": [
-              3,
-              "b0_expr_6",
-              [
-                10,
-                ""
-              ]
-            ],
-            "OPERAND2": [
-              1,
-              [
-                4,
-                "5"
-              ]
-            ]
+            "OPERAND1": [3, "b0_expr_6", [10, ""]],
+            "OPERAND2": [1, [4, "5"]]
           },
           "fields": {},
           "shadow": false,
@@ -136,14 +102,7 @@
           "next": null,
           "parent": "b0_stmt_2",
           "inputs": {
-            "OPERAND": [
-              3,
-              "b0_expr_5",
-              [
-                10,
-                ""
-              ]
-            ]
+            "OPERAND": [3, "b0_expr_5", [10, ""]]
           },
           "fields": {},
           "shadow": false,
@@ -154,20 +113,8 @@
           "next": null,
           "parent": "b0_stmt_7",
           "inputs": {
-            "NUM1": [
-              1,
-              [
-                4,
-                "6"
-              ]
-            ],
-            "NUM2": [
-              1,
-              [
-                4,
-                "4"
-              ]
-            ]
+            "NUM1": [1, [4, "6"]],
+            "NUM2": [1, [4, "4"]]
           },
           "fields": {},
           "shadow": false,
@@ -178,14 +125,7 @@
           "next": "b0_stmt_8",
           "parent": "b0_stmt_2",
           "inputs": {
-            "STEPS": [
-              3,
-              "b0_expr_11",
-              [
-                10,
-                ""
-              ]
-            ]
+            "STEPS": [3, "b0_expr_11", [10, ""]]
           },
           "fields": {},
           "shadow": false,
@@ -196,13 +136,7 @@
           "next": "b0_stmt_9",
           "parent": "b0_stmt_7",
           "inputs": {
-            "DEGREES": [
-              1,
-              [
-                4,
-                "15"
-              ]
-            ]
+            "DEGREES": [1, [4, "15"]]
           },
           "fields": {},
           "shadow": false,
@@ -214,10 +148,7 @@
           "parent": "b0_expr_12",
           "inputs": {},
           "fields": {
-            "VARIABLE": [
-              "score",
-              "ts_var_score"
-            ]
+            "VARIABLE": ["score", "ts_var_score"]
           },
           "shadow": false,
           "topLevel": false
@@ -227,21 +158,8 @@
           "next": null,
           "parent": "b0_stmt_9",
           "inputs": {
-            "NUM1": [
-              3,
-              "b0_expr_13",
-              [
-                10,
-                ""
-              ]
-            ],
-            "NUM2": [
-              1,
-              [
-                4,
-                "1"
-              ]
-            ]
+            "NUM1": [3, "b0_expr_13", [10, ""]],
+            "NUM2": [1, [4, "1"]]
           },
           "fields": {},
           "shadow": false,
@@ -252,20 +170,10 @@
           "next": "b0_stmt_10",
           "parent": "b0_stmt_8",
           "inputs": {
-            "VALUE": [
-              3,
-              "b0_expr_12",
-              [
-                10,
-                ""
-              ]
-            ]
+            "VALUE": [3, "b0_expr_12", [10, ""]]
           },
           "fields": {
-            "VARIABLE": [
-              "score",
-              "ts_var_score"
-            ]
+            "VARIABLE": ["score", "ts_var_score"]
           },
           "shadow": false,
           "topLevel": false
@@ -275,13 +183,7 @@
           "next": null,
           "parent": "b0_stmt_9",
           "inputs": {
-            "DURATION": [
-              1,
-              [
-                4,
-                "0.1"
-              ]
-            ]
+            "DURATION": [1, [4, "0.1"]]
           },
           "fields": {},
           "shadow": false,
@@ -292,18 +194,8 @@
           "next": "b0_stmt_3",
           "parent": "b0_stmt_1",
           "inputs": {
-            "CONDITION": [
-              3,
-              "b0_expr_4",
-              [
-                10,
-                ""
-              ]
-            ],
-            "SUBSTACK": [
-              2,
-              "b0_stmt_7"
-            ]
+            "CONDITION": [3, "b0_expr_4", [10, ""]],
+            "SUBSTACK": [2, "b0_stmt_7"]
           },
           "fields": {},
           "shadow": false,
@@ -315,10 +207,7 @@
           "parent": "b0_expr_14",
           "inputs": {},
           "fields": {
-            "VARIABLE": [
-              "score",
-              "ts_var_score"
-            ]
+            "VARIABLE": ["score", "ts_var_score"]
           },
           "shadow": false,
           "topLevel": false
@@ -328,21 +217,8 @@
           "next": null,
           "parent": "b0_stmt_3",
           "inputs": {
-            "OPERAND1": [
-              3,
-              "b0_expr_15",
-              [
-                10,
-                ""
-              ]
-            ],
-            "OPERAND2": [
-              1,
-              [
-                4,
-                "5"
-              ]
-            ]
+            "OPERAND1": [3, "b0_expr_15", [10, ""]],
+            "OPERAND2": [1, [4, "5"]]
           },
           "fields": {},
           "shadow": false,
@@ -353,13 +229,7 @@
           "next": "b0_stmt_17",
           "parent": "b0_stmt_3",
           "inputs": {
-            "MESSAGE": [
-              1,
-              [
-                10,
-                "done"
-              ]
-            ]
+            "MESSAGE": [1, [10, "done"]]
           },
           "fields": {},
           "shadow": false,
@@ -370,14 +240,7 @@
           "next": null,
           "parent": "b0_stmt_16",
           "inputs": {
-            "BROADCAST_INPUT": [
-              1,
-              [
-                11,
-                "counter done",
-                "t0_broadcast_counter_done"
-              ]
-            ]
+            "BROADCAST_INPUT": [1, [11, "counter done", "t0_broadcast_counter_done"]]
           },
           "fields": {},
           "shadow": false,
@@ -388,18 +251,8 @@
           "next": null,
           "parent": "b0_stmt_2",
           "inputs": {
-            "CONDITION": [
-              3,
-              "b0_expr_14",
-              [
-                10,
-                ""
-              ]
-            ],
-            "SUBSTACK": [
-              2,
-              "b0_stmt_16"
-            ]
+            "CONDITION": [3, "b0_expr_14", [10, ""]],
+            "SUBSTACK": [2, "b0_stmt_16"]
           },
           "fields": {},
           "shadow": false,

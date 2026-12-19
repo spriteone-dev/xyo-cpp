@@ -18,10 +18,10 @@ Enable with `XYO_JIT_TRIG_HOIST=1` when running JIT.
 
 For `build/trig-memo/bench-warp-large.sb3` (1,000,000 iterations, two trig evaluations per iteration), four runs each:
 
-| Flag | Raw elapsed time (ms) | Median |
-|---|---|---|
-| 0 | 35.19, 32.13, 30.92, 34.84 | 33.485 |
-| 1 | 25.25, 26.44, 25.09, 25.36 | 25.305 |
+| Flag | Raw elapsed time (ms)      | Median |
+| ---- | -------------------------- | ------ |
+| 0    | 35.19, 32.13, 30.92, 34.84 | 33.485 |
+| 1    | 25.25, 26.44, 25.09, 25.36 | 25.305 |
 
 About 24% lower wall time on this microbenchmark, including process startup and compilation, not a general application speedup.
 

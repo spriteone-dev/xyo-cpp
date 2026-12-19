@@ -10,16 +10,16 @@
 
 Eager・Lazyそれぞれで、実Scratchプロジェクト `ssa_budget_cross_fiber_two_hats` の2手続き×2 yield地点＝4地点。
 
-| LLVM出所 | i64 locations | 扱い |
-| --- | ---: | --- |
-| 手続きi64引数からのビット不変別名 | 4 | `candidate_argument_alias`、タグと所有権は未検証 |
-| 実ホスト`xyo_join`などの生成結果 | 4 | `candidate_generated_string`、寿命未検証 |
-| i1/i32→i64のゼロ拡張 | 28 | `no_tagged_string_zext`。高位32bitが0なので文字列タグ`0x7FF9`を構築不可。ただし**生ポインタとしての安全性は未証明** |
-| LLVM関数のローカル`alloca`からのi64ロード | 90 | `unknown_load_stack`。アドレスは現在のネイティブフレーム内と追跡できるが、ロード値はboxed Valueや管理参照を含む可能性あり |
-| LLVM PHI / Selectの合流値 | 16 | `unknown_merge`、全分岐の値源は未証明 |
-| double→i64 bitcast | 12 | `unknown_float_bits`。NaNビットなどがあり数値であると早計に扱わない |
-| i64ビット演算（and） | 2 | `unknown_bit_arithmetic`。参照タグを維持しないか未証明 |
-| **合計** | **156** | **全件所有権未証明、gc_safe=0** |
+| LLVM出所                                  | i64 locations | 扱い                                                                                                                      |
+| ----------------------------------------- | ------------: | ------------------------------------------------------------------------------------------------------------------------- |
+| 手続きi64引数からのビット不変別名         |             4 | `candidate_argument_alias`、タグと所有権は未検証                                                                          |
+| 実ホスト`xyo_join`などの生成結果          |             4 | `candidate_generated_string`、寿命未検証                                                                                  |
+| i1/i32→i64のゼロ拡張                      |            28 | `no_tagged_string_zext`。高位32bitが0なので文字列タグ`0x7FF9`を構築不可。ただし**生ポインタとしての安全性は未証明**       |
+| LLVM関数のローカル`alloca`からのi64ロード |            90 | `unknown_load_stack`。アドレスは現在のネイティブフレーム内と追跡できるが、ロード値はboxed Valueや管理参照を含む可能性あり |
+| LLVM PHI / Selectの合流値                 |            16 | `unknown_merge`、全分岐の値源は未証明                                                                                     |
+| double→i64 bitcast                        |            12 | `unknown_float_bits`。NaNビットなどがあり数値であると早計に扱わない                                                       |
+| i64ビット演算（and）                      |             2 | `unknown_bit_arithmetic`。参照タグを維持しないか未証明                                                                    |
+| **合計**                                  |       **156** | **全件所有権未証明、gc_safe=0**                                                                                           |
 
 同じ4地点について、i64候補のうちLLVM scheduler `yieldCheckN` tickは既に構造的に同定されており、診断対象から除外されている。今回の変更は**i64 locationを一切追加・削除せず、出所メタデータのみ追加**する。
 

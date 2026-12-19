@@ -41,16 +41,16 @@ Result folder:
 Binary SHA256:
 `8f89265cb9559360baf01e2c5a0f042da26872836963cb4af592bcedf75ff1ff`
 
-| Case | OFF median ops/ms | ON median ops/ms | Paired ON/OFF | ON wins |
-| --- | ---: | ---: | ---: | ---: |
-| sched_looptick | 3575.13 | 3520.02 | 0.9784x | 0/6 |
-| sched_pingpong | 429.33 | 424.79 | 0.9883x | 1/6 |
-| sched_restart | 1129.98 | 1115.02 | 0.9842x | 2/6 |
-| sched_clonechurn | 379.13 | 375.53 | 0.9880x | 1/6 |
-| sched_threads | 10446.97 | 10473.72 | 1.0007x | 4/6 |
-| sched_fanout | 784.13 | 776.26 | 1.0002x | 2/6 |
-| sched_fanwait | 773.20 | 765.34 | 0.9885x | 0/6 |
-| **sched_waituntil** | **401.74** | **3681.15** | **9.0539x** | **6/6** |
+| Case                | OFF median ops/ms | ON median ops/ms | Paired ON/OFF | ON wins |
+| ------------------- | ----------------: | ---------------: | ------------: | ------: |
+| sched_looptick      |           3575.13 |          3520.02 |       0.9784x |     0/6 |
+| sched_pingpong      |            429.33 |           424.79 |       0.9883x |     1/6 |
+| sched_restart       |           1129.98 |          1115.02 |       0.9842x |     2/6 |
+| sched_clonechurn    |            379.13 |           375.53 |       0.9880x |     1/6 |
+| sched_threads       |          10446.97 |         10473.72 |       1.0007x |     4/6 |
+| sched_fanout        |            784.13 |           776.26 |       1.0002x |     2/6 |
+| sched_fanwait       |            773.20 |           765.34 |       0.9885x |     0/6 |
+| **sched_waituntil** |        **401.74** |      **3681.15** |   **9.0539x** | **6/6** |
 
 The `sched_waituntil` case won all six pairs, but the other cases
 showed potential 1–2% overhead when the feature was enabled even when
@@ -73,7 +73,7 @@ After any rebuild, the bit is cleared until a new safe suppression
 takes place.
 
 The unnotified host-write fallback unit test was also corrected to
-check that the *delta* in rechecks and visited waiters after a direct
+check that the _delta_ in rechecks and visited waiters after a direct
 write is sufficient, rather than depending on a hardcoded count of
 unnecessary full rebuilds. With the full experimental flags enabled,
 the entire `xyo-tests` target passed in **46.49 s** after this change.
@@ -89,16 +89,16 @@ Binary SHA256:
 Project SHA256 for both full-scheduler sessions:
 `682a9818d6191de69a67c2e9de9f789bff93c029df1bede804b63988b8891ed7`
 
-| Case | OFF median ops/ms | ON median ops/ms | Paired ON/OFF | ON wins |
-| --- | ---: | ---: | ---: | ---: |
-| sched_looptick | 3586.72 | 3557.46 | 0.9921x | 0/6 |
-| sched_pingpong | 430.36 | 429.52 | 0.9921x | 2/6 |
-| sched_restart | 1118.17 | 1126.51 | 1.0048x | 3/6 |
-| sched_clonechurn | 377.02 | 375.90 | 0.9985x | 3/6 |
-| sched_threads | 10542.19 | 10421.94 | 0.9926x | 2/6 |
-| sched_fanout | 780.49 | 783.29 | 0.9937x | 2/6 |
-| sched_fanwait | 777.60 | 778.64 | 0.9993x | 1/6 |
-| **sched_waituntil** | **399.96** | **3689.11** | **9.1472x** | **6/6** |
+| Case                | OFF median ops/ms | ON median ops/ms | Paired ON/OFF | ON wins |
+| ------------------- | ----------------: | ---------------: | ------------: | ------: |
+| sched_looptick      |           3586.72 |          3557.46 |       0.9921x |     0/6 |
+| sched_pingpong      |            430.36 |           429.52 |       0.9921x |     2/6 |
+| sched_restart       |           1118.17 |          1126.51 |       1.0048x |     3/6 |
+| sched_clonechurn    |            377.02 |           375.90 |       0.9985x |     3/6 |
+| sched_threads       |          10542.19 |         10421.94 |       0.9926x |     2/6 |
+| sched_fanout        |            780.49 |           783.29 |       0.9937x |     2/6 |
+| sched_fanwait       |            777.60 |           778.64 |       0.9993x |     1/6 |
+| **sched_waituntil** |        **399.96** |      **3689.11** |   **9.1472x** | **6/6** |
 
 The new binary still produces a large, repeatable throughput improvement
 for `sched_waituntil`. The overhead in `sched_fanwait` is nearly zero
@@ -133,7 +133,7 @@ binary and project hashes, and `results.json`.
 
 Only the experimental feature is toggled in the within-binary A/B
 measurements; registration, the Promise-aware Ready Index and other
-settings are identical. The *two* compiled binaries above were
+settings are identical. The _two_ compiled binaries above were
 produced from a shared active worktree; unrelated concurrent edits may
 have occurred between rebuilds. The difference between the two sessions
 should therefore not be treated as an isolated causal estimate of the

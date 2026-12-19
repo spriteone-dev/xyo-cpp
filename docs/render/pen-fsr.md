@@ -9,7 +9,7 @@ XYO_PEN_FSR=1 XYO_RENDER_SCALE=1 ./build-pen-fsr-jit/xyo play \
   debug/projects/3D2.sb3 --scale 2
 ```
 
-To compare with traditional SDL scaling, rerun with `XYO_PEN_FSR=0`. Ensure `XYO_HIGH_QUALITY_PEN` is not set: when High Quality Pen already matches the output resolution, there is no need for FSR to upscale. Do not set `XYO_RENDER_SCALE` when comparing *pen-only* results because that independently scales the whole stage.
+To compare with traditional SDL scaling, rerun with `XYO_PEN_FSR=0`. Ensure `XYO_HIGH_QUALITY_PEN` is not set: when High Quality Pen already matches the output resolution, there is no need for FSR to upscale. Do not set `XYO_RENDER_SCALE` when comparing _pen-only_ results because that independently scales the whole stage.
 
 GLSL 4.20 / OpenGL 4.2 or later and the SDL OpenGL renderer are required. The shader uses AMD's MIT-licensed FidelityFX FSR 1 functions. On unsupported renderers, software OpenGL (llvmpipe, softpipe, SwiftShader), failed shader compilation or failed framebuffer allocation, the original SDL pen display path is used. `XYO_PEN_FSR_ALLOW_SOFTWARE=1` overrides the software GPU safeguard for offline quality tests, but can be extremely slow. Enable `XYO_PEN_FSR_DEBUG=1` to diagnose startup and shader status. Other renderer backends are not changed.
 

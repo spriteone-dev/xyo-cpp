@@ -22,8 +22,8 @@
 - 決定論的な39項目のchecksumを全設定・全runで一致させた。時間依存のscheduler8項目は一致対象外。
 - 全体スコアは、各項目のrun中央値から公式関数で集計した。単発TOTALの最大値ではない。
 
-[対照測定driver](<../../tools/scratchbench-paired.ts>)は公式suiteを一度ビルドし、全設定で同じSB3を使う。
-[目標分析tool](<../../tools/scratchbench-target.ts>)は公式の重みと幾何平均を再利用する。
+[対照測定driver](../../tools/scratchbench-paired.ts)は公式suiteを一度ビルドし、全設定で同じSB3を使う。
+[目標分析tool](../../tools/scratchbench-target.ts)は公式の重みと幾何平均を再利用する。
 benchmark repositoryのSHAはruntimeのソース版ではないため、runtimeの来歴とは分離して記録した。
 
 ## 第1段階：合成ベンチの改善が全体では退行した理由
@@ -39,15 +39,15 @@ benchmark repositoryのSHAはruntimeのソース版ではないため、runtime�
 ### 修正したもの
 
 1. **per-SSA-valueの混在キャリア**
-   [mixed adapter](<../../src/jit/numeric_region_mixed_ssa.inc>)で、整数証明された値・slotだけをi32/i64にする。
+   [mixed adapter](../../src/jit/numeric_region_mixed_ssa.inc)で、整数証明された値・slotだけをi32/i64にする。
    他はf64を維持する。Phiの入力変換は実際のpredecessor末尾へ挿入する。
 2. **実ガードdomainに基づく浮動事実**
-   [float facts](<../../src/ir/numeric_region_float_facts.hpp>)で有限・非ゼロ・非NaNを証明。
+   [float facts](../../src/ir/numeric_region_float_facts.hpp)で有限・非ゼロ・非NaNを証明。
    Float入力へ仮の整数範囲を適用せず、証明できる演算だけORDガードを省く。
    範囲証明された整数にはnsw、証明された浮動演算には局所nnanを伝える。
    nsz、reassoc、ninfや包括的fast-mathは有効化していない。
 3. **既存の強い経路を失わないコスト選択**
-   実在する既存affine経路を保持し、[共通CFGのpostdom構造](<../../src/ir/numeric_region_cost.hpp>)から
+   実在する既存affine経路を保持し、[共通CFGのpostdom構造](../../src/ir/numeric_region_cost.hpp)から
    入れ子分岐には広い整数表現を選ぶ。ベンチIDによる判定はない。
    flatな比較のi32化は維持する。既存conditional parser自体は変更していない。
 
@@ -55,26 +55,26 @@ benchmark repositoryのSHAはruntimeのソース版ではないため、runtime�
 
 各行は同一バイナリ内の対照。異なる行の絶対値の小差を改善とは扱わない。ここに示した約107.7kのreadonly-list+finite候補を現在の既定として採用したが、実プロジェクトでは適格性ガードと通常経路へのfallbackが常に残る。
 
-| バッチ | 既定TOTAL | 候補TOTAL | 結論 |
-|---|---:|---:|---|
-| 混在キャリア | 107,102 | 106,584 | math退行は解消したが、loopsの既存経路に劣る |
-| 浮動事実ガード | 107,102 | 106,703 | 局所改善だけでは総合を上げない |
-| nsw/nnan事実伝達 | 107,073 | 106,740 | 単独では総合差が小さい |
-| コスト選択併用 | 107,115 | **107,771** | 約0.61%増。loopの退行をほぼ回避 |
+| バッチ           | 既定TOTAL |   候補TOTAL | 結論                                        |
+| ---------------- | --------: | ----------: | ------------------------------------------- |
+| 混在キャリア     |   107,102 |     106,584 | math退行は解消したが、loopsの既存経路に劣る |
+| 浮動事実ガード   |   107,102 |     106,703 | 局所改善だけでは総合を上げない              |
+| nsw/nnan事実伝達 |   107,073 |     106,740 | 単独では総合差が小さい                      |
+| コスト選択併用   |   107,115 | **107,771** | 約0.61%増。loopの退行をほぼ回避             |
 
 `math_arith` は約247,740→276,410 ops/ms、`vars_setchange` は約11.62M→12.54Mになった。
 一方、既存のaffine/conditionalで既に速かったrepeat/nested/ifelseを一般経路へ強制すると遅かった。
 一般化した経路を常に優先すればよい、という結果ではなかった。
 
-[混在型バッチ](<../../scratch-bench/results/target-200k-20261109/mixed/summary.json>)、
-[事実属性バッチ](<../../scratch-bench/results/target-200k-20261109/proof/summary.json>)、
-[コスト選択バッチ](<../../scratch-bench/results/target-200k-20261109/hybrid/summary.json>)。
+[混在型バッチ](../../scratch-bench/results/target-200k-20261109/mixed/summary.json)、
+[事実属性バッチ](../../scratch-bench/results/target-200k-20261109/proof/summary.json)、
+[コスト選択バッチ](../../scratch-bench/results/target-200k-20261109/hybrid/summary.json)。
 
 ## 第2段階：readonly listを数値区間へ入れる
 
 前回はリストアクセスが一つ入るだけで数値CFG全体を拒否していた。
-今回、[共通IR](<../../src/ir/numeric_region.hpp>)に `ListRead` と独立したlist bindingを追加し、
-[frontend](<../../src/analysis/numeric_region_lower.hpp>)とmixed adapterへ接続した。
+今回、[共通IR](../../src/ir/numeric_region.hpp)に `ListRead` と独立したlist bindingを追加し、
+[frontend](../../src/analysis/numeric_region_lower.hpp)とmixed adapterへ接続した。
 
 ### 安全性の条件
 
@@ -94,25 +94,25 @@ benchmark repositoryのSHAはruntimeのソース版ではないため、runtime�
 
 ### 全体測定
 
-| プロファイル | TOTAL |
-|---|---:|
-| 既定 | 106,707 |
-| 混在型・事実・コスト選択 | 107,199 |
-| readonly list | 107,537 |
+| プロファイル                  |       TOTAL |
+| ----------------------------- | ----------: |
+| 既定                          |     106,707 |
+| 混在型・事実・コスト選択      |     107,199 |
+| readonly list                 |     107,537 |
 | readonly list＋有限要素ガード | **107,684** |
 
 最後の設定は同じバッチの既定比で約**0.92%増**。
 
-| 項目 | 既定 ops/ms | 最終候補 ops/ms | 観測 |
-|---|---:|---:|---|
-| list_read | 321,808 | 414,735 | 約28.9%増 |
-| algo_matmul | 290,993 | 310,066 | 約6.6%増 |
-| algo_sieve | 201,109 | 203,046 | 約1%増、小差 |
-| app_life | 15,777 | 15,748 | 実質変わらない |
-| app_raycast | 31,287 | 31,224 | 実質変わらない |
+| 項目        | 既定 ops/ms | 最終候補 ops/ms | 観測           |
+| ----------- | ----------: | --------------: | -------------- |
+| list_read   |     321,808 |         414,735 | 約28.9%増      |
+| algo_matmul |     290,993 |         310,066 | 約6.6%増       |
+| algo_sieve  |     201,109 |         203,046 | 約1%増、小差   |
+| app_life    |      15,777 |          15,748 | 実質変わらない |
+| app_raycast |      31,287 |          31,224 | 実質変わらない |
 
-[全体・カテゴリ集計](<../../scratch-bench/results/target-200k-20261109/lists/summary.json>)、
-[全runとchecksum](<../../scratch-bench/results/target-200k-20261109/lists/runs.json>)。
+[全体・カテゴリ集計](../../scratch-bench/results/target-200k-20261109/lists/summary.json)、
+[全runとchecksum](../../scratch-bench/results/target-200k-20261109/lists/runs.json)。
 
 Lifeの短い内側ループ、Raycastのuntil、Projectionのlist writeと入れ子、ASTの文字列/再帰等は、
 この拡張では主たるホットパスを取り込めない。リスト読みを追加するだけでapps全体が数倍になるわけではない。
@@ -131,10 +131,10 @@ Lifeの短い内側ループ、Raycastのuntil、Projectionのlist writeと入�
   clear、len変更、再確保、storageEpoch変更、adaptiveの非連続化、
   numericOnlyを更新しないraw String書き込みを行い、タグ・綴り・値を確認した。
 
-[scalar差分](<../../scratch-bench/results/target-200k-20261109/scalar-parity.json>)、
-[list差分](<../../scratch-bench/results/target-200k-20261109/list-parity.json>)、
-[AOT結果](<../../scratch-bench/results/target-200k-20261109/list-aot.json>)、
-[実中断ログ](<../../scratch-bench/results/target-200k-20261109/list-checkpoint.log>)。
+[scalar差分](../../scratch-bench/results/target-200k-20261109/scalar-parity.json)、
+[list差分](../../scratch-bench/results/target-200k-20261109/list-parity.json)、
+[AOT結果](../../scratch-bench/results/target-200k-20261109/list-aot.json)、
+[実中断ログ](../../scratch-bench/results/target-200k-20261109/list-checkpoint.log)。
 
 検証は隔離したv1.2.3基底＋パッチで実施。現在の共有dirtyツリー全体の統合ビルドや、
 portable CallFrame/OSR/実行中編集・bindingの再解決との統合は未検証。
@@ -150,7 +150,7 @@ loops/variables/math/strings/listsが各1、algorithmsとschedulerが1.25、appl
 1つのmath項目だけ2倍にしてもTOTALの増加は約0.86%にとどまる。
 
 寄与は `effective_weight * ln(candidate_rate / baseline_rate)` で評価する。
-正規score関数を呼ぶ[分析toolとテスト](<../../tools/scratchbench-target.test.ts>)を追加し、
+正規score関数を呼ぶ[分析toolとテスト](../../tools/scratchbench-target.test.ts)を追加し、
 raw scoreの差を足し算して改善量を見積もらないようにした。
 
 次の大きな課題は、readonly loadだけでなく、**list write/未知処理の前後を正確に継続できる区間分割**、
@@ -172,5 +172,5 @@ bun tools/scratchbench-target.ts \
   --target 200000 --out build/scratchbench-200k-repeat/target-analysis.json
 ```
 
-[最新パッチ](<../../scratch-bench/results/target-200k-20261109/latest-source.patch>)と各段階のパッチ・
+[最新パッチ](../../scratch-bench/results/target-200k-20261109/latest-source.patch)と各段階のパッチ・
 実行条件・公式JSON・凍結SB3を保存した。結果ディレクトリは新規指定が必要。

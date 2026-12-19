@@ -8,15 +8,15 @@ inputs:
   llvm:
     description: 入れる LLVM の major バージョン（空なら入れない）
     required: false
-    default: ""
+    default: ''
   llvm_apt:
     description: apt.llvm.org のリポジトリを追加してから llvm を入れる（true/false）
     required: false
-    default: "false"
+    default: 'false'
   extra:
     description: 追加で入れる apt パッケージ（スペース区切り）
     required: false
-    default: ""
+    default: ''
 runs:
   using: composite
   steps:

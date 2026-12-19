@@ -42,13 +42,13 @@ GCは`GcType::AppendLog`を追跡し、`SStr::left`経由でマークする。�
 
 ## 切り替えフラグ
 
-| 環境変数 | 動作 |
-| --- | --- |
-| `XYO_JIT_TRANSIENT_STRINGS=0` | Transient String全体を無効化 |
-| `XYO_JIT_TRANSIENT_PACKED=0` | 固定短文字列の64bit埋込みを無効化 |
-| `XYO_JIT_TRANSIENT_BATCH=0` | 64反復までの一括追記を無効化 |
-| `XYO_JIT_TRANSIENT_MULTI=0` | 2～4変数同時最適化のみ無効化 |
-| `XYO_STRING_APPEND_LOG=1` | **別実験**：通常の文字列連結もAppendLog化（性能悪化のため既定OFF） |
+| 環境変数                      | 動作                                                               |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `XYO_JIT_TRANSIENT_STRINGS=0` | Transient String全体を無効化                                       |
+| `XYO_JIT_TRANSIENT_PACKED=0`  | 固定短文字列の64bit埋込みを無効化                                  |
+| `XYO_JIT_TRANSIENT_BATCH=0`   | 64反復までの一括追記を無効化                                       |
+| `XYO_JIT_TRANSIENT_MULTI=0`   | 2～4変数同時最適化のみ無効化                                       |
+| `XYO_STRING_APPEND_LOG=1`     | **別実験**：通常の文字列連結もAppendLog化（性能悪化のため既定OFF） |
 
 上のJIT最適化は静的証明に成功した箇所だけ既定ON。
 
@@ -58,28 +58,28 @@ GCは`GcType::AppendLog`を追跡し、`SStr::left`経由でマークする。�
 
 `tests/bench/algos/bench_strings.py`、CPU12に固定、scale 80、各方式9回。下表はスクリプト内の時計による中央値（ms、小さいほど高速）。文字列の内容とチェックサムを検証済み。
 
-| 処理 | Transient逐次追記 | Transient一括追記 | TurboWarp |
-| --- | ---: | ---: | ---: |
-| `join` | 24 | **5** | 11 |
-| `join_number`（定数加算） | 25 | **5** | 12 |
-| `letter` | 14 | 14 | 4 |
-| `join_observe` | 10 | 10 | 24 |
-| `join_observe_last` | 4 | 5 | 26 |
-| `short_dynamic` | 39 | 38 | 16 |
-| `cast` | 26 | 26 | 22 |
-| `contains` | 707 | 707 | 1201 |
+| 処理                      | Transient逐次追記 | Transient一括追記 | TurboWarp |
+| ------------------------- | ----------------: | ----------------: | --------: |
+| `join`                    |                24 |             **5** |        11 |
+| `join_number`（定数加算） |                25 |             **5** |        12 |
+| `letter`                  |                14 |                14 |         4 |
+| `join_observe`            |                10 |                10 |        24 |
+| `join_observe_last`       |                 4 |                 5 |        26 |
+| `short_dynamic`           |                39 |                38 |        16 |
+| `cast`                    |                26 |                26 |        22 |
+| `contains`                |               707 |               707 |      1201 |
 
 生データ：`build/append-log/batched9.json`（ローカル、Git追跡対象外）。
 
 動的RHSの一括処理を追加した後の結果（`tests/bench/algos/bench_transient_strings.py`、CPU12、scale80、7反復、msの中央値）：
 
-| RHS | Rope（無効） | 新方式（有効） | 一括処理無効 |
-| --- | ---: | ---: | ---: |
-| `v+1` | 14 | **4** | 13 |
-| `v` | 16 | **4** | 13 |
-| `v/2` | 45 | **5** | 34 |
-| 固定短文字列 | 13 | **2** | 12 |
-| 固定長文字列 | 13 | **7** | 14 |
+| RHS          | Rope（無効） | 新方式（有効） | 一括処理無効 |
+| ------------ | -----------: | -------------: | -----------: |
+| `v+1`        |           14 |          **4** |           13 |
+| `v`          |           16 |          **4** |           13 |
+| `v/2`        |           45 |          **5** |           34 |
+| 固定短文字列 |           13 |          **2** |           12 |
+| 固定長文字列 |           13 |          **7** |           14 |
 
 すべての測定でScratch可視の出力を検証。ソースデータは`build/append-log/extended-dynamic7.json`（ローカル、Git追跡対象外）。結果は適用対象のベンチ限定であり、任意のScratchプロジェクトの速度比を意味しない。
 
@@ -87,11 +87,11 @@ GCは`GcType::AppendLog`を追跡し、`SStr::left`経由でマークする。�
 
 `tests/bench/algos/scratchbench_probe.py`の方式で`str_join`だけを単独SB3に隔離した。ベンチカーネルの処理内容は変更していない。CPU12固定、3構成をランダム順で7組実行し、すべてチェックサム`40000`で一致。
 
-| 構成 | ops/ms の中央値 |
-| --- | ---: |
-| 従来Rope | 約43,217 |
-| Transient逐次追記 | 約64,006 |
-| **Transient一括追記** | **約292,550** |
+| 構成                  | ops/ms の中央値 |
+| --------------------- | --------------: |
+| 従来Rope              |        約43,217 |
+| Transient逐次追記     |        約64,006 |
+| **Transient一括追記** |   **約292,550** |
 
 対応するペアごとの速度比の中央値は、Ropeに対して**6.769倍**、逐次追記に対して**4.578倍**。ベンチ単独の結果であり、ほかのScratch処理の同じ改善率を意味しない。
 

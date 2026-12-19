@@ -52,8 +52,8 @@ yield 機構自体をスタックレスコルーチン化する。
   1. 直接のサスペンド点（`loop_yield`/`warp_yield`、上記 wait 系、volume、
      blocking direct、`parfor.try` の逐次フォールバック内の yield）を持つ関数、または
   2. コルーチン化された関数を呼ぶ関数
-  を固定点で `coroFn` にし、entry も `coroFn` に入ること（何も suspend
-  し得ないなら coroutine 化する意味がないので不適格）。
+     を固定点で `coroFn` にし、entry も `coroFn` に入ること（何も suspend
+     し得ないなら coroutine 化する意味がないので不適格）。
 - 到達不能な関数は `coroFn` にしない。到達可能な関数の呼出し先は必ず到達可能
   なので、到達可能な `coroFn` 関数から呼ぶ先は同じく `coroFn` になっている。
   到達不能な関数から `coroFn` 関数を呼ぶ死コードは通常 call として emit される
@@ -73,6 +73,7 @@ yield 機構自体をスタックレスコルーチン化する。
 ```
 
 `xyo_native_coro_create(ctx, 56+FRAME, FRAME, flags)`:
+
 - `flags & 1`（entry/root handle）: `ctx->coroHandle`・`coroFrame`・
   `coroFrameSize` を公開する（LLVM コルーチンと同じ scheduler/GC 契約）。
 - それ以外（手続きの child frame）: `xyo_coro_push_frame(ctx, h, total)` で
@@ -239,8 +240,8 @@ begin/step 形の runtime helper に分割する（`mlir/lower_llvm.cpp` の
   - `xyo_snd_seteffect|changeeffect`:
     `xyo_snd_seteffect_begin` / `xyo_snd_changeeffect_begin` が非 0 のときだけ
     suspend。
-  オペランドは既存の direct 呼出しと同じく左→右で frame スロットへ評価してから
-  helper に渡す。
+    オペランドは既存の direct 呼出しと同じく左→右で frame スロットへ評価してから
+    helper に渡す。
 - **`xyo.parfor.try`**:
   `xyo_par_for` はワーカーを同期実行して戻る host helper で、ワーカー本体
   （`emitParForBody`）には yield 点が無い。よってコルーチン化された関数内でも
@@ -317,11 +318,11 @@ begin/step 形の runtime helper に分割する（`mlir/lower_llvm.cpp` の
 10M 反復の非 warp `repeat { change a by 1 }`（10M yield、`xyo run --fps 0` の
 プロセス wall。起動・ロード込み、Phase 1 時点）:
 
-| 経路 | wall |
-|---|---|
-| native Fiber（`XYO_NATIVE_CORO=0`） | 1.046s |
+| 経路                                    | wall       |
+| --------------------------------------- | ---------- |
+| native Fiber（`XYO_NATIVE_CORO=0`）     | 1.046s     |
 | native coroutine（`XYO_NATIVE_CORO=1`） | **0.790s** |
-| LLVM eager（通常 Fiber） | 0.961s |
+| LLVM eager（通常 Fiber）                | 0.961s     |
 
 1M 反復 + 内側 1000×100 の入れ子（約 1.1M yield、`a=1000000`, `b=200000` 一致）:
 native Fiber 0.142s / native coroutine 0.127s / LLVM 0.148s。
@@ -329,11 +330,11 @@ native Fiber 0.142s / native coroutine 0.127s / LLVM 0.148s。
 Phase 2 後の TFG（`.tfg.sb3`、200 フレーム、`--fps 0`、3 回中央値、
 全モード TU/eager）:
 
-| 経路 | wall |
-|---|---|
-| native Fiber（coro=0） | 3.12s |
+| 経路                                                                              | wall      |
+| --------------------------------------------------------------------------------- | --------- |
+| native Fiber（coro=0）                                                            | 3.12s     |
 | native coroutine（coro=1。script_2 は 7 関数、script_5 は 9 関数を coroutine 化） | **3.07s** |
-| LLVM eager | 4.02s |
+| LLVM eager                                                                        | 4.02s     |
 
 `--fps 30` + `XYO_SEED=42` の決定的 200 フレーム比較では、native Fiber と
 native coroutine の 235 変数中 234 個が完全一致し、残る 1 個は実行速度そのものの

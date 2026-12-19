@@ -31,12 +31,12 @@ CompiledScript型などの不要な検査を削減する。特にMegaでない
 スコアは大きいほどよい。実行可能なScratchカーネルから未選択suiteの
 呼出箇所のみを除去するbench_scheduler_flags.pyを使用。
 
-| 項目 | OFF中央値 | ON中央値 | 対応ペア速度比 | ON勝利 |
-|---|---:|---:|---:|---:|
-| sched_threads | 1095.674 | 5093.009 | **4.6368倍** | 8/8 |
-| sched_pingpong | 126.608 | 185.649 | **1.5180倍** | 8/8 |
-| sched_clonechurn | 117.056 | 168.605 | **1.3562倍** | 7/8 |
-| sched_fanwait | 391.704 | 405.252 | 0.9655倍 | 4/8 |
+| 項目             | OFF中央値 | ON中央値 | 対応ペア速度比 | ON勝利 |
+| ---------------- | --------: | -------: | -------------: | -----: |
+| sched_threads    |  1095.674 | 5093.009 |   **4.6368倍** |    8/8 |
+| sched_pingpong   |   126.608 |  185.649 |   **1.5180倍** |    8/8 |
+| sched_clonechurn |   117.056 |  168.605 |   **1.3562倍** |    7/8 |
+| sched_fanwait    |   391.704 |  405.252 |       0.9655倍 |    4/8 |
 
 元データ: build-scheduler-rewrite-20261111/mega-ifelse/bench-prefilter-sched/results.json
 
@@ -56,7 +56,6 @@ CompiledScript型などの不要な検査を削減する。特にMegaでない
 改善幅は測定環境・入力に依存。既定ONでも完全なMegaバッチ判定を通過したThreadのみ一括実行し、それ以外は通常経路を保持する。
 変更をコミットせず、他エージェントの未コミット編集を保持する。
 
-
 ## 既定HotSpotテストの比較（機能由来ではない失敗）
 
 環境変数を一切指定せず、JIT_MODE=HotSpot（既定）で実行した
@@ -73,10 +72,10 @@ XYO_JIT_MEGA_SCHED_PREFILTER=0
 今回の前処理はrunSchedulerPass中だけであり、これらのコード生成・
 実行モード選択には関与しない。新規のデフォルト回帰として扱わない。
 比較元ログ:
+
 - build-scheduler-rewrite-20261111/mega-ifelse/sched-prefilter-validation/full-default.out
 - build-scheduler-rewrite-20261111/mega-ifelse/sched-prefilter-validation/full-hotspot-prefilter-off.out
 
 Eager＋すべてのMega実験フラグ＋事前判定ONで実行した
 全体テストは、終了コード0、scheduler **593/593件PASS**、
 その他の全スイートでも失敗なし。
-
