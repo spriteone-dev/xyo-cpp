@@ -1,0 +1,306 @@
+---
+import cleanUpResults from '../../../../benchmarks/clean-up/results.json';
+import scratchBenchResults from '../../../../benchmarks/scratchbench/results.json';
+
+// Runtime tab (ScratchBench)
+const featuredRuntimeIds = ['xyo-cpp', 'mistwarp', 'turbowarp', 'scratch'];
+const runtimeById = new Map(scratchBenchResults.runtimes.map((r) => [r.id, r]));
+const runtimeEntries = featuredRuntimeIds
+  .map((id) => runtimeById.get(id))
+  .filter((r): r is (typeof scratchBenchResults.runtimes)[number] => Boolean(r))
+  .sort((a, b) => b.score - a.score);
+
+const twScore = runtimeById.get('turbowarp')?.score ?? runtimeEntries[0]?.score ?? 1;
+const maxRuntimeScore = Math.max(...runtimeEntries.map((r) => r.score), 1);
+
+const runtimeBarClass = (id: string) => {
+  if (id === 'xyo-cpp') return 'bg-[#ad99ff]';
+  if (id === 'mistwarp') return 'bg-[#6c55b8]';
+  if (id === 'turbowarp') return 'bg-[#8f8c9c]';
+  return 'bg-[#6e6b7a]';
+};
+
+const formatVersion = (version: string | null) => {
+  if (!version) return '';
+  return version.replace(/\+[0-9a-f]{7,}$/, '');
+};
+
+const formatScore = (score: number) => Math.round(score).toLocaleString('en-US');
+
+const formatRuntimeRatio = (score: number) => {
+  const ratio = score / twScore;
+  if (ratio >= 10) return `${ratio.toFixed(0)}x`;
+  if (ratio >= 0.1) return `${ratio.toFixed(1)}x`;
+  return `${ratio.toFixed(2)}x`;
+};
+
+const runtimeRows = runtimeEntries.map((r) => ({
+  id: r.id,
+  name: r.name,
+  detail: [formatVersion(r.version), r.kind].filter(Boolean).join(' · '),
+  score: r.score,
+  widthPct: Math.max(2, Math.round((r.score / maxRuntimeScore) * 1000) / 10),
+  barClass: runtimeBarClass(r.id),
+  primary: r.id === 'xyo-cpp',
+  logo: r.id === 'xyo-cpp' ? '/logos/vm.svg' : undefined,
+}));
+
+// fmt tab (Clean up Blocks)
+const workload = cleanUpResults.workloads.find((item) => item.name === 'xlarge') ?? cleanUpResults.workloads.at(-1)!;
+const headless = cleanUpResults.headless[workload.name as keyof typeof cleanUpResults.headless];
+const browser = cleanUpResults.browser.results[workload.name as keyof typeof cleanUpResults.browser.results];
+
+const baseMs = headless.xyoFmtJson.medianMs;
+
+const fmtRows = [
+  {
+    name: 'xyo-fmt',
+    detail: 'CLI · project.json',
+    ms: headless.xyoFmtJson.medianMs,
+    barClass: 'bg-[#ad99ff]',
+    primary: true,
+    logo: '/logos/fmt.svg',
+  },
+  {
+    name: 'xyo-fmt (sb3)',
+    detail: 'CLI · .sb3 zip',
+    ms: headless.xyoFmtSb3.medianMs,
+    barClass: 'bg-[#6c55b8]',
+    primary: false,
+  },
+  {
+    name: 'TurboWarp',
+    detail: 'Clean up+ · Chrome',
+    ms: browser.turbowarpBrowser.medianMs,
+    barClass: 'bg-[#8f8c9c]',
+    primary: false,
+  },
+  {
+    name: 'Scratch',
+    detail: 'cleanUp · Chrome',
+    ms: browser.scratchBrowser.medianMs,
+    barClass: 'bg-[#6e6b7a]',
+    primary: false,
+  },
+];
+
+const maxMs = Math.max(...fmtRows.map((row) => row.ms));
+const formatMs = (ms: number) => `${ms.toFixed(1)}ms`;
+const formatRatio = (ms: number) => `${(ms / baseMs).toFixed(1)}x`;
+const osLabel = cleanUpResults.env.os.replace(/\s+\(([^)]+)\)/, ' $1');
+const updatedDate = scratchBenchResults.updatedAt ? scratchBenchResults.updatedAt.slice(0, 10) : '';
+---
+
+<div class="relative z-10 w-full max-w-[540px] px-6 py-8 max-[850px]:px-4" data-hero-bench>
+  <div class="overflow-hidden rounded-xl border border-[#35343e] bg-[#111116]/95 shadow-[0_24px_60px_rgba(0,0,0,0.55)] backdrop-blur-sm">
+    <div class="flex border-b border-[#2b2a34] bg-[#14141b]" role="tablist" aria-label="Benchmarks">
+      <button
+        type="button"
+        role="tab"
+        id="hero-tab-runtime"
+        aria-controls="hero-panel-runtime"
+        aria-selected="true"
+        data-bench-tab="runtime"
+        class="relative flex cursor-pointer items-center gap-2 border-r border-[#2b2a34] bg-[#1c1b26] px-5 py-3 text-xs font-semibold tracking-[.01em] text-[#f6f5f8] shadow-[inset_0_-2px_0_#ad99ff] transition-colors"
+      >
+        <img src="/logos/vm.svg" width="14" height="14" alt="" class="size-3.5" />
+        <span>VM</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="hero-tab-fmt"
+        aria-controls="hero-panel-fmt"
+        aria-selected="false"
+        data-bench-tab="fmt"
+        class="relative flex cursor-pointer items-center gap-2 border-r border-[#2b2a34] bg-transparent px-5 py-3 text-xs font-semibold tracking-[.01em] text-[#9b98a8] transition-colors hover:bg-white/[0.03] hover:text-[#f6f5f8]"
+      >
+        <img src="/logos/fmt.svg" width="14" height="14" alt="" class="size-3.5" />
+        <span>fmt</span>
+      </button>
+    </div>
+
+    <!-- Runtime Panel -->
+    <div
+      id="hero-panel-runtime"
+      role="tabpanel"
+      aria-labelledby="hero-tab-runtime"
+      data-bench-panel="runtime"
+      class="p-6 max-[680px]:p-5"
+    >
+      <div>
+        <h2 class="m-0 text-base font-semibold tracking-[-.02em] text-[#f6f5f8]">
+          ScratchBench overall score
+        </h2>
+        <p class="mt-1 mb-0 text-xs text-[#9b98a8]">
+          composite runtime throughput · higher is better
+        </p>
+      </div>
+
+      <div class="mt-5 grid grid-cols-[128px_minmax(0,1fr)_72px_48px] items-center gap-x-3 text-[10px] font-mono tracking-[.08em] text-[#7c788a] uppercase max-[520px]:grid-cols-[108px_minmax(0,1fr)_64px]">
+        <span></span>
+        <span></span>
+        <span class="text-right">Score</span>
+        <span class="text-right max-[520px]:hidden">vs TW</span>
+      </div>
+
+      <div class="mt-2.5 flex flex-col gap-3.5">
+        {runtimeRows.map((row) => (
+          <div class="grid grid-cols-[128px_minmax(0,1fr)_72px_48px] items-center gap-x-3 max-[520px]:grid-cols-[108px_minmax(0,1fr)_64px]">
+            <div class="min-w-0">
+              <div class:list={['truncate text-[13px] leading-tight', row.primary ? 'font-semibold text-[#f6f5f8]' : 'font-medium text-[#d5d2df]']}>
+                {row.name}
+              </div>
+              <div class="mt-0.5 truncate font-mono text-[11px] text-[#7c788a]">{row.detail}</div>
+            </div>
+
+            <div class="relative flex h-6 items-center overflow-hidden rounded-[3px] bg-[#1c1b24]">
+              <div
+                class:list={['h-full rounded-[3px] transition-[width] duration-300', row.barClass]}
+                style={`width: ${row.widthPct}%`}
+              />
+              {row.logo && (
+                <img
+                  src={row.logo}
+                  width="16"
+                  height="16"
+                  alt=""
+                  class="pointer-events-none absolute right-2 size-4 shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]"
+                />
+              )}
+            </div>
+
+            <div class:list={['text-right font-mono tabular-nums', row.primary ? 'text-[15px] font-bold text-[#f6f5f8]' : 'text-[13px] text-[#c5c2d1]']}>
+              {formatScore(row.score)}
+            </div>
+
+            <div class:list={['text-right font-mono text-xs tabular-nums max-[520px]:hidden', row.primary ? 'font-semibold text-[#ad99ff]' : 'text-[#8c8899]']}>
+              {formatRuntimeRatio(row.score)}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div class="mt-6 flex items-end justify-between gap-4 border-t border-[#2b2a34] pt-4 text-[11px] leading-relaxed text-[#7c788a]">
+        <p class="m-0">
+          {scratchBenchResults.host?.cpu} · {scratchBenchResults.host?.os}{updatedDate ? ` · ${updatedDate}` : ''}
+        </p>
+        <a
+          href={scratchBenchResults.source}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="shrink-0 text-[#a5a1b3] underline decoration-[#4c495a] underline-offset-4 transition-colors hover:text-[#f6f5f8] hover:decoration-[#ad99ff]"
+        >
+          scratchbench
+        </a>
+      </div>
+    </div>
+
+    <!-- fmt Panel -->
+    <div
+      id="hero-panel-fmt"
+      role="tabpanel"
+      aria-labelledby="hero-tab-fmt"
+      data-bench-panel="fmt"
+      class="p-6 max-[680px]:p-5"
+      hidden
+    >
+      <div>
+        <h2 class="m-0 text-base font-semibold tracking-[-.02em] text-[#f6f5f8]">
+          Clean up {workload.blockCount.toLocaleString()} blocks
+        </h2>
+        <p class="mt-1 mb-0 text-xs text-[#9b98a8]">
+          {workload.scripts.toLocaleString()} scripts · median time (lower is better)
+        </p>
+      </div>
+
+      <div class="mt-5 grid grid-cols-[128px_minmax(0,1fr)_64px_48px] items-center gap-x-3 text-[10px] font-mono tracking-[.08em] text-[#7c788a] uppercase max-[520px]:grid-cols-[108px_minmax(0,1fr)_56px]">
+        <span></span>
+        <span></span>
+        <span class="text-right">Time</span>
+        <span class="text-right max-[520px]:hidden">Ratio</span>
+      </div>
+
+      <div class="mt-2.5 flex flex-col gap-3.5">
+        {fmtRows.map((row) => {
+          const widthPct = Math.max(6, Math.round((row.ms / maxMs) * 1000) / 10);
+          return (
+            <div class="grid grid-cols-[128px_minmax(0,1fr)_64px_48px] items-center gap-x-3 max-[520px]:grid-cols-[108px_minmax(0,1fr)_56px]">
+              <div class="min-w-0">
+                <div class:list={['truncate text-[13px] leading-tight', row.primary ? 'font-semibold text-[#f6f5f8]' : 'font-medium text-[#d5d2df]']}>
+                  {row.name}
+                </div>
+                <div class="mt-0.5 truncate font-mono text-[11px] text-[#7c788a]">{row.detail}</div>
+              </div>
+
+              <div class="relative flex h-6 items-center overflow-hidden rounded-[3px] bg-[#1c1b24]">
+                <div
+                  class:list={['h-full rounded-[3px] transition-[width] duration-300', row.barClass]}
+                  style={`width: ${widthPct}%`}
+                />
+                {row.logo && (
+                  <img
+                    src={row.logo}
+                    width="16"
+                    height="16"
+                    alt=""
+                    class="ml-2 size-4 shrink-0 opacity-95"
+                  />
+                )}
+              </div>
+
+              <div class:list={['text-right font-mono tabular-nums', row.primary ? 'text-[15px] font-bold text-[#f6f5f8]' : 'text-[13px] text-[#c5c2d1]']}>
+                {formatMs(row.ms)}
+              </div>
+
+              <div class:list={['text-right font-mono text-xs tabular-nums max-[520px]:hidden', row.primary ? 'font-semibold text-[#ad99ff]' : 'text-[#8c8899]']}>
+                {formatRatio(row.ms)}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div class="mt-6 flex items-end justify-between gap-4 border-t border-[#2b2a34] pt-4 text-[11px] leading-relaxed text-[#7c788a]">
+        <p class="m-0">
+          {cleanUpResults.runs} runs · medians · {osLabel}, {cleanUpResults.env.cpu}
+        </p>
+        <a
+          href="https://github.com/spriteone-dev/xyo-cpp/tree/main/benchmarks/clean-up"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="shrink-0 text-[#a5a1b3] underline decoration-[#4c495a] underline-offset-4 transition-colors hover:text-[#f6f5f8] hover:decoration-[#ad99ff]"
+        >
+          reproduce
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-hero-bench]')) {
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-bench-tab]'));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>('[data-bench-panel]'));
+    const activeClasses = ['bg-[#1c1b26]', 'text-[#f6f5f8]', 'shadow-[inset_0_-2px_0_#ad99ff]'];
+    const inactiveClasses = ['bg-transparent', 'text-[#9b98a8]', 'hover:bg-white/[0.03]', 'hover:text-[#f6f5f8]'];
+
+    const activate = (name: string) => {
+      for (const tab of tabs) {
+        const isActive = tab.dataset.benchTab === name;
+        tab.setAttribute('aria-selected', String(isActive));
+        tab.classList.remove(...(isActive ? inactiveClasses : activeClasses));
+        tab.classList.add(...(isActive ? activeClasses : inactiveClasses));
+      }
+      for (const panel of panels) {
+        panel.hidden = panel.dataset.benchPanel !== name;
+      }
+    };
+
+    for (const tab of tabs) {
+      tab.addEventListener('click', () => {
+        if (tab.dataset.benchTab) activate(tab.dataset.benchTab);
+      });
+    }
+  }
+</script>

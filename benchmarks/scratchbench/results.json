@@ -1,0 +1,358 @@
+{
+  "source": "https://scratchbench.mistium.com",
+  "fetchedAt": "2026-12-19T16:02:53.497Z",
+  "updatedAt": "2026-12-19T10:26:47.000Z",
+  "scoreVersion": 3,
+  "weights": "default",
+  "host": {
+    "id": "h776d91a1",
+    "cpu": "AMD Ryzen 5 3600 6-Core Processor",
+    "cores": 12,
+    "memoryGb": 15,
+    "os": "Linux 7.2.9-arch1-1"
+  },
+  "runtimes": [
+    {
+      "id": "xyo-cpp",
+      "name": "xyo-cpp",
+      "kind": "native",
+      "version": "v1.3.8",
+      "score": 189120,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 64836000,
+        "variables": 17318000,
+        "math": 900860,
+        "strings": 154120,
+        "lists": 153940,
+        "algorithms": 148160,
+        "applications": 6984.1,
+        "scheduler": 1272.4
+      }
+    },
+    {
+      "id": "mistwarp",
+      "name": "MistWarp",
+      "kind": "node",
+      "version": "2.1.55+02e6603",
+      "score": 59221,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 2758400,
+        "variables": 325660,
+        "math": 156530,
+        "strings": 22783,
+        "lists": 78204,
+        "algorithms": 161460,
+        "applications": 11010,
+        "scheduler": 1529.5
+      }
+    },
+    {
+      "id": "scratch-everywhere",
+      "name": "Scratch Everywhere!",
+      "kind": "native",
+      "version": "e70eb8f (run 47595946179)",
+      "score": 36989,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 1116200,
+        "variables": 194560,
+        "math": 80578,
+        "strings": 23960,
+        "lists": 43314,
+        "algorithms": 112190,
+        "applications": 5854.2,
+        "scheduler": 1293.9
+      }
+    },
+    {
+      "id": "codetorch",
+      "name": "CodeTorch",
+      "kind": "node",
+      "version": "2.1.46+3540eb6",
+      "score": 30010,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 836680,
+        "variables": 87825,
+        "math": 97878,
+        "strings": 17398,
+        "lists": 33748,
+        "algorithms": 120550,
+        "applications": 7893.1,
+        "scheduler": 599.74
+      }
+    },
+    {
+      "id": "turbowarp",
+      "name": "TurboWarp",
+      "kind": "node",
+      "version": "2.1.46+28088e7",
+      "score": 29472,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 544510,
+        "variables": 96007,
+        "math": 96862,
+        "strings": 18267,
+        "lists": 33208,
+        "algorithms": 127430,
+        "applications": 8280.6,
+        "scheduler": 606.57
+      }
+    },
+    {
+      "id": "nitrobolt",
+      "name": "NitroBolt",
+      "kind": "node",
+      "version": "2.1.46+b2bf0e9",
+      "score": 28919,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 545380,
+        "variables": 94641,
+        "math": 97067,
+        "strings": 18117,
+        "lists": 32497,
+        "algorithms": 120100,
+        "applications": 8209,
+        "scheduler": 586.12
+      }
+    },
+    {
+      "id": "ampmod",
+      "name": "AmpMod",
+      "kind": "node",
+      "version": "629e927",
+      "score": 23211,
+      "timestamp": "2026-12-08T00:00:00.000Z",
+      "categories": {
+        "loops": 476800,
+        "variables": 52925,
+        "math": 42260,
+        "strings": 14351,
+        "lists": 31558,
+        "algorithms": 88613,
+        "applications": 3740.7,
+        "scheduler": 425.39
+      }
+    },
+    {
+      "id": "libscratchcpp",
+      "name": "libscratchcpp",
+      "kind": "native",
+      "version": "f8ba8d4",
+      "score": 21397,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 151820000,
+        "variables": 1663900,
+        "math": 57100,
+        "strings": 160.89,
+        "lists": 31454,
+        "algorithms": 112340,
+        "applications": 1829.9,
+        "scheduler": 33.304
+      }
+    },
+    {
+      "id": "snailide",
+      "name": "Snail IDE",
+      "kind": "node",
+      "version": "0.2.0+c2b209a",
+      "score": 19944,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 468760,
+        "variables": 73218,
+        "math": 42749,
+        "strings": 18256,
+        "lists": 34442,
+        "algorithms": 68678,
+        "applications": 4241.6,
+        "scheduler": 395.11
+      }
+    },
+    {
+      "id": "gandi",
+      "name": "Gandi IDE",
+      "kind": "node",
+      "version": "1.26.1+ef381d8",
+      "score": 19923,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 463280,
+        "variables": 65730,
+        "math": 43763,
+        "strings": 17353,
+        "lists": 31785,
+        "algorithms": 70342,
+        "applications": 4261.3,
+        "scheduler": 456.69
+      }
+    },
+    {
+      "id": "02engine",
+      "name": "02engine",
+      "kind": "node",
+      "version": "2.1.46+57871ab",
+      "score": 19841,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 531370,
+        "variables": 42585,
+        "math": 43998,
+        "strings": 17802,
+        "lists": 32889,
+        "algorithms": 97920,
+        "applications": 4108.3,
+        "scheduler": 400.55
+      }
+    },
+    {
+      "id": "penguinmod-port",
+      "name": "PenguinMod (port)",
+      "kind": "node",
+      "version": "2.1.46+094a984",
+      "score": 18334,
+      "timestamp": "2026-12-05T00:00:00.000Z",
+      "categories": {
+        "loops": 497110,
+        "variables": 62179,
+        "math": 21521,
+        "strings": 13699,
+        "lists": 24830,
+        "algorithms": 62724,
+        "applications": 1485.2,
+        "scheduler": 351.27
+      }
+    },
+    {
+      "id": "electramod",
+      "name": "ElectraMod",
+      "kind": "node",
+      "version": "0.2.0+df79374",
+      "score": 18203,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 463770,
+        "variables": 78519,
+        "math": 43623,
+        "strings": 18461,
+        "lists": 34708,
+        "algorithms": 53671,
+        "applications": 3902.6,
+        "scheduler": 267.59
+      }
+    },
+    {
+      "id": "penguinmod",
+      "name": "PenguinMod",
+      "kind": "node",
+      "version": "0.2.0+a33f8c3",
+      "score": 17363,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 467280,
+        "variables": 72409,
+        "math": 43014,
+        "strings": 18384,
+        "lists": 32561,
+        "algorithms": 53591,
+        "applications": 3953.7,
+        "scheduler": 212.69
+      }
+    },
+    {
+      "id": "oscratchl",
+      "name": "oscratchl",
+      "kind": "native",
+      "version": "b7e905b",
+      "score": 13098,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 395960,
+        "variables": 45755,
+        "math": 39882,
+        "strings": 10802,
+        "lists": 22436,
+        "algorithms": 38097,
+        "applications": 1619.5,
+        "scheduler": 414.08
+      }
+    },
+    {
+      "id": "forkphorus",
+      "name": "forkphorus",
+      "kind": "node",
+      "version": "9f3d530",
+      "score": 7893.2,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 83092,
+        "variables": 18513,
+        "math": 13568,
+        "strings": 10090,
+        "lists": 18247,
+        "algorithms": 10310,
+        "applications": 886.75,
+        "scheduler": 1745.3
+      }
+    },
+    {
+      "id": "rust-vm",
+      "name": "Rust VM",
+      "kind": "native",
+      "version": "0b562fc",
+      "score": 3178.2,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 37405,
+        "variables": 3550.3,
+        "math": 3872,
+        "strings": 8982.4,
+        "lists": 7644.6,
+        "algorithms": 4328.9,
+        "applications": 295.39,
+        "scheduler": 947.32
+      }
+    },
+    {
+      "id": "scratch",
+      "name": "Scratch",
+      "kind": "node",
+      "version": "15.3.0",
+      "score": 352.79,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 2019,
+        "variables": 318.5,
+        "math": 495.5,
+        "strings": 857.6,
+        "lists": 581.54,
+        "algorithms": 440.37,
+        "applications": 36.529,
+        "scheduler": 289.88
+      }
+    },
+    {
+      "id": "clipcc",
+      "name": "ClipCC",
+      "kind": "node",
+      "version": "3.1.13+c10cfc8",
+      "score": 319.88,
+      "timestamp": "2026-12-19T00:00:00.000Z",
+      "categories": {
+        "loops": 1953.3,
+        "variables": 307.53,
+        "math": 437.34,
+        "strings": 769.57,
+        "lists": 536.73,
+        "algorithms": 378.64,
+        "applications": 32.377,
+        "scheduler": 261.23
+      }
+    }
+  ]
+}

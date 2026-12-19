@@ -9,6 +9,7 @@ Upstream Scratch / TurboWarp comparison benchmarks for `xyo`.
   - `browser.mjs` — Zero-dependency Chrome DevTools Protocol (CDP) runner supporting both headless Chrome and headed browser mode.
   - `stats.mjs` — Summary statistics and Markdown formatting helpers.
 - `clean-up/` — "Clean up Blocks" (きれいにする) benchmark comparing `xyo-fmt` (`packages/formatter`) against TurboWarp (`editor-devtools` Clean up Blocks+) and official Scratch (`cleanUp`).
+- `scratchbench/` — Snapshot fetcher (`fetch.mjs`) for runtime scores from [ScratchBench](https://scratchbench.mistium.com/), written to `benchmarks/scratchbench/results.json` and `results.md`.
 
 ## Running Locally
 

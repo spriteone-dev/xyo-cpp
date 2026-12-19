@@ -5,12 +5,9 @@ import Header from '../components/Header.astro';
 import ProductVisual from '../components/ProductVisual.astro';
 import ProductLogo from '../components/ProductLogo.astro';
 import XystheisWord from '../components/XystheisWord.astro';
+import HeroCatBackdrop from '../components/HeroCatBackdrop.astro';
+import HeroBenchmark from '../components/HeroBenchmark.astro';
 
-const layers = [
-  { name: 'create', caption: 'Make an idea tangible', symbol: '✳', color: 'text-[#f48ab9]', top: 'top-[10px] z-30 bg-[linear-gradient(145deg,#bba9ff,#7558ca)]' },
-  { name: 'connect', caption: 'Build on what exists', symbol: '⌁', color: 'text-[#b39bff]', top: 'top-[122px] z-20 bg-[linear-gradient(145deg,#ff86b8,#bd4b85)]' },
-  { name: 'share', caption: 'Let it grow', symbol: '↗', color: 'text-[#83e7de]', top: 'top-[235px] z-10 bg-[linear-gradient(145deg,#74eddf,#268e9d)]' },
-];
 const products: { id: string; name: string; title: string; description: string; kind: string; href?: string; github?: string; website?: string; comingSoon?: boolean }[] = [
   { id: 'xyo-plus', name: 'xyo+', title: 'The Scratch toolchain', description: 'The unified xyo CLI and launcher from packages/plus. Run Scratch projects from the terminal, or launch them in the desktop app.', kind: 'plus', href: '/plus' },
   { id: 'xyo-editor', name: 'xyo-editor', title: 'The next-generation editor', description: 'A new space for your next idea. Bring your Scratch projects to life, one block at a time.', kind: 'editor', href: '/editor', github: 'https://github.com/spriteone-dev/xyo-cpp/tree/main/packages/editor' },
@@ -49,13 +46,9 @@ const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rou
               <a class={`${button} bg-[#1a1a22] ${focus}`} href="#about">What is xyo? <span aria-hidden="true">↓</span></a>
             </div>
           </div>
-          <div class="relative grid place-items-center overflow-hidden border-l border-[#35343e] bg-[radial-gradient(circle_at_50%_45%,#262039_0%,#1a1824_28%,#15151b_67%)] max-[850px]:min-h-[540px] max-[680px]:min-h-[440px] max-[680px]:border-t max-[680px]:border-l-0" aria-label="Three connected creative blocks labeled create, connect, and share" role="img">
-            <div class="absolute inset-0 bg-[linear-gradient(#77728f_1px,transparent_1px),linear-gradient(90deg,#77728f_1px,transparent_1px)] bg-size-[48px_48px] opacity-[.17] [mask-image:radial-gradient(circle,#000,transparent_72%)]"></div>
-            <div class="absolute h-[520px] w-[520px] rotate-[-18deg] scale-y-[.58] rounded-full border border-[#5e526b] opacity-[.26]"></div>
-            <div class="absolute h-[680px] w-[680px] rotate-[22deg] scale-y-[.58] rounded-full border border-[#5e526b] opacity-[.26]"></div>
-            <div class="relative h-[390px] w-[360px] rotate-[-28deg] skew-x-[6deg] skew-y-[5deg] [filter:drop-shadow(35px_50px_30px_#09090d)] max-[850px]:scale-75 max-[680px]:scale-[.73]">
-              {layers.map((layer) => <div class={`absolute left-[33px] flex h-[150px] w-[290px] -skew-x-[8deg] items-center justify-between rounded-[24px] px-[35px] text-[27px] font-[650] tracking-[-.04em] text-white [box-shadow:inset_0_1px_2px_#ffffff55,0_15px_0_#101018,0_19px_2px_#393141,0_30px_30px_#08080d] ${layer.top}`}><span class="text-[57px] leading-none font-normal">{layer.symbol}</span><span>{layer.name}</span></div>)}
-            </div>
+          <div class="relative grid place-items-center overflow-hidden border-l border-[#35343e] bg-[radial-gradient(circle_at_50%_45%,#262039_0%,#1a1824_28%,#15151b_67%)] max-[850px]:min-h-[540px] max-[680px]:min-h-[440px] max-[680px]:border-t max-[680px]:border-l-0">
+            <HeroCatBackdrop />
+            <HeroBenchmark />
           </div>
         </section>
         <section class="border-b border-[#35343e] px-6 py-20 text-center min-[850px]:py-28" id="ecosystem" aria-labelledby="statement-title">
