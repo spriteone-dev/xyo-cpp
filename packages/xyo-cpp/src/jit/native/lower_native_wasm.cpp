@@ -1928,6 +1928,32 @@ private:
         return base + binding * wasm::list_direct::kBytesPerBinding + word * 8;
     }
 
+
+    void emitListDescriptorLoad(uint32_t binding, uint32_t flags,
+                                uint32_t length, uint32_t items) {
+        if (const LoopListCacheEntry* cached = findLoopListCache(binding)) {
+            c().localGet(cached->flags);
+            c().localSet(flags);
+            c().localGet(cached->length);
+            c().localSet(length);
+            c().localGet(cached->items);
+            c().localSet(items);
+            return;
+        }
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kFlagsWord));
+        c().localSet(flags);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kLengthWord));
+        c().localSet(length);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kItemsWord));
+        c().localSet(items);
+    }
+
     // Emit contains/indexOf as a direct scan over the invocation's contiguous
     // transactional list view when the needle is known to be numeric SSA.
     // Nonzero numeric doubles have one bit representation. Zero, NaN, tagged
@@ -1984,18 +2010,7 @@ private:
             loadScratchF64();
         };
 
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kFlagsWord));
-        c().localSet(possible);
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kLengthWord));
-        c().localSet(length);
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kItemsWord));
-        c().localSet(dataPtr);
+        emitListDescriptorLoad(binding, possible, length, dataPtr);
 
         // Numeric NaN and ±0 need the exact host comparator. Every other
         // numeric needle has a unique bit representation.
@@ -2173,18 +2188,7 @@ private:
             loadScratchI64();
         };
 
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kFlagsWord));
-        c().localSet(possible);
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kLengthWord));
-        c().localSet(length);
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kItemsWord));
-        c().localSet(dataPtr);
+        emitListDescriptorLoad(binding, possible, length, dataPtr);
 
         // possible &= Value::isNumber(indexBits)
         if (!rawNumericIndex) {
@@ -2411,9 +2415,9 @@ private:
             hostCall(8, static_cast<int32_t>(binding));
         };
 
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kFlagsWord));
+        const uint32_t listFlags = nextLocal(wasm::ValType::I32);
+        emitListDescriptorLoad(binding, listFlags, length, dataPtr);
+        c().localGet(listFlags);
         c().i32Const(static_cast<int32_t>(
             wasm::list_direct::kFlagContiguous |
             wasm::list_direct::kFlagSpeculative));
@@ -2423,14 +2427,6 @@ private:
             wasm::list_direct::kFlagSpeculative));
         c().i32Eq();
         c().localSet(possible);
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kLengthWord));
-        c().localSet(length);
-        c().localGet(0);
-        c().i32Load(2, directListByteOffset(
-            binding, wasm::list_direct::kItemsWord));
-        c().localSet(dataPtr);
 
         if (!rawNumericIndex) {
             c().localGet(possible);
@@ -2856,6 +2852,8 @@ private:
     struct LoopVarUses {
         std::set<std::string> reads;
         std::set<std::string> writes;
+        std::set<uint32_t> listReads;
+        std::set<uint32_t> listWrites;
         bool opaqueCall = false;
     };
 
@@ -2881,6 +2879,30 @@ private:
                 // invariant cache conservative.
                 uses.opaqueCall = true;
             }
+            if (op->name.rfind("xyo.list.", 0) == 0 &&
+                op->name != "xyo.list.ptr") {
+                uint32_t binding = 0;
+                if (!op->operands.empty() &&
+                    listBinding(op->operands[0], binding)) {
+                    const std::string& ln = op->name;
+                    if (ln == "xyo.list.add" || ln == "xyo.list.replace" ||
+                        ln == "xyo.list.replace.i" || ln == "xyo.list.delete" ||
+                        ln == "xyo.list.deleteall" || ln == "xyo.list.insert") {
+                        uses.listWrites.insert(binding);
+                    } else if (ln == "xyo.list.length" || ln == "xyo.list.len" ||
+                               ln == "xyo.list.len.i" || ln == "xyo.list.contents" ||
+                               ln == "xyo.list.item" || ln == "xyo.list.item.i" ||
+                               ln == "xyo.list.item.num" || ln == "xyo.list.item.num.i" ||
+                               ln == "xyo.list.itemnum" || ln == "xyo.list.itemnum.i" ||
+                               ln == "xyo.list.contains") {
+                        uses.listReads.insert(binding);
+                    } else {
+                        uses.opaqueCall = true;
+                    }
+                } else {
+                    uses.opaqueCall = true;
+                }
+            }
             for (const auto& region : op->regions)
                 if (region) scanLoopVarUses(region->entry(), uses);
         }
@@ -2892,8 +2914,14 @@ private:
         bool written = false;
         bool read = false;
     };
+    struct LoopListCacheEntry {
+        uint32_t flags = 0;
+        uint32_t length = 0;
+        uint32_t items = 0;
+    };
     struct LoopVarCacheFrame {
         std::unordered_map<uint32_t, LoopVarCacheEntry> entries;
+        std::unordered_map<uint32_t, LoopListCacheEntry> listEntries;
     };
     std::vector<LoopVarCacheFrame> loopVarCaches_;
 
@@ -2938,7 +2966,33 @@ private:
             frame.entries[slotIt->second] = {
                 bits, number, uses.writes.count(id) != 0, read};
         }
-        if (frame.entries.empty()) return false;
+        // Read-only direct-list descriptors are invariant for the same reason:
+        // one atomic segment has no concurrent writer. Cache only bindings
+        // without any textual write in this loop; a write anywhere inside the
+        // loop would otherwise be stale after the backedge even when it is
+        // emitted after the read in the straight-line body.
+        for (const uint32_t binding : uses.listReads) {
+            if (uses.listWrites.count(binding) != 0) continue;
+            if (frame.listEntries.size() >= 16) break;
+            if (findLoopListCache(binding)) continue;
+            const uint32_t flags = nextLocal(wasm::ValType::I32);
+            const uint32_t length = nextLocal(wasm::ValType::I32);
+            const uint32_t items = nextLocal(wasm::ValType::I32);
+            c().localGet(0);
+            c().i32Load(2, directListByteOffset(
+                binding, wasm::list_direct::kFlagsWord));
+            c().localSet(flags);
+            c().localGet(0);
+            c().i32Load(2, directListByteOffset(
+                binding, wasm::list_direct::kLengthWord));
+            c().localSet(length);
+            c().localGet(0);
+            c().i32Load(2, directListByteOffset(
+                binding, wasm::list_direct::kItemsWord));
+            c().localSet(items);
+            frame.listEntries[binding] = {flags, length, items};
+        }
+        if (frame.entries.empty() && frame.listEntries.empty()) return false;
         loopVarCaches_.push_back(std::move(frame));
         return true;
     }
@@ -2972,6 +3026,14 @@ private:
         for (auto it = loopVarCaches_.rbegin(); it != loopVarCaches_.rend(); ++it) {
             const auto found = it->entries.find(slot);
             if (found != it->entries.end()) return &found->second;
+        }
+        return nullptr;
+    }
+
+    const LoopListCacheEntry* findLoopListCache(uint32_t binding) const {
+        for (auto it = loopVarCaches_.rbegin(); it != loopVarCaches_.rend(); ++it) {
+            const auto found = it->listEntries.find(binding);
+            if (found != it->listEntries.end()) return &found->second;
         }
         return nullptr;
     }
