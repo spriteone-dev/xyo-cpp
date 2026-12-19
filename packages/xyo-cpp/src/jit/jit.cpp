@@ -344,14 +344,7 @@ bool JitEngine::scanScriptForever(Blocks& blocks, const Block* top) {
     };
     push(top);
     while (!work.empty()) {
-        if (seen.size() > kSyncStrongLoopGraphLimit) {
-            if (std::getenv("XYO_JIT_SCAN_TRACE"))
-                std::fprintf(stderr,
-                             "[scan] top=%s limit=%zu seen=%zu strong=%d weak=%d\n",
-                             top->id.c_str(), kSyncStrongLoopGraphLimit,
-                             seen.size(), int(foundStrong), int(foundWeak));
-            return false;
-        }
+        if (seen.size() > kSyncStrongLoopGraphLimit) return false;
         const Block* b = work.back();
         work.pop_back();
         if (b->opcode == "control_forever" ||
@@ -373,11 +366,6 @@ bool JitEngine::scanScriptForever(Blocks& blocks, const Block* top) {
             }
         }
     }
-    if (std::getenv("XYO_JIT_SCAN_TRACE"))
-        std::fprintf(stderr,
-                     "[scan] top=%s seen=%zu strong=%d weak=%d\n",
-                     top->id.c_str(), seen.size(), int(foundStrong),
-                     int(foundWeak));
     return foundStrong ||
            (foundWeak && seen.size() <= kSyncWeakLoopGraphLimit);
 }
@@ -419,6 +407,53 @@ bool JitEngine::decideCompile(Thread& thread, const Block* top) {
                      (unsigned long long)p.interpBlocks,
                      int(p.hasLoop == 2));
     return true;
+}
+
+std::shared_ptr<wasm::HotCode> JitEngine::compileWarpProcedure(
+    Thread& thread, Runtime& runtime, Blocks& blocks,
+    const std::string& proccode) {
+#if !defined(__EMSCRIPTEN__)
+    (void)thread; (void)runtime; (void)blocks; (void)proccode;
+    return {};
+#else
+    static const bool enabled = [] {
+        const char* e = std::getenv("XYO_NATIVE_WASM_PROC");
+        return !e || e[0] != '0';
+    }();
+    if (!enabled || proccode.empty() || !impl_ || !impl_->backend)
+        return {};
+    static const uint64_t warmup = [] {
+        const char* e = std::getenv("XYO_NATIVE_WASM_PROC_WARMUP");
+        if (!e || !*e) return uint64_t(1);
+        return std::max<uint64_t>(1, std::strtoull(e, nullptr, 10));
+    }();
+    const auto key = std::make_pair(
+        static_cast<const void*>(&blocks), proccode);
+    // compileProcedure enters the JS/WebAssembly host bridge synchronously.
+    // Unlike the ordinary script cache, procedure compilation is triggered
+    // from whichever scheduler thread reaches the call, so serialize both the
+    // cache and module instantiation.
+    std::lock_guard<std::mutex> procedureLock(procedureMutex_);
+    auto& entry = procedureCache_[key];
+    const uint64_t revision = blocks.revision();
+    if (entry.revision != revision) {
+        entry = ProcedureEntry{};
+        entry.revision = revision;
+    }
+    ++entry.visits;
+    if (entry.failed) return {};
+    if (!entry.attempted) {
+        if (entry.visits < warmup) return {};
+        entry.attempted = true;
+        entry.code = impl_->backend->compileProcedure(
+            thread, runtime, blocks, proccode, ++scriptCounter_);
+        if (!entry.code) {
+            entry.failed = true;
+            return {};
+        }
+    }
+    return entry.code;
+#endif
 }
 
 void JitEngine::noteInterpBlocks(const void* top, uint64_t blocks) {
@@ -1780,6 +1815,7 @@ void JitEngine::invalidate() {
     megaBatchCache_.clear();
     numericCache_.clear();
     numericRejected_.clear();
+    procedureCache_.clear();
     profiles_.clear();
     foreverScanCache_.clear();
     failed_.clear();

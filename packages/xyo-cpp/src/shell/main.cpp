@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <thread>
@@ -517,27 +518,6 @@ static int runLoaded(Runtime& rt, const Sb3LoadResult* r, int maxFrames,
         const auto t0 = std::chrono::steady_clock::now();
         rt.step();
         executedFrames = step + 1;
-#ifdef XYO_JIT
-        if (showAotFrames) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now - lastAotFrameReport >= std::chrono::seconds(1)) {
-                const double seconds = std::chrono::duration<double>(
-                    now - aotFrameStart).count();
-                if (maxFrames > 0)
-                    std::fprintf(stderr,
-                        "[aot-run] frame=%d/%d (上限比 %.0f%%) elapsed=%.1fs threads=%zu\n",
-                        executedFrames, maxFrames,
-                        double(executedFrames) * 100 / maxFrames,
-                        seconds, rt.threads.size());
-                else
-                    std::fprintf(stderr,
-                        "[aot-run] frame=%d elapsed=%.1fs threads=%zu\n",
-                        executedFrames, seconds, rt.threads.size());
-                std::fflush(stderr);
-                lastAotFrameReport = now;
-            }
-        }
-#endif
         if (startupTiming && step == 0)
             std::fprintf(stderr, "[startup] first-step       %.3fms\n",
                 std::chrono::duration<double, std::milli>(
@@ -2053,7 +2033,7 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-#if defined(__EMSCRIPTEN__) && defined(XYO_JIT)
+#if defined(__EMSCRIPTEN__) && defined(XYO_JIT) && !defined(XYO_JIT_BACKEND_NATIVE)
     if (argc == 4 && std::strcmp(argv[1], "web-aot-export") == 0)
         return wasm::exportWebAot(argv[2], argv[3]);
 #endif

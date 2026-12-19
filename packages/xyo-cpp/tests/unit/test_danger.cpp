@@ -715,6 +715,23 @@ int test_danger_main() {
             else unsetenv("XYO_MATPOW");
         }
     } matPowOff;
+    // SAIKYO 閉形式（interpreter/JIT 両経路）も同じ置換を行うため同時に
+    // 無効化する — matpow と違い interpreter の ctlRepeat でも効く。
+    struct SaikyoOff {
+        bool had = false;
+        std::string prev;
+        SaikyoOff() {
+            if (const char* v = std::getenv("XYO_SAIKYO")) {
+                had = true;
+                prev = v;
+            }
+            setenv("XYO_SAIKYO", "0", 1);
+        }
+        ~SaikyoOff() {
+            if (had) setenv("XYO_SAIKYO", prev.c_str(), 1);
+            else unsetenv("XYO_SAIKYO");
+        }
+    } saikyoOff;
     testSampledWarpClock();
     testTransientRepeatEdges();
     const JitMode modes[] = {JitMode::Off, JitMode::Eager};

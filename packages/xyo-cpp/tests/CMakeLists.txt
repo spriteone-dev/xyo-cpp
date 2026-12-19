@@ -639,6 +639,25 @@ target_compile_definitions(xyo-extensions-unit PRIVATE
 add_test(NAME xyo-extensions-unit COMMAND xyo-extensions-unit)
 set_tests_properties(xyo-extensions-unit PROPERTIES TIMEOUT 60)
 
+# Native xyo-dialect WASM lowering: emit small modules in C++, then validate
+# instantiation and scalar arithmetic in an actual WebAssembly runtime (Node).
+if(XYO_JIT)
+  add_executable(xyo-native-wasm-smoke unit/native_wasm_smoke.cpp)
+  target_link_libraries(xyo-native-wasm-smoke PRIVATE xyo)
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  find_program(XYO_NATIVE_WASM_NODE_EXECUTABLE NAMES node)
+  if(Python3_Interpreter_FOUND AND XYO_NATIVE_WASM_NODE_EXECUTABLE)
+    add_test(NAME xyo-native-wasm-node
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/differential/native_wasm_node.py"
+        "$<TARGET_FILE:xyo-native-wasm-smoke>"
+        "${XYO_NATIVE_WASM_NODE_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/wasm/native_lower_check.mjs"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-wasm")
+    set_tests_properties(xyo-native-wasm-node PROPERTIES TIMEOUT 60)
+  endif()
+endif()
+
 # xyo-tests has one main() (unit/test_cast.cpp). Standalone smoke tests
 # also live in unit/ and supply their own main(), so do not glob them.
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS unit/test_*.cpp)
@@ -866,6 +885,27 @@ add_test(NAME xyo-interpreter-parity-regressions
   COMMAND xyo-interpreter-parity-regressions)
 set_tests_properties(xyo-interpreter-parity-regressions PROPERTIES
   ENVIRONMENT "XYO_JIT_MODE=off")
+
+# Native x86 lowering must honor runtime warp inheritance at loop yields:
+# a non-warp procedure called from a warp procedure runs in warp mode (no
+# per-iteration yield); called directly it yields every iteration.
+if(TARGET xyo-cli)
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME xyo-native-warp-yield-inheritance
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/differential/native_warp_yield_inheritance.py"
+              --binary "$<TARGET_FILE:xyo-cli>")
+    set_tests_properties(xyo-native-warp-yield-inheritance
+      PROPERTIES TIMEOUT 120)
+    add_test(NAME xyo-native-coroutine
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/differential/native_coroutine.py"
+              --binary "$<TARGET_FILE:xyo-cli>")
+    set_tests_properties(xyo-native-coroutine
+      PROPERTIES TIMEOUT 180)
+  endif()
+endif()
 
 # Production HotSpot chooses per script whether to compile procedures
 # on first use. Verify the CLI policy, selected tier and Scratch output.

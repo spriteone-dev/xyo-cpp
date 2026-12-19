@@ -226,7 +226,11 @@ if(XYO_JIT)
   file(GLOB_RECURSE XYO_JIT_SOURCES CONFIGURE_DEPENDS src/jit/*.cpp)
   list(REMOVE_ITEM XYO_JIT_SOURCES
        ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/nojit_stub.cpp
-       ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/saikyo_bridge.cpp)
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/saikyo_bridge.cpp
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/closedform.cpp)
+  # closedform.cpp はインタプリタ（ctlRepeat の SAIKYO 閉形式経路）からも
+  # 呼ばれるので XYO_JIT の有無に関わらずコアへ入れる。LLVM/JIT 非依存。
+  list(APPEND XYO_CORE_SOURCES src/jit/closedform.cpp)
   if(XYO_JIT_BACKEND STREQUAL "llvm")
     list(REMOVE_ITEM XYO_JIT_SOURCES
          ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/backend_none.cpp
@@ -248,9 +252,9 @@ if(XYO_JIT)
            ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/backend_wasm.cpp)
     endif()
     if(XYO_JIT_BACKEND STREQUAL "native")
-      # LLVM を一切リンクしない x86-64 直接 lowering 構成。
-      # backend_none.cpp の NullJitBackend は使わず、createJitBackend は
-      # backend_native.cpp 側が提供する。
+      # LLVM を一切リンクしない直接 lowering 構成（ネイティブ x86-64 /
+      # Emscripten WASM）。backend_none.cpp の NullJitBackend は使わず、
+      # createJitBackend は backend_native.cpp 側が提供する。
       list(REMOVE_ITEM XYO_JIT_SOURCES
            ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/backend_none.cpp)
     endif()
@@ -336,32 +340,38 @@ if(XYO_WASM_EXT)
   target_include_directories(xyo PRIVATE third_party/wasm3/source)
 endif()
 
-# --- Project SAIKYO 解析ライブラリ（vendored: third_party/saikyo）---
+# --- Project SAIKYO FP 解析ライブラリ（monorepo: packages/saikyo-fp）---
 # ヘッダオンリーだが例外を多用するため、-fno-exceptions の xyo 本体とは別に
 # -fexceptions 付きの静的ライブラリへ切り出す。呼び出しは
 # src/jit/saikyo_bridge.hpp の no-exception API を通す。
-option(XYO_SAIKYO "Enable vendored Project SAIKYO analysis library" ON)
+option(XYO_SAIKYO "Enable Project SAIKYO FP analysis library" ON)
+set(XYO_SAIKYO_FP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../saikyo-fp" CACHE PATH
+    "Project SAIKYO FP library source directory")
 set(XYO_SAIKYO_ENABLED OFF)
-if(XYO_SAIKYO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/saikyo/include/saikyo_api.hpp")
+if(XYO_SAIKYO AND EXISTS "${XYO_SAIKYO_FP_DIR}/include/saikyo_api.hpp")
   include(CheckCXXSourceCompiles)
   check_cxx_source_compiles("__int128 x = 0; int main(){return (int)x;}"
                             XYO_HAVE_INT128)
   if(XYO_HAVE_INT128)
     if(NOT EMSCRIPTEN)
+      set(SAIKYO_FP_BUILD_TESTS OFF CACHE BOOL "Build SAIKYO-FP tests" FORCE)
+      set(SAIKYO_FP_BUILD_CLI OFF CACHE BOOL "Build SAIKYO-FP CLI" FORCE)
+      add_subdirectory("${XYO_SAIKYO_FP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/saikyo-fp")
       add_library(saikyo_bridge STATIC src/jit/saikyo_bridge.cpp)
       # ライブラリ名の衝突回避のため xyo_ 接頭辞付きで実装する。
       set_target_properties(saikyo_bridge PROPERTIES OUTPUT_NAME xyo_saikyo_bridge)
-      target_include_directories(saikyo_bridge PRIVATE src third_party/saikyo/include)
+      target_include_directories(saikyo_bridge PRIVATE src)
       target_compile_features(saikyo_bridge PRIVATE cxx_std_20)
       # SAIKYO の健全性契約と同じ浮動小数点設定（上流 CMakeLists 準拠）。
       target_compile_options(saikyo_bridge PRIVATE -fexceptions -ffp-contract=off)
       if(NOT MSVC)
         target_compile_options(saikyo_bridge PRIVATE -fno-fast-math)
       endif()
+      target_link_libraries(saikyo_bridge PRIVATE saikyo_fp)
       target_link_libraries(xyo PRIVATE saikyo_bridge)
       target_compile_definitions(xyo PUBLIC XYO_SAIKYO=1)
       set(XYO_SAIKYO_ENABLED ON)
-      message(STATUS "saikyo: vendored analysis library enabled")
+      message(STATUS "saikyo: FP analysis library enabled (${XYO_SAIKYO_FP_DIR})")
     else()
       message(STATUS "saikyo: disabled under Emscripten")
     endif()
@@ -909,7 +919,10 @@ if(XYO_BUILD_SHELL)
     #   -sMODULARIZE で createXyo(options) 形式にし、生成モジュールへ
     #   memory とヘルパ（_xyo_wasm_h）を渡せるようにする。
     option(XYO_WASM_JIT "Emscripten: enable the runtime wasm-module JIT bridge" OFF)
-    if(XYO_JIT AND XYO_JIT_BACKEND STREQUAL "wasm")
+    if(XYO_JIT AND (XYO_JIT_BACKEND STREQUAL "wasm" OR
+                    XYO_JIT_BACKEND STREQUAL "native"))
+      # wasm backend は専用 AST lowering、native backend は xyo dialect
+      # lowering を使うが、実行時に必要な動的 module bridge は共通。
       set(XYO_WASM_JIT ON CACHE BOOL "Enable browser WASM module bridge" FORCE)
       target_compile_definitions(xyo PRIVATE XYO_WASM_HOTSPOT=1)
     endif()

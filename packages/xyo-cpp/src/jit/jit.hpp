@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -299,10 +301,27 @@ struct JitCtx {
     // Nested procedure coroutine frames (recursive yield-from calls).
     CoroFrameNode* coroFrames = nullptr;
     uint32_t coroDepth = 0;
+    // Native stackless coroutine handoff state (per activation, not scanned):
+    //  active: handle being resumed (set by resume wrapper, consumed/cleared
+    //          by the resumed function's prologue).
+    //  suspended: handle of the frame that just suspended (set by suspend
+    //          sequence before returning to the native caller; cleared on
+    //          normal completion and on resume entry).  The caller reads it
+    //          right after a coroutine call / resume call.
+    void* nativeCoroActive = nullptr;
+    void* nativeCoroSuspended = nullptr;
     // Poll-based Scratch `wait` state (fiber-less continuations).
     double waitStartMs = 0;
     double waitDurationMs = 0;
     uint8_t waitImmediate = 0;
+    // Split empty-warp-repeat state (xyo.empty_repeat) so the chunked
+    // loop can suspend at its cooperative yield points.
+    uint64_t emptyRepeatLeft = 0;
+    uint64_t emptyRepeatCounter = 0;
+    uint64_t emptyRepeatObserved = 0;
+    uint64_t emptyRepeatEpoch = 0;
+    int32_t emptyRepeatPending = 0;  // 0 none, 1 epoch-yield, 2 loop-yield
+    int32_t emptyRepeatMode = 0;
     // Poll-based glide state.
     double glideStartMs = 0;
     double glideDurationMs = 0;
@@ -578,6 +597,11 @@ public:
     // Opt-in path for the validated, resumable numeric CFG. Called only
     // after decideCompile, before falling back to legacy code generation.
     bool tryAttachNumeric(Thread& thread, const Block* top);
+    // Browser-WASM native backend: compile an atomic warp procedure independently
+    // of its yielding caller. Returns null while cold or unsupported.
+    std::shared_ptr<wasm::HotCode> compileWarpProcedure(
+        Thread& thread, Runtime& runtime, Blocks& blocks,
+        const std::string& proccode);
     // Publish worker results on the runtime thread, never from the worker.
     void pollAsync();
     // Experimental: precompile a small number of expensive broadcast hats
@@ -713,6 +737,16 @@ private:
         accessCache_;
     uint32_t accessGen_ = 1;
     uint64_t scriptCounter_ = 0;
+    struct ProcedureEntry {
+        uint64_t revision = 0;
+        uint64_t visits = 0;
+        bool attempted = false;
+        bool failed = false;
+        std::shared_ptr<wasm::HotCode> code;
+    };
+    std::map<std::pair<const void*, std::string>, ProcedureEntry>
+        procedureCache_;
+    std::mutex procedureMutex_;
 };
 
 } // namespace xyo

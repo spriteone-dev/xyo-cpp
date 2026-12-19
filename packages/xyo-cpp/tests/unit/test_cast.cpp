@@ -633,6 +633,33 @@ static void test_case_insensitive() {
     CHECK_EQ(lo.size(), 2);
     CHECK_EQ(lo[0], u'i');
     CHECK_EQ(lo[1], 0x0307);
+
+    // AVX2/SSE フォールバック共通: 16/32 要素境界をまたぐ長い ASCII 列。
+    std::u16string base;
+    for (int i = 0; i < 160; ++i) base.push_back(char16_t('a' + i % 3));
+    std::u16string upper = base;
+    for (char16_t& c : upper) c = char16_t(c - 32);
+    CHECK_EQ(compareStringsCaseInsensitive(base, upper), 0);
+    for (size_t pos : {size_t(0), size_t(15), size_t(16), size_t(31),
+                       size_t(32), size_t(33), size_t(127)}) {
+        std::u16string x = base, y = base;
+        x[pos] = u'a';
+        y[pos] = u'B';
+        CHECK(compareStringsCaseInsensitive(x, y) < 0);
+        CHECK(compareStringsCaseInsensitive(y, x) > 0);
+    }
+    // ASCII fold compatible な非 ASCII 混在でも、上位ビット列を畳まない。
+    std::u16string mixedA = base + u"東京HELLO" + base;
+    std::u16string mixedB = base + u"東京hello" + base;
+    CHECK_EQ(compareStringsCaseInsensitive(SStr::create(mixedA),
+                                           SStr::create(mixedB)), 0);
+    std::u16string highA = base + char16_t(0x8000) + u"A";
+    std::u16string highB = base + char16_t(0x8000) + u"a";
+    CHECK_EQ(compareStringsCaseInsensitive(SStr::create(highA),
+                                           SStr::create(highB)), 0);
+    std::u16string hay = base + u"needle-X" + base;
+    CHECK(sstrContains(hay, std::u16string_view(u"x")));
+    CHECK(!sstrContains(hay, std::u16string_view(u"q")));
 }
 
 static void test_gc() {
@@ -690,8 +717,10 @@ extern int test_opt_flags_main();
 extern int test_mlir_main();
 #endif
 extern int test_saikyo_main();
+extern int test_saikyo_interp_main();
 extern int test_x86_emit_main();
 extern int test_lower_native_main();
+extern int test_gpu_cpu_simd_main();
 int main() {
     // A small isolated executable-mode check for the opt-in LLVM coroutine.
     // Most other tests explicitly require the legacy Fiber JIT; those tests
@@ -814,15 +843,17 @@ int main() {
     int mlirFail = test_mlir_main();
 #endif
     int saikyoFail = test_saikyo_main();
+    int saikyoInterpFail = test_saikyo_interp_main();
     int x86EmitFail = test_x86_emit_main();
     int lowerNativeFail = test_lower_native_main();
+    int gpuCpuSimdFail = test_gpu_cpu_simd_main();
     return (g_fail + e2eFail + penFail + aotFail + wasmEmitFail +
             wasmCompileFail + minifyFail + depsFail + analysisFail + complexityFail + parforFail + penHoistFail + rewriteFail +
             parallelStringsFail + schedulerFail + matpowFail + dpFail +
             equalityLiteralFail + colorFastFail + motionNumericFail + slotHoistFail +
             listCodegenBoundsFail + nanCodegenFail + literalContextFail + numericPromotionFail + typeProfileFail + dangerFail + listStringInternFail +
             glChunkPlanFail + scratchCompatFail + listLimitFail + listReadMemoFail + sstrConsFail + gcPoolFail +
-            optFlagsFail + layqFail + mlirFail + saikyoFail + x86EmitFail + lowerNativeFail + optimizeFail)
+            optFlagsFail + layqFail + mlirFail + saikyoFail + saikyoInterpFail + x86EmitFail + lowerNativeFail + optimizeFail + gpuCpuSimdFail)
                ? 1
                : 0;
 }

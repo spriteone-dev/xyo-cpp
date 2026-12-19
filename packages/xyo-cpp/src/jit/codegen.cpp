@@ -43,6 +43,7 @@
 #include <bit>
 #include <cstddef>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <optional>
@@ -3627,6 +3628,46 @@ struct Codegen {
     bool buildPromotionSlots(const std::vector<const BlockField*>& uniq,
                              const std::vector<const BlockField*>& lists,
                              const std::string& flowStartId) {
+        // 昇格スロットはフィールド id ごとに変数値を SSA へキャッシュする。
+        // 実行時の名前フォールバック解決（lookupOrCreate*）で別 id が同一の
+        // Variable* へエイリアスされると、スロット同士が発散し書き戻しで
+        // 潰し合う（malformed プロジェクトでは scalar id を list フィールド
+        // が再利用しうる）。コンパイル時に実行時と同じ規則で解決し、
+        // エイリアスまたは未解決（= 実行時 create で衝突しうる）があれば
+        // 昇格ごと諦める。整形式プロジェクトでは必ず一意に解決できる。
+        {
+            std::unordered_set<const Variable*> resolved;
+            bool aliased = target == nullptr;
+            auto resolveField = [&](const BlockField* f,
+                                    const char* type) -> const Variable* {
+                if (const Variable* v = target->lookupVariableById(f->id))
+                    return v;
+                if (f->value.isString()) {
+                    if (SStr* name = f->value.asStrPtr())
+                        return target->lookupVariableByNameAndType(
+                            std::u16string(name->view()), type);
+                }
+                return nullptr;
+            };
+            for (const BlockField* f : uniq) {
+                const Variable* v =
+                    aliased ? nullptr
+                            : resolveField(f, Variable::kScalarType);
+                if (!v || !resolved.insert(v).second) {
+                    aliased = true;
+                    break;
+                }
+            }
+            if (!aliased)
+                for (const BlockField* f : lists) {
+                    const Variable* v = resolveField(f, Variable::kListType);
+                    if (!v || !resolved.insert(v).second) {
+                        aliased = true;
+                        break;
+                    }
+                }
+            if (aliased) return false;
+        }
         localFactsAliasSafe = target != nullptr;
         std::unordered_set<const Variable*> resolvedVars;
         for (const BlockField* f : uniq) {
