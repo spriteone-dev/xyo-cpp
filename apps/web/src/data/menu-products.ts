@@ -17,6 +17,7 @@ export const menuProducts: MenuProduct[] = [
   { id: 'editor', label: 'editor', logo: 'editor' },
   { id: 'cpp', label: 'cpp', logo: 'vm', href: '/vm' },
   { id: 'blocks', label: 'blocks', logo: 'blocks', href: '/blocks' },
+  { id: 'mir', label: 'mir', logo: 'analyzer', href: '/mir' },
   { id: 'lint', label: 'lint', logo: 'lint' },
   { id: 'fmt', label: 'fmt', logo: 'xyo-fmt' },
 ]

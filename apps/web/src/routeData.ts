@@ -4,17 +4,17 @@ import type { StarlightRouteData } from '@astrojs/starlight/route-data'
 type SidebarEntry = StarlightRouteData['sidebar'][number]
 type SidebarLink = Extract<SidebarEntry, { type: 'link' }>
 
-function isBlocksHref(href: string): boolean {
-  return /(?:^|\/)blocks(?:\/|$)/.test(href)
+function productOf(path: string): string {
+  return path.match(/(?:^|\/)(blocks|mir|vm)(?:\/|$)/)?.[1] ?? 'vm'
 }
 
-function filterEntries(entries: SidebarEntry[], wantBlocks: boolean): SidebarEntry[] {
+function filterEntries(entries: SidebarEntry[], product: string): SidebarEntry[] {
   const result: SidebarEntry[] = []
   for (const entry of entries) {
     if (entry.type === 'link') {
-      if (isBlocksHref(entry.href) === wantBlocks) result.push(entry)
+      if (productOf(entry.href) === product) result.push(entry)
     } else {
-      const filtered = filterEntries(entry.entries, wantBlocks)
+      const filtered = filterEntries(entry.entries, product)
       if (filtered.length > 0) result.push({ ...entry, entries: filtered })
     }
   }
@@ -32,8 +32,7 @@ function flattenLinks(entries: SidebarEntry[]): SidebarLink[] {
 
 export const onRequest = defineRouteMiddleware((context) => {
   const route = context.locals.starlightRoute
-  const wantBlocks = route.id === 'blocks' || route.id.startsWith('blocks/')
-  const sidebar = filterEntries(route.sidebar, wantBlocks)
+  const sidebar = filterEntries(route.sidebar, productOf(route.id))
   route.sidebar = sidebar
 
   const links = flattenLinks(sidebar)

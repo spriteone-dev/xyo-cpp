@@ -34,6 +34,10 @@ export default defineConfig({
       locales: { root: { label: 'English', lang: 'en' } },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/pnsk-lab/vm' }],
       sidebar: [
+        {
+          label: 'xyo-mir',
+          items: [{ slug: 'mir', label: 'Overview' }, 'mir/getting-started'],
+        },
         { label: 'はじめに', items: ['vm/getting-started', 'vm/installation', 'vm/benchmarks'] },
         { label: 'Playground', link: '/vm/playground/' },
         {
