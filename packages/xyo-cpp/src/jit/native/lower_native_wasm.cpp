@@ -2431,6 +2431,10 @@ private:
             if (!op.operands.empty()) emitTagged(op.operands[0]);
             else c().i64Const(static_cast<int64_t>(val::kUndefined));
         }
+        // A procedure return is a normal early exit, not a rollback. Any
+        // scalar held in a loop-local transactional cache must become visible
+        // before leaving the procedure.
+        flushAllLoopVarCaches();
         c().return_();
     }
 
@@ -2796,6 +2800,17 @@ private:
             c().localGet(entry.bits);
             c().localSet(bitsLocal_);
             emitRawSlotStore(slot);
+        }
+    }
+
+    void flushAllLoopVarCaches() {
+        for (LoopVarCacheFrame& frame : loopVarCaches_) {
+            for (const auto& [slot, entry] : frame.entries) {
+                if (!entry.written) continue;
+                c().localGet(entry.bits);
+                c().localSet(bitsLocal_);
+                emitRawSlotStore(slot);
+            }
         }
     }
 

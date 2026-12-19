@@ -250,6 +250,54 @@ void buildProcedureDefaultModule(mlir::Module& m) {
     b.createTerminator("func.return", {});
 }
 
+void buildProcedureEarlyReturnModule(mlir::Module& m) {
+    mlir::AttrMap procAttrs{
+        {"proc", mlir::Attr::integer(1)},
+        {"warp", mlir::Attr::integer(1)},
+        {"ret", mlir::Attr::integer(0)}};
+    auto* proc = m.createFunction("procedure_early_fn_p0",
+        {mlir::Type::ctx()}, std::move(procAttrs));
+    {
+        mlir::Builder pb(m);
+        pb.setBlock(proc->body);
+        mlir::Op* outer = pb.create("xyo.repeat", {pb.cstNum(2.0)}, {},
+            {{"warp", mlir::Attr::integer(1)}});
+        mlir::Block* outerBody = outer->addRegion()->addBlock();
+        mlir::Builder ob(m);
+        ob.setBlock(outerBody);
+        mlir::Op* inner = ob.create("xyo.repeat", {ob.cstNum(3.0)}, {},
+            {{"warp", mlir::Attr::integer(1)}});
+        mlir::Block* innerBody = inner->addRegion()->addBlock();
+        mlir::Builder nb(m);
+        nb.setBlock(innerBody);
+        mlir::Value next = nb.add(nb.getVar("vx", "x"), nb.cstNum(1.0));
+        nb.setVar("vx", "x", next);
+        mlir::Value done = nb.gt(nb.getVar("vx", "x"), nb.cstNum(4.5));
+        mlir::Op* branch = nb.create("xyo.if", {done}, {});
+        for (int arm = 0; arm < 2; ++arm) {
+            mlir::Region* armRegion = branch->addRegion();
+            mlir::Block* armBody = armRegion->addBlock();
+            mlir::Builder ab(m);
+            ab.setBlock(armBody);
+            if (arm == 0) ab.create("xyo.procret", {}, {});
+            ab.createTerminator("xyo.yield", {});
+        }
+        nb.createTerminator("xyo.loop_yield", {},
+            {{"warp", mlir::Attr::integer(1)}});
+        nb.createTerminator("xyo.yield", {});
+        ob.createTerminator("xyo.loop_yield", {},
+            {{"warp", mlir::Attr::integer(1)}});
+        ob.createTerminator("xyo.yield", {});
+        pb.createTerminator("func.return", {});
+    }
+    auto* fn = m.createFunction("procedure_early_fn", {mlir::Type::ctx()});
+    mlir::Builder b(m);
+    b.setBlock(fn->body);
+    b.create("xyo.call", {}, {},
+        {{"callee", mlir::Attr::str("procedure_early_fn_p0")}});
+    b.createTerminator("func.return", {});
+}
+
 void buildRepeatBody(mlir::Module& m, mlir::Op* loop) {
     mlir::Region* region = loop->addRegion();
     mlir::Block* body = region->addBlock();
@@ -467,6 +515,7 @@ int main(int argc, char** argv) {
     ok = emitOne(dir, "days_fn", buildDaysModule) && ok;
     ok = emitOne(dir, "procedure_fn", buildProcedureModule, false) && ok;
     ok = emitOne(dir, "procedure_default_fn", buildProcedureDefaultModule, false) && ok;
+    ok = emitOne(dir, "procedure_early_fn", buildProcedureEarlyReturnModule) && ok;
     ok = emitOne(dir, "repeat_fn", buildRepeatModule) && ok;
     ok = emitOne(dir, "foreach_fn", buildForEachModule) && ok;
     ok = emitOne(dir, "list_search_fn", buildListSearchModule) && ok;
