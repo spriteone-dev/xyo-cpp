@@ -1377,6 +1377,149 @@ private:
         c().i64LeS();
     }
 
+    // contains(<small constant ASCII set>, <dynamic one-character string>) is
+    // a lexer hot path. Use two 64-bit ASCII masks instead of crossing into
+    // the host for every character class test. Non-ASCII/composite/long
+    // needles and non-string coercions keep the exact host implementation.
+    bool emitConstAsciiContainsFast(const Op& op) {
+        if (op.operands.size() < 2) return false;
+        uint64_t constantBits = 0;
+        if (!constBits(op.operands[0], &constantBits)) return false;
+        const xyo::Value constant{constantBits};
+        if (!constant.isString()) return false;
+        const SStr* str = constant.asStrPtr();
+        if (!str) return false;
+        uint64_t maskLo = 0, maskHi = 0;
+        for (uint32_t i = 0; i < str->len; ++i) {
+            const char16_t unit = str->unitAt(i);
+            if (unit >= 128) return false;
+            uint32_t ch = unit;
+            if (ch >= 'A' && ch <= 'Z') ch += 32;
+            if (ch < 64) maskLo |= 1ull << ch;
+            else maskHi |= 1ull << (ch - 64);
+        }
+
+        constexpr uint32_t kStrFlagsOffset = 28;
+        constexpr uint32_t kStrBodyOffset = 48;
+        constexpr uint32_t kCompositeMask =
+            SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
+        const uint32_t hayBits = nextLocal(wasm::ValType::I64);
+        const uint32_t needleBits = nextLocal(wasm::ValType::I64);
+        const uint32_t ptr = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t flags = nextLocal(wasm::ValType::I32);
+        const uint32_t unit = nextLocal(wasm::ValType::I32);
+        const uint32_t high = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::I32);
+        emitTagged(op.operands[0]);
+        c().localSet(hayBits);
+        emitTagged(op.operands[1]);
+        c().localSet(needleBits);
+
+        auto hostContains = [&] {
+            storeScratchBits(0, hayBits);
+            storeScratchBits(1, needleBits);
+            hostCall(20, 0);
+            loadScratchF64();
+            c().f64Const(0.0);
+            c().f64Ne();
+            c().localSet(result);
+        };
+
+        c().i32Const(0);
+        c().localSet(result);
+        c().localGet(needleBits);
+        c().i64Const(static_cast<int64_t>(val::kEmptyStr));
+        c().i64Eq();
+        c().if_();
+        c().i32Const(1);
+        c().localSet(result);
+        c().else_();
+        c().localGet(needleBits);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        c().localGet(needleBits);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(ptr);
+        c().localGet(ptr);
+        c().i32Load(2, 0);
+        c().localSet(length);
+        c().localGet(ptr);
+        c().i32Load(2, kStrFlagsOffset);
+        c().localSet(flags);
+        c().localGet(flags);
+        c().i32Const(static_cast<int32_t>(kCompositeMask));
+        c().i32And();
+        c().i32Eqz();
+        c().if_();
+        c().localGet(length);
+        c().i32Const(1);
+        c().i32Eq();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Load16U(1, kStrBodyOffset);
+        c().localSet(unit);
+        c().localGet(unit);
+        c().i32Const(128);
+        c().i32LtU();
+        c().if_();
+        c().localGet(unit);
+        c().i32Const('A');
+        c().i32GeU();
+        c().localGet(unit);
+        c().i32Const('Z');
+        c().i32LeU();
+        c().i32And();
+        c().if_();
+        c().localGet(unit);
+        c().i32Const(32);
+        c().i32Add();
+        c().localSet(unit);
+        c().end();
+        c().localGet(unit);
+        c().i32Const(64);
+        c().i32GeU();
+        c().localSet(high);
+        // mask = high ? maskHi : maskLo; shift = high ? unit-64 : unit.
+        c().i64Const(static_cast<int64_t>(maskHi));
+        c().i64Const(static_cast<int64_t>(maskLo));
+        c().localGet(high);
+        c().select();
+        c().i64Const(1);
+        c().localGet(unit);
+        c().i32Const(64);
+        c().i32Sub();
+        c().localGet(unit);
+        c().localGet(high);
+        c().select();
+        c().i64ExtendI32U();
+        c().i64Shl();
+        c().i64And();
+        c().i64Eqz();
+        c().i32Eqz();
+        c().localSet(result);
+        c().else_();
+        hostContains();
+        c().end();
+        c().else_();
+        hostContains();
+        c().end();
+        c().else_();
+        hostContains();
+        c().end();
+        c().else_();
+        hostContains();
+        c().end();
+        c().end();
+        c().localGet(result);
+        return true;
+    }
+
     // Direct equality against a nonnumeric one-character constant. Dispatcher
     // chains often store one letter in a variable; without this flat-string
     // fast path every arm crosses into the host comparator. Composite strings
@@ -4127,11 +4270,13 @@ private:
             return;
         }
         if (n == "xyo.strcontains") {
-            emitTaggedBinaryHost(op, 20, 0, true);
-            // env.h adapter は bool を f64 0/1 で返す。MLIR 側は tagged
-            // Scratch boolean を期待するので exact tag へ戻す。
-            c().f64Const(0.0);
-            c().f64Ne();
+            if (!emitConstAsciiContainsFast(op)) {
+                emitTaggedBinaryHost(op, 20, 0, true);
+                // env.h adapter は bool を f64 0/1 で返す。MLIR 側は tagged
+                // Scratch boolean を期待するので exact tag へ戻す。
+                c().f64Const(0.0);
+                c().f64Ne();
+            }
             c().if_();
             c().i64Const(static_cast<int64_t>(val::kTrue));
             c().localSet(bitsLocal_);
