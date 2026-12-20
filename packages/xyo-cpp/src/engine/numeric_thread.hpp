@@ -58,7 +58,7 @@ struct NumericThreadSession {
     ~NumericThreadSession() {
         if (!feedback) return;
         if (continuation.completed() ||
-            continuation.committedSlices() >= NumericFeedback::kProductiveSlices)
+            continuation.lifetimeCommittedSlices() >= NumericFeedback::kProductiveSlices)
             feedback->productive.fetch_add(1, std::memory_order_relaxed);
         else
             feedback->abandoned.fetch_add(1, std::memory_order_relaxed);

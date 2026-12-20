@@ -77,6 +77,7 @@ public:
     NumericSliceTransition lastTransition() const { return lastTransition_; }
     NumericRollbackReason rollbackReason() const { return rollbackReason_; }
     uint64_t committedSlices() const { return committedSlices_; }
+    uint64_t lifetimeCommittedSlices() const { return lifetimeCommittedSlices_; }
     uint64_t rolledBackSlices() const { return rolledBackSlices_; }
 
     // Restart semantics discard the entire previous activation. Reuse the
@@ -143,6 +144,9 @@ private:
     NumericSliceTransition lastTransition_ = NumericSliceTransition::None;
     NumericRollbackReason rollbackReason_ = NumericRollbackReason::None;
     uint64_t committedSlices_ = 0;
+    // Unlike the per-activation counter above, this survives broadcast
+    // restart so attach-cost feedback sees the work amortized by reuse.
+    uint64_t lifetimeCommittedSlices_ = 0;
     uint64_t rolledBackSlices_ = 0;
 };
 
@@ -255,6 +259,7 @@ NumericSliceResult resumeNumericKernel(
         ? NumericSliceTransition::Completed : NumericSliceTransition::YieldCommitted;
     continuation.rollbackReason_ = NumericRollbackReason::None;
     ++continuation.committedSlices_;
+    ++continuation.lifetimeCommittedSlices_;
     return code == NumericExecutionAbi::status(NumericRunStatus::Completed) ? NumericSliceResult::Completed
                      : NumericSliceResult::Yielded;
 }
