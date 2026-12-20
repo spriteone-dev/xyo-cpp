@@ -186,7 +186,8 @@ struct NumericThreadSession {
                 const bool repeat = block->opcode == "control_repeat";
                 const bool loop = repeat || block->opcode == "control_while" ||
                     block->opcode == "control_repeat_until" ||
-                    block->opcode == "control_forever";
+                    block->opcode == "control_forever" ||
+                    block->opcode == "control_wait_until";
                 if (loop) {
                     const auto found = boundaries.find(id);
                     if (found == boundaries.end()) return false;
@@ -370,7 +371,9 @@ inline bool restoreNumericInterpreter(Thread& thread,
         if (!block || (counted ? block->opcode != "control_repeat" :
             (block->opcode != "control_while" &&
              block->opcode != "control_repeat_until" &&
-             block->opcode != "control_forever"))) return false;
+             block->opcode != "control_forever" &&
+             block->opcode != "control_wait_until"))) return false;
+        const bool waitBoundary = block->opcode == "control_wait_until";
         uint64_t remaining = 0;
         if (counted) {
             const auto word = NumericExecutionAbi::valueWord(boundary->counterPhi);
@@ -387,7 +390,10 @@ inline bool restoreNumericInterpreter(Thread& thread,
                 (ancestor && completed == limit)) return false;
             remaining = limit - completed - (ancestor ? 1 : 0);
         }
-        restored.push_back({id, counted, double(remaining), true});
+        // A wait-until checkpoint is not a Scratch loop frame. Restoring it
+        // as an ordinary frame makes the interpreter re-evaluate the same
+        // condition, while true loop frames retain their yield-on-exit role.
+        restored.push_back({id, counted, double(remaining), !waitBoundary});
     }
     thread.stack.clear();
     thread.stackFrames.clear();

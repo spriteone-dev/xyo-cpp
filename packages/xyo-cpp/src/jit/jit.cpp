@@ -250,9 +250,11 @@ uint8_t JitEngine::scanScriptLoop(Blocks& blocks, const Block* top,
                                   uint32_t* nodes) {
     if (nodes) *nodes = 0;
     if (!top) return 1;
+    // wait_until is not a loop opcode, but it can park a script for an
+    // unbounded number of scheduler steps just like a conditional loop.
     static const std::unordered_set<std::string> kLoops = {
         "control_forever", "control_repeat", "control_repeat_until",
-        "control_while", "control_for_each",
+        "control_while", "control_for_each", "control_wait_until",
     };
     std::unordered_set<const Block*> seen;
     std::vector<const Block*> work;

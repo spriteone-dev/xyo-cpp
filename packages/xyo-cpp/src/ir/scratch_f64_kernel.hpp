@@ -340,7 +340,8 @@ lowerNumericF64Script(
                             (step->opcode == "control_repeat" ||
                              step->opcode == "control_while" ||
                              step->opcode == "control_repeat_until" ||
-                             step->opcode == "control_forever");
+                             step->opcode == "control_forever" ||
+                             step->opcode == "control_wait_until");
                         if (!branch && !loop && step->opcode != "data_setvariableto" &&
                             step->opcode != "data_changevariableby" &&
                             step->opcode != "procedures_call") return false;
@@ -404,6 +405,29 @@ lowerNumericF64Script(
                     TerminatorKind::Jump, join
                 };
                 current = join;
+            } else if (node->opcode == "control_wait_until") {
+                if (!options.enableResumableLoops) return false;
+                const auto* input = effects.inputOf(id, "CONDITION");
+                if (!input) return false;
+                kernel.requiresLoopScheduler = true;
+                const BlockId header = newBlock();
+                const BlockId latch = newBlock();
+                const BlockId exit = newBlock();
+                program.ssa.cfg.block(current).terminator = {
+                    TerminatorKind::Jump, header};
+                current = header;
+                // Wait-until re-evaluates its condition after every scheduler
+                // yield. Keeping the expression in the header preserves that
+                // exact input sampling instead of caching the first result.
+                const auto flag = booleanExpr(booleanExpr,
+                                              input->selectedId(), 0);
+                if (!flag) return false;
+                program.ssa.cfg.block(current).terminator = {
+                    TerminatorKind::Branch, exit, latch, *flag};
+                program.ssa.cfg.block(latch).terminator = {
+                    TerminatorKind::Jump, header};
+                program.yieldBoundaries.push_back({latch, header, id});
+                current = exit;
             } else if (node->opcode == "control_while" ||
                        node->opcode == "control_repeat_until" ||
                        node->opcode == "control_forever") {
