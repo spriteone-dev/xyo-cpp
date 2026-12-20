@@ -5,6 +5,7 @@
 #include "string_number_bridge.hpp"
 #include "list_host_bridge.hpp"
 #include "string_host_bridge.hpp"
+#include "matpow_host_bridge.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -68,6 +69,12 @@ extern "C" uint32_t xyo_wasm_ascii_cache() {
         reinterpret_cast<uintptr_t>(xyo_ascii_cache()));
 }
 extern "C" int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg);
+extern "C" int xyo_matpow(void*, double n, const xyo::Value* const* vars,
+                          int64_t k, const int64_t* mat, int64_t dim,
+                          int64_t stmtBound, double* out,
+                          const int32_t* postSrc, const uint8_t* writ,
+                          int32_t flags, int32_t condKind, int32_t cmpKind,
+                          const int64_t* diff);
 
 extern "C" int xyo_wasm_h(int id, int a, int b) {
     switch (id) {
@@ -165,6 +172,62 @@ extern "C" int xyo_wasm_h(int id, int a, int b) {
             return -1;
         std::memcpy(scratch, &items, sizeof(items));
         std::memcpy(scratch + sizeof(items), &base, sizeof(base));
+        return 0;
+    }
+    case 44: {
+        // b is a compile-time MatPowHostPlan index. a is the generated
+        // module's scalar-slot base. The helper reads only the staged private
+        // slots, evaluates xyo_matpow into local storage, publishes the
+        // helper status in the existing scratch word, and copies successful
+        // raw result bits back into those private slots. A later generated
+        // bailout therefore rolls the write back with the rest of the
+        // transaction; the authoritative Target variables are never touched.
+        const auto plan = xyo::wasm::matPowHostPlan(static_cast<uint32_t>(b));
+        auto* base = reinterpret_cast<uint8_t*>(
+            static_cast<uintptr_t>(static_cast<uint32_t>(a)));
+        if (!plan || !base || plan->k <= 0 || plan->k > 32 ||
+            plan->dim != plan->k + 1 ||
+            plan->slots.size() != size_t(plan->k) ||
+            plan->mat.size() != size_t(plan->dim * plan->dim) ||
+            plan->post.size() != size_t(plan->k) ||
+            plan->writ.size() != size_t(plan->k) ||
+            (plan->condKind != 0 &&
+             plan->diff.size() != size_t(plan->dim)))
+            return -1;
+        double n = 0.0;
+        std::memcpy(&n, base + plan->scratchOffset, sizeof(n));
+        xyo::Value values[32];
+        const xyo::Value* vars[32];
+        double out[32];
+        for (int64_t i = 0; i < plan->k; ++i) {
+            uint64_t bits = 0;
+            std::memcpy(&bits, base + size_t(plan->slots[size_t(i)]) * 8,
+                        sizeof(bits));
+            values[i] = xyo::Value{bits};
+            vars[i] = &values[i];
+            out[i] = 0.0;
+        }
+        const int ret = xyo_matpow(
+            nullptr, n, vars, plan->k, plan->mat.data(), plan->dim,
+            plan->stmtBound, out, plan->post.data(), plan->writ.data(),
+            plan->flags, plan->condKind, plan->cmpKind,
+            plan->condKind != 0 ? plan->diff.data() : nullptr);
+        const int32_t published = ret;
+        std::memcpy(base + plan->scratchOffset, &published,
+                    sizeof(published));
+        if (ret == 1) {
+            for (int64_t i = 0; i < plan->k; ++i) {
+                if (!plan->writ[size_t(i)]) continue;
+                uint64_t bits = 0;
+                std::memcpy(&bits, &out[i], sizeof(bits));
+                std::memcpy(base + size_t(plan->slots[size_t(i)]) * 8,
+                            &bits, sizeof(bits));
+            }
+        }
+        static const bool trace = std::getenv("XYO_WASM_MATPOW_TRACE") != nullptr;
+        if (trace)
+            std::fprintf(stderr, "[wasm-matpow] plan=%d ret=%d k=%lld\n",
+                         b, ret, static_cast<long long>(plan->k));
         return 0;
     }
     case 41: {

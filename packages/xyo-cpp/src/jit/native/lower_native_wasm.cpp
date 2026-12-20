@@ -27,6 +27,7 @@
 #include "../../mlir/ir.hpp"
 #include "../../wasm/wasm_emit.hpp"
 #include "../../wasm/list_direct_abi.hpp"
+#include "../../wasm/matpow_host_bridge.hpp"
 
 namespace xyo::native {
 namespace {
@@ -67,8 +68,7 @@ struct Scan {
     bool usesLetterEq = false;
     bool usesAsciiCache = false;
 
-    void variable(const Op& op, bool write) {
-        const std::string id(op.attrStr("id"));
+    void variableId(const std::string& id, bool write) {
         if (id.empty()) return;
         auto it = index.find(id);
         uint32_t slot;
@@ -80,6 +80,31 @@ struct Scan {
             slot = it->second;
         }
         if (write) written.insert(slot);
+    }
+
+    void variable(const Op& op, bool write) {
+        variableId(std::string(op.attrStr("id")), write);
+    }
+
+    void matpowVariables(const Op& op) {
+        const std::string raw(op.attrStr("vars"));
+        const std::string writ(op.attrStr("writ"));
+        size_t pos = 0;
+        size_t varIndex = 0;
+        while (pos < raw.size()) {
+            const size_t sep = raw.find('\x1e', pos);
+            const std::string part = raw.substr(
+                pos, sep == std::string::npos ? std::string::npos
+                                              : sep - pos);
+            if (part.empty()) break;
+            const size_t mid = part.find('\x1f');
+            if (mid != std::string::npos)
+                variableId(part.substr(0, mid),
+                           varIndex < writ.size() && writ[varIndex] == '1');
+            ++varIndex;
+            if (sep == std::string::npos) break;
+            pos = sep + 1;
+        }
     }
 
     void list(const Op& op) {
@@ -97,6 +122,7 @@ struct Scan {
             // for_each writes its induction variable directly, without a
             // xyo.setvar op in the loop body.
             else if (op->name == "xyo.for_each") variable(*op, true);
+            else if (op->name == "xyo.matpow.try") matpowVariables(*op);
             else if (op->name == "xyo.list.ptr") list(*op);
             else if (op->name == "xyo.days2000" ||
                      op->name == "xyo.days2000.f64")
@@ -4156,6 +4182,157 @@ private:
         }
     }
 
+    void emitMatPowTry(Op& op) {
+        static const bool enabled = [] {
+            const char* env = std::getenv("XYO_WASM_MATPOW");
+            return !env || env[0] != '0';
+        }();
+        if (!enabled) {
+            c().i32Const(0);
+            return;
+        }
+        const int64_t condKind = op.attrInt("cond", 0);
+        const int64_t cmpKind = op.attrInt("cmp", 0);
+        const int64_t stmtBound = op.attrInt("bound", 1);
+        const int32_t flags = static_cast<int32_t>(op.attrInt("flags", 0) & 1);
+
+        std::vector<std::pair<std::string, std::string>> vars;
+        {
+            const std::string raw(op.attrStr("vars"));
+            size_t pos = 0;
+            while (pos < raw.size()) {
+                const size_t sep = raw.find('\x1e', pos);
+                const std::string part = raw.substr(
+                    pos, sep == std::string::npos ? std::string::npos
+                                                  : sep - pos);
+                if (part.empty()) break;
+                const size_t mid = part.find('\x1f');
+                if (mid == std::string::npos) {
+                    fail(op, "matpow: bad vars attr");
+                    return;
+                }
+                vars.emplace_back(part.substr(0, mid), part.substr(mid + 1));
+                if (sep == std::string::npos) break;
+                pos = sep + 1;
+            }
+        }
+        const int64_t kv = static_cast<int64_t>(vars.size());
+        const int64_t dim = op.attrInt("dim", kv + 1);
+        if (kv <= 0 || kv > 32 || dim != kv + 1) {
+            fail(op, "matpow: bad attrs");
+            return;
+        }
+        auto unhex = [](char ch) -> int {
+            if (ch >= '0' && ch <= '9') return ch - '0';
+            if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+            if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+            return -1;
+        };
+        auto parseHex64 = [&](const std::string& hex, size_t idx,
+                              uint64_t* out) -> bool {
+            if ((idx + 1) * 16 > hex.size()) return false;
+            uint64_t v = 0;
+            for (int h = 0; h < 16; ++h) {
+                const int digit = unhex(hex[idx * 16 + size_t(h)]);
+                if (digit < 0) return false;
+                v = (v << 4) | uint64_t(digit);
+            }
+            *out = v;
+            return true;
+        };
+
+        const std::string matHex(op.attrStr("mat"));
+        const std::string postHex(op.attrStr("post"));
+        const std::string writRaw(op.attrStr("writ"));
+        if (matHex.size() != size_t(dim * dim * 16) ||
+            int64_t(postHex.size()) != kv * 8 ||
+            int64_t(writRaw.size()) != kv) {
+            fail(op, "matpow: bad constant sizes");
+            return;
+        }
+        wasm::MatPowHostPlan plan;
+        plan.k = kv;
+        plan.dim = dim;
+        plan.stmtBound = stmtBound;
+        plan.flags = flags;
+        plan.condKind = static_cast<int32_t>(condKind);
+        plan.cmpKind = static_cast<int32_t>(cmpKind);
+        plan.scratchOffset = scratchOffset();
+        plan.mat.resize(size_t(dim * dim));
+        plan.post.resize(size_t(kv));
+        plan.writ.resize(size_t(kv));
+        for (int64_t r = 0; r < dim; ++r) {
+            for (int64_t cix = 0; cix < dim; ++cix) {
+                uint64_t v = 0;
+                if (!parseHex64(matHex, size_t(r * dim + cix), &v)) {
+                    fail(op, "matpow: bad mat hex");
+                    return;
+                }
+                plan.mat[size_t(r * dim + cix)] = static_cast<int64_t>(v);
+            }
+        }
+        if (condKind != 0) {
+            const std::string diffHex(op.attrStr("diff"));
+            if (int64_t(diffHex.size()) != dim * 16) {
+                fail(op, "matpow: bad diff attr");
+                return;
+            }
+            plan.diff.resize(size_t(dim));
+            for (int64_t i = 0; i < dim; ++i) {
+                uint64_t v = 0;
+                if (!parseHex64(diffHex, size_t(i), &v)) {
+                    fail(op, "matpow: bad diff hex");
+                    return;
+                }
+                plan.diff[size_t(i)] = static_cast<int64_t>(v);
+            }
+        }
+        for (int64_t i = 0; i < kv; ++i) {
+            uint32_t pv = 0;
+            for (int h = 0; h < 8; ++h) {
+                const int digit = unhex(postHex[size_t(i) * 8 + size_t(h)]);
+                if (digit < 0) {
+                    fail(op, "matpow: bad post hex");
+                    return;
+                }
+                pv = (pv << 4) | uint32_t(digit);
+            }
+            plan.post[size_t(i)] = static_cast<int32_t>(pv);
+            plan.writ[size_t(i)] = writRaw[size_t(i)] == '1' ? 1 : 0;
+            const auto slot = slotIndex_.find(vars[size_t(i)].first);
+            if (slot == slotIndex_.end()) {
+                fail(op, "matpow variable was not present in the pre-scan");
+                return;
+            }
+            plan.slots.push_back(slot->second);
+        }
+        const uint32_t planIndex = wasm::registerMatPowHostPlan(std::move(plan));
+        if (planIndex == UINT32_MAX) {
+            fail(op, "matpow plan registry exhausted");
+            return;
+        }
+
+        const uint32_t nLocal = nextLocal(wasm::ValType::F64);
+        if (!op.operands.empty()) emitNumber(op.operands[0]);
+        else c().f64Const(0.0);
+        c().localSet(nLocal);
+        c().localGet(0);
+        c().localGet(nLocal);
+        c().f64Store(3, scratchOffset());
+        usedHost_ = true;
+        c().i32Const(44);
+        c().localGet(0);
+        c().i32Const(static_cast<int32_t>(planIndex));
+        c().call(hostHelper_);
+        c().if_();
+        bail();
+        c().end();
+        c().localGet(0);
+        c().i32Load(2, scratchOffset());
+        c().i32Const(0);
+        c().i32Ne();
+    }
+
     void emitOp(Op& op) {
         const std::string& n = op.name;
         if (n == "xyo.const") {
@@ -4610,10 +4787,7 @@ private:
             return;
         }
         if (n == "xyo.matpow.try") {
-            // これは「最適化を適用できたか」の純粋な分岐条件。WASM 側で
-            // その最適化を持たない場合は false を返し、builder が残した
-            // else 側の逐次ループをそのまま実行すれば意味論は同じ。
-            c().i32Const(0);
+            emitMatPowTry(op);
             storeResult(op.result(0));
             return;
         }
