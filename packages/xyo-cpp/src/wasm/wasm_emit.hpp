@@ -139,6 +139,12 @@ public:
     void end() { op(0x0b); }
     void br(uint32_t depth) { op(0x0c); w.uleb(depth); }
     void brIf(uint32_t depth) { op(0x0d); w.uleb(depth); }
+    void brTable(const std::vector<uint32_t>& depths, uint32_t fallback) {
+        op(0x0e);
+        w.uleb(depths.size());
+        for (uint32_t depth : depths) w.uleb(depth);
+        w.uleb(fallback);
+    }
     void return_() { op(0x0f); }
     void call(uint32_t f) { op(0x10); w.uleb(f); }
 
