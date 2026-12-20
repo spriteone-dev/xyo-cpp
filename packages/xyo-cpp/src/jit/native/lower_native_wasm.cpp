@@ -3115,6 +3115,9 @@ private:
             hostCall(contains ? 24 : 25, static_cast<int32_t>(binding));
             loadScratchF64();
         };
+        const bool numericList = op.operands[0].op &&
+            op.operands[0].op->name == "xyo.list.ptr" &&
+            op.operands[0].op->attrInt("numeric") != 0;
 
         emitListDescriptorLoad(binding, possible, length, dataPtr);
 
@@ -3159,6 +3162,15 @@ private:
             c().i32Shl();
             c().i32Add();
             c().v128Load(0, byteOffset);
+            if (numericList) {
+                // A proven numeric list cannot contain tagged strings or
+                // booleans. Numeric NaN lanes simply compare false for the
+                // nonzero non-NaN needle accepted by the direct scan, so no
+                // unordered-lane fallback check is needed.
+                c().localGet(needleVec);
+                c().f64x2Eq();
+                return;
+            }
             c().localTee(tempVec);
             c().localGet(needleVec);
             c().f64x2Eq();
@@ -3227,14 +3239,16 @@ private:
         // A NaN-bitboxed non-number needs full Scratch equality (numeric
         // strings in particular). Rescan through the host rather than
         // duplicating Unicode/numeric coercion in the generated module.
-        c().localGet(scanBits);
-        c().i64Const(static_cast<int64_t>(val::kNan));
-        c().i64GtS();
-        c().if_();
-        c().i32Const(1);
-        c().localSet(tagged);
-        c().br(2);
-        c().end();
+        if (!numericList) {
+            c().localGet(scanBits);
+            c().i64Const(static_cast<int64_t>(val::kNan));
+            c().i64GtS();
+            c().if_();
+            c().i32Const(1);
+            c().localSet(tagged);
+            c().br(2);
+            c().end();
+        }
 
         c().localGet(index);
         c().i32Const(1);
@@ -3269,12 +3283,17 @@ private:
         const uint32_t offset = nextLocal(wasm::ValType::I32);
         const uint32_t possible = nextLocal(wasm::ValType::I32);
         const uint32_t resultBits = nextLocal(wasm::ValType::I64);
+        const uint32_t indexInt = nextLocal(wasm::ValType::I32);
 
-        const bool rawNumericIndex = typeOf(op.operands[1]) == Type::f64() ||
-            typeOf(op.operands[1]) == Type::i32() ||
+        const bool integerIndex = typeOf(op.operands[1]) == Type::i32();
+        const bool rawNumericIndex = integerIndex ||
+            typeOf(op.operands[1]) == Type::f64() ||
             typeOf(op.operands[1]) == Type::i64() ||
             guaranteedNumericValue(op.operands[1]);
-        if (rawNumericIndex) {
+        if (integerIndex) {
+            emitValue(op.operands[1]);
+            c().localSet(indexInt);
+        } else if (rawNumericIndex) {
             emitNumber(op.operands[1]);
             c().localSet(indexNum);
             c().localGet(indexNum);
@@ -3288,6 +3307,7 @@ private:
             c().localSet(indexNum);
         }
 
+
         auto hostItem = [&] {
             storeScratchBits(0, indexBits);
             hostCall(23, static_cast<int32_t>(binding));
@@ -3296,40 +3316,57 @@ private:
 
         emitListDescriptorLoad(binding, possible, length, dataPtr);
 
-        // possible &= Value::isNumber(indexBits)
-        if (!rawNumericIndex) {
+        if (integerIndex) {
+            // xyo.list.item.i の index は既に integer SSA。小数/有限性の
+            // 検査と f64 往復を省き、unsigned offset で範囲だけ確認する。
             c().localGet(possible);
-            emitIsNumberBits(indexBits);
+            c().localGet(indexInt);
+            c().i32Const(1);
+            c().i32Sub();
+            c().localSet(offset);
+            c().localGet(offset);
+            c().localGet(length);
+            c().i32LtU();
             c().i32And();
+            c().localSet(possible);
         } else {
-            c().localGet(possible);
+            // possible &= Value::isNumber(indexBits)
+            if (!rawNumericIndex) {
+                c().localGet(possible);
+                emitIsNumberBits(indexBits);
+                c().i32And();
+            } else {
+                c().localGet(possible);
+            }
+            // possible &= isfinite(indexNum) && 1 <= indexNum < length + 1
+            c().localGet(indexNum);
+            c().f64Abs();
+            c().f64Const(1.7976931348623157e308);
+            c().f64Le();
+            c().i32And();
+            c().localGet(indexNum);
+            c().f64Const(1.0);
+            c().f64Ge();
+            c().i32And();
+            c().localGet(indexNum);
+            c().localGet(length);
+            c().f64ConvertI32U();
+            c().f64Const(1.0);
+            c().f64Add();
+            c().f64Lt();
+            c().i32And();
+            c().localSet(possible);
         }
-        // possible &= isfinite(indexNum) && 1 <= indexNum < length + 1
-        c().localGet(indexNum);
-        c().f64Abs();
-        c().f64Const(1.7976931348623157e308);
-        c().f64Le();
-        c().i32And();
-        c().localGet(indexNum);
-        c().f64Const(1.0);
-        c().f64Ge();
-        c().i32And();
-        c().localGet(indexNum);
-        c().localGet(length);
-        c().f64ConvertI32U();
-        c().f64Const(1.0);
-        c().f64Add();
-        c().f64Lt();
-        c().i32And();
-        c().localSet(possible);
 
         c().localGet(possible);
         c().if_();
-        c().localGet(indexNum);
-        c().i32TruncF64U();
-        c().i32Const(1);
-        c().i32Sub();
-        c().localSet(offset);
+        if (!integerIndex) {
+            c().localGet(indexNum);
+            c().i32TruncF64U();
+            c().i32Const(1);
+            c().i32Sub();
+            c().localSet(offset);
+        }
         c().localGet(dataPtr);
         c().localGet(offset);
         c().i32Const(3);
@@ -3338,10 +3375,17 @@ private:
         c().i64Load(3, 0);
         c().localSet(resultBits);
         c().else_();
+        if (integerIndex) {
+            c().localGet(indexInt);
+            c().f64ConvertI32S();
+            c().i64ReinterpretF64();
+            c().localSet(indexBits);
+        }
         hostItem();
         c().localSet(resultBits);
         c().end();
         c().localGet(resultBits);
+
     }
 
     void storeScratchF64(unsigned index) {
@@ -3511,12 +3555,17 @@ private:
         const uint32_t offset = nextLocal(wasm::ValType::I32);
         const uint32_t possible = nextLocal(wasm::ValType::I32);
         const uint32_t valueBits = nextLocal(wasm::ValType::I64);
+        const uint32_t indexInt = nextLocal(wasm::ValType::I32);
 
-        const bool rawNumericIndex = typeOf(op.operands[1]) == Type::f64() ||
-            typeOf(op.operands[1]) == Type::i32() ||
+        const bool integerIndex = typeOf(op.operands[1]) == Type::i32();
+        const bool rawNumericIndex = integerIndex ||
+            typeOf(op.operands[1]) == Type::f64() ||
             typeOf(op.operands[1]) == Type::i64() ||
             guaranteedNumericValue(op.operands[1]);
-        if (rawNumericIndex) {
+        if (integerIndex) {
+            emitValue(op.operands[1]);
+            c().localSet(indexInt);
+        } else if (rawNumericIndex) {
             emitNumber(op.operands[1]);
             c().localSet(indexNum);
             c().localGet(indexNum);
@@ -3529,6 +3578,7 @@ private:
             c().f64ReinterpretI64();
             c().localSet(indexNum);
         }
+
         emitTagged(op.operands[2]);
         c().localSet(valueBits);
 
@@ -3551,38 +3601,53 @@ private:
         c().i32Eq();
         c().localSet(possible);
 
-        if (!rawNumericIndex) {
+        if (integerIndex) {
             c().localGet(possible);
-            emitIsNumberBits(indexBits);
+            c().localGet(indexInt);
+            c().i32Const(1);
+            c().i32Sub();
+            c().localSet(offset);
+            c().localGet(offset);
+            c().localGet(length);
+            c().i32LtU();
             c().i32And();
+            c().localSet(possible);
         } else {
-            c().localGet(possible);
+            if (!rawNumericIndex) {
+                c().localGet(possible);
+                emitIsNumberBits(indexBits);
+                c().i32And();
+            } else {
+                c().localGet(possible);
+            }
+            c().localGet(indexNum);
+            c().f64Abs();
+            c().f64Const(1.7976931348623157e308);
+            c().f64Le();
+            c().i32And();
+            c().localGet(indexNum);
+            c().f64Const(1.0);
+            c().f64Ge();
+            c().i32And();
+            c().localGet(indexNum);
+            c().localGet(length);
+            c().f64ConvertI32U();
+            c().f64Const(1.0);
+            c().f64Add();
+            c().f64Lt();
+            c().i32And();
+            c().localSet(possible);
         }
-        c().localGet(indexNum);
-        c().f64Abs();
-        c().f64Const(1.7976931348623157e308);
-        c().f64Le();
-        c().i32And();
-        c().localGet(indexNum);
-        c().f64Const(1.0);
-        c().f64Ge();
-        c().i32And();
-        c().localGet(indexNum);
-        c().localGet(length);
-        c().f64ConvertI32U();
-        c().f64Const(1.0);
-        c().f64Add();
-        c().f64Lt();
-        c().i32And();
-        c().localSet(possible);
 
         c().localGet(possible);
         c().if_();
-        c().localGet(indexNum);
-        c().i32TruncF64U();
-        c().i32Const(1);
-        c().i32Sub();
-        c().localSet(offset);
+        if (!integerIndex) {
+            c().localGet(indexNum);
+            c().i32TruncF64U();
+            c().i32Const(1);
+            c().i32Sub();
+            c().localSet(offset);
+        }
         c().localGet(dataPtr);
         c().localGet(offset);
         c().i32Const(3);
@@ -3591,8 +3656,15 @@ private:
         c().localGet(valueBits);
         c().i64Store(3, 0);
         c().else_();
+        if (integerIndex) {
+            c().localGet(indexInt);
+            c().f64ConvertI32S();
+            c().i64ReinterpretF64();
+            c().localSet(indexBits);
+        }
         hostReplace();
         c().end();
+
     }
 
     bool emitListWrite(Op& op) {

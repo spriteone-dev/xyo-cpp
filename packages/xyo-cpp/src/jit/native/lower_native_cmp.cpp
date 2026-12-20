@@ -7,7 +7,7 @@ namespace xyo::native_detail {
 // xyo.int_exact_ok の意味論（lower_llvm.cpp 3815 付近）をそのまま写した
 // 入口ガード。Value bits が正確な整数（nonneg 時 0<=v<=2^30、それ以外
 // |v|<=2^30、-0.0 除外）なら 1。数値文字列は numState==1 のときだけ通す。
-int32_t intExactOk(uint64_t bits, int32_t nonNeg) {
+XYO_JIT_HELPER_ABI int32_t intExactOk(uint64_t bits, int32_t nonNeg) {
     using namespace xyo;
     const bool isNum = static_cast<int64_t>(bits) <
                        static_cast<int64_t>(val::kNan);

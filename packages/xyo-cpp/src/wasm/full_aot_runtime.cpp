@@ -45,8 +45,7 @@ F1(xyo_pen_setcolor) F1(xyo_pen_setsize) F1(xyo_pen_changesize)
 F2(xyo_pen_setparam) F2(xyo_pen_changeparam)
 F0(xyo_sns_resettimer) F1(xyo_sns_setdragmode)
 F1(xyo_snd_play) F0(xyo_snd_stopall)
-int32_t xyo_snd_playbegin(xyo::JitCtx*, uint64_t);
-F1(xyo_snd_setvolume) F1(xyo_snd_changevolume)
+XYO_JIT_HELPER_ABI int32_t xyo_snd_playbegin(xyo::JitCtx*, uint64_t);F1(xyo_snd_setvolume) F1(xyo_snd_changevolume)
 F2(xyo_snd_seteffect) F2(xyo_snd_changeeffect) F0(xyo_snd_cleareffects)
 F1(xyo_sns_askbegin) F1(xyo_ctl_createclone) F0(xyo_stop_all_begin)
 F0(xyo_stop_script_begin) F0(xyo_stop_others) F0(xyo_ctl_incrcounter) F0(xyo_ctl_clearcounter)
@@ -58,38 +57,37 @@ R0(xyo_sns_loudness) R0(xyo_sns_dayssince2000) R1(xyo_sns_current)
 R1(xyo_sns_touchingobj) R1(xyo_sns_touchingcolor) R2(xyo_sns_coloristouching)
 R1(xyo_sns_distanceto) R2(xyo_sns_of) R0(xyo_snd_getvolume) R0(xyo_ctl_getcounter)
 R2(xyo_random)
-double xyo_mathop(xyo::JitCtx*, int32_t, double);
-double xyo_timer(xyo::JitCtx*);
-void xyo_wait_begin(xyo::JitCtx*, double);
-int32_t xyo_wait_poll(xyo::JitCtx*);
-void xyo_mot_setxy_num(xyo::JitCtx*, double, double);
-void xyo_mot_glidebegin_xy(xyo::JitCtx*, uint64_t, uint64_t, uint64_t);
-void xyo_mot_glidebegin_to(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_snd_seteffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_snd_changeeffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_snd_setvolume_begin(xyo::JitCtx*, uint64_t);
-int32_t xyo_snd_changevolume_begin(xyo::JitCtx*, uint64_t);
-int32_t xyo_mot_glidestep(xyo::JitCtx*);
-void xyo_looks_backdropbegin(xyo::JitCtx*,uint64_t);
-int32_t xyo_looks_backdropstep(xyo::JitCtx*);
-void xyo_looks_saybegin(xyo::JitCtx*, uint64_t, uint64_t);
-void xyo_looks_thinkbegin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_ctl_deleteclone_begin(xyo::JitCtx*);
-void xyo_var_monitor(xyo::JitCtx*, const char*, int32_t);
-uint64_t xyo_var_get(xyo::JitCtx*, const char*, const char16_t*);
-void xyo_var_set(xyo::JitCtx*, const char*, const char16_t*, uint64_t);
-void xyo_var_change(xyo::JitCtx*, const char*, const char16_t*, uint64_t);
-void xyo_list_add(xyo::JitCtx*, xyo::Variable*, uint64_t);
-void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
-void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
-void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
-void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
-uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_length(xyo::JitCtx*, xyo::Variable*);
-uint64_t xyo_list_contains(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_contents(xyo::JitCtx*, xyo::Variable*);
-#undef F0
+XYO_JIT_HELPER_ABI double xyo_mathop(xyo::JitCtx*, int32_t, double);
+XYO_JIT_HELPER_ABI double xyo_timer(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_wait_begin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI int32_t xyo_wait_poll(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_mot_setxy_num(xyo::JitCtx*, double, double);
+XYO_JIT_HELPER_ABI void xyo_mot_glidebegin_xy(xyo::JitCtx*, uint64_t, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_mot_glidebegin_to(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_seteffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_changeeffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_setvolume_begin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_changevolume_begin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_mot_glidestep(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_looks_backdropbegin(xyo::JitCtx*,uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_looks_backdropstep(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_looks_saybegin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_looks_thinkbegin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_ctl_deleteclone_begin(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_var_monitor(xyo::JitCtx*, const char*, int32_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_var_get(xyo::JitCtx*, const char*, const char16_t*);
+XYO_JIT_HELPER_ABI void xyo_var_set(xyo::JitCtx*, const char*, const char16_t*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_var_change(xyo::JitCtx*, const char*, const char16_t*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_add(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
+XYO_JIT_HELPER_ABI void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_length(xyo::JitCtx*, xyo::Variable*);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contains(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contents(xyo::JitCtx*, xyo::Variable*);#undef F0
 #undef F1
 #undef F2
 #undef F3

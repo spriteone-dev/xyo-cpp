@@ -32,6 +32,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -242,9 +243,9 @@ private:
 // URL 形式: image://xyothumb/<mtime>/<percent-encoded-path>
 // ---------------------------------------------------------------------------
 
-// Qt6.12: QQuickImageResponse は QRunnable ではないため、
-// 自分で QThreadPool へ流す（run() をワーカー側で走らせる）。
-class ThumbResponse : public QQuickImageResponse, public QRunnable {
+// Qt owns the response and can delete it after finished(). Give the pool
+// its own runnable so that it never inspects the completed response.
+class ThumbResponse : public QQuickImageResponse {
 public:
     ThumbResponse(QString id, QSize requested)
         : id_(std::move(id)), requested_(requested) {}
@@ -254,7 +255,11 @@ public:
     }
     QString errorString() const override { return error_; }
 
-    void run() override {
+    void run(bool stopping) {
+        if (stopping) {
+            Q_EMIT finished();
+            return;
+        }
         const int slash = id_.indexOf('/');
         const QString encPath = slash >= 0 ? id_.mid(slash + 1) : QString();
         const std::string path =
@@ -310,15 +315,26 @@ private:
 
 class ThumbImageProvider : public QQuickAsyncImageProvider {
 public:
+    ThumbImageProvider() {
+        // Each uncached thumbnail loads a Runtime. Gc::DeferCollect saves
+        // and restores process-wide state, so loads must not overlap.
+        pool_.setMaxThreadCount(1);
+    }
+    void stop() {
+        // Do not clear the queue: even cancelled responses must emit finished.
+        stopping_.store(true);
+        pool_.waitForDone();
+    }
+
     QQuickImageResponse* requestImageResponse(
         const QString& id, const QSize& requestedSize) override {
         auto* res = new ThumbResponse(id, requestedSize);
-        res->setAutoDelete(false);  // 所有権はエンジン側
-        pool_.start(res);
+        pool_.start([this, res] { res->run(stopping_.load()); });
         return res;
     }
 
 private:
+    std::atomic<bool> stopping_{false};
     QThreadPool pool_;
 };
 
@@ -1637,8 +1653,8 @@ int guiMain(const char* startDir) {
         view.engine()->addImportPath(
             QCoreApplication::applicationDirPath()
             + QStringLiteral("/qml"));
-        view.engine()->addImageProvider("xyothumb",
-                                        new ThumbImageProvider);
+        auto* thumbs = new ThumbImageProvider;
+        view.engine()->addImageProvider("xyothumb", thumbs);
         view.rootContext()->setContextProperty("launcher", &controller);
         view.rootContext()->setContextProperty("entryModel",
                                                controller.proxyModel());
@@ -1648,6 +1664,7 @@ int guiMain(const char* startDir) {
                                          : QColor(0xF4, 0xF6, 0xFB));
         view.setSource(QUrl("qrc:/xyo/qml/Launcher.qml"));
         if (view.status() == QQuickView::Error) {
+            thumbs->stop();
             std::fprintf(stderr, "gui: QML の読み込みに失敗しました\n");
             for (const auto& e : view.errors())
                 std::fprintf(stderr, "gui: %s\n",
@@ -1692,6 +1709,10 @@ int guiMain(const char* startDir) {
         }
 
         app.exec();
+        actionTimer.stop();
+        // The engine can retain the provider past the event loop. Finish
+        // active loads before tearing down Qt or starting the player.
+        thumbs->stop();
 
         // 旧 SDL 版と同様、ループを抜ける直前の状態を残す。
         QCoreApplication::processEvents();

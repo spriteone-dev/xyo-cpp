@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(xyo-cpp VERSION 1.3.7 LANGUAGES C CXX ASM)
+project(xyo-cpp VERSION 1.4.0 LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -507,6 +507,18 @@ if(EMSCRIPTEN)
   target_include_directories(xyo PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 target_compile_options(xyo PRIVATE -fno-exceptions $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+# Windows x64 (MinGW GCC) + native backend では sysv_abi 属性でブリッジした
+# helper 関数の prologue 生成が GCC bug target/97822（choose_baseaddr ICE、
+# GCC 8 以降全バージョン未修正）を踏む。-fno-asynchronous-unwind-tables で
+# SEH フレーム情報を切れば SP が base として有効になり ICE を回避できる。
+# xyo は -fno-exceptions ビルドで例外伝播に unwind 情報を使わないため影響は
+# ない。ホスト呼出し規約ではない関数を含む TU だけでなく LU 全体に掛ける
+# （ICE は sysv 関数の有無に関わらず同じフレーム経路を通るため）。
+if(WIN32 AND XYO_JIT_BACKEND STREQUAL "native" AND
+   CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  target_compile_options(xyo PRIVATE -fno-asynchronous-unwind-tables)
+endif()
 
 # Optional in-process Binaryen (independent of XYO_JIT_BACKEND and LLVM).
 # The CLI can still use wasm-opt when the shared library is not installed.

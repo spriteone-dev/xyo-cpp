@@ -1,5 +1,6 @@
 // PLaMo translation: stopped/restarted threads must not receive stale values.
 #include "../../src/engine/runtime.hpp"
+#include "win_setenv_compat.hpp"
 #include "../../src/engine/thread.hpp"
 #include "../../src/engine/translate_service.hpp"
 #include "../../src/model/target.hpp"

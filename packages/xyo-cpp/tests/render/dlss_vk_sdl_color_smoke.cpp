@@ -2,6 +2,7 @@
 // Requires a real RTX GPU, NVIDIA's DLSS SDK and XYO_DLSS_FEATURE_DIR.
 // The output is checked for vertical orientation and major color shifts.
 #include "../../src/render/dlss_gl_pipeline.hpp"
+#include "../platform/win_setenv_compat.hpp"
 
 #include <SDL.h>
 #include <array>

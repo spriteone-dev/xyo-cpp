@@ -16,6 +16,8 @@
 #endif
 
 #include "../../src/engine/runtime.hpp"
+#include "win_setenv_compat.hpp"
+#include "../../src/engine/sequencer.hpp"
 #include "../../src/engine/thread.hpp"
 #include "../../src/ir/scratch_pipeline.hpp"
 #include "../../src/ir/scratch_source_digest.hpp"
@@ -182,13 +184,10 @@ int main(int argc, char** argv) {
     check(loaded.ok, "loadSb3File failed");
     Target* target = findBench(rt);
     check(target && target->blocks, "Bench target missing");
-    // The timeout is a public runtime scheduler configuration, not an
-    // instrumentation hook. It makes an actual warp Fiber suspension occur
-    // in a small GC/string test rather than requiring a 500ms CPU burst.
-    // Use normal test warp timing. On very fast native executions the
-    // fourth observed yield may occur in a later parent invocation.
-    // The verifier accounts for each completed native caller suffix.
-    rt.warpTimeMs = baseline ? 500.0 : 0.0;
+    const bool expectPromotion = !baseline && !rejected && !disabled;
+    // A deterministic pass can start and end at the same logical time.
+    // Force the normal strict 'elapsed > budget' poll to yield even then.
+    rt.warpTimeMs = baseline ? 500.0 : (expectPromotion ? -1.0 : 0.0);
     rt.greenFlag();
 
     bool changed = false;
@@ -269,10 +268,24 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        if (expectPromotion) {
+            // Runtime::step can adopt LLVM only at tick entry, with the
+            // interpreter stopped on the OUTER repeat. A wall-clock tick
+            // may repeatedly end inside the dynamic inner loop instead.
+            // Once the worker result is published, expose every scheduler
+            // pass through the required real Fiber suspension(s). Batch
+            // passes while compiling and after observation to keep the
+            // millions of remaining iterations within the step budget.
+            const Thread* root = rt.threads.front();
+            const bool observing = edited ? !changed : !sawNativeInnerYield;
+            const bool ready = root && root->topBlockPtr &&
+                rt.jit->readyScript(root->topBlockPtr, root->blockContainer);
+            rt.sequencer->deterministicWorkPassLimit = observing && ready ? 1 : 4096;
+        }
         rt.step();
     }
     check(iterations < maxSteps, "runtime exceeded step budget");
-    if (!baseline && !rejected && !disabled) {
+    if (expectPromotion) {
         check(published && sawNativeYield,
               "native LLVM never yielded at an observable safe point");
         if (inFlight)

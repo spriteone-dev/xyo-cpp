@@ -1,5 +1,6 @@
 // JIT type feedback must never change Scratch's dynamically typed semantics.
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

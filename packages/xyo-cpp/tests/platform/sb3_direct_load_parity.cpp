@@ -4,6 +4,7 @@
 // Generated IDs are normalized by insertion sequence, which is stable
 // across independent imports of the same project.
 #include "load/sb3.hpp"
+#include "win_setenv_compat.hpp"
 #include "engine/runtime.hpp"
 #include "model/blocks.hpp"
 #include "model/target.hpp"

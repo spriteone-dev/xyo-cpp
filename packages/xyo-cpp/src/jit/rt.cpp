@@ -206,13 +206,13 @@ extern "C" {
 // GC is stop-the-world; the collection counter is read only while a
 // generated fiber is running. Never use a cached string pointer when a GC
 // collection occurred during a yield, even if the boxed bits match (ABA).
-uint64_t xyo_gc_epoch() {
+XYO_JIT_HELPER_ABI uint64_t xyo_gc_epoch() {
     return static_cast<uint64_t>(Gc::get().collectCount());
 }
 
 // --- 基本 -------------------------------------------------------------
 
-void xyo_yield(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_yield(JitCtx* c) {
     // Synchronous Mega-batch workers have no Fiber. Their scripts are
     // admitted only when every reachable yield is a cooperative warp-budget
     // check (CompiledScript::cooperativeOnly), so skipping it is sound.
@@ -260,20 +260,20 @@ void xyo_yield(JitCtx* c) {
         c->thread->nativeProcedureFrames->afterYield();
 }
 
-int32_t xyo_is_stuck(JitCtx* c) { return isStuck(c) ? 1 : 0; }
+XYO_JIT_HELPER_ABI int32_t xyo_is_stuck(JitCtx* c) { return isStuck(c) ? 1 : 0; }
 
 /// 待機系の yield 判定（テスト/診断用）。
-int32_t xyo_wait_should_yield(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_wait_should_yield(JitCtx* c) {
     return waitShouldYield(c) ? 1 : 0;
 }
 
 /// `wait until` ループ用の yield 点 — 待機中は danger でも譲る。
-void xyo_wait_yield(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_wait_yield(JitCtx* c) {
     XYO_RT_PROF(kLoopY);
     if (waitShouldYield(c)) xyo_yield(c);
 }
 
-void xyo_wait_event_yield(JitCtx* c, uint64_t site) {
+XYO_JIT_HELPER_ABI void xyo_wait_event_yield(JitCtx* c, uint64_t site) {
     XYO_RT_PROF(kLoopY);
     if (waitShouldYield(c)) {
         c->sequencer->armEventWait(*c->thread, static_cast<uintptr_t>(site));
@@ -285,14 +285,14 @@ void xyo_wait_event_yield(JitCtx* c, uint64_t site) {
 
 // A wait may become true and return to the *same* site within a warp
 // loop. An unchanged site ID alone cannot prove no Scratch work occurred.
-void xyo_wait_event_done(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_wait_event_done(JitCtx* c) {
     c->runtime->untrackWaitDependencies(*c->thread);
     ++c->thread->eventWaitExitCount;
     c->thread->eventWaitArmed = false;
     c->thread->eventWatchValid = false;
 }
 
-void xyo_loop_yield(JitCtx* c);
+XYO_JIT_HELPER_ABI void xyo_loop_yield(JitCtx* c);
 
 // An empty warp repeat has no observable body work. Preserve the exact
 // (++yieldCheckN & 63) sampling phase while jumping directly to each check.
@@ -325,7 +325,7 @@ static uint64_t emptyRepeatTrips(double repetitions) {
     return static_cast<uint64_t>(r);
 }
 
-void xyo_empty_repeat_begin(JitCtx* c, double repetitions) {
+XYO_JIT_HELPER_ABI void xyo_empty_repeat_begin(JitCtx* c, double repetitions) {
     c->emptyRepeatLeft = emptyRepeatTrips(repetitions);
     c->emptyRepeatCounter = c->yieldCheckN;
     c->emptyRepeatObserved = c->stopEpochPtr->load(std::memory_order_relaxed);
@@ -334,7 +334,7 @@ void xyo_empty_repeat_begin(JitCtx* c, double repetitions) {
     c->emptyRepeatMode = static_cast<int32_t>(layqMode());
 }
 
-int32_t xyo_empty_repeat_step(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_empty_repeat_step(JitCtx* c) {
     uint64_t left = c->emptyRepeatLeft;
     uint64_t counter = c->emptyRepeatCounter;
     uint64_t observed = c->emptyRepeatObserved;
@@ -424,7 +424,7 @@ int32_t xyo_empty_repeat_step(JitCtx* c) {
     }
 }
 
-void xyo_empty_repeat_warp(JitCtx* c, double repetitions) {
+XYO_JIT_HELPER_ABI void xyo_empty_repeat_warp(JitCtx* c, double repetitions) {
     // 高速路: Adaptive の空ループは量子が emptyRepeatQuantumCap() なので、
     // 残量子の中に収まる回数ならチャンク境界（stop-epoch / isStuck）
     // を跨がない = 検査は元々走らない。begin/step の状態往復を省いて
@@ -444,7 +444,7 @@ void xyo_empty_repeat_warp(JitCtx* c, double repetitions) {
 }
 
 /// loop 末尾の yield 点 — non-warp なら常に、warp なら stuck 時のみ
-void xyo_loop_yield(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_loop_yield(JitCtx* c) {
     XYO_RT_PROF(kLoopY);
     if (!c->isWarp || nativeGcSoftBudgetDue(c) || isStuck(c))
         xyo_yield(c);
@@ -453,18 +453,18 @@ void xyo_loop_yield(JitCtx* c) {
 // Poll without switching fibers or changing Scratch variables. The JIT can
 // keep promoted scalars/lists in SSA if this returns false, and spills them
 // only before an actual scheduler handoff. Only call in a warp loop.
-int32_t xyo_warp_yield_due(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_warp_yield_due(JitCtx* c) {
     XYO_RT_PROF(kLoopY);
     return nativeGcSoftBudgetDue(c) || isStuck(c) ? 1 : 0;
 }
 
-int32_t xyo_rt_gc_soft_budget_due(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_rt_gc_soft_budget_due(JitCtx* c) {
     return nativeGcSoftBudgetDue(c) ? 1 : 0;
 }
 
 // --- 値 ----------------------------------------------------------------
 
-double xyo_to_num(uint64_t bits) {
+XYO_JIT_HELPER_ABI double xyo_to_num(uint64_t bits) {
     // The hot JIT helper should not have to reclassify a boxed Value in
     // cast::toNumber and again in its heap-string fallback. Signed-ordering
     // the NaN-box bits covers ordinary IEEE numbers (including negative
@@ -493,7 +493,7 @@ double xyo_to_num(uint64_t bits) {
 // and its numeric parse state was zero. Avoid duplicating all the boxed
 // tag/cache checks of xyo_to_num on this cold path. Concurrent parsers are
 // safe: SStr is immutable and publishNumCache uses release semantics.
-double xyo_to_num_uncached(SStr* str) {
+XYO_JIT_HELPER_ABI double xyo_to_num_uncached(SStr* str) {
     return cast::parseNumberStringUncached(str);
 }
 
@@ -501,7 +501,7 @@ double xyo_to_num_uncached(SStr* str) {
 // coercion accepts invalid strings as zero, but an integer-specialized loop
 // may also use the value in Scratch comparisons, where those strings are
 // lexical. Accept only operands that cast::compare itself treats as numeric.
-int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg) {
+XYO_JIT_HELPER_ABI int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg) {
     double number = 0.0;
     if (!cast::numericCompareOperand(toV(bits), number)) return 0;
     // 整数輸送は storage type を数値へ変える。正準形の整数文字列は数値と
@@ -538,38 +538,38 @@ int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg) {
         : (std::fabs(number) <= kBound ? 1 : 0);
 }
 
-int32_t xyo_truthy(uint64_t bits) { return cast::toBoolean(toV(bits)) ? 1 : 0; }
+XYO_JIT_HELPER_ABI int32_t xyo_truthy(uint64_t bits) { return cast::toBoolean(toV(bits)) ? 1 : 0; }
 
-uint64_t xyo_num(double d) { return toB(Value::numCanonical(d)); }
+XYO_JIT_HELPER_ABI uint64_t xyo_num(double d) { return toB(Value::numCanonical(d)); }
 
-uint64_t xyo_undefined() { return toB(Value::undefined()); }
+XYO_JIT_HELPER_ABI uint64_t xyo_undefined() { return toB(Value::undefined()); }
 
-uint64_t xyo_to_str(uint64_t bits) {
+XYO_JIT_HELPER_ABI uint64_t xyo_to_str(uint64_t bits) {
     XYO_RT_PROF(kCast);
     return toB(Value::string(cast::toString(toV(bits))));
 }
 
-uint64_t xyo_add(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI uint64_t xyo_add(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     return toB(Value::numCanonical(cast::toNumber(toV(a)) +
                                    cast::toNumber(toV(b))));
 }
-uint64_t xyo_sub(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sub(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     return toB(Value::numCanonical(cast::toNumber(toV(a)) -
                                    cast::toNumber(toV(b))));
 }
-uint64_t xyo_mul(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI uint64_t xyo_mul(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     return toB(Value::numCanonical(cast::toNumber(toV(a)) *
                                    cast::toNumber(toV(b))));
 }
-uint64_t xyo_div(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI uint64_t xyo_div(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     return toB(Value::numCanonical(cast::toNumber(toV(a)) /
                                    cast::toNumber(toV(b))));
 }
-uint64_t xyo_mod(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI uint64_t xyo_mod(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     const double n = cast::toNumber(toV(a));
     const double m = cast::toNumber(toV(b));
@@ -579,15 +579,15 @@ uint64_t xyo_mod(uint64_t a, uint64_t b) {
     return toB(Value::numCanonical(r));
 }
 
-double xyo_log(double x) {
+XYO_JIT_HELPER_ABI double xyo_log(double x) {
     XYO_RT_PROF(kArith);
     return jsnum::jsLog(x);
 }
 
-double xyo_asin(double x) { return v8math::asin(x); }
-double xyo_acos(double x) { return v8math::acos(x); }
-double xyo_atan(double x) { return v8math::atan(x); }
-double xyo_exp(double x) { return v8math::exp(x); }
+XYO_JIT_HELPER_ABI double xyo_asin(double x) { return v8math::asin(x); }
+XYO_JIT_HELPER_ABI double xyo_acos(double x) { return v8math::acos(x); }
+XYO_JIT_HELPER_ABI double xyo_atan(double x) { return v8math::atan(x); }
+XYO_JIT_HELPER_ABI double xyo_exp(double x) { return v8math::exp(x); }
 
 // Scratch uses numeric order only when *both* operands are numeric
 // strings; otherwise it compares case-folded text. SStr::numState caches
@@ -633,7 +633,7 @@ static inline bool cachedNumericString(uint64_t bits, double& d) {
     d = s->loadNumCache();
     return true;
 }
-int32_t xyo_lt(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI int32_t xyo_lt(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     const bool an = plainNumberBits(a), bn = plainNumberBits(b);
     if (an && bn) {
@@ -659,7 +659,7 @@ int32_t xyo_lt(uint64_t a, uint64_t b) {
     if (cachedStringOrder(a, b, &order)) return order < 0 ? 1 : 0;
     return cast::compare(toV(a), toV(b)) < 0 ? 1 : 0;
 }
-int32_t xyo_gt(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI int32_t xyo_gt(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     const bool an = plainNumberBits(a), bn = plainNumberBits(b);
     if (an && bn) {
@@ -683,7 +683,7 @@ int32_t xyo_gt(uint64_t a, uint64_t b) {
     if (cachedStringOrder(a, b, &order)) return order > 0 ? 1 : 0;
     return cast::compare(toV(a), toV(b)) > 0 ? 1 : 0;
 }
-int32_t xyo_eq(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI int32_t xyo_eq(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     if (a == b) return 1;   // 同 bits は常に等値（kNan 含む）
     {
@@ -735,17 +735,17 @@ int32_t xyo_eq(uint64_t a, uint64_t b) {
     }
     return cast::compare(toV(a), toV(b)) == 0 ? 1 : 0;
 }
-int32_t xyo_not(uint64_t a) { return !cast::toBoolean(toV(a)) ? 1 : 0; }
-int32_t xyo_and(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI int32_t xyo_not(uint64_t a) { return !cast::toBoolean(toV(a)) ? 1 : 0; }
+XYO_JIT_HELPER_ABI int32_t xyo_and(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     return (cast::toBoolean(toV(a)) && cast::toBoolean(toV(b))) ? 1 : 0;
 }
-int32_t xyo_or(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI int32_t xyo_or(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     return (cast::toBoolean(toV(a)) || cast::toBoolean(toV(b))) ? 1 : 0;
 }
 
-uint64_t xyo_random(JitCtx*, uint64_t from, uint64_t to) {
+XYO_JIT_HELPER_ABI uint64_t xyo_random(JitCtx*, uint64_t from, uint64_t to) {
     XYO_RT_PROF(kArith);
     // scratch3_operators.random 準拠（NaN 伝播・isInt 型判定・low/high 交換）
     Value fv = toV(from), tv = toV(to);
@@ -758,7 +758,7 @@ uint64_t xyo_random(JitCtx*, uint64_t from, uint64_t to) {
     return toB(Value::numCanonical(rt::randomFloat(low, high)));
 }
 
-double xyo_mathop(JitCtx*, int32_t fn, double x) {
+XYO_JIT_HELPER_ABI double xyo_mathop(JitCtx*, int32_t fn, double x) {
     XYO_RT_PROF(kArith);
     // scratch3_operators.mathop / math-util.tan 準拠
     constexpr double kPi = 3.14159265358979323846;
@@ -795,31 +795,31 @@ double xyo_mathop(JitCtx*, int32_t fn, double x) {
 namespace {
 constexpr double kPiDeg = 3.14159265358979323846;
 }
-double xyo_math_abs(JitCtx*, double x) { return std::fabs(x); }
-double xyo_math_floor(JitCtx*, double x) { return std::floor(x); }
-double xyo_math_ceil(JitCtx*, double x) { return std::ceil(x); }
-double xyo_math_sqrt(JitCtx*, double x) { return std::sqrt(x); }
-double xyo_math_sin(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_abs(JitCtx*, double x) { return std::fabs(x); }
+XYO_JIT_HELPER_ABI double xyo_math_floor(JitCtx*, double x) { return std::floor(x); }
+XYO_JIT_HELPER_ABI double xyo_math_ceil(JitCtx*, double x) { return std::ceil(x); }
+XYO_JIT_HELPER_ABI double xyo_math_sqrt(JitCtx*, double x) { return std::sqrt(x); }
+XYO_JIT_HELPER_ABI double xyo_math_sin(JitCtx*, double x) {
     if (x == 0.0) return 0.0;
     return jsnum::jsRound(v8math::sin(kPiDeg * x / 180.0) * 1e10) / 1e10;
 }
-double xyo_math_cos(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_cos(JitCtx*, double x) {
     return jsnum::jsRound(v8math::cos(kPiDeg * x / 180.0) * 1e10) / 1e10;
 }
-double xyo_math_tan(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_tan(JitCtx*, double x) {
     double a = std::fmod(x, 360.0);
     if (a == 0.0) return 0.0;
     if (a == -270.0 || a == 90.0) return INFINITY;
     if (a == -90.0 || a == 270.0) return -INFINITY;
     return jsnum::jsRound(std::tan(kPiDeg * a / 180.0) * 1e10) / 1e10;
 }
-double xyo_math_asin(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_asin(JitCtx*, double x) {
     return v8math::asin(x) * 180.0 / kPiDeg;
 }
-double xyo_math_acos(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_acos(JitCtx*, double x) {
     return v8math::acos(x) * 180.0 / kPiDeg;
 }
-double xyo_math_atan(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_atan(JitCtx*, double x) {
     return v8math::atan(x) * 180.0 / kPiDeg;
 }
 const std::vector<double>& mathLogIntegerTable() {
@@ -854,16 +854,16 @@ const std::vector<double>& mathPow10TwentiethsTable() {
     }();
     return *table;
 }
-const double* xyo_math_ln_table_data() {
+XYO_JIT_HELPER_ABI const double* xyo_math_ln_table_data() {
     return mathLogIntegerTable().data();
 }
-const double* xyo_math_exp_table_data() {
+XYO_JIT_HELPER_ABI const double* xyo_math_exp_table_data() {
     return mathExpTenthsTable().data();
 }
-const double* xyo_math_pow10_table_data() {
+XYO_JIT_HELPER_ABI const double* xyo_math_pow10_table_data() {
     return mathPow10TwentiethsTable().data();
 }
-double xyo_math_ln(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_ln(JitCtx*, double x) {
     // MATH-008 と同じ整数格子 table。NaN は範囲比較で fallback へ行く。
     static const bool tableOn = [] {
         const char* v = std::getenv("XYO_JIT_LOG_TABLE");
@@ -876,10 +876,10 @@ double xyo_math_ln(JitCtx*, double x) {
     }
     return jsnum::jsLog(x);
 }
-double xyo_math_log(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_log(JitCtx*, double x) {
     return jsnum::jsLog(x) / 2.302585092994046;
 }
-double xyo_math_exp(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_exp(JitCtx*, double x) {
     // numeric_repeat_float_ssa.inc の tenths table と同じ判定。table 値も
     // fallback と同じ v8math::exp で作るので bit 差は入らない。
     static const bool tableOn = [] {
@@ -894,7 +894,7 @@ double xyo_math_exp(JitCtx*, double x) {
     }
     return v8math::exp(x);
 }
-double xyo_math_pow10(JitCtx*, double x) {
+XYO_JIT_HELPER_ABI double xyo_math_pow10(JitCtx*, double x) {
     static const bool tableOn = [] {
         const char* v = std::getenv("XYO_JIT_POW10_TABLE");
         return !v || v[0] != '0';
@@ -908,7 +908,7 @@ double xyo_math_pow10(JitCtx*, double x) {
     return std::pow(10.0, x);
 }
 
-double xyo_round(double x) {
+XYO_JIT_HELPER_ABI double xyo_round(double x) {
     XYO_RT_PROF(kArith);
     // Scratch round: JS Math.round（.5 は +Infinity 方向、-0 を保持）
     return jsnum::jsRound(x);
@@ -940,7 +940,7 @@ Variable* resolveLiveNativeVariable(JitCtx* c, const char* id,
 // Lightweight stage-owner query for LLVM's speculative indexed guard.
 // Stage replacements or target-vector reordering are possible during
  // editor callbacks; epoch equality alone cannot prove stage identity.
-extern "C" const Target* xyo_varslot_guard_stage(JitCtx* c) {
+extern "C" XYO_JIT_HELPER_ABI const Target* xyo_varslot_guard_stage(JitCtx* c) {
     if (!c || !c->target) return nullptr;
     if (c->target->isStage) return nullptr;
     return c->runtime ? c->runtime->getTargetForStage() : nullptr;
@@ -1056,7 +1056,7 @@ Variable* resolveGuardedCachedVariable(JitCtx* c, const char* id,
     return variable;
 }
 
-Variable* xyo_jitVar(JitCtx* c, const char* id, const char16_t* name,
+XYO_JIT_HELPER_ABI Variable* xyo_jitVar(JitCtx* c, const char* id, const char16_t* name,
                      int list) {
     XYO_RT_PROF(kVar);
 #if !defined(XYO_DISABLE_RT_PROF)
@@ -1076,7 +1076,7 @@ Variable* xyo_jitVar(JitCtx* c, const char* id, const char16_t* name,
     return v;
 }
 
-void xyo_varslot_init(JitCtx* c, uint64_t idx, const char* id,
+XYO_JIT_HELPER_ABI void xyo_varslot_init(JitCtx* c, uint64_t idx, const char* id,
                       const char16_t* name, int32_t isList) {
     Thread* t = c->thread;
     if (idx >= t->jitVarSlots.size()) t->jitVarSlots.resize(size_t(idx) + 1);
@@ -1188,7 +1188,7 @@ void xyo_varslot_init(JitCtx* c, uint64_t idx, const char* id,
 // With FAST=1 each access checks the complete Target/stage generation
 // before borrowing JitVarCache; otherwise it re-resolves unconditionally.
 // Do not hoist the result across script yields or editor callbacks.
-Variable* xyo_varslot_checked(JitCtx* c, uint64_t idx, const char* id,
+XYO_JIT_HELPER_ABI Variable* xyo_varslot_checked(JitCtx* c, uint64_t idx, const char* id,
                               const char16_t* name, int32_t isList) {
     Variable* resolved = nativeGuardVarSlotsIndexed()
         ? resolveGuardedIndexedVariable(c, idx, id, name, isList)
@@ -1203,7 +1203,7 @@ Variable* xyo_varslot_checked(JitCtx* c, uint64_t idx, const char* id,
     return resolved;
 }
 
-uint64_t xyo_var_get(JitCtx* c, const char* id, const char16_t* name) {
+XYO_JIT_HELPER_ABI uint64_t xyo_var_get(JitCtx* c, const char* id, const char16_t* name) {
     XYO_RT_PROF(kVar);
 #if !defined(XYO_DISABLE_RT_PROF)
     if (RTProf::get().enabled) ++g_varCtrs[1];
@@ -1219,7 +1219,7 @@ uint64_t xyo_var_get(JitCtx* c, const char* id, const char16_t* name) {
 // therefore stay in native C++ stack locals until the list owns the result.
 // The original external "​​log​​ %s" call has no definition in this SB3,
 // which is a mandatory source-proof condition.
-void xyo_mega_bench_end(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_mega_bench_end(JitCtx* c) {
     if (!c || !c->target) return;
     Variable* output = c->target->lookupVariableById("output");
     if (!output || output->type != Variable::kListType) return;
@@ -1262,12 +1262,12 @@ void xyo_mega_bench_end(JitCtx* c) {
 // Generated LLVM stores bypass xyo_var_set/xyo_var_change. This callback
 // receives the currently resolved scalar Variable* from varSlot(), never a
 // cached pointer from the reverse dependency registry.
-void xyo_wait_notify_var_store(JitCtx* c, Variable* variable) {
+XYO_JIT_HELPER_ABI void xyo_wait_notify_var_store(JitCtx* c, Variable* variable) {
     if (c && c->runtime && variable)
         c->runtime->notifyWaitVariableWrite(*variable);
 }
 
-void xyo_var_set(JitCtx* c, const char* id, const char16_t* name,
+XYO_JIT_HELPER_ABI void xyo_var_set(JitCtx* c, const char* id, const char16_t* name,
                  uint64_t value) {
     XYO_RT_PROF(kVar);
 #if !defined(XYO_DISABLE_RT_PROF)
@@ -1280,7 +1280,7 @@ void xyo_var_set(JitCtx* c, const char* id, const char16_t* name,
     }
 }
 
-void xyo_var_change(JitCtx* c, const char* id, const char16_t* name,
+XYO_JIT_HELPER_ABI void xyo_var_change(JitCtx* c, const char* id, const char16_t* name,
                     uint64_t value) {
     XYO_RT_PROF(kVar);
 #if !defined(XYO_DISABLE_RT_PROF)
@@ -1296,13 +1296,13 @@ void xyo_var_change(JitCtx* c, const char* id, const char16_t* name,
 
 // --- 手続き --------------------------------------------------------------
 
-uint64_t xyo_arg_get(JitCtx* c, uint64_t index) {
+XYO_JIT_HELPER_ABI uint64_t xyo_arg_get(JitCtx* c, uint64_t index) {
     XYO_RT_PROF(kArg);
     return index < c->numArgs ? toB(c->args[index])
                               : toB(Value::undefined());
 }
 
-uint64_t xyo_arg_missing_string(JitCtx* c, const char16_t* name,
+XYO_JIT_HELPER_ABI uint64_t xyo_arg_missing_string(JitCtx* c, const char16_t* name,
                                 uint32_t length) {
     XYO_RT_PROF(kArg);
     // This helper is the generated reporter implementation, not a wrapper
@@ -1320,7 +1320,7 @@ uint64_t xyo_arg_missing_string(JitCtx* c, const char16_t* name,
     return toB(Value::num(0.0));
 }
 
-uint64_t xyo_arg_missing_boolean(JitCtx* c, const char16_t* name,
+XYO_JIT_HELPER_ABI uint64_t xyo_arg_missing_boolean(JitCtx* c, const char16_t* name,
                                  uint32_t length) {
     XYO_RT_PROF(kArg);
     if (c && c->blockCounter) ++c->pendingBlockCount;
@@ -1338,7 +1338,7 @@ uint64_t xyo_arg_missing_boolean(JitCtx* c, const char16_t* name,
 
 // --- 制御 -----------------------------------------------------------------
 
-void xyo_rt_wait(JitCtx* c, double secs) {
+XYO_JIT_HELPER_ABI void xyo_rt_wait(JitCtx* c, double secs) {
     XYO_RT_PROF(kOther);
     // JS jsgen CONTROL_WAIT: timer start → redraw → yieldNotWarp →
     // while (elapsed < ms) yieldStuckOrNotWarp
@@ -1363,7 +1363,7 @@ void xyo_rt_wait(JitCtx* c, double secs) {
 // Fiber-less `wait`: the generated code calls begin once, then polls and
 // suspends through the ordinary yield point. The Fiber path uses the same
 // helpers, so both engines share the exact semantics.
-void xyo_wait_begin(JitCtx* c, double secs) {
+XYO_JIT_HELPER_ABI void xyo_wait_begin(JitCtx* c, double secs) {
     XYO_RT_PROF(kOther);
     c->waitStartMs = c->runtime->currentMSecs;
     c->waitDurationMs = std::max(0.0, secs * 1000.0);
@@ -1375,7 +1375,7 @@ void xyo_wait_begin(JitCtx* c, double secs) {
 // without yielding, like xyo_mot_glidestep). waitShouldYield conflates the
 // two: in warp it is false until the stuck budget, so a bare bool poll
 // would end the wait instantly.
-int32_t xyo_wait_poll(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_wait_poll(JitCtx* c) {
     if (c->waitImmediate) {
         c->waitImmediate = 0;
         return 1;
@@ -1387,7 +1387,7 @@ int32_t xyo_wait_poll(JitCtx* c) {
     return waitShouldYield(c) ? 1 : 2;
 }
 
-void xyo_stop_all_begin(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_stop_all_begin(JitCtx* c) {
     XYO_RT_PROF(kOther);
     // stopAll() retires this thread as part of the sweep; the generated
     // code returns immediately afterwards (retireThread defers the frame).
@@ -1397,13 +1397,13 @@ void xyo_stop_all_begin(JitCtx* c) {
     c->runtime->transitionThread(*c->thread, STATUS_DONE);
 }
 
-void xyo_stop_script_begin(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_stop_script_begin(JitCtx* c) {
     XYO_RT_PROF(kOther);
     c->stopped = 1;
     c->runtime->transitionThread(*c->thread, STATUS_DONE);
 }
 
-void xyo_stop_all(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_stop_all(JitCtx* c) {
     XYO_RT_PROF(kOther);
     c->runtime->stopAll();
     // 自スレッドも停止済み — 永久に中断（再 resume されない）
@@ -1411,12 +1411,12 @@ void xyo_stop_all(JitCtx* c) {
     for (;;) xyo_yield(c);
 }
 
-void xyo_stop_others(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_stop_others(JitCtx* c) {
     XYO_RT_PROF(kOther);
     c->runtime->stopForTarget(c->target, c->thread);
 }
 
-void xyo_stop_script(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_stop_script(JitCtx* c) {
     XYO_RT_PROF(kOther);
     // 手続き内部からでも呼ばれうる — stopped フラグで呼出し側へ伝播し
     // エントリ関数まで巻き戻す（JS の stack クリアに相当）
@@ -1425,7 +1425,7 @@ void xyo_stop_script(JitCtx* c) {
     for (;;) xyo_yield(c);
 }
 
-void xyo_broadcast_v(JitCtx* c, uint64_t v) {
+XYO_JIT_HELPER_ABI void xyo_broadcast_v(JitCtx* c, uint64_t v) {
     XYO_RT_PROF(kBcast);
     // Own the name across startBroadcast: allocating/compiling a receiver
     // may collect the temporary SStr, invalidating a borrowed string_view.
@@ -1542,7 +1542,7 @@ static void broadcastWaitName(
     xyo_release_joined_short_threads(*rt, started);
 }
 
-void xyo_broadcast_wait_v(JitCtx* c, uint64_t v) {
+XYO_JIT_HELPER_ABI void xyo_broadcast_wait_v(JitCtx* c, uint64_t v) {
     XYO_RT_PROF(kOther);
     // Dynamic Scratch reporters can refer to a GC-managed SStr, which may
     // be collected while receivers are launched or the caller Fiber yields.
@@ -1551,7 +1551,7 @@ void xyo_broadcast_wait_v(JitCtx* c, uint64_t v) {
     broadcastWaitName(c, name, &name);
 }
 
-void xyo_broadcast_wait_lit(JitCtx* c,
+XYO_JIT_HELPER_ABI void xyo_broadcast_wait_lit(JitCtx* c,
                             const char16_t* literal, uint32_t length) {
     XYO_RT_PROF(kOther);
     // The pointer refers to an immutable LLVM i16 global *owned by the JIT
@@ -1606,7 +1606,7 @@ static void broadcastWaitBegin(JitCtx* c, std::u16string_view name,
     c->joinRefs = list;
 }
 
-int32_t xyo_bcastwait_step(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_bcastwait_step(JitCtx* c) {
     if (!c->coroJoinRefs) return 0;
     Runtime* rt = c->runtime;
     bool waiting = false, allWaiting = true;
@@ -1632,19 +1632,19 @@ int32_t xyo_bcastwait_step(JitCtx* c) {
     return 1;
 }
 
-void xyo_bcastwait_begin_v(JitCtx* c, uint64_t v) {
+XYO_JIT_HELPER_ABI void xyo_bcastwait_begin_v(JitCtx* c, uint64_t v) {
     XYO_RT_PROF(kOther);
     const std::u16string name(cast::toString(toV(v))->view());
     broadcastWaitBegin(c, name, &name);
 }
 
-void xyo_bcastwait_begin_lit(JitCtx* c,
+XYO_JIT_HELPER_ABI void xyo_bcastwait_begin_lit(JitCtx* c,
                                 const char16_t* literal, uint32_t length) {
     XYO_RT_PROF(kOther);
     broadcastWaitBegin(c, std::u16string_view(literal, length));
 }
 
-double xyo_timer(JitCtx* c) {
+XYO_JIT_HELPER_ABI double xyo_timer(JitCtx* c) {
     XYO_RT_PROF(kOther);
     return c->runtime->ioDevices.clock.projectTimer();
 }
@@ -1655,7 +1655,7 @@ double xyo_timer(JitCtx* c) {
 // Scratch edits retire the underlying cache. After the first resolution,
 // an acquire/release pointer avoids repeatedly locking on the hot path.
 // The code generator calls this only for v3 BlockCached slots, never v1/v2.
-extern "C" const BlockCached* xyo_rt_aot_cached(void* raw) {
+extern "C" XYO_JIT_HELPER_ABI const BlockCached* xyo_rt_aot_cached(void* raw) {
     auto* descriptor = static_cast<AotLazyCachedSlot*>(raw);
     if (!descriptor || !descriptor->blocks) return nullptr;
     // Fail closed even for previously resolved descriptors: an old native
@@ -1683,7 +1683,7 @@ extern "C" const BlockCached* xyo_rt_aot_cached(void* raw) {
     return cached;
 }
 
-void xyo_rt_setarg(const BlockCached* op, const char* name, uint64_t v) {
+XYO_JIT_HELPER_ABI void xyo_rt_setarg(const BlockCached* op, const char* name, uint64_t v) {
     XYO_RT_PROF(kOther);
     ArgValues* av = const_cast<ArgValues*>(&op->argValues);
     if (std::strcmp(name, "BROADCAST_INPUT") == 0) {
@@ -1701,7 +1701,7 @@ void xyo_rt_setarg(const BlockCached* op, const char* name, uint64_t v) {
 // 直接呼び、YIELD/YIELD_TICK の間再評価する。promise は PROMISE_WAIT で
 // waitQueue 経由解決。スタックフレームは fiber ローカルの合成 EC。
 
-uint64_t xyo_rt_compat(JitCtx* c, const BlockCached* op) {
+XYO_JIT_HELPER_ABI uint64_t xyo_rt_compat(JitCtx* c, const BlockCached* op) {
     XYO_RT_PROF(kCompat);
 #if !defined(XYO_DISABLE_RT_PROF)
     static bool profOps = std::getenv("XYO_PROF") != nullptr;
@@ -1788,7 +1788,7 @@ uint64_t xyo_rt_compat(JitCtx* c, const BlockCached* op) {
 // validated source-root session at the compiled script entry, using
 // the revision and 128-bit digest baked into LLVM when it was compiled.
 // Never obtain a new provenance stamp from the live mutable Blocks.
-void xyo_proc_frame_init_root_verified(
+XYO_JIT_HELPER_ABI void xyo_proc_frame_init_root_verified(
     JitCtx* c, uint64_t compiledRevision,
     uint64_t digestLo, uint64_t digestHi) {
     if (!c || !c->thread || !compiledRevision ||
@@ -1815,7 +1815,7 @@ void xyo_proc_frame_init_root_verified(
 // xyo_loop_yield switches Fiber. Values are copied immediately; the
 // alloca and metadata pointers are never retained. This is a diagnostic,
 // not a general deopt environment, GC root, or permission to resume.
-void xyo_rt_capture_llvm_ssa(
+XYO_JIT_HELPER_ABI void xyo_rt_capture_llvm_ssa(
     JitCtx* c, const uint64_t* words, const uint64_t* descriptors,
     uint32_t count, uint32_t unsupported, uint32_t numericComplete,
     uint64_t compiledRevision, uint64_t digestLo, uint64_t digestHi,
@@ -2389,7 +2389,7 @@ void xyo_rt_capture_llvm_ssa(
 // New compiled-source-versioned native CallFrame ABI. The epoch comes
 // from the immutable ScratchCompilationUnit captured before LLVM lowering;
 // never derive it from live Blocks at the first callsite.
-void xyo_proc_frame_enter_rev(
+XYO_JIT_HELPER_ABI void xyo_proc_frame_enter_rev(
     JitCtx* c, const char* blockId, const char* proccode,
     const uint64_t* args, uint32_t count, uint64_t compiledRevision) {
     if (!c || !c->thread) return;
@@ -2411,7 +2411,7 @@ void xyo_proc_frame_enter_rev(
 // Full source content provenance is required before a native image may
 // be executed under a different backend. The original live source is
 // re-captured on export (not at every hot call/yield).
-void xyo_proc_frame_enter_verified(
+XYO_JIT_HELPER_ABI void xyo_proc_frame_enter_verified(
     JitCtx* c, const char* blockId, const char* proccode,
     const uint64_t* args, uint32_t count, uint64_t compiledRevision,
     uint64_t digestLo, uint64_t digestHi) {
@@ -2439,7 +2439,7 @@ void xyo_proc_frame_enter_verified(
 // its ordinary checkpoint helper, immediately before xyo_proc_push.
 // Once a child frame exists the ordinary path helper already captured
 // the parent, and this additional root-only publication is skipped.
-void xyo_proc_frame_enter_verified_rootpath(
+XYO_JIT_HELPER_ABI void xyo_proc_frame_enter_verified_rootpath(
     JitCtx* c, const char* blockId, const char* proccode,
     const uint64_t* args, uint32_t count, uint64_t compiledRevision,
     uint64_t digestLo, uint64_t digestHi,
@@ -2469,13 +2469,13 @@ void xyo_proc_frame_enter_verified_rootpath(
 // Legacy opt-in instrumentation entrypoint. Frames can be observed but
 // have no compile-time provenance, so the portable deoptimizer refuses
 // to transfer them into an interpreter or a different backend.
-void xyo_proc_frame_enter(JitCtx* c, const char* blockId,
+XYO_JIT_HELPER_ABI void xyo_proc_frame_enter(JitCtx* c, const char* blockId,
                           const char* proccode, const uint64_t* args,
                           uint32_t count) {
     xyo_proc_frame_enter_rev(c, blockId, proccode, args, count, 0);
 }
 
-void xyo_proc_frame_leave(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_proc_frame_leave(JitCtx* c) {
     if (!c || !c->thread || !c->thread->nativeProcedureFrames) return;
     c->thread->nativeProcedureFrames->leave();
     // RT-001-only probe of an actual native AfterCallee safe point.
@@ -2493,20 +2493,20 @@ void xyo_proc_frame_leave(JitCtx* c) {
 
 // Each source statement expires the previous post-call or loop-latch
 // checkpoint before any of its own reporters/effects can execute.
-void xyo_proc_frame_statement_started(JitCtx* c, const char* blockId) {
+XYO_JIT_HELPER_ABI void xyo_proc_frame_statement_started(JitCtx* c, const char* blockId) {
     if (c && c->thread && c->thread->nativeProcedureFrames)
         c->thread->nativeProcedureFrames->statementStarted(blockId);
 }
 
 // Explicitly invalidate the clean procedure-entry phase once code inside
 // the callee can execute. No SSA state is assumed resumable at this point.
-void xyo_proc_frame_body_started(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_proc_frame_body_started(JitCtx* c) {
     if (c && c->thread && c->thread->nativeProcedureFrames)
         c->thread->nativeProcedureFrames->bodyStarted();
 }
 
 // Store the source-level LLVM loop checkpoint before suspending the Fiber.
-void xyo_proc_frame_checkpoint(JitCtx* c, const char* blockId,
+XYO_JIT_HELPER_ABI void xyo_proc_frame_checkpoint(JitCtx* c, const char* blockId,
                                uint64_t counterBits) {
     if (c && c->thread && c->thread->nativeProcedureFrames)
         c->thread->nativeProcedureFrames->checkpoint(blockId, counterBits);
@@ -2515,7 +2515,7 @@ void xyo_proc_frame_checkpoint(JitCtx* c, const char* blockId,
 // One lexical hierarchy is published as a single pointer-free CallFrame
 // checkpoint. The pointers themselves are LLVM native call arguments only;
 // no host/Gc-managed address is stored in the shared numeric frame arena.
-void xyo_proc_frame_checkpoint_path(JitCtx* c, const char* const* ids,
+XYO_JIT_HELPER_ABI void xyo_proc_frame_checkpoint_path(JitCtx* c, const char* const* ids,
                                     const uint64_t* counters, uint32_t count) {
     if (c && c->thread && c->thread->nativeProcedureFrames)
         c->thread->nativeProcedureFrames->checkpointPath(ids, counters, count);
@@ -2523,7 +2523,7 @@ void xyo_proc_frame_checkpoint_path(JitCtx* c, const char* const* ids,
 
 // The final argument is a versioned source-level phase, never a native PC.
 // The old checkpoint helper remains for existing opt-in ABI clients.
-void xyo_proc_frame_checkpoint_path_phase(
+XYO_JIT_HELPER_ABI void xyo_proc_frame_checkpoint_path_phase(
     JitCtx* c, const char* const* ids,
     const uint64_t* counters, uint32_t count, uint32_t phase) {
     if (!c || !c->thread || !c->thread->nativeProcedureFrames) return;
@@ -2548,7 +2548,7 @@ void xyo_proc_frame_checkpoint_path_phase(
 // 各フレームは呼出し元のコルーチンフレーム内の SSA から参照されるだけで、
 // GC からは見えない。停止中は handle/size を JitCtx のリンクリストに
 // 登録し、Sequencer の root provider が conservatively 走査する。
-extern "C" void xyo_coro_push_frame(JitCtx* c, void* handle, uint64_t size) {
+extern "C" XYO_JIT_HELPER_ABI void xyo_coro_push_frame(JitCtx* c, void* handle, uint64_t size) {
     if (!c || !handle) return;
     auto* node = new CoroFrameNode{handle, size, nullptr};
     std::lock_guard<std::mutex> lk(coroFrameMutex());
@@ -2557,12 +2557,12 @@ extern "C" void xyo_coro_push_frame(JitCtx* c, void* handle, uint64_t size) {
     ++c->coroDepth;
 }
 
-extern "C" void* xyo_coro_top_frame(JitCtx* c) {
+extern "C" XYO_JIT_HELPER_ABI void* xyo_coro_top_frame(JitCtx* c) {
     std::lock_guard<std::mutex> lk(coroFrameMutex());
     return c && c->coroFrames ? c->coroFrames->handle : nullptr;
 }
 
-extern "C" void xyo_coro_pop_frame(JitCtx* c, void* handle) {
+extern "C" XYO_JIT_HELPER_ABI void xyo_coro_pop_frame(JitCtx* c, void* handle) {
     if (!c) return;
     std::lock_guard<std::mutex> lk(coroFrameMutex());
     CoroFrameNode** pp = &c->coroFrames;
@@ -2578,7 +2578,7 @@ extern "C" void xyo_coro_pop_frame(JitCtx* c, void* handle) {
     }
 }
 
-void xyo_coro_clear_frames(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_coro_clear_frames(JitCtx* c) {
     if (!c) return;
     // Fast exit: ordinary (non-coroutine) contexts have no nested frames.
     // The mutex lock is otherwise paid for every short native release.
@@ -2605,7 +2605,7 @@ void xyo_coro_clear_frames(JitCtx* c) {
         for (void* handle : handles) c->coroDestroyFn(handle);
 }
 
-void xyo_coro_scan_frames(JitCtx* c, Gc& g) {
+XYO_JIT_HELPER_ABI void xyo_coro_scan_frames(JitCtx* c, Gc& g) {
     if (!c) return;
     std::lock_guard<std::mutex> lk(coroFrameMutex());
     for (CoroFrameNode* n = c->coroFrames; n; n = n->next) {
@@ -2616,13 +2616,13 @@ void xyo_coro_scan_frames(JitCtx* c, Gc& g) {
 }
 
 /// 再帰呼び出しで実際に yield すべきか（`xyo_loop_yield` と同じ判定）。
-extern "C" int32_t xyo_recursion_yield_due(JitCtx* c) {
+extern "C" XYO_JIT_HELPER_ABI int32_t xyo_recursion_yield_due(JitCtx* c) {
     return (!c->isWarp || nativeGcSoftBudgetDue(c) || isStuck(c)) ? 1 : 0;
 }
 
 /// `xyo_proc_push` の拡張版。`deferYield` が 1 のときは内部で yield せず、
 /// 再帰呼び出しだったかを返す（生成コードが xyo_yield を直接呼ぶ）。
-extern "C" int32_t xyo_proc_push_ex(JitCtx* c, const char* blockId,
+extern "C" XYO_JIT_HELPER_ABI int32_t xyo_proc_push_ex(JitCtx* c, const char* blockId,
                                     const BlockCached* op, int32_t defWarp,
                                     const char* procedureCode,
                                     int32_t nestedBranchDepth,
@@ -2653,13 +2653,13 @@ extern "C" int32_t xyo_proc_push_ex(JitCtx* c, const char* blockId,
     return recursive ? 1 : 0;
 }
 
-void xyo_proc_push(JitCtx* c, const char* blockId, const BlockCached* op,
+XYO_JIT_HELPER_ABI void xyo_proc_push(JitCtx* c, const char* blockId, const BlockCached* op,
                    int32_t defWarp, const char* procedureCode,
                    int32_t nestedBranchDepth, int32_t mayRecurse) {
     (void)xyo_proc_push_ex(c, blockId, op, defWarp, procedureCode,
                            nestedBranchDepth, mayRecurse, 0);
 }
-void xyo_proc_pop(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_proc_pop(JitCtx* c) {
     Thread* t = c->thread;
     // A `stop all` inside a procedure retires the thread and clears its
     // logical stack; the generated unwind still reaches this pop.
@@ -2678,7 +2678,7 @@ void xyo_proc_pop(JitCtx* c) {
 
 /// compat 入力: ブロック id の報告値をインタプリタで評価する。
 /// reporter は stack に積んで bounded stepThread で評価。
-uint64_t xyo_rt_reporter(JitCtx* c, const char* blockId) {
+XYO_JIT_HELPER_ABI uint64_t xyo_rt_reporter(JitCtx* c, const char* blockId) {
     XYO_RT_PROF(kProc);
     Thread* t = c->thread;
     const size_t depth = t->stack.size();
@@ -2710,7 +2710,7 @@ uint64_t xyo_rt_reporter(JitCtx* c, const char* blockId) {
 // parks the *native* fiber. It resumes at the exact LLVM callsite, preserving
 // the caller's SSA values and source order. Enabled only by
 // XYO_JIT_PLAMO_FIBER=1; default remains conservative full-script fallback.
-uint64_t xyo_rt_async_reporter(JitCtx* c, const char* blockId) {
+XYO_JIT_HELPER_ABI uint64_t xyo_rt_async_reporter(JitCtx* c, const char* blockId) {
     Thread* thread = c->thread;
     const size_t depth = thread->stack.size();
     thread->pushStack(blockId);
@@ -2764,7 +2764,7 @@ uint64_t xyo_rt_async_reporter(JitCtx* c, const char* blockId) {
     (defined(__GNUC__) || defined(__clang__))
 __attribute__((noinline))
 #endif
-uint64_t xyo_rt_async_reporter_rooted(
+XYO_JIT_HELPER_ABI uint64_t xyo_rt_async_reporter_rooted(
     JitCtx* c, const char* blockId, const uint64_t* words, uint32_t count) {
     if (!c || !c->thread || !blockId)
         return toB(Value::undefined());
@@ -2849,8 +2849,7 @@ uint64_t xyo_rt_async_reporter_rooted(
         // owned solely by this helper's disposable native stack.
         owner.reset();
     }
-    const uint64_t result = xyo_rt_async_reporter(c, blockId);
-    // A cancelled Fiber is released without unwinding this frame.
+    XYO_JIT_HELPER_ABI const uint64_t result = xyo_rt_async_reporter(c, blockId);    // A cancelled Fiber is released without unwinding this frame.
     // Sequencer::retireThread / Thread::releaseFinished own that cleanup.
     if (valid && thread.nativeAsyncVariableRoots.size() == depth + 1)
         thread.nativeAsyncVariableRoots.pop_back();
@@ -2876,7 +2875,7 @@ uint64_t xyo_rt_async_reporter_rooted(
 // remainingAfterBody is already adjusted by one. While the Fiber is
 // suspended, the serial scheduler can discard it and restore exactly this
 // count to the interpreter's still-rooted original loop frame.
-void xyo_rt_nested_osr_yield_checkpoint(
+XYO_JIT_HELPER_ABI void xyo_rt_nested_osr_yield_checkpoint(
     JitCtx* c, double remainingAfterBody) {
     if (!c || !c->thread || !c->thread->nestedOsrActive ||
         !c->thread->compiled)
@@ -2901,7 +2900,7 @@ void xyo_rt_nested_osr_yield_checkpoint(
 // neither native loop has executed its private decrement. A real scheduler
 // yield is necessary before the host may inspect/act on these counters.
 // The original Interpreter outer frame stays live and GC-roots all args.
-void xyo_rt_nested_osr_inner_yield_checkpoint(
+XYO_JIT_HELPER_ABI void xyo_rt_nested_osr_inner_yield_checkpoint(
     JitCtx* c, double outerAfterBody, double innerAfterBody) {
     if (!c || !c->thread || !c->thread->nestedOsrActive ||
         !c->thread->compiled) return;
@@ -2943,7 +2942,7 @@ void xyo_rt_nested_osr_inner_yield_checkpoint(
 
 // OSR-013. No source/reporter is re-evaluated here: the three values
 // come from the corresponding live LLVM counted-loop private counters.
-void xyo_rt_nested_osr_triple_yield_checkpoint(
+XYO_JIT_HELPER_ABI void xyo_rt_nested_osr_triple_yield_checkpoint(
     JitCtx* c, double outerAfterBody, double middleAfterBody,
     double deepAfterBody) {
     if (!c || !c->thread || !c->thread->nestedOsrActive ||
@@ -2986,7 +2985,7 @@ void xyo_rt_nested_osr_triple_yield_checkpoint(
 // OSR-014: strict four-level source continuation. Only a completely
 // committed deepest native Scratch loop body may publish phase 4;
 // three source ancestor bodies remain incomplete at this suspension.
-void xyo_rt_nested_osr_quad_yield_checkpoint(
+XYO_JIT_HELPER_ABI void xyo_rt_nested_osr_quad_yield_checkpoint(
     JitCtx* c, double outerAfterBody, double middleAfterBody,
     double deepAfterBody, double fourthAfterBody) {
     if (!c || !c->thread || !c->thread->nestedOsrActive ||
@@ -3029,7 +3028,7 @@ void xyo_rt_nested_osr_quad_yield_checkpoint(
     c->nestedOsrDeoptReady = 1;
 }
 
-uint64_t xyo_rt_nested_osr_arg_peek(
+XYO_JIT_HELPER_ABI uint64_t xyo_rt_nested_osr_arg_peek(
     JitCtx* c, const char16_t* name, uint32_t length) {
     Thread* t = c ? c->thread : nullptr;
     const auto* compiled = t
@@ -3057,7 +3056,7 @@ uint64_t xyo_rt_nested_osr_arg_peek(
 // region. The interpreter call frame remains on the Thread stack and is
 // traced by the GC while the native fiber runs. No argument is copied into
 // unrooted raw storage, nor is any native SSA value invented.
-uint64_t xyo_rt_nested_osr_arg_get(
+XYO_JIT_HELPER_ABI uint64_t xyo_rt_nested_osr_arg_get(
     JitCtx* c, const char* reporterBlockId,
     const char16_t* name, uint32_t length) {
     Thread* t = c ? c->thread : nullptr;

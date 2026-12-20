@@ -1337,6 +1337,18 @@ bool ScriptBuilder::emitStatement(Builder& b, const xyo::Block& blk) {
             std::string fillWhy;
             auto fillOpt =
                 jit::analyzeListFill(blocks_, &blk, &fillWhy);
+            static const bool fillDbg =
+                std::getenv("XYO_LISTFILL_DEBUG") != nullptr;
+            // XYO_LISTFILL=0 で A/B 計測用に無効化できる。
+            static const bool fillEnabled = [] {
+                const char* e = std::getenv("XYO_LISTFILL");
+                return !(e && std::strcmp(e, "0") == 0);
+            }();
+            if (!fillEnabled) fillOpt.reset();
+            if (fillDbg)
+                std::fprintf(stderr, "[listfill] %s plan=%d %s\n",
+                             blk.id.c_str(), int(fillOpt.has_value()),
+                             fillWhy.c_str());
             if (fillOpt) {
                 jit::ListFillPlan& plan = *fillOpt;
                 Value lp = listPtr(b, *plan.listField);
@@ -1351,7 +1363,9 @@ bool ScriptBuilder::emitStatement(Builder& b, const xyo::Block& blk) {
                     startV = b.add(ctr, b.cstNum(offset));
                 Value cntV = b.cstNum(plan.count);
                 Value stV = b.cstNum(plan.step);
-                Value valV = b.cst(plan.valueBits);
+                // ITEM は通常経路と同じ constFromValue で bits を得る
+                // （文字列 pin・数値正規化を含む）。
+                Value valV = constFromValue(b, plan.itemValue);
                 b.create("xyo.list.fill",
                          {lp, startV, cntV, stV, valV}, {});
                 // counter = S + count*step（N 回の change を畳んだ最終値）。

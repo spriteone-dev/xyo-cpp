@@ -1,5 +1,6 @@
 // Headless/mock-renderer scheduler integration and dispatch-and-join stress.
 #include <algorithm>
+#include "../platform/win_setenv_compat.hpp"
 #include <atomic>
 #include <chrono>
 #include <climits>
@@ -4669,11 +4670,17 @@ void testMegaBroadcastCloneSourceSharing() {
         targets[1]->variables.at("v").value =
             Value::string(SStr::create(u"12"));
         targets[3]->variables.at("v").value = Value::boolean(true);
+        // The two numeric clones are isolated by nonnumeric ones. Each may
+        // still use a one-item batch when single dispatch is enabled.
+        const char* single = std::getenv("XYO_JIT_MEGA_SINGLE_DISPATCH");
+        const uint64_t singles = single && std::string(single) == "1" ? 2 : 0;
         const uint64_t beforeMixed = rt.sequencer->megaScalarBatchCalls();
+        const uint64_t beforeThreads = rt.sequencer->megaScalarBatchThreads();
         rt.startBroadcastAndWait(u"PING");
         rt.runUntilDone(100);
         check(rt.threads.empty() &&
-              rt.sequencer->megaScalarBatchCalls() == beforeMixed &&
+              rt.sequencer->megaScalarBatchCalls() == beforeMixed + singles &&
+              rt.sequencer->megaScalarBatchThreads() == beforeThreads + singles &&
               cast::toNumber(targets[0]->variables.at("v").value) == 3 &&
               cast::toNumber(targets[1]->variables.at("v").value) == 13 &&
               cast::toNumber(targets[2]->variables.at("v").value) == 3 &&

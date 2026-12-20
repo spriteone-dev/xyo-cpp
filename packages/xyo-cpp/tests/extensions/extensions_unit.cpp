@@ -5,6 +5,7 @@
 // - BlockCached に PrimFn と primitiveContext が結び付くこと
 // - id / opcode の重複・prefix 不一致・コア opcode との衝突を拒否すること
 #include <chrono>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>

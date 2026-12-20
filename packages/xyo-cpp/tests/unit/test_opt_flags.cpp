@@ -6,6 +6,7 @@
 //   * 2 回目は何も設定しない（冪等）。
 //   * 一覧に「意味論を変える実験・診断・表示品位」のトグルが混ざらない。
 #include <cstdio>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <string>

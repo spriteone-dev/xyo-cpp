@@ -21,11 +21,11 @@
 
 #include "../jit.hpp"
 
-extern "C" void xyo_coro_push_frame(xyo::JitCtx* c, void* handle,
+extern "C" XYO_JIT_HELPER_ABI void xyo_coro_push_frame(xyo::JitCtx* c, void* handle,
                                     uint64_t size);
-extern "C" void xyo_coro_pop_frame(xyo::JitCtx* c, void* handle);
+extern "C" XYO_JIT_HELPER_ABI void xyo_coro_pop_frame(xyo::JitCtx* c, void* handle);
 
-extern "C" void* xyo_native_coro_create(xyo::JitCtx* c, uint32_t totalBytes,
+extern "C" XYO_JIT_HELPER_ABI void* xyo_native_coro_create(xyo::JitCtx* c, uint32_t totalBytes,
                                         uint32_t frameBytes, uint32_t flags) {
     using xyo::native::NativeCoroFrame;
     if (!c || totalBytes < NativeCoroFrame::totalBytes(frameBytes))
@@ -43,7 +43,7 @@ extern "C" void* xyo_native_coro_create(xyo::JitCtx* c, uint32_t totalBytes,
     return h;
 }
 
-extern "C" void xyo_native_coro_destroy(void* handle) {
+extern "C" XYO_JIT_HELPER_ABI void xyo_native_coro_destroy(void* handle) {
     using xyo::native::NativeCoroFrame;
     if (!handle) return;
     auto* bytes = static_cast<uint8_t*>(handle);

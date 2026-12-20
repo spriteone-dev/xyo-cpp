@@ -2,6 +2,7 @@
 // status の数値は ABI 契約（JIT 生成コードが直接参照）。
 #pragma once
 
+#include "../jit/jit_rt_abi.hpp"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -37,7 +38,7 @@ struct SourceReportedPrefixPlan;
 struct Runtime;
 namespace ir { struct NumericThreadSession; }
 class Thread;
-using ScriptFn = void (*)(JitCtx*);
+typedef void (*ScriptFn)(JitCtx*) XYO_JIT_HELPER_ABI;
 
 /// JIT の変数解決キャッシュキー。Scratch は (id → name) の順で解決するため、
 /// 同じ id でも name が異なれば別の Variable* になり得る。

@@ -1,5 +1,6 @@
 // Context-sensitive numeric text literals: facts must not unbox stored strings.
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <limits>

@@ -35,8 +35,7 @@ namespace {
 
 // 実行時ヘルパ（src/jit/rt.cpp）をコンパイル時に呼ぶ。定数畳み込み用。
 // passes.cpp の Folder と同じ関数・同じ意味論。
-extern "C" double xyo_to_num(uint64_t);
-
+extern "C" XYO_JIT_HELPER_ABI double xyo_to_num(uint64_t);
 using llvm::BasicBlock;
 using llvm::IRBuilder;
 using LValue = llvm::Value;

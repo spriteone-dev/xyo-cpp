@@ -1,6 +1,7 @@
 // Real LLVM PLaMo Fiber: repeated green-flag cycles and partial retirement
 // must not allow GC while ANY native activation still owns SSA.
 #include "core/gc.hpp"
+#include "win_setenv_compat.hpp"
 #include "engine/fiber.hpp"
 #include "engine/runtime.hpp"
 #include "engine/thread.hpp"

@@ -5,6 +5,7 @@
 // docs/notes/jit/native-plugin-arch-2026-12-16.md。
 #pragma once
 
+#include "../jit_rt_abi.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstddef>
@@ -55,119 +56,114 @@ std::pair<const char*, void*> const* rtSymbolsEnd();
 }
 
 extern "C" {
-void xyo_yield(xyo::JitCtx*);
-void xyo_wait_begin(xyo::JitCtx*, double);
-int32_t xyo_wait_poll(xyo::JitCtx*);
-void xyo_loop_yield(xyo::JitCtx*);
-int32_t xyo_warp_yield_due(xyo::JitCtx*);
-double xyo_to_num(uint64_t);
-uint64_t xyo_num(double);
-int32_t xyo_truthy(uint64_t);
-uint64_t xyo_join(uint64_t, uint64_t);
-uint64_t xyo_join_suffix(uint64_t, uint64_t);
-uint64_t xyo_letterof(uint64_t, uint64_t);
-int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);
-int32_t xyo_letter_eq_i(int32_t, uint64_t, int32_t);
-uint64_t xyo_strlen(uint64_t);
-xyo::SStr* const* xyo_ascii_cache();
-uint64_t xyo_strcontains(uint64_t, uint64_t);
-uint64_t xyo_add(uint64_t, uint64_t);
-uint64_t xyo_sub(uint64_t, uint64_t);
-uint64_t xyo_mul(uint64_t, uint64_t);
-uint64_t xyo_div(uint64_t, uint64_t);
-uint64_t xyo_mod(uint64_t, uint64_t);
-int32_t xyo_lt(uint64_t, uint64_t);
-int32_t xyo_gt(uint64_t, uint64_t);
-int32_t xyo_eq(uint64_t, uint64_t);
-double xyo_round(double);
-double xyo_math_abs(xyo::JitCtx*, double);
-double xyo_math_floor(xyo::JitCtx*, double);
-double xyo_math_ceil(xyo::JitCtx*, double);
-double xyo_math_sqrt(xyo::JitCtx*, double);
-double xyo_math_sin(xyo::JitCtx*, double);
-double xyo_math_cos(xyo::JitCtx*, double);
-double xyo_math_tan(xyo::JitCtx*, double);
-double xyo_math_asin(xyo::JitCtx*, double);
-double xyo_math_acos(xyo::JitCtx*, double);
-double xyo_math_atan(xyo::JitCtx*, double);
-double xyo_math_ln(xyo::JitCtx*, double);
-double xyo_math_log(xyo::JitCtx*, double);
-double xyo_math_exp(xyo::JitCtx*, double);
-double xyo_math_pow10(xyo::JitCtx*, double);
-const double* xyo_math_ln_table_data();
-const double* xyo_math_exp_table_data();
-const double* xyo_math_pow10_table_data();
-void xyo_varslot_init(xyo::JitCtx*, uint64_t, const char*, const char16_t*,
+XYO_JIT_HELPER_ABI void xyo_yield(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_wait_begin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI int32_t xyo_wait_poll(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_loop_yield(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI int32_t xyo_warp_yield_due(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI double xyo_to_num(uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_num(double);
+XYO_JIT_HELPER_ABI int32_t xyo_truthy(uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_join(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_join_suffix(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_letterof(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);
+XYO_JIT_HELPER_ABI int32_t xyo_letter_eq_i(int32_t, uint64_t, int32_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_strlen(uint64_t);xyo::SStr* const* xyo_ascii_cache();
+XYO_JIT_HELPER_ABI uint64_t xyo_strcontains(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_add(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_sub(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_mul(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_div(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_mod(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_lt(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_gt(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_eq(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI double xyo_round(double);
+XYO_JIT_HELPER_ABI double xyo_math_abs(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_floor(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_ceil(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_sqrt(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_sin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_cos(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_tan(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_asin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_acos(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_atan(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_ln(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_log(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_exp(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_pow10(xyo::JitCtx*, double);const double* xyo_math_ln_table_data();
+XYO_JIT_HELPER_ABI const double* xyo_math_exp_table_data();
+XYO_JIT_HELPER_ABI const double* xyo_math_pow10_table_data();void xyo_varslot_init(xyo::JitCtx*, uint64_t, const char*, const char16_t*,
                       int32_t);
 // 数値として完全に等価な表現（数値そのもの、または正準数値文字列）なら
 // boxed 数値 bits を返し、それ以外は入力をそのまま返す（native の
 // xyo.arg 数値正規化用）。
-uint64_t xyo_native_canonical_number(uint64_t);
-void xyo_stop_all_begin(xyo::JitCtx*);
-void xyo_var_monitor(xyo::JitCtx*, const char*, int32_t);
-void xyo_pen_setsize(xyo::JitCtx*, uint64_t);
-uint64_t xyo_snd_getvolume(xyo::JitCtx*);
-void xyo_snd_setvolume(xyo::JitCtx*, uint64_t);
-void xyo_snd_changevolume(xyo::JitCtx*, uint64_t);
-void xyo_stop_script_begin(xyo::JitCtx*);
-int32_t xyo_ctl_deleteclone_begin(xyo::JitCtx*);
-void xyo_empty_repeat_warp(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI uint64_t xyo_native_canonical_number(uint64_t);
+XYO_JIT_HELPER_ABI void xyo_stop_all_begin(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_var_monitor(xyo::JitCtx*, const char*, int32_t);
+XYO_JIT_HELPER_ABI void xyo_pen_setsize(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_snd_getvolume(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_snd_setvolume(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_snd_changevolume(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_stop_script_begin(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI int32_t xyo_ctl_deleteclone_begin(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_empty_repeat_warp(xyo::JitCtx*, double);
 // ---- リスト ----
-void xyo_list_add(xyo::JitCtx*, xyo::Variable*, uint64_t);
-void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
-void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
-void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
-void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
-void xyo_list_fill(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t,
+XYO_JIT_HELPER_ABI void xyo_list_add(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
+XYO_JIT_HELPER_ABI void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);void xyo_list_fill(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t,
                    uint64_t, uint64_t);
-uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_length(xyo::JitCtx*, xyo::Variable*);
-uint64_t xyo_list_contains(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_contents(xyo::JitCtx*, xyo::Variable*);
-// ---- 待機系 ----
-int32_t xyo_wait_should_yield(xyo::JitCtx*);
-void xyo_bcastwait_begin_v(xyo::JitCtx*, uint64_t);
-int32_t xyo_bcastwait_step(xyo::JitCtx*);
-void xyo_empty_repeat_begin(xyo::JitCtx*, double);
-int32_t xyo_empty_repeat_step(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_length(xyo::JitCtx*, xyo::Variable*);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contains(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contents(xyo::JitCtx*, xyo::Variable*);// ---- 待機系 ----
+XYO_JIT_HELPER_ABI int32_t xyo_wait_should_yield(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_bcastwait_begin_v(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_bcastwait_step(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_empty_repeat_begin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI int32_t xyo_empty_repeat_step(xyo::JitCtx*);
 // ---- blocking direct helpers (Fiber-less begin / step / yield forms) ----
-void xyo_mot_glidebegin_xy(xyo::JitCtx*, uint64_t, uint64_t, uint64_t);
-void xyo_mot_glidebegin_to(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_mot_glidestep(xyo::JitCtx*);
-void xyo_looks_backdropbegin(xyo::JitCtx*, uint64_t);
-int32_t xyo_looks_backdropstep(xyo::JitCtx*);
-void xyo_looks_saybegin(xyo::JitCtx*, uint64_t, uint64_t);
-void xyo_looks_thinkbegin(xyo::JitCtx*, uint64_t, uint64_t);
-void xyo_sns_askbegin(xyo::JitCtx*, uint64_t);
-int32_t xyo_snd_playbegin(xyo::JitCtx*, uint64_t);
-int32_t xyo_music_playnote_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_music_playdrum_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_music_mididrum_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_music_rest_begin(xyo::JitCtx*, uint64_t);
-int32_t xyo_snd_seteffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_snd_changeeffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_snd_setvolume_begin(xyo::JitCtx*, uint64_t);
-int32_t xyo_snd_changevolume_begin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_mot_glidebegin_xy(xyo::JitCtx*, uint64_t, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_mot_glidebegin_to(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_mot_glidestep(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_looks_backdropbegin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_looks_backdropstep(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_looks_saybegin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_looks_thinkbegin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_sns_askbegin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_playbegin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_music_playnote_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_music_playdrum_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_music_mididrum_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_music_rest_begin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_seteffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_changeeffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_setvolume_begin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_changevolume_begin(xyo::JitCtx*, uint64_t);
 // ---- compat / 手続き ----
-void xyo_rt_setarg(const void*, const char*, uint64_t);
-uint64_t xyo_rt_compat(xyo::JitCtx*, const void*);
-int32_t xyo_proc_push_ex(xyo::JitCtx*, const char*, const void*, int32_t,
+XYO_JIT_HELPER_ABI void xyo_rt_setarg(const void*, const char*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_rt_compat(xyo::JitCtx*, const void*);
+XYO_JIT_HELPER_ABI int32_t xyo_proc_push_ex(xyo::JitCtx*, const char*, const void*, int32_t,
                          const char*, int32_t, int32_t, int32_t);
-void xyo_proc_pop(xyo::JitCtx*);
-int32_t xyo_recursion_yield_due(xyo::JitCtx*);
-double xyo_sns_dayssince2000_f64(xyo::JitCtx*);
-double xyo_timer(xyo::JitCtx*);
-int xyo_matpow(void*, double, const xyo::Value* const*, int64_t,
+XYO_JIT_HELPER_ABI void xyo_proc_pop(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI int32_t xyo_recursion_yield_due(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI double xyo_sns_dayssince2000_f64(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI double xyo_timer(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI int xyo_matpow(void*, double, const xyo::Value* const*, int64_t,
                const int64_t*, int64_t, int64_t, double*, const int32_t*,
                const uint8_t*, int32_t, int32_t, int32_t, const int64_t*);
-int xyo_par_for(xyo::JitCtx*, int64_t trip, double init, double delta,
+XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx*, int64_t trip, double init, double delta,
                 void** lists, int64_t* bases, int64_t nl,
                 void (*body)(xyo::JitCtx*, int64_t, double, void**, int64_t*));
 }
 
 namespace xyo::native_detail {
-int32_t intExactOk(uint64_t bits, int32_t nonNeg);
+XYO_JIT_HELPER_ABI int32_t intExactOk(uint64_t bits, int32_t nonNeg);
 } // namespace xyo::native_detail
 
 namespace xyo::native {
@@ -531,7 +527,18 @@ struct Lowerer {
         pins.erase(pins.begin() + static_cast<long>(i));
     }
     // 使用中の pin レジスタ集合。
+    // A loop-local reservation, independent of freezePins/thawPins. Both
+    // LSA and the write-through allocator consult pinRegInUse.
+    int64_t loopHeaderVar = -1;
+    static constexpr Reg loopItems = Reg::r14, loopLen = Reg::r13;
+    bool loopHeaderFor(const mlir::Value& ptr) const {
+        if (loopHeaderVar < 0) return false;
+        auto it = directListPtr.find(ptr.op);
+        return it != directListPtr.end() && it->second == loopHeaderVar;
+    }
+    void reloadLoopHeader();
     bool pinRegInUse(Reg r) const {
+        if (loopHeaderVar >= 0 && (r == loopItems || r == loopLen)) return true;
         for (const PinInfo& p : pins)
             if (p.reg == r) return true;
         return false;
@@ -865,6 +872,22 @@ struct Lowerer {
     // する。メモリは常駐中 stale になり得るため、call の前に spill して
     // 正しさを回復し、call 後は既存の xaReloadAll で復元する。
     std::set<Key> xaResident;
+    // 常駐 phi の call 前 spill / 後 reload 専用スロット（xmm ごと）。
+    // 常駐 phi の SSA スロット（slotForKey）は backedge source と
+    // aliasWhileBackedgeSlots で共有され、phi 更新値（to_num 結果等）が
+    // そこへ書かれる。spill が同じスロットを使うと、phi 更新値の書込みと
+    // backedge reload の間に挟まる call がその値を stale な xmm で
+    // 上書きしてしまう（sched_threads のカウンタ停滞バグ）。spill/reload
+    // はこの専用スロットを使い、SSA スロットは phi edge copy 専用にする。
+    std::map<int, int32_t> xaResSpill;
+    int32_t xaResSpillSlot(Xmm x) {
+        const int xi = static_cast<int>(x);
+        auto it = xaResSpill.find(xi);
+        if (it != xaResSpill.end()) return it->second;
+        const int32_t s = allocSlot();
+        xaResSpill.emplace(xi, s);
+        return s;
+    }
     Xmm xaRegOf(const mlir::Value& v, bool* ok) {
         if (!v.valid()) { *ok = false; return Xmm::xmm0; }
         auto it = xmmAlloc.find(keyOf(v));
@@ -874,16 +897,27 @@ struct Lowerer {
     }
     // 常駐 phi の xmm をスロットへ書き戻す（call/coro suspend の前、
     // ループ出口）。重複 store を避けるためスロット単位で dedup する。
-    void xaSpillResident() {
+    // toSpillSlot=true（call/coro suspend の前）: 専用 spill スロットへ
+    // 書く。SSA スロットは phi 更新値（to_num 結果等）と共有されており、
+    // ここで書くと pending な更新値を破壊する（sched_threads のカウンタ
+    // 停滞バグ）。toSpillSlot=false（ループ出口の writeback）: SSA
+    // スロットへ書き戻し、exit edge copy が読む値を確定させる。
+    void xaSpillResident(bool toSpillSlot = false) {
         if (xaResident.empty()) return;
         std::set<int32_t> done;
         for (const Key& k : xaResident) {
             auto it = xmmAlloc.find(k);
             if (it == xmmAlloc.end()) continue;
-            auto sit = slots.find(k);
-            if (sit == slots.end()) continue;
-            if (!done.insert(sit->second).second) continue;
-            e().movsdStore(Reg::rbp, sit->second, it->second);
+            int32_t s;
+            if (toSpillSlot) {
+                s = xaResSpillSlot(it->second);
+            } else {
+                auto sit = slots.find(k);
+                if (sit == slots.end()) continue;
+                s = sit->second;
+            }
+            if (!done.insert(s).second) continue;
+            e().movsdStore(Reg::rbp, s, it->second);
         }
     }
     // 割当てた xmm をスロットから全数復元（call / phi edge copy の後）。
@@ -931,7 +965,12 @@ struct Lowerer {
     void xaReloadAll() {
         XaReloadSet seen;
         for (const auto& kv : xmmAlloc) {
-            const int32_t s = slotForKey(kv.first);
+            // 常駐 phi は spill と同じ専用スロットから復元する（SSA
+            // スロットは phi 更新値を保持しており、ここで読むと次反復の
+            // 値を早期に読んでしまう）。
+            const int32_t s = xaResident.count(kv.first)
+                                  ? xaResSpillSlot(kv.second)
+                                  : slotForKey(kv.first);
             if (!seen.add(s, kv.second)) continue;
             e().movsdLoad(kv.second, Reg::rbp, s);
         }
@@ -1376,8 +1415,7 @@ struct Lowerer {
                 e().movImm64(r, static_cast<int64_t>(bits));
                 return;
             }
-            const uint64_t nb = xyo_native_canonical_number(bits);
-            if (nb != bits) {
+            XYO_JIT_HELPER_ABI const uint64_t nb = xyo_native_canonical_number(bits);            if (nb != bits) {
                 e().movImm64(r, static_cast<int64_t>(nb));
                 return;
             }
@@ -2350,7 +2388,8 @@ struct Lowerer {
         // 常駐 phi はメモリが stale になり得るので、call が xmm を破壊
         // する前にスロットへ書き戻して正しさを回復する（復元は後段の
         // xaReloadAll が行う）。常駐 phi が無ければ何も emit されない。
-        xaSpillResident();
+        // 専用 spill スロットを使う（SSA スロットは phi 更新値と共有）。
+        xaSpillResident(true);
 #if defined(__aarch64__) || defined(_M_ARM64)
         e().prepareHostCall(sym);
 #endif

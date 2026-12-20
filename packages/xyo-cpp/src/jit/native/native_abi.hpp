@@ -2,7 +2,8 @@
 //
 // 生成コードの内部呼出し（手続き call・フレームレイアウト・ラベル間
 // ジャンプ）は全て x86-64 SysV 風の独自規約で一貫させる。ターゲットが
-// Windows（Win64 ABI）のときだけ、外部との境界を次の 3 点で吸収する:
+// Windows でも ScriptFn と helper が sysv_abi なら変換はコンパイラが担う。
+// 以下の変換はホスト ABI を直接使う場合のみ。両方を適用してはならない:
 //
 //  1. ホスト helper 呼出し（callSym/callAbs）: モジュール先頭に 1 つだけ
 //     emit される SysV→Win64 トランスレータ `win64shim` 経由で呼ぶ。
@@ -26,9 +27,9 @@
 // コンテナなので変更不要。
 #pragma once
 
-#include <cstdint>
+#include "../jit_rt_abi.hpp"
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(XYO_JIT_SYSV_ABI)
 #define XYO_NATIVE_WIN64 1
 #else
 #define XYO_NATIVE_WIN64 0

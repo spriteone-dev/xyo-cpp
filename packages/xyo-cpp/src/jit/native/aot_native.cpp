@@ -23,7 +23,7 @@
 #include "../../mlir/frontend.hpp"
 #include "../../core/gc.hpp"
 
-extern "C" int puts(const char*);
+extern "C" XYO_JIT_HELPER_ABI int xyo_native_puts(const char*);
 
 namespace xyo::native {
 namespace {
@@ -36,7 +36,10 @@ const std::pair<const char*, const void*> kAuxHelpers[] = {
      reinterpret_cast<const void*>(&::xyo_native_canonical_number)},
     {"xyo_native_intExactOk",
      reinterpret_cast<const void*>(&xyo::native_detail::intExactOk)},
-    {"puts", reinterpret_cast<const void*>(&::puts)},
+    // CRT の puts はホスト ABI なので SysV 私有 ABI の生成コードからは
+    // shim 経由で呼ぶ（Linux では実質同一コスト）。
+    {"xyo_native_puts", reinterpret_cast<const void*>(&::xyo_native_puts)},
+    {"puts", reinterpret_cast<const void*>(&::xyo_native_puts)},
 #if defined(__arm__) && !defined(__EMSCRIPTEN__)
     // AArch32 host adapters embed these addresses.  They need object
     // relocations in AOT mode and a helper-table lookup when the object is
