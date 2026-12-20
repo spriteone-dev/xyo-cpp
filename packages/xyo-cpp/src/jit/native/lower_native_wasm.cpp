@@ -326,6 +326,8 @@ private:
     uint32_t bitsLocal_ = 0;
     uint32_t numLocal_ = 0;
     uint32_t tmpLocal_ = 0;
+    uint32_t strPtrLocal_ = 0;
+    uint32_t strStateLocal_ = 0;
     uint32_t fuelGlobal_ = 0;
     uint32_t statusGlobal_ = 0;
     std::vector<FuncInfo> funcs_;
@@ -505,6 +507,8 @@ private:
         copyTempsI32_.clear();
         clockOutLocal_ = 0;
         clockElapsedLocal_ = 0;
+        strPtrLocal_ = 0;
+        strStateLocal_ = 0;
         nextLocalIndex_ = 1 + info.argCount;
         bitsLocal_ = nextLocal(wasm::ValType::I64);
         numLocal_ = nextLocal(wasm::ValType::F64);
@@ -742,6 +746,26 @@ private:
         c().i64Const(0x7FF9);
         c().i64Eq();
         c().if_();
+        if (!strPtrLocal_) {
+            strPtrLocal_ = nextLocal(wasm::ValType::I32);
+            strStateLocal_ = nextLocal(wasm::ValType::I32);
+        }
+        // SStr keeps the exact ECMAScript parse result in numCache. Once the
+        // host parser has published numState, repeated numeric-string uses in
+        // hot loops can read that immutable-string memo directly and avoid a
+        // host import boundary for every conversion. state 2 is the cached
+        // NaN parse, which Scratch Cast.toNumber observes as +0.
+        c().localGet(bitsLocal_);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(strPtrLocal_);
+        c().localGet(strPtrLocal_);
+        c().i32Load(2, uint32_t(offsetof(SStr, numState)));
+        c().localSet(strStateLocal_);
+        c().localGet(strStateLocal_);
+        c().i32Eqz();
+        c().if_();
         const uint32_t scratch = scratchOffset();
         c().localGet(0);
         c().localGet(bitsLocal_);
@@ -750,6 +774,19 @@ private:
         c().localGet(0);
         c().f64Load(3, scratch);
         c().localSet(numLocal_);
+        c().else_();
+        c().localGet(strStateLocal_);
+        c().i32Const(2);
+        c().i32Eq();
+        c().if_();
+        c().f64Const(0.0);
+        c().localSet(numLocal_);
+        c().else_();
+        c().localGet(strPtrLocal_);
+        c().f64Load(3, uint32_t(offsetof(SStr, numCache)));
+        c().localSet(numLocal_);
+        c().end();
+        c().end();
         c().else_();
         emitNumericBitsGuard();
         c().localGet(bitsLocal_);
