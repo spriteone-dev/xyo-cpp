@@ -818,7 +818,8 @@ void initializeThreadRoot(Thread& thread) {
             !compiled->lazy && compiled->procedures.empty() &&
             !compiled->wasm && !compiled->coroResume))) ||
          (compiled->wasm && reusableShortBroadcastCode(compiled)));
-    if (lazyRootFrame && nativeRootSafe)
+    const bool numericRootSafe = thread.numericSession != nullptr;
+    if (lazyRootFrame && (nativeRootSafe || numericRootSafe))
         thread.stack.push_back(thread.topBlock);
     else
         thread.pushStack(thread.topBlock);
@@ -2104,10 +2105,6 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                             previous->isKilled = false;
                             previous->requestScriptGlowInFrame = false;
                             previous->hasWarpTimer = false;
-                            if (lightweight)
-                                initializeThreadRoot(*previous);
-                            else
-                                previous->pushStack(top);
                             if (numericRestart && previous->target &&
                                 numericRestart->restartForNewActivation(
                                     *previous, *previous->target)) {
@@ -2123,6 +2120,10 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                                         "[numeric-restart] reused top=%s\n",
                                         previous->topBlock.c_str());
                             }
+                            if (lightweight)
+                                initializeThreadRoot(*previous);
+                            else
+                                previous->pushStack(top);
                         }
                         // Reusing the identity also re-arms a receiver that
                         // may have been asleep in an indexed ready set.
@@ -2167,7 +2168,18 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                 reusableShortBroadcastCode(native) &&
                 next->status == STATUS_RUNNING && next->stack.size() == 1 &&
                 next->stackFrames.empty() && !next->fiber && !next->jitCtx;
-            if (!next->isCompiled) interpreted.push_back(next);
+            bool numericHatConsumed = false;
+            if (next->numericSession && receiver.top &&
+                next->stack.size() == 1 && next->stack.front() == top &&
+                !receiver.top->next.empty()) {
+                // Event hats have no executable primitive. A numeric CFG starts
+                // at top->next, so consume the no-op hat step directly instead
+                // of paying an interpreter dispatch merely to discard it.
+                next->reuseStackForNextBlock(receiver.top->next);
+                numericHatConsumed = true;
+            }
+            if (!next->isCompiled && !numericHatConsumed)
+                interpreted.push_back(next);
     }
     if (spawnedNew) invalidateSchedulerReadySet();
     for (Thread* t : interpreted) {
