@@ -399,13 +399,14 @@ int test_sstr_cons_main() {
         CHECK(cast::toString(Value::num(-0.0))->view() == u"0");
         CHECK(cast::toString(Value::num(1023))->view() == u"1023");
         CHECK(cast::toString(Value::num(-128))->view() == u"-128");
-        // Outside the cache the result must be a fresh, equal object.
+        // The bounded conversion cache also reuses immutable non-small
+        // numeric strings while their entries remain resident.
         SStr* over = cast::toString(Value::num(1024));
         CHECK(over->view() == u"1024");
-        CHECK(over != cast::toString(Value::num(1024)));
+        CHECK(over == cast::toString(Value::num(1024)));
         SStr* fraction = cast::toString(Value::num(1.5));
         CHECK(fraction->view() == u"1.5");
-        CHECK(fraction != cast::toString(Value::num(1.5)));
+        CHECK(fraction == cast::toString(Value::num(1.5)));
         Gc::get().collect();
         CHECK(cast::toString(Value::num(7))->view() == u"7");
         CHECK(cast::toString(Value::num(-1)) == cast::toString(Value::num(-1)));
