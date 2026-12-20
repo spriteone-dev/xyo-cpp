@@ -113,6 +113,7 @@ struct GlobalEntry {
     ValType type = ValType::I32;
     bool mutable_ = false;
     int32_t initI32 = 0;
+    double initF64 = 0.0;
 };
 
 class Module;
@@ -336,9 +337,14 @@ public:
         return codes_[funcIdx - importedFuncs_];
     }
 
-    /// i32 mutable global を追加し、global index を返す（init 式は i32.const）。
+    /// mutable global を追加し、global index を返す。
     uint32_t addGlobalI32(int32_t init, bool mutable_ = true) {
-        globals_.push_back(GlobalEntry{ValType::I32, mutable_, init});
+        globals_.push_back(GlobalEntry{ValType::I32, mutable_, init, 0.0});
+        return uint32_t(globals_.size() - 1);
+    }
+
+    uint32_t addGlobalF64(double init, bool mutable_ = true) {
+        globals_.push_back(GlobalEntry{ValType::F64, mutable_, 0, init});
         return uint32_t(globals_.size() - 1);
     }
 
@@ -402,8 +408,13 @@ public:
             for (const auto& g : globals_) {
                 s.u8(uint8_t(g.type));
                 s.u8(g.mutable_ ? 1 : 0);
-                s.u8(0x41);  // i32.const
-                s.sleb(g.initI32);
+                if (g.type == ValType::F64) {
+                    s.u8(0x44);  // f64.const
+                    s.f64(g.initF64);
+                } else {
+                    s.u8(0x41);  // i32.const
+                    s.sleb(g.initI32);
+                }
                 s.u8(0x0b);  // end
             }
             section(out, 6, s.b);
