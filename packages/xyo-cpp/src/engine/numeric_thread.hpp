@@ -85,6 +85,16 @@ struct NumericThreadSession {
         return run(slots, frame);
     }
 
+    // Reuse the compiled kernel and continuation storage for a brand-new
+    // activation after Scratch broadcast restart discarded the old one. This
+    // is not a fresh abandoned compilation: the same kernel remains live, so
+    // the attach-cost feedback is scored only when the final activation ends.
+    bool restartForNewActivation(Thread& thread, Target& target) {
+        progressed = false;
+        return sourceUnchanged(thread) &&
+            continuation.restartForNewActivation(target, *kernel);
+    }
+
     // Compare the executable contract produced from the current live script
     // to the one held by the compiled machine-code runner. This prevents
     // attaching a stale/different kernel after source edits or to a thread
