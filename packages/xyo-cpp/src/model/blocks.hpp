@@ -354,6 +354,12 @@ struct BlockCached {
     // 経路で使う。saikyoPlan と同じライフタイム・無効化意味論。
     mutable bool matpowChecked = false;
     mutable std::shared_ptr<void> matpowPlan;
+    // Type-erased pure numeric/boolean CONDITION bytecode. The program is
+    // compiled at most once per immutable BlockCached generation; source
+    // edits discard this object together with the cached flat `_ops` it
+    // optimizes. 0=unknown, 1=unsupported, 2=ready.
+    mutable std::atomic<uint8_t> fastNumericConditionState{0};
+    mutable std::shared_ptr<void> fastNumericConditionProgram;
     // 空本体 repeat の判定キャッシュ（-1 = 未判定）。インタプリタの warp
     // repeat で観測可能な効果が無い反復を丸ごと飛ばすためだけに使う。
     mutable std::atomic<int8_t> emptyRepeatBody{-1};

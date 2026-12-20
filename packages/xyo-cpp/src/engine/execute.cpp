@@ -4,6 +4,7 @@
 // thread.status = STATUS_PROMISE_WAIT を自ら立てる（JS Promise 相当）。
 // その場合実行を中断し、runtime.resolveThread() で再開する。
 #include "../core/cast.hpp"
+#include "../core/jsnum.hpp"
 #include "../model/target.hpp"
 #include "block_utility.hpp"
 #include "runtime.hpp"
@@ -11,11 +12,14 @@
 #include "../ir/source_effect_runtime_trace.hpp"
 #include "../ir/source_interpreter_mutations.hpp"
 #include "../jit/jit.hpp"
+#include "../rt/runtime_helpers.hpp"
 #include "../wasm/full_aot.hpp"
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
+#include <optional>
 
 namespace xyo {
 
@@ -56,6 +60,260 @@ struct ScopedBlockUtility {
     }
     ~ScopedBlockUtility() { g_util = saved; }
 };
+
+namespace {
+
+enum class FastNumericOp : uint8_t {
+    Constant, Variable, Days,
+    Add, Sub, Mul, Div, Mod, Round,
+    Less, Greater, Equal,
+    And, Or, Not
+};
+
+struct FastNumericInstruction {
+    FastNumericOp op;
+    uint16_t aux = 0;
+};
+
+struct FastNumericVariable {
+    std::string id;
+    std::u16string name;
+};
+
+struct FastNumericProgram {
+    std::vector<FastNumericInstruction> instructions;
+    std::vector<Value> constants;
+    std::vector<FastNumericVariable> variables;
+};
+
+const Block* fastInputBlock(const Blocks& blocks, const BlockInput& input) {
+    // Blocks::getCachedExecute also uses only the active input block. In an
+    // INPUT_BLOCK_NO_SHADOW/INPUT_SAME_BLOCK_SHADOW import this is the exact
+    // flattened reporter; do not invent fallback semantics the interpreter
+    // does not have.
+    return input.block.empty() ? nullptr : blocks.getBlock(input.block);
+}
+
+bool unaryInputShape(const Block* block, const char* name) {
+    return block && block->inputs.items.size() == 1 &&
+           block->inputs.items[0].first == name;
+}
+
+bool binaryInputShape(const Block* block, const char* first,
+                      const char* second) {
+    return block && block->inputs.items.size() == 2 &&
+           block->inputs.items[0].first == first &&
+           block->inputs.items[1].first == second;
+}
+
+bool compileFastNumericNode(const Blocks& blocks, const Block* block,
+                            FastNumericProgram& program,
+                            unsigned depth = 0) {
+    if (!block || depth >= 32 || program.instructions.size() >= 64)
+        return false;
+    const std::string& op = block->opcode;
+    auto emit = [&](FastNumericOp code, uint16_t aux = 0) {
+        program.instructions.push_back({code, aux});
+    };
+    if (op == "math_number" || op == "math_integer" ||
+        op == "math_whole_number" || op == "math_positive_number" ||
+        op == "math_angle") {
+        const auto field = block->fields.find("NUM");
+        if (field == block->fields.end() || program.constants.size() >= 64)
+            return false;
+        emit(FastNumericOp::Constant,
+             static_cast<uint16_t>(program.constants.size()));
+        program.constants.push_back(field->second.value);
+        return true;
+    }
+    if (op == "data_variable") {
+        const auto field = block->fields.find("VARIABLE");
+        if (field == block->fields.end() || program.variables.size() >= 32)
+            return false;
+        SStr* name = cast::toString(field->second.value);
+        emit(FastNumericOp::Variable,
+             static_cast<uint16_t>(program.variables.size()));
+        program.variables.push_back({
+            field->second.id, std::u16string(name->view())});
+        return true;
+    }
+    if (op == "sensing_dayssince2000") {
+        emit(FastNumericOp::Days);
+        return true;
+    }
+
+    const bool unaryNot = op == "operator_not";
+    const bool unaryRound = op == "operator_round";
+    if (unaryNot || unaryRound) {
+        const char* inputName = unaryNot ? "OPERAND" : "NUM";
+        if (!unaryInputShape(block, inputName)) return false;
+        const Block* child = fastInputBlock(blocks, block->inputs.items[0].second);
+        if (!compileFastNumericNode(blocks, child, program, depth + 1))
+            return false;
+        emit(unaryNot ? FastNumericOp::Not : FastNumericOp::Round);
+        return true;
+    }
+
+    FastNumericOp binary = FastNumericOp::Constant;
+    const char* first = nullptr;
+    const char* second = nullptr;
+    if (op == "operator_add") {
+        binary = FastNumericOp::Add; first = "NUM1"; second = "NUM2";
+    } else if (op == "operator_subtract") {
+        binary = FastNumericOp::Sub; first = "NUM1"; second = "NUM2";
+    } else if (op == "operator_multiply") {
+        binary = FastNumericOp::Mul; first = "NUM1"; second = "NUM2";
+    } else if (op == "operator_divide") {
+        binary = FastNumericOp::Div; first = "NUM1"; second = "NUM2";
+    } else if (op == "operator_mod") {
+        binary = FastNumericOp::Mod; first = "NUM1"; second = "NUM2";
+    } else if (op == "operator_lt") {
+        binary = FastNumericOp::Less; first = "OPERAND1"; second = "OPERAND2";
+    } else if (op == "operator_gt") {
+        binary = FastNumericOp::Greater; first = "OPERAND1"; second = "OPERAND2";
+    } else if (op == "operator_equals") {
+        binary = FastNumericOp::Equal; first = "OPERAND1"; second = "OPERAND2";
+    } else if (op == "operator_and") {
+        binary = FastNumericOp::And; first = "OPERAND1"; second = "OPERAND2";
+    } else if (op == "operator_or") {
+        binary = FastNumericOp::Or; first = "OPERAND1"; second = "OPERAND2";
+    } else {
+        return false;
+    }
+    if (!binaryInputShape(block, first, second)) return false;
+    const Block* left = fastInputBlock(blocks, block->inputs.items[0].second);
+    const Block* right = fastInputBlock(blocks, block->inputs.items[1].second);
+    if (!compileFastNumericNode(blocks, left, program, depth + 1) ||
+        !compileFastNumericNode(blocks, right, program, depth + 1))
+        return false;
+    emit(binary);
+    return true;
+}
+
+std::optional<Value> evalFastNumericProgram(
+        const FastNumericProgram& program, Target& target) {
+    Value stack[64];
+    size_t sp = 0;
+    auto push = [&](Value value) {
+        if (sp >= 64) return false;
+        stack[sp++] = value;
+        return true;
+    };
+    auto binaryValues = [&](Value& left, Value& right) {
+        if (sp < 2) return false;
+        right = stack[--sp];
+        left = stack[--sp];
+        return true;
+    };
+    for (const FastNumericInstruction& instruction : program.instructions) {
+        switch (instruction.op) {
+        case FastNumericOp::Constant:
+            if (instruction.aux >= program.constants.size() ||
+                !push(program.constants[instruction.aux]))
+                return std::nullopt;
+            break;
+        case FastNumericOp::Variable: {
+            if (instruction.aux >= program.variables.size()) return std::nullopt;
+            const FastNumericVariable& binding =
+                program.variables[instruction.aux];
+            Variable* variable = target.lookupOrCreateVariable(
+                binding.id, binding.name);
+            if (!push(variable ? variable->value : Value::emptyStr()))
+                return std::nullopt;
+            break;
+        }
+        case FastNumericOp::Days:
+            if (!push(Value::num(rt::daysSince2000()))) return std::nullopt;
+            break;
+        case FastNumericOp::Not: {
+            if (sp < 1) return std::nullopt;
+            stack[sp - 1] = Value::boolean(!cast::toBoolean(stack[sp - 1]));
+            break;
+        }
+        case FastNumericOp::Round: {
+            if (sp < 1) return std::nullopt;
+            stack[sp - 1] = Value::num(
+                jsnum::jsRound(cast::toNumber(stack[sp - 1])));
+            break;
+        }
+        default: {
+            Value left, right;
+            if (!binaryValues(left, right)) return std::nullopt;
+            Value result;
+            switch (instruction.op) {
+            case FastNumericOp::Add:
+                result = Value::num(cast::toNumber(left) + cast::toNumber(right));
+                break;
+            case FastNumericOp::Sub:
+                result = Value::num(cast::toNumber(left) - cast::toNumber(right));
+                break;
+            case FastNumericOp::Mul:
+                result = Value::num(cast::toNumber(left) * cast::toNumber(right));
+                break;
+            case FastNumericOp::Div:
+                result = Value::num(cast::toNumber(left) / cast::toNumber(right));
+                break;
+            case FastNumericOp::Mod:
+                result = Value::num(rt::mod(
+                    cast::toNumber(left), cast::toNumber(right)));
+                break;
+            case FastNumericOp::Less:
+                result = Value::boolean(cast::compare(left, right) < 0);
+                break;
+            case FastNumericOp::Greater:
+                result = Value::boolean(cast::compare(left, right) > 0);
+                break;
+            case FastNumericOp::Equal:
+                result = Value::boolean(cast::compare(left, right) == 0);
+                break;
+            case FastNumericOp::And:
+                result = Value::boolean(
+                    cast::toBoolean(left) && cast::toBoolean(right));
+                break;
+            case FastNumericOp::Or:
+                result = Value::boolean(
+                    cast::toBoolean(left) || cast::toBoolean(right));
+                break;
+            default:
+                return std::nullopt;
+            }
+            if (!push(result)) return std::nullopt;
+            break;
+        }
+        }
+    }
+    if (sp != 1) return std::nullopt;
+    return stack[0];
+}
+
+FastNumericProgram* fastNumericConditionProgram(
+        BlockCached& cached, const Blocks& blocks, const Block* root) {
+    uint8_t state = cached.fastNumericConditionState.load(std::memory_order_acquire);
+    if (state == 1) return nullptr;
+    if (state == 2)
+        return static_cast<FastNumericProgram*>(
+            cached.fastNumericConditionProgram.get());
+
+    static std::mutex compileMutex;
+    std::lock_guard<std::mutex> lock(compileMutex);
+    state = cached.fastNumericConditionState.load(std::memory_order_relaxed);
+    if (state == 1) return nullptr;
+    if (state == 2)
+        return static_cast<FastNumericProgram*>(
+            cached.fastNumericConditionProgram.get());
+
+    auto program = std::make_shared<FastNumericProgram>();
+    const bool valid = compileFastNumericNode(blocks, root, *program);
+    if (valid) cached.fastNumericConditionProgram = std::move(program);
+    cached.fastNumericConditionState.store(valid ? 2 : 1,
+                                           std::memory_order_release);
+    return valid
+        ? static_cast<FastNumericProgram*>(
+              cached.fastNumericConditionProgram.get())
+        : nullptr;
+}
+
+} // namespace
 
 /// JS truthiness（`if (v)` / `!v`）。Scratch キャストではなく JS の意味。
 static bool jsTruthy(Value v) {
@@ -210,6 +468,35 @@ bool execute(Sequencer& sequencer, Thread& thread) {
     auto& ops = blockCached->ops;
     const size_t length = ops.size();
     size_t i = 0;
+
+    // Loop/if conditions are re-evaluated on every interpreter tick. Run a
+    // cached bytecode form of the allocation-free numeric/boolean subset and
+    // skip only the reporter prefix; the final control primitive still uses
+    // the exact ordinary argValues/control-flow path. Unsupported reporters
+    // keep the original flattened `_ops` sequence byte-for-byte.
+    static const bool fastNumericConditions = [] {
+        const char* env = std::getenv("XYO_FAST_NUMERIC_CONDITION");
+        return !env || env[0] != '0';
+    }();
+    if (fastNumericConditions && !runtime.blockCountEnabled && length > 1 &&
+        ops.back() == blockCached && thread.target &&
+        (blockCached->opcode == "control_repeat_until" ||
+         blockCached->opcode == "control_while" ||
+         blockCached->opcode == "control_if" ||
+         blockCached->opcode == "control_if_else" ||
+         blockCached->opcode == "control_wait_until")) {
+        const BlockInput* conditionInput = blockCached->inputs.find("CONDITION");
+        const Block* conditionRoot = conditionInput
+            ? fastInputBlock(*blockContainer, *conditionInput) : nullptr;
+        if (FastNumericProgram* program = fastNumericConditionProgram(
+                *blockCached, *blockContainer, conditionRoot)) {
+            if (const auto value = evalFastNumericProgram(
+                    *program, *thread.target)) {
+                blockCached->argValues.ref("CONDITION") = *value;
+                i = length - 1;
+            }
+        }
+    }
 
     if (currentStackFrame->hasReported) {
         auto& reported = currentStackFrame->reported;

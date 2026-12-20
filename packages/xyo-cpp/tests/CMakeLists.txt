@@ -1019,6 +1019,16 @@ if(TARGET xyo-cli)
               "$<TARGET_FILE:xyo-cli>")
     set_tests_properties(xyo-event-driven-scheduler PROPERTIES TIMEOUT 180)
 
+    # Cached interpreter numeric CONDITION bytecode must preserve the
+    # legacy flattened reporter sequence exactly, including numeric-looking
+    # strings, NaN text comparison, booleans and arithmetic edge values.
+    add_test(NAME xyo-fast-numeric-condition
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/differential/fast_numeric_condition.py"
+              "$<TARGET_FILE:xyo-cli>"
+              --out "${CMAKE_CURRENT_BINARY_DIR}/fast-numeric-condition")
+    set_tests_properties(xyo-fast-numeric-condition PROPERTIES TIMEOUT 60)
+
 
     # Real Scratch SB3 Unicode contains/equals parity with optimized and
     # legacy case-fold paths across interpreter, eager JIT and HotSpot.
