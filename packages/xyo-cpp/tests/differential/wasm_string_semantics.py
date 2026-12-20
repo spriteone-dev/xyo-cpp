@@ -80,6 +80,24 @@ def fixture(directory: Path, kind: str) -> Path:
             ("z", eq(var("x"), var("y"))),
             ("flag", lt(var("x"), var("y"))),
         ])
+    elif kind == "letter_case_compare":
+        statements = [S_set("y", text(""))]
+        for source, constant in (
+            ("abc", "a"), ("Abc", "a"), ("abc", "A"),
+            ("kbc", "k"), ("\u212abc", "k"),
+            ("\u0130bc", "i"), ("あbc", "a"),
+        ):
+            statements.extend([
+                S_set("x", text(source)),
+                S_set("z", num(0)),
+                S_repeat(num(100), [
+                    S_if(eq(letter(num(1), var("x")), text(constant)),
+                         [S_change("z", num(1))]),
+                ]),
+                S_set("y", join(var("y"), var("z"))),
+            ])
+        g.define("run", [], statements, warp=True)
+        g.script([S_repeat(num(5), [S_call("run")])])
     elif kind == "string_boolean":
         g.script([
             S_set("x", text("hello")),
@@ -156,7 +174,7 @@ def main() -> int:
 
     for kind in (
         "simple_join", "nested_unicode_join", "contains", "letter",
-        "compare", "string_boolean", "join_mixed_bool",
+        "compare", "letter_case_compare", "string_boolean", "join_mixed_bool",
         "list_mixed_guard", "join_rollback",
     ):
         path = fixture(args.out, kind)

@@ -2537,13 +2537,16 @@ private:
 
     void emitLetterOf(const Op& op) {
         constexpr uint32_t kStrFlagsOffset = 28;
-        constexpr uint32_t kStrBodyOffset = 48;
+        constexpr uint32_t kStrBodyPtrOffset = 40;
+        constexpr uint32_t kStrInlineBodyOffset = 48;
         constexpr uint32_t kCompositeMask =
             SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
         const uint32_t indexBits = nextLocal(wasm::ValType::I64);
         const uint32_t stringBits = nextLocal(wasm::ValType::I64);
         const uint32_t ptr = nextLocal(wasm::ValType::I32);
         const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t dataPtr = nextLocal(wasm::ValType::I32);
+        const uint32_t cachedBody = nextLocal(wasm::ValType::I32);
         const uint32_t unitIndex = nextLocal(wasm::ValType::I32);
         const uint32_t unit = nextLocal(wasm::ValType::I32);
         const uint32_t possible = nextLocal(wasm::ValType::I32);
@@ -2577,13 +2580,33 @@ private:
         c().localSet(length);
 
         emitIsNumberBits(indexBits);
+        c().localSet(possible);
         c().localGet(ptr);
         c().i32Load(2, kStrFlagsOffset);
         c().i32Const(static_cast<int32_t>(kCompositeMask));
         c().i32And();
         c().i32Eqz();
-        c().i32And();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Const(static_cast<int32_t>(kStrInlineBodyOffset));
+        c().i32Add();
+        c().localSet(dataPtr);
+        c().else_();
+        // Repeated letter access usually follows one exact host access. That
+        // access materializes deep ropes, so reuse the published immutable
+        // UTF-16 body instead of crossing into the host for every character.
+        c().localGet(ptr);
+        c().i32Load(2, kStrBodyPtrOffset);
+        c().localSet(cachedBody);
+        c().localGet(cachedBody);
+        c().if_();
+        c().localGet(cachedBody);
+        c().localSet(dataPtr);
+        c().else_();
+        c().i32Const(0);
         c().localSet(possible);
+        c().end();
+        c().end();
 
         c().localGet(indexBits);
         c().f64ReinterpretI64();
@@ -2607,12 +2630,12 @@ private:
         c().localGet(numLocal_);
         c().i32TruncF64U();
         c().localSet(unitIndex);
-        c().localGet(ptr);
+        c().localGet(dataPtr);
         c().localGet(unitIndex);
         c().i32Const(1);
         c().i32Shl();
         c().i32Add();
-        c().i32Load16U(1, kStrBodyOffset);
+        c().i32Load16U(1, 0);
         c().localSet(unit);
         c().localGet(unit);
         c().i32Const(128);
@@ -2648,27 +2671,32 @@ private:
         c().localGet(resultBits);
     }
 
-    // Inline the hot flat-string case of letterof(idx, str) == ch.
-    // wasm32 SStr layout is fixed by the target ABI; rare cons/latin1 or
-    // nonnumeric-index cases use the exact typed host helper below. Pointer
-    // dereferences stay inside the heap-string tag branch so non-string
+    // Inline the hot contiguous-string case of letterof(idx, str) == ch.
+    // wasm32 SStr layout is fixed by the target ABI; rare uncached rope,
+    // non-ASCII Unicode, or nonnumeric-index cases use exact host operations.
+    // Pointer dereferences stay inside the heap-string tag branch so non-string
     // bit patterns can never become speculative memory addresses.
-    static bool caseInvariantAscii(int32_t ch) {
-        return ch >= 0 && ch < 128 &&
-            !(ch >= 'A' && ch <= 'Z') && !(ch >= 'a' && ch <= 'z');
+    static bool asciiCompareConstant(int32_t ch) {
+        return ch >= 0 && ch < 128;
     }
 
     void emitLetterEqFast(const Value& indexValue, const Value& stringValue,
-                          int32_t ch) {
+                          int32_t ch, const Value& constantValue) {
         constexpr uint32_t kStrFlagsOffset = 28;
-        constexpr uint32_t kStrBodyOffset = 48;
+        constexpr uint32_t kStrBodyPtrOffset = 40;
+        constexpr uint32_t kStrInlineBodyOffset = 48;
         constexpr uint32_t kCompositeMask =
             SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
         const uint32_t indexBits = nextLocal(wasm::ValType::I64);
         const uint32_t stringBits = nextLocal(wasm::ValType::I64);
         const uint32_t ptr = nextLocal(wasm::ValType::I32);
         const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t dataPtr = nextLocal(wasm::ValType::I32);
+        const uint32_t cachedBody = nextLocal(wasm::ValType::I32);
         const uint32_t unitIndex = nextLocal(wasm::ValType::I32);
+        const uint32_t unit = nextLocal(wasm::ValType::I32);
+        const uint32_t letterBits = nextLocal(wasm::ValType::I64);
+        const uint32_t constantBits = nextLocal(wasm::ValType::I64);
         const uint32_t possible = nextLocal(wasm::ValType::I32);
         const uint32_t result = nextLocal(wasm::ValType::I32);
         emitTagged(indexValue);
@@ -2676,11 +2704,24 @@ private:
         emitTagged(stringValue);
         c().localSet(stringBits);
 
+        // Rare edge cases recompute letterof and use the exact generic Scratch
+        // string comparison. The typed letterEq helper is only an exact-unit
+        // shortcut, so it is not sufficient for ASCII letter constants whose
+        // Unicode-aware comparison may involve non-ASCII input characters.
         auto hostCompare = [&] {
-            c().localGet(indexBits);
-            c().localGet(stringBits);
-            c().i32Const(ch);
-            c().call(letterEqHelper_);
+            storeScratchBits(0, indexBits);
+            storeScratchBits(1, stringBits);
+            hostCall(19);
+            loadScratchI64();
+            c().localSet(letterBits);
+            emitTagged(constantValue);
+            c().localSet(constantBits);
+            storeScratchBits(0, letterBits);
+            storeScratchBits(1, constantBits);
+            hostCall(17, 2);
+            loadScratchF64();
+            c().f64Const(0.0);
+            c().f64Ne();
             c().localSet(result);
         };
 
@@ -2690,8 +2731,11 @@ private:
         c().i64Const(0x7FF9);
         c().i64Eq();
         c().if_();
-        // ptr = stringBits & 48-bit pointer mask; flat non-composite strings
-        // store len at +0 and inline char16 units immediately after SStr.
+        // ptr = stringBits & 48-bit pointer mask. Flat strings use the inline
+        // char16 body; immutable rope/append/Latin-1 values may already have a
+        // published materialized UTF-16 body. Reusing that cache avoids a host
+        // crossing on every repeated letter comparison without changing the
+        // uncached slow path.
         c().localGet(stringBits);
         c().i64Const(static_cast<int64_t>(val::kPtrMask));
         c().i64And();
@@ -2702,13 +2746,30 @@ private:
         c().localSet(length);
 
         emitIsNumberBits(indexBits);
+        c().localSet(possible);
         c().localGet(ptr);
         c().i32Load(2, kStrFlagsOffset);
         c().i32Const(static_cast<int32_t>(kCompositeMask));
         c().i32And();
         c().i32Eqz();
-        c().i32And();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Const(static_cast<int32_t>(kStrInlineBodyOffset));
+        c().i32Add();
+        c().localSet(dataPtr);
+        c().else_();
+        c().localGet(ptr);
+        c().i32Load(2, kStrBodyPtrOffset);
+        c().localSet(cachedBody);
+        c().localGet(cachedBody);
+        c().if_();
+        c().localGet(cachedBody);
+        c().localSet(dataPtr);
+        c().else_();
+        c().i32Const(0);
         c().localSet(possible);
+        c().end();
+        c().end();
 
         // unit index = trunc((number(index)-1)) after the exact half-open
         // range check. NaN/negative/overflow indices all fail the range test.
@@ -2734,15 +2795,37 @@ private:
         c().localGet(numLocal_);
         c().i32TruncF64U();
         c().localSet(unitIndex);
-        c().localGet(ptr);
+        c().localGet(dataPtr);
         c().localGet(unitIndex);
         c().i32Const(1);
         c().i32Shl();
         c().i32Add();
-        c().i32Load16U(1, kStrBodyOffset);
-        c().i32Const(ch);
+        c().i32Load16U(1, 0);
+        c().localSet(unit);
+        c().localGet(unit);
+        c().i32Const(128);
+        c().i32LtU();
+        c().if_();
+        c().localGet(unit);
+        c().i32Const('A');
+        c().i32GeU();
+        c().localGet(unit);
+        c().i32Const('Z');
+        c().i32LeU();
+        c().i32And();
+        c().if_();
+        c().localGet(unit);
+        c().i32Const(32);
+        c().i32Add();
+        c().localSet(unit);
+        c().end();
+        c().localGet(unit);
+        c().i32Const(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
         c().i32Eq();
         c().localSet(result);
+        c().else_();
+        hostCompare();
+        c().end();
         c().else_();
         hostCompare();
         c().end();
@@ -2788,9 +2871,9 @@ private:
                     letterResult.op->operands.size() != 2)
                     continue;
                 int32_t ch = 0;
-                if (!oneChar(constant, &ch) || !caseInvariantAscii(ch)) continue;
+                if (!oneChar(constant, &ch) || !asciiCompareConstant(ch)) continue;
                 emitLetterEqFast(letterResult.op->operands[0],
-                                 letterResult.op->operands[1], ch);
+                                 letterResult.op->operands[1], ch, constant);
                 emitted = true;
             }
             if (emitted) return;
