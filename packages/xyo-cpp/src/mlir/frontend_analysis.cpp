@@ -452,6 +452,7 @@ void computeNumericTypes(Runtime& runtime, Target* target, Blocks* blocks,
     // 数値変数に文字列を代入しているだけで i32 昇格が止まるのを防ぐ）。
     ReachableRoots reach;
     computeReachableRoots(runtime, &reach);
+    bool numericFixedPoint = false;
     for (int round = 0; round < 8; ++round) {
         std::unordered_set<std::string> badVars, badLists;
         for (Target* t : runtime.targets) {
@@ -498,11 +499,19 @@ void computeNumericTypes(Runtime& runtime, Target* target, Blocks* blocks,
                 }
             }
         }
-        if (badVars.empty() && badLists.empty()) break;
+        if (badVars.empty() && badLists.empty()) {
+            numericFixedPoint = true;
+            break;
+        }
         for (const auto& id : badVars) vars.erase(id);
         for (const auto& id : badLists) lists.erase(id);
         if (vars.empty() && lists.empty()) return;
     }
+    // 反復は候補削除だけを行うため本来は必ず固定点へ収束するが、
+    // 8 回で打ち切ったまま残った候補を証明済みとみなすと、長い
+    // list copy chain の末尾を数値専用と誤認する。収束しなかった
+    // 場合は最適化を全部諦める（証明精度を落とすだけで結果は変えない）。
+    if (!numericFixedPoint) return;
     if (getenv("XYO_MLIR_NUMDBG")) {
         std::fprintf(stderr, "[mlir-num] vars=%zu lists=%zu\n",
                      vars.size(), lists.size());
