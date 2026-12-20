@@ -9,10 +9,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # リリースは Ubuntu 同梱の LLVM 18（静的アーカイブ付き）で静的リンクする。
-  LLVM_STATIC: '18'
-
 jobs:
   linux:
     name: Linux / JIT + SDL2 + librsvg + Qt
@@ -29,17 +25,14 @@ jobs:
       - name: Install dependencies
         uses: ./.github/actions/linux-deps
         with:
-          llvm: ${{ env.LLVM_STATIC }}
-          extra: patchelf libzstd-dev libxml2-dev libncurses-dev libsdl2-dev librsvg2-dev libgl-dev glslc qt6-base-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtqml-workerscript qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtquick-shapes
+          extra: patchelf libzstd-dev libxml2-dev libncurses-dev libsdl2-dev librsvg2-dev libgl-dev libvulkan-dev glslc qt6-base-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtqml-workerscript qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtquick-shapes
 
-      - name: Configure and build (Release / static LLVM / dynamic Qt)
+      - name: Configure and build (Release / native JIT / dynamic Qt)
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DXYO_BUILD_TESTS=OFF \
-            -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
-            -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
+            -DXYO_JIT_BACKEND=native \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON \
-            -DXYO_STATIC_LLVM=ON \
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE '-DCMAKE_INSTALL_RPATH=$ORIGIN/lib' \
             -DCMAKE_EXE_LINKER_FLAGS='-Wl,--disable-new-dtags'
           cmake --build build -j"$(nproc)"
@@ -111,15 +104,13 @@ jobs:
       - name: Install dependencies
         uses: ./.github/actions/linux-deps
         with:
-          llvm: ${{ env.LLVM_STATIC }}
           extra: libzstd-dev libxml2-dev libncurses-dev
 
       - name: Configure and build (static / no SDL2)
         run: |
           cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
-            -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
-            -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
+            -DXYO_JIT_BACKEND=native \
+            -DXYO_STATIC=ON \
             -DXYO_SDL2=OFF -DXYO_BUILD_TESTS=OFF
           cmake --build build-static -j"$(nproc)"
           test "$(readelf -d build-static/xyo | grep -c NEEDED)" = "0"
@@ -168,7 +159,6 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-llvm
             mingw-w64-x86_64-zlib
             mingw-w64-x86_64-zstd
             mingw-w64-x86_64-ncurses
@@ -178,11 +168,10 @@ jobs:
             mingw-w64-x86_64-qt6-base
             mingw-w64-x86_64-qt6-declarative
 
-      - name: Configure and build (JIT / static LLVM / dynamic Qt + SDL2)
+      - name: Configure and build (native JIT / dynamic Qt + SDL2)
         run: |
           cmake -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
-            -DXYO_STATIC_LLVM=ON \
+            -DXYO_JIT=ON -DXYO_JIT_BACKEND=native \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON \
             -DXYO_BUILD_TESTS=OFF
           cmake --build build-win -j"$(nproc)"
@@ -204,8 +193,8 @@ jobs:
       - name: Configure and build headless (fully static / no Qt)
         run: |
           cmake -B build-win-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
-            -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
+            -DXYO_JIT=ON -DXYO_JIT_BACKEND=native \
+            -DXYO_STATIC=ON \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON \
             -DXYO_BUILD_TESTS=OFF
           cmake --build build-win-static -j"$(nproc)"
@@ -268,7 +257,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    name: macOS / ${{ matrix.arch }} / LLVM JIT + SDL2 + Qt（.app 同梱）
+    name: macOS / ${{ matrix.arch }} / native JIT + SDL2 + Qt（.app 同梱）
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -287,34 +276,27 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install llvm ninja sdl2 pkgconf qt zstd sdl3
-          # zstd は keg-only なので、静的 LLVM のリンク時に lib を明示する
-          # （llvm-config --system-libs が -lzstd を要求する）。
-          echo "XYO_ZSTD_LIB=$(brew --prefix zstd)/lib" >> "$GITHUB_ENV" 
+          brew install ninja sdl2 pkgconf qt sdl3
 
       # Qt Quick ランチャーは LGPL のため Qt framework（動的リンク）を
       # xyo.app へ同梱する（macdeployqt が framework コピー・QML モジュール・
-      # qt.conf・rpath 書換を行う。静的リンクにはしない）。LLVM は巨大な
-      # libLLVM.dylib を同梱しないよう静的アーカイブでリンクし、SDL2 等の
+      # qt.conf・rpath 書換を行う。静的リンクにはしない）。SDL2 等の
       # 残りの brew dylib は bundle_macos_app.sh が Frameworks/ に集める。
       - name: Build
         run: |
           cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
-            -DLLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config" \
-            -DXYO_STATIC_LLVM=ON \
+            -DXYO_JIT_BACKEND=native \
             -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix qt)" \
             -DXYO_BUILD_TESTS=OFF -DXYO_JIT=ON -DXYO_SDL2=ON \
             -DXYO_REQUIRE_SDL2=ON -DXYO_RSVG=OFF -DXYO_FULL_BUILD=ON \
-            -DXYO_BINARYEN_C_API=OFF -DXYO_QT=ON \
-            -DCMAKE_EXE_LINKER_FLAGS="-L$XYO_ZSTD_LIB"
+            -DXYO_BINARYEN_C_API=OFF -DXYO_QT=ON
           cmake --build build-macos --parallel 2
           echo "--- Qt framework への動的リンクを確認（LGPL） ---"
           # Qt の framework は <prefix>/lib/QtQuick.framework/Versions/A/QtQuick
           # の形（"Qt6" でも "framework/Qt" でもない）。
           otool -L build-macos/xyo | grep -E "/Qt[A-Za-z]+\.framework/" \
             || { echo "Qt framework にリンクされていません"; exit 1; }
-          echo "--- libLLVM は静的リンクであること ---"
+          echo "--- libLLVM に依存していないこと ---"
           otool -L build-macos/xyo | grep -i "libLLVM" \
             && { echo "libLLVM.dylib に依存しています"; exit 1; } || true
 
