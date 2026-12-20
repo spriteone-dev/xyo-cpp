@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -292,6 +293,22 @@ static void test_common_string_cache() {
     // The compact Value::emptyStr tag stays the same; only its cast result
     // is backed by a shared (rooted) SStr.
     CHECK(cast::toStringValue(Value::emptyStr()) == Value::emptyStr());
+}
+
+static void test_number_string_cache() {
+    const double inputs[] = {0.25, 1.0 / 3, 1e15 + 0.5, -0.0};
+    SStr* shared[std::size(inputs)] = {};
+    for (size_t i = 0; i < std::size(inputs); ++i) {
+        shared[i] = cast::toString(n(inputs[i]));
+        CHECK(shared[i] != nullptr);
+        for (int j = 0; j < 8; ++j)
+            CHECK(cast::toString(n(inputs[i])) == shared[i]);
+    }
+    Gc::get().collect();
+    for (size_t i = 0; i < std::size(inputs); ++i) {
+        CHECK(cast::toString(n(inputs[i])) == shared[i]);
+        CHECK_EQ(tn(Value::string(shared[i])), inputs[i] == 0.0 ? 0.0 : inputs[i]);
+    }
 }
 
 static void test_compare() {
@@ -744,6 +761,7 @@ int main() {
     test_toBoolean();
     test_toString();
     test_common_string_cache();
+    test_number_string_cache();
     test_compare();
     test_isInt();
     test_composite_string_scans();
