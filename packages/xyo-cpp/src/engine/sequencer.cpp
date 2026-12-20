@@ -1887,7 +1887,9 @@ std::vector<Thread*> Sequencer::stepThreads() {
         bool warpActiveThisFrame = false;
         for (const Thread* thread : runtime.threads) {
             if (!thread) continue;
-            if (thread->hasWarpTimer) {
+            if (thread->hasWarpTimer ||
+                (thread->jitCtx && thread->jitCtx->isWarp) ||
+                wasm::fullAotWarpActive(*thread)) {
                 warpActiveThisFrame = true;
                 break;
             }
