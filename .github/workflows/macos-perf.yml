@@ -10,11 +10,16 @@ on:
       rounds:
         description: "Interleaved scratch-bench rounds per configuration"
         type: string
-        default: "2"
+        default: "3"
       target_cpu:
         description: "Apple Silicon baseline CPU for the tuned build"
         type: string
         default: apple-m1
+  # Temporary validation trigger while this workflow is itself under test.
+  push:
+    branches:
+      - devin/1797733212-macos-actions-perf
+
 permissions:
   contents: read
 
@@ -24,7 +29,7 @@ concurrency:
 
 env:
   SCRATCH_BENCH_REF: 4099437b264c56844ded45c612202815ea025a16
-  ROUNDS: ${{ inputs.rounds || '2' }}
+  ROUNDS: ${{ inputs.rounds || '3' }}
   BASE_REF: ${{ inputs.base_ref || '8a98142405f1855490962af30945576519bbf205' }}
   TARGET_CPU: ${{ inputs.target_cpu || 'apple-m1' }}
 
