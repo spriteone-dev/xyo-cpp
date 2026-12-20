@@ -140,25 +140,27 @@ static int usage() {
         "  --mega / --no-mega  (XYO_JIT_MEGA=1/0; run/test は JIT モード未指定なら\n"
         "           既定で Mega。Eager LLVM 限定の最強プロファイル。\n"
         "           --no-mega / XYO_JIT_MODE / --jit / --block-count で従来経路)\n"
-        "  xyo run <project.sb3> [--frames N] [--aot obj]"
+        "  xyo run <project.sb3> [--headless | --window] [--frames N] [--aot obj]"
         " [--jit hotspot|eager|off] [--jit-lazy auto|on|off] [--danger]\n"
         "          [--block-count]  (XYO_BLOCK_COUNT=1; exact interpreter count)\n"
         "          [--fps N] [--print-list NAME]\n"
+        "          [--scale N] [--turbo] [--gpu-realtime ray|path]\n"
+        "          [--high-quality-pen] [--render-scale N]\n"
         "          [--hot-save FILE] [--hot-load FILE]"
         " [--hot-save-frame N]  (interpreter checkpoint)\n"
-        "      --fps: 1 ステップを 1/N 秒に合わせる（scratch-vm の 30fps 相当。"
-        "既定 0 = 最速）\n"
+        "      --headless: ヘッドレス実行（既定）/ --window: SDL2 ウィンドウ表示\n"
+        "      --fps: 1 ステップを 1/N 秒に合わせる（ヘッドレス既定 0 = 最速、"
+        "ウィンドウ既定 30fps）\n"
         "      --print-list: ステージのリスト NAME の未出力要素を 1 行ずつ"
         " stdout へ出す\n"
         "          （ログ出力つきプロジェクトをヘッドレスで観察する用。"
         "他は stderr へ退避）\n"
-        "  xyo play <project.sb3> [--scale N] [--turbo] [--fps N]"
-        "  (XYO_PLAY_PROFILE=/path/to/log.csv for frame profiling)\\n"
-        "  --hot-save FILE: F5/save at exit; --hot-load FILE: resume state;"
+        "  xyo play <project.sb3> ...  (xyo run --window の互換エイリアス)\n"
+        "      (XYO_PLAY_PROFILE=/path/to/log.csv for frame profiling)\n"
+        "      --hot-save FILE: F5/save at exit; --hot-load FILE: resume state;"
         " --hot-save-frame N: save and exit after N frames\n"
-        " [--gpu-realtime ray|path] [--danger] [--block-count]\n"
-        " [--high-quality-pen] (XYO_HIGH_QUALITY_PEN=1; display pixel resolution)\n"
-        " [--render-scale N] (XYO_RENDER_SCALE; 0.25..1.0, DLSS-equivalent)\n"
+        "      --high-quality-pen (XYO_HIGH_QUALITY_PEN=1; display pixel resolution)\n"
+        "      --render-scale N (XYO_RENDER_SCALE; 0.25..1.0, DLSS-equivalent)\n"
         "  xyo wasm <project.sb3> -o <out.wasm> [--script ID]\n"
         "           [--backend binaryen|builtin] [--opt 0|1|2|3]\n"
         "           生成 WASM は env.memory をインポートする (f(i32)->i32)\n"
@@ -1728,6 +1730,10 @@ static int runEmbedded(const std::vector<uint8_t>& sb3,
             scale = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--fps") && i + 1 < argc)
             fps = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--headless"))
+            headless = true;
+        else if (!std::strcmp(argv[i], "--window"))
+            headless = false;
         else if (!std::strcmp(argv[i], "--turbo"))
             turbo = true;
         else if (!std::strcmp(argv[i], "--danger"))
@@ -1992,12 +1998,15 @@ int main(int argc, char** argv) {
     // unaffected. `play`/`gui` are renderer paths and stay HotSpot.
     bool megaOff = false, megaOn = false, jitArg = false;
     bool blockCountArg = false;
+    bool windowFlag = argc >= 2 && std::strcmp(argv[1], "play") == 0;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--mega") == 0) megaOn = true;
         else if (std::strcmp(argv[i], "--no-mega") == 0) megaOff = true;
         else if (std::strncmp(argv[i], "--jit", 5) == 0) jitArg = true;
         else if (std::strcmp(argv[i], "--block-count") == 0)
             blockCountArg = true;
+        else if (std::strcmp(argv[i], "--window") == 0) windowFlag = true;
+        else if (std::strcmp(argv[i], "--headless") == 0) windowFlag = false;
     }
     if (megaOff) {
         disableMegaPreset();
@@ -2006,8 +2015,10 @@ int main(int argc, char** argv) {
     } else if (!std::getenv("XYO_JIT_MEGA") &&
                !std::getenv("XYO_JIT_MODE") &&
                !std::getenv("XYO_JIT_DISABLE") && !jitArg &&
-               !blockCountArg && !blockCountEnabledFromEnv() && argc >= 2 &&
+               !blockCountArg && !blockCountEnabledFromEnv() && !windowFlag &&
+               argc >= 2 &&
                (std::strcmp(argv[1], "run") == 0 ||
+                std::strcmp(argv[1], "play") == 0 ||
                 std::strcmp(argv[1], "test") == 0)) {
         requestMegaPreset();
     }
@@ -2049,8 +2060,13 @@ int main(int argc, char** argv) {
     const char* cmd = argv[1];
     int maxFrames = 0, scale = 0, fps = -1, gpuMode = -1;
     bool turbo = false;
+    bool windowMode = std::strcmp(cmd, "play") == 0;
     for (int i = 3; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
+        if (std::strcmp(argv[i], "--window") == 0)
+            windowMode = true;
+        else if (std::strcmp(argv[i], "--headless") == 0)
+            windowMode = false;
+        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
             maxFrames = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--scale") == 0 && i + 1 < argc)
             scale = std::atoi(argv[++i]);
@@ -2141,11 +2157,12 @@ int main(int argc, char** argv) {
 #endif
     if (std::strcmp(cmd, "wasm") == 0)
         return cmdWasm(argc, argv);
-    if (std::strcmp(cmd, "run") == 0)
+    if (std::strcmp(cmd, "run") == 0 || std::strcmp(cmd, "play") == 0) {
+        if (windowMode)
+            return cmdPlay(argv[2], scale > 0 ? scale : 2, turbo, fps,
+                           gpuMode);
         return cmdRun(argv[2], maxFrames, fps > 0 ? fps : 0);
-    if (std::strcmp(cmd, "play") == 0)
-        return cmdPlay(argv[2], scale > 0 ? scale : 2, turbo, fps,
-                       gpuMode);
+    }
 #ifdef XYO_JIT
     if (std::strcmp(cmd, "aot") == 0) {
         const char* out = nullptr;
