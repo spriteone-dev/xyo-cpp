@@ -647,7 +647,11 @@ void Lowerer::emitWhile(mlir::Op& op) {
         //    回避）。invariant（self pass-through）はコピー自体が
         //    skip されるため許可
         //  - f64 型で pin されていない before arg
-        if (!xyoLoopHasHotCall(op, sh)) {
+        static const bool resOff = [] {
+            const char* v = std::getenv("XYO_NATIVE_NORES");
+            return v && v[0] == '1';
+        }();
+        if (!resOff && !xyoLoopHasHotCall(op, sh)) {
             mlir::Op* bt = body->lastOp();
             if (bt && bt->name == "xyo.yield") {
                 static const Xmm kResPool[4] = {Xmm::xmm15, Xmm::xmm14,
@@ -678,6 +682,9 @@ void Lowerer::emitWhile(mlir::Op& op) {
                     const Key bk = keyOf(a);
                     xmmAlloc[bk] = xr;
                     xaResident.insert(bk);
+                    if (std::getenv("XYO_NATIVE_XADEBUG"))
+                        std::fprintf(stderr, "[xa] resident phi %zu xmm%d\n",
+                                     pi, static_cast<int>(xr));
                     // スロット共有する body arg も同じ xmm を読むように
                     // する（cond→body コピーは共有時 no-op で、値は
                     // ループ中同一）。index がずれた共有も拾う。
@@ -693,6 +700,25 @@ void Lowerer::emitWhile(mlir::Op& op) {
                         }
                     }
                 }
+            }
+        }
+        // 常駐 phi とスロットを共有する def を xmmAlloc から外す。
+        // 共有スロットの def は本体で毎反復 stD され、その write-through
+        // が unifyXaSlots 経由で phi と同じ xmm を書くと、本体中の phi
+        // の値が壊れる（phi は backedge まで不変でなければならない）。
+        if (!xaResident.empty()) {
+            std::set<int32_t> resSlots;
+            for (const Key& rk : xaResident) {
+                auto sit = slots.find(rk);
+                if (sit != slots.end()) resSlots.insert(sit->second);
+            }
+            for (auto it = xmmAlloc.begin(); it != xmmAlloc.end();) {
+                if (xaResident.count(it->first)) { ++it; continue; }
+                auto sit = slots.find(it->first);
+                if (sit != slots.end() && resSlots.count(sit->second))
+                    it = xmmAlloc.erase(it);
+                else
+                    ++it;
             }
         }
         unifyXaSlots();
