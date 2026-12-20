@@ -49,6 +49,13 @@ bool blockCountEnabledFromEnv() {
     return v && *v && std::strcmp(v, "0") != 0;
 }
 
+namespace {
+bool hatTraceEnabled() {
+    static const bool enabled = std::getenv("XYO_HAT_TRACE") != nullptr;
+    return enabled;
+}
+} // namespace
+
 Runtime::Runtime()
     : sequencer(std::make_unique<Sequencer>(*this)),
       // XYO_JIT=OFF では nojit_stub.cpp の空実装が入る（常時非 null に
@@ -1278,7 +1285,7 @@ std::vector<Thread*> Runtime::startHats(
             }, optTarget);
     }
 
-    if (std::getenv("XYO_HAT_TRACE"))
+    if (hatTraceEnabled())
         std::fprintf(stderr, "[hat] start %s -> %zu thread(s)\n",
                      requestedHatOpcode.c_str(), newThreads.size());
     // Scratch 2 互換: 新スレッドのハット即時評価
@@ -2085,6 +2092,11 @@ void Runtime::step() {
     xyo_wasm_set_host_runtime(this);
 #endif
     static const bool tracePhases = std::getenv("XYO_STEP_PHASES") != nullptr;
+    static const bool nestedOsrTrace = [] {
+        const char* trace = std::getenv("XYO_JIT_OSR_NESTED_TRACE");
+        return trace && trace[0] == '1';
+    }();
+    static const bool osrTiming = std::getenv("XYO_JIT_OSR_TIMING") != nullptr;
     using ProfileClock = std::chrono::steady_clock;
     const auto phaseStart = tracePhases ? ProfileClock::now()
                                         : ProfileClock::time_point{};
@@ -2250,9 +2262,7 @@ void Runtime::step() {
                     }
                     argumentsValid = argumentsValid &&
                         verifiedCalls == nestedCalls.size();
-                    if (const char* trace =
-                            std::getenv("XYO_JIT_OSR_NESTED_TRACE");
-                        trace && trace[0] == '1')
+                    if (nestedOsrTrace)
                         std::fprintf(stderr,
                             "[jit-osr-nested] checkpoint top=%s "
                             "frames=%zu snapshot=%d lexical=%d argvalid=%d "
@@ -2359,8 +2369,7 @@ void Runtime::step() {
                         t->osrActive = true;
                         t->compiled = ready;
                         t->isCompiled = true;
-                        if (sourceProof &&
-                            std::getenv("XYO_JIT_OSR_NESTED_TRACE"))
+                        if (sourceProof && nestedOsrTrace)
                             std::fprintf(stderr,
                                 "[jit-osr-source-proof] calls=%zu "
                                 "parent-loops=%zu branches=%zu leaf-pc=%llu "
@@ -2372,7 +2381,7 @@ void Runtime::step() {
                                     sourceProof->innerLoop.sourcePc),
                                 static_cast<unsigned long long>(
                                     sourceProof->sourceRevision));
-                        if (std::getenv("XYO_JIT_OSR_TIMING"))
+                        if (osrTiming)
                             std::fprintf(stderr,
                                 "[jit-osr-nested] promoted loop=%s "
                                 "remaining=%.0f depth=%zu\n",
@@ -2438,7 +2447,7 @@ void Runtime::step() {
                 t->stack.clear();
                 t->stackFrames.clear();
                 t->pushStack(t->topBlock);
-                if (std::getenv("XYO_JIT_OSR_TIMING"))
+                if (osrTiming)
                     std::fprintf(stderr,
                         "[jit-osr] promoted loop=%s remaining=%.0f\n",
                         ready->osrLoopId.c_str(), remaining);
@@ -2466,11 +2475,11 @@ void Runtime::step() {
     }
 
     // エッジ起動ハットを毎フレーム評価
-    if (std::getenv("XYO_HAT_TRACE"))
+    if (hatTraceEnabled())
         std::fprintf(stderr, "[hat] step hats=%zu\n", hats.size());
     for (auto& [hatType, meta] : hats) {
         if (meta.edgeActivated) {
-            if (std::getenv("XYO_HAT_TRACE"))
+            if (hatTraceEnabled())
                 std::fprintf(stderr, "[hat] poll %s\n", hatType.c_str());
             startHats(hatType, nullptr, nullptr);
         }
@@ -2571,7 +2580,7 @@ void Runtime::updateCurrentMSecs() {
     // Headless execution keeps its historical 1ms minimum to allow
     // deterministic forward progress in tight, unthrottled test loops.
     const double now = std::floor(Timer::stdNow());
-    const char* overrideClock = std::getenv("XYO_REAL_TIME_CLOCK");
+    static const char* overrideClock = std::getenv("XYO_REAL_TIME_CLOCK");
     const bool realClock = overrideClock
         ? overrideClock[0] == '1'
         : (renderer != nullptr && audioEngine != nullptr);
