@@ -115,9 +115,15 @@ jobs:
             jit_opt="$4"
             out="results/${name}-r${round}"
             rm -rf "$out"
-            XYO_JIT_CODEGEN_OPT="$jit_opt" XYO_BIN="$GITHUB_WORKSPACE/$bin" \
-              bun run bench --runtime xyo-cpp --suite performance \
-              --runs 1 --timeout 300 --no-variants --out "$out"
+            if [ "$jit_opt" = unset ]; then
+              (unset XYO_JIT_CODEGEN_OPT; XYO_BIN="$GITHUB_WORKSPACE/$bin" \
+                bun run bench --runtime xyo-cpp --suite performance \
+                --runs 1 --timeout 300 --no-variants --out "$out")
+            else
+              XYO_JIT_CODEGEN_OPT="$jit_opt" XYO_BIN="$GITHUB_WORKSPACE/$bin" \
+                bun run bench --runtime xyo-cpp --suite performance \
+                --runs 1 --timeout 300 --no-variants --out "$out"
+            fi
             cp "$out/performance-xyo-cpp.json" "$GITHUB_WORKSPACE/comparison/${name}-r${round}.json"
           }
           for round in $(seq 1 "$ROUNDS"); do
@@ -130,7 +136,7 @@ jobs:
               case "$name" in
                 base) bin=build/base/xyo; jit=default ;;
                 head) bin=build/head/xyo; jit=default ;;
-                head-aggressive) bin=build/head/xyo; jit=aggressive ;;
+                head-aggressive) bin=build/head/xyo; jit=unset ;;
               esac
               echo "=== round ${round}/${ROUNDS}: ${name} (${jit}) ==="
               run_bench "$name" "$bin" "$round" "$jit"
