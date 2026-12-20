@@ -85,6 +85,15 @@ struct GpuEnvGuard {
     ~GpuEnvGuard() { put(existed ? previous.c_str() : nullptr); }
 };
 
+void putEnv(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value ? value : "");
+#else
+    if (value) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+}
+
 constexpr int kIterations = 20000;
 
 /// hat → warp 手続き burn（引数なし）→ repeat N { change v by 1 }
@@ -708,11 +717,10 @@ int test_danger_main() {
                 had = true;
                 prev = v;
             }
-            setenv("XYO_MATPOW", "0", 1);
+            putEnv("XYO_MATPOW", "0");
         }
         ~MatPowOff() {
-            if (had) setenv("XYO_MATPOW", prev.c_str(), 1);
-            else unsetenv("XYO_MATPOW");
+            putEnv("XYO_MATPOW", had ? prev.c_str() : nullptr);
         }
     } matPowOff;
     // SAIKYO 閉形式（interpreter/JIT 両経路）も同じ置換を行うため同時に
@@ -725,11 +733,10 @@ int test_danger_main() {
                 had = true;
                 prev = v;
             }
-            setenv("XYO_SAIKYO", "0", 1);
+            putEnv("XYO_SAIKYO", "0");
         }
         ~SaikyoOff() {
-            if (had) setenv("XYO_SAIKYO", prev.c_str(), 1);
-            else unsetenv("XYO_SAIKYO");
+            putEnv("XYO_SAIKYO", had ? prev.c_str() : nullptr);
         }
     } saikyoOff;
     testSampledWarpClock();
