@@ -326,6 +326,10 @@ private:
     uint32_t bitsLocal_ = 0;
     uint32_t numLocal_ = 0;
     uint32_t tmpLocal_ = 0;
+    uint32_t strPtrLocal_ = 0;
+    uint32_t strStateLocal_ = 0;
+    uint32_t cmpOperandLocal_ = 0;
+    uint32_t intGuardLocal_ = 0;
     uint32_t fuelGlobal_ = 0;
     uint32_t statusGlobal_ = 0;
     std::vector<FuncInfo> funcs_;
@@ -505,6 +509,10 @@ private:
         copyTempsI32_.clear();
         clockOutLocal_ = 0;
         clockElapsedLocal_ = 0;
+        strPtrLocal_ = 0;
+        strStateLocal_ = 0;
+        cmpOperandLocal_ = 0;
+        intGuardLocal_ = 0;
         nextLocalIndex_ = 1 + info.argCount;
         bitsLocal_ = nextLocal(wasm::ValType::I64);
         numLocal_ = nextLocal(wasm::ValType::F64);
@@ -694,6 +702,13 @@ private:
 
     // bitsLocal_ の tagged value を Scratch ToNumber する。heap string は
     // 正確さのため env.h id=5 のホスト UTF-16 parser を使う。
+    void ensureStringCacheLocals() {
+        if (!strPtrLocal_) {
+            strPtrLocal_ = nextLocal(wasm::ValType::I32);
+            strStateLocal_ = nextLocal(wasm::ValType::I32);
+        }
+    }
+
     void emitImmediateToNumber() {
         // Hot Scratch arithmetic is numeric. Test the NaN-boxed numeric
         // representation before the long string/bool/color cascade.
@@ -742,6 +757,26 @@ private:
         c().i64Const(0x7FF9);
         c().i64Eq();
         c().if_();
+        if (!strPtrLocal_) {
+            strPtrLocal_ = nextLocal(wasm::ValType::I32);
+            strStateLocal_ = nextLocal(wasm::ValType::I32);
+        }
+        // SStr keeps the exact ECMAScript parse result in numCache. Once the
+        // host parser has published numState, repeated numeric-string uses in
+        // hot loops can read that immutable-string memo directly and avoid a
+        // host import boundary for every conversion. state 2 is the cached
+        // NaN parse, which Scratch Cast.toNumber observes as +0.
+        c().localGet(bitsLocal_);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(strPtrLocal_);
+        c().localGet(strPtrLocal_);
+        c().i32Load(2, uint32_t(offsetof(SStr, numState)));
+        c().localSet(strStateLocal_);
+        c().localGet(strStateLocal_);
+        c().i32Eqz();
+        c().if_();
         const uint32_t scratch = scratchOffset();
         c().localGet(0);
         c().localGet(bitsLocal_);
@@ -750,6 +785,19 @@ private:
         c().localGet(0);
         c().f64Load(3, scratch);
         c().localSet(numLocal_);
+        c().else_();
+        c().localGet(strStateLocal_);
+        c().i32Const(2);
+        c().i32Eq();
+        c().if_();
+        c().f64Const(0.0);
+        c().localSet(numLocal_);
+        c().else_();
+        c().localGet(strPtrLocal_);
+        c().f64Load(3, uint32_t(offsetof(SStr, numCache)));
+        c().localSet(numLocal_);
+        c().end();
+        c().end();
         c().else_();
         emitNumericBitsGuard();
         c().localGet(bitsLocal_);
@@ -1494,6 +1542,66 @@ private:
         c().localGet(bitsLocal);
         c().i64Const(static_cast<int64_t>(val::kNan));
         c().i64LeS();
+    }
+
+    // cast::numericCompareOperand の runtime 判定。cmp.guarded では paired
+    // numeric operand が先に評価済みなので、heap string の numState は
+    // 通常すでに host parser か direct cache read で確定している。未確定
+    // (state 0) や lexical zero (state 3) は false で exact host compare へ
+    // 落とす。boolean は Scratch compare では 0/1 の numeric operand。
+    void emitNumericCompareOperandPossible(uint32_t bitsLocal) {
+        ensureStringCacheLocals();
+        if (!cmpOperandLocal_)
+            cmpOperandLocal_ = nextLocal(wasm::ValType::I32);
+        emitIsNumberBits(bitsLocal);
+        // numericCompareOperand accepts numbers only when the original tagged
+        // value is not NaN. The paired f64 shadow may already have healed a
+        // canonical NaN to Scratch arithmetic's zero, so test the original
+        // bits here rather than relying on that shadow.
+        c().localGet(bitsLocal);
+        c().f64ReinterpretI64();
+        c().localGet(bitsLocal);
+        c().f64ReinterpretI64();
+        c().f64Eq();
+        c().i32And();
+        c().localSet(cmpOperandLocal_);
+        c().localGet(bitsLocal);
+        c().i64Const(static_cast<int64_t>(val::kTrue));
+        c().i64Eq();
+        c().localGet(bitsLocal);
+        c().i64Const(static_cast<int64_t>(val::kFalse));
+        c().i64Eq();
+        c().i32Or();
+        c().localGet(cmpOperandLocal_);
+        c().i32Or();
+        c().localSet(cmpOperandLocal_);
+
+        c().localGet(bitsLocal);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        c().localGet(bitsLocal);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(strPtrLocal_);
+        c().localGet(strPtrLocal_);
+        c().i32Load(2, uint32_t(offsetof(SStr, numState)));
+        c().localSet(strStateLocal_);
+        c().localGet(strStateLocal_);
+        c().i32Const(1);
+        c().i32Eq();
+        c().localGet(strStateLocal_);
+        c().i32Const(4);
+        c().i32Eq();
+        c().i32Or();
+        c().localGet(cmpOperandLocal_);
+        c().i32Or();
+        c().localSet(cmpOperandLocal_);
+        c().end();
+        c().localGet(cmpOperandLocal_);
     }
 
     // Runtime haystack + short constant ASCII needle. Use the immutable
@@ -2646,9 +2754,9 @@ private:
             havePossible = true;
         };
         if (!leftKnownNumeric)
-            andPossible([&] { emitIsNumberBits(leftBits); });
+            andPossible([&] { emitNumericCompareOperandPossible(leftBits); });
         if (!rightKnownNumeric)
-            andPossible([&] { emitIsNumberBits(rightBits); });
+            andPossible([&] { emitNumericCompareOperandPossible(rightBits); });
         andPossible([&] {
             c().localGet(leftNum);
             c().localGet(leftNum);
@@ -4976,6 +5084,45 @@ private:
                 const uint32_t scratch = scratchOffset();
                 emitTagged(op.operands[0]);
                 c().localSet(bitsLocal_);
+                if (!intGuardLocal_)
+                    intGuardLocal_ = nextLocal(wasm::ValType::I32);
+                // Hot integer loops overwhelmingly carry plain numeric bits.
+                // Evaluate xyo_int_exact_ok's numeric domain inline and keep
+                // the host helper only for canonical integer strings (whose
+                // lexical form must be inspected). This is exact for numbers:
+                // NaN and infinity fail the range comparisons, non-integers
+                // fail trunc equality, and -0.0 is rejected by bit pattern.
+                emitIsNumberBits(bitsLocal_);
+                c().if_();
+                c().localGet(bitsLocal_);
+                c().f64ReinterpretI64();
+                c().localSet(numLocal_);
+                c().localGet(numLocal_);
+                c().f64Trunc();
+                c().localGet(numLocal_);
+                c().f64Eq();
+                c().localGet(bitsLocal_);
+                c().i64Const(static_cast<int64_t>(0x8000000000000000ULL));
+                c().i64Ne();
+                c().i32And();
+                if (op.attrInt("nonneg")) {
+                    c().localGet(numLocal_);
+                    c().f64Const(0.0);
+                    c().f64Ge();
+                    c().i32And();
+                    c().localGet(numLocal_);
+                    c().f64Const(1073741824.0);
+                    c().f64Le();
+                    c().i32And();
+                } else {
+                    c().localGet(numLocal_);
+                    c().f64Abs();
+                    c().f64Const(1073741824.0);
+                    c().f64Le();
+                    c().i32And();
+                }
+                c().localSet(intGuardLocal_);
+                c().else_();
                 c().localGet(0);
                 c().localGet(bitsLocal_);
                 c().i64Store(3, scratch);
@@ -4984,6 +5131,9 @@ private:
                 c().f64Load(3, scratch);
                 c().f64Const(0.0);
                 c().f64Ne();
+                c().localSet(intGuardLocal_);
+                c().end();
+                c().localGet(intGuardLocal_);
             }
             storeResult(op.result(0));
             return;
