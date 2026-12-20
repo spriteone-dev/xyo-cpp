@@ -625,6 +625,24 @@ def case_list_item_int(p):
     p.listop("tag", "data_addtolist", "M", None, "loop", {"ITEM": p.var("y")})
 
 
+def case_warp_list_header(p):
+    # The list grows in the same function, but not in the loop. Exercise
+    # mixed reads and replacements including indices below 1 and above len.
+    p.warp_proc('init', [], 128)
+    p.listop('init', 'data_addtolist', 'M', 'second', 'def', {'ITEM': p.num(4)})
+    p.listop('second', 'data_addtolist', 'M', 'start', 'init', {'ITEM': p.num(8)})
+    p.setvar('start', 'y', 'rep', 'second', p.num(-1))
+    p.add('rep', 'control_repeat', None, 'start',
+          {'TIMES': p.num(128), 'SUBSTACK': [2, 'inc']})
+    p.changevar('inc', 'y', 'read', 'rep', p.num(1))
+    p.changevar('read', 'x', 'write', 'inc', [2, 'item'])
+    p.listop('item', 'data_itemoflist', 'M', None, 'read', {'INDEX': p.var('y')})
+    p.listop('write', 'data_replaceitemoflist', 'M', 'again', 'read',
+             {'INDEX': p.var('y'), 'ITEM': p.var('y')})
+    p.changevar('again', 'x', None, 'write', [2, 'updated'])
+    p.listop('updated', 'data_itemoflist', 'M', None, 'again', {'INDEX': p.var('y')})
+
+
 def case_negzero_mod(p):
     # -0.0 は入口ガードが拒否する（i32 輸送で +0 になり 1/x の符号が
     # 変わるため）。float 経路の 2 の冪 mod（x - c*trunc(x/c)）も -0 を
@@ -1139,7 +1157,7 @@ def case_proc_reporter(p):
     p.add("ret1", "procedures_return", None, "iff", {"VALUE": p.num(-1)})
 
 
-CASES = [case_zero_repeat, case_small, case_repeat, case_repeat_frac, case_until, case_while,
+CASES = [case_warp_list_header, case_zero_repeat, case_small, case_repeat, case_repeat_frac, case_until, case_while,
          case_ifelse, case_nested, case_strings, case_lists, case_math,
          case_stringvar, case_negzero_mod, case_int_replace_var_item, case_guarded_entry, case_guarded_nonneg, case_list_item_int, case_compare_strings, case_interleave,
          case_string_grow, case_two_hats, case_warp_counter, case_warp_zero,

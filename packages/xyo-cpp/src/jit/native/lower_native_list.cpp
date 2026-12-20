@@ -300,7 +300,8 @@ void Lowerer::emitListOp(mlir::Op& op) {
         Emitter::Label slow = e().newLabel();
         Emitter::Label oob = e().newLabel();
         Emitter::Label done = e().newLabel();
-        if (hdr) {
+        const bool pinned = loopHeaderFor(op.operands[0]);
+        if (!pinned && hdr) {
             // numVariant は範囲外を oob に落とすため、header 無効を
             // ここで slow に分ける（非 num は bounds 失敗が slow なので
             // lenSlot=0 だけで足りる）。
@@ -309,7 +310,7 @@ void Lowerer::emitListOp(mlir::Op& op) {
                 e().testRR(Reg::rcx, Reg::rcx);
                 e().jcc(Cond::z, slow);
             }
-        } else {
+        } else if (!pinned) {
             loadListData(op.operands[0], Reg::rsi);
             e().testRR(Reg::rsi, Reg::rsi);
             if (numVariant)
@@ -325,21 +326,19 @@ void Lowerer::emitListOp(mlir::Op& op) {
         // zero-extended な 32bit として扱われる = 常に範囲外）
         e().movRR(Reg::rcx, Reg::rax);
         e().subImm(Reg::rcx, 1);
-        // len は uint32。cmpRR の前に ecx を 32bit 比較したいので
-        // 上位をクリアする必要は無い: rcx は idx-1（負は巨大 unsigned）。
-        if (hdr)
-            e().movMR32(Reg::rdx, Reg::rbp, hdr->lenSlot);
-        else
-            e().movMR32(Reg::rdx, Reg::rsi, kLenOff);
-        e().cmpRR(Reg::rcx, Reg::rdx);
-        e().jcc(Cond::ae, numVariant ? oob : slow);
-        // fast: items[(idx-1)*8]。範囲検査を通った rcx=idx-1 は
-        // 非負かつ len 未満（len は u32）なので上位ビットは 0。
-        if (hdr)
-            e().movMR(Reg::rdx, Reg::rbp, hdr->itemsSlot);
-        else
-            nloadPtr(e(), Reg::rdx, Reg::rsi, kItemsOff);
-        e().movMRIdx(Reg::rax, Reg::rdx, Reg::rcx, 0);
+        if (pinned) {
+            e().cmpRR(Reg::rcx, loopLen);
+            e().jcc(Cond::ae, slow);
+            e().movMRIdx(Reg::rax, loopItems, Reg::rcx, 0);
+        } else {
+            if (hdr) e().movMR32(Reg::rdx, Reg::rbp, hdr->lenSlot);
+            else e().movMR32(Reg::rdx, Reg::rsi, kLenOff);
+            e().cmpRR(Reg::rcx, Reg::rdx);
+            e().jcc(Cond::ae, numVariant ? oob : slow);
+            if (hdr) e().movMR(Reg::rdx, Reg::rbp, hdr->itemsSlot);
+            else nloadPtr(e(), Reg::rdx, Reg::rsi, kItemsOff);
+            e().movMRIdx(Reg::rax, Reg::rdx, Reg::rcx, 0);
+        }
         if (numVariant) {
             // 素の double は bitcast、数値文字列は numCache を直読み。
             // タグ付き非数値は slow（list null/範囲外の再解決）と混ぜず
@@ -421,33 +420,42 @@ void Lowerer::emitListOp(mlir::Op& op) {
         e().subImm(Reg::rax, 1);
         Emitter::Label slow = e().newLabel();
         Emitter::Label done = e().newLabel();
-        if (!hdr) {
-            loadListData(op.operands[0], Reg::rsi);
-            e().testRR(Reg::rsi, Reg::rsi);
-            e().jcc(Cond::z, slow);
-            nloadPtr(e(), Reg::rcx, Reg::rsi, kExtraOff);
-            e().testRR(Reg::rcx, Reg::rcx);
-            e().jcc(Cond::nz, slow);
+        const bool pinned = loopHeaderFor(op.operands[0]);
+        if (pinned) {
+            e().cmpRR(Reg::rax, loopLen);
+            e().jcc(Cond::ae, slow);
+            e().movRMIdx(loopItems, Reg::rax, 0, Reg::r9);
+        } else {
+            if (!hdr) {
+                loadListData(op.operands[0], Reg::rsi);
+                e().testRR(Reg::rsi, Reg::rsi);
+                e().jcc(Cond::z, slow);
+                nloadPtr(e(), Reg::rcx, Reg::rsi, kExtraOff);
+                e().testRR(Reg::rcx, Reg::rcx);
+                e().jcc(Cond::nz, slow);
+            }
+            if (hdr)
+                e().movMR32(Reg::rdx, Reg::rbp, hdr->lenSlot);
+            else
+                e().movMR32(Reg::rdx, Reg::rsi, kLenOff);
+            e().cmpRR(Reg::rax, Reg::rdx);
+            // Index < 1 or > len: Scratch listReplace is a no-op for a numeric
+            // index, so skip the helper call entirely (out-of-range writes are
+            // common when a list is capped by --list-limit).
+            e().jcc(Cond::ae, done);
+            // fast store
+            if (hdr)
+                e().movMR(Reg::rcx, Reg::rbp, hdr->itemsSlot);
+            else
+                nloadPtr(e(), Reg::rcx, Reg::rsi, kItemsOff);
+            e().movRMIdx(Reg::rcx, Reg::rax, 0, Reg::r9);
         }
-        if (hdr)
-            e().movMR32(Reg::rdx, Reg::rbp, hdr->lenSlot);
-        else
-            e().movMR32(Reg::rdx, Reg::rsi, kLenOff);
-        e().cmpRR(Reg::rax, Reg::rdx);
-        // Index < 1 or > len: Scratch listReplace is a no-op for a numeric
-        // index, so skip the helper call entirely (out-of-range writes are
-        // common when a list is capped by --list-limit).
-        e().jcc(Cond::ae, done);
-        // fast store
-        if (hdr)
-            e().movMR(Reg::rcx, Reg::rbp, hdr->itemsSlot);
-        else
-            nloadPtr(e(), Reg::rcx, Reg::rsi, kItemsOff);
-        e().movRMIdx(Reg::rcx, Reg::rax, 0, Reg::r9);
         // numericOnly = numericOnly && (bits signed < kNumBitsLimit)。
         // 数値書き込みが hot なので、false にする cold ブロックへ分岐する。
         if (!boxedNumericBitsGuaranteed(op.operands[2])) {
-            if (hdr) {
+            if (pinned) {
+                loadListData(op.operands[0], Reg::rsi);
+            } else if (hdr) {
                 auto dit = listDataSlots.find(hdrVar);
                 if (dit != listDataSlots.end())
                     e().movMR(Reg::rsi, Reg::rbp, dit->second);
@@ -460,7 +468,7 @@ void Lowerer::emitListOp(mlir::Op& op) {
             } else {
                 Emitter::Label clearNum = e().newLabel();
                 e().movImm64(Reg::rdx, static_cast<int64_t>(kNumBitsLimit));
-                e().cmpRR(Reg::r8, Reg::rdx);
+                e().cmpRR(Reg::r9, Reg::rdx);
                 e().jcc(Cond::ge, clearNum);
                 e().jmp(done);
                 e().bind(clearNum);

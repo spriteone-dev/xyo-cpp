@@ -531,7 +531,18 @@ struct Lowerer {
         pins.erase(pins.begin() + static_cast<long>(i));
     }
     // 使用中の pin レジスタ集合。
+    // A loop-local reservation, independent of freezePins/thawPins. Both
+    // LSA and the write-through allocator consult pinRegInUse.
+    int64_t loopHeaderVar = -1;
+    static constexpr Reg loopItems = Reg::r14, loopLen = Reg::r13;
+    bool loopHeaderFor(const mlir::Value& ptr) const {
+        if (loopHeaderVar < 0) return false;
+        auto it = directListPtr.find(ptr.op);
+        return it != directListPtr.end() && it->second == loopHeaderVar;
+    }
+    void reloadLoopHeader();
     bool pinRegInUse(Reg r) const {
+        if (loopHeaderVar >= 0 && (r == loopItems || r == loopLen)) return true;
         for (const PinInfo& p : pins)
             if (p.reg == r) return true;
         return false;

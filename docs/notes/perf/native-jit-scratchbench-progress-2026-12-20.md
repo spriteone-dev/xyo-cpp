@@ -786,3 +786,24 @@ dataflow 最適化・本格 register allocation** の積み重ねで、実質
 - Lists 1.787× / Scheduler 1.644× WIN、Applications 0.937×、
   Algorithms 0.811×（元 1.90× gap から大幅改善したが未勝利）。
 - goal active。Algorithms を勝つには本格 optimizer 規模の投資が必要。
+
+## Round 21 — 最内ループでのリストヘッダー昇格を実装
+
+**Round 19 の「予約で regression 確実」は撤回。** NOGPR は非 phi の割り当てを外す比較で、特定ループに限定した予約の効果を測っていない。さらに関数内に初期化の add/delete があれば、そのリストは関数単位キャッシュの対象外。最内ループだけに限定するとヘッダーのロード以外に null/extra 検査も反復外へ移せる。
+
+- warp の非チャンク最内 repeat/while に限り、対象アクセス数の多い 1 リストの items/len を r14/r13 に置く。pinRegInUse を介し pin、LSA、GPR 割り当てから除外。構造変更（別名の可能性がある別リストを含む）や未知の呼び出しを含むループは対象外。
+- 64 回ごとの検査自体は handoff ではない。実際の handoff から戻る 2 経路で再読込する。null/extra は長さゼロにして helper に戻す。x86-64 非 Windows の native JIT が既定 ON、XYO_NATIVE_LOOPHDR=0 で無効、XYO_NATIVE_LOOPHDR_TRACE=1 で生成箇所を表示。
+- scratch-bench の Lists/Algorithms/Applications のみを呼ぶ一時コピー、同じ native eager バイナリを CPU 4 に固定し 011001 と 100110 の順で実行。各 6 回の **ops_per_ms** 中央値（best ではない）。ops は b_chunks × カーネル固有の定数であり MIR 命令数ではない。以前の fusion 実験での「命令数減少による計測上の低下」という説明も撤回する。
+
+| kernel | OFF | ON | ON/OFF |
+|---|---:|---:|---:|
+| list_read | 297712 | 365439 | 1.227 |
+| algo_sort | 137854 | 163903 | 1.189 |
+| algo_sieve | 113244 | 129497 | 1.144 |
+| algo_matmul | 172674 | 200587 | 1.162 |
+| app_life | 9612 | 10953 | 1.139 |
+| app_raycast | 10839 | 10644 | 0.982 |
+
+各カーネル比の幾何平均は Lists 1.083、Algorithms 1.102、Applications 1.043。対象外コードにも変動があるため全差を昇格の効果とは断定しない。16 カーネルの checksum は 12 回すべて一致。MistWarp 比とは別の測定。
+
+別途、3 億回の warp 読み取り中に別 hat でリストを空にする実験（XYO_NATIVE_NOCHUNK=1、XYO_PAR=0）。加算回数は OFF 241598784、ON 232799040、いずれも 0 と 3 億の間。クリア後に元の要素を加算し続けないことを確認。通常の xcheck には初期化後の範囲外を含む読み書きケースを追加（結果 15）。

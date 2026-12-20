@@ -213,6 +213,7 @@ void Lowerer::emitLoopYield(mlir::Op& op) {
         e().movRR(Reg::rdi, Reg::rbx);
         callSym((void*)&xyo_yield);
     }
+    reloadLoopHeader();
     if (!funcListHdr.empty()) reloadFuncListHdr();
     recomputeListHoistOps(*this);
     e().bind(done);
@@ -386,6 +387,7 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
         e().movRR(Reg::rdi, Reg::rbx);
         callSym((void*)&xyo_yield);
     }
+    reloadLoopHeader();
     if (!funcListHdr.empty()) reloadFuncListHdr();
     recomputeListHoistOps(*this);
     // reload → 結果スロットへ。call をまたぐ値はすべてスロット経由。
