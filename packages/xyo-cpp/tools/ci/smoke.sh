@@ -94,7 +94,11 @@ gui)
     # Qt Quick's default Windows D3D backend needs a native window, which
     # the offscreen platform does not provide on the hosted runner.
     case "${MSYSTEM:-}" in
-        MINGW*|UCRT*|CLANG*) export QT_QUICK_BACKEND=software ;;
+        MINGW*|UCRT*|CLANG*)
+            export QT_QUICK_BACKEND=software XYO_GUI_DEBUG=1
+            # Exercise immediate shutdown with thumbnail jobs in flight.
+            export XDG_CACHE_HOME="$work/cold-1"
+            ;;
     esac
     gui_log="$(mktemp)"
     set +e
@@ -112,6 +116,14 @@ gui)
         exit "$gui_rc"
     fi
     rm -f "$gui_log"
+    case "${MSYSTEM:-}" in
+        MINGW*|UCRT*|CLANG*)
+            # All three cold launches must pass; never retry a failure.
+            for i in 2 3; do
+                XDG_CACHE_HOME="$work/cold-$i" XYO_GUI_ACTIONS=quit "$bin" gui examples
+            done
+            ;;
+    esac
     ;;
 *)
     usage
