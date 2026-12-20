@@ -172,6 +172,7 @@ def run(binary: Path, sb3: Path, mode: str, enabled: bool,
         extra_env: dict[str, str] | None = None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("XYO_")}
     env.update({
+        "XYO_JIT_BACKEND": "llvm",
         "XYO_DUMPVARS": "json", "XYO_PARFOR": "0", "XYO_GPU": "0",
         "XYO_JIT_WARP_INDUCTION": "1" if enabled else "0",
     })

@@ -47,7 +47,8 @@ def create(path):
 def run(binary, project, jit, async_mode, frames=1500):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("XYO_")}
-    env.update(XYO_JIT_ASYNC=str(int(async_mode)), XYO_DUMPVARS="json",
+    env.update(XYO_JIT_ASYNC=str(int(async_mode)), XYO_JIT_BACKEND="llvm",
+               XYO_DUMPVARS="json",
                XYO_HOT_STATS="1", XYO_JIT_ASYNC_TIMING="1",
                XYO_PAR="0", XYO_GPU="0", XYO_PARFOR="0")
     proc = subprocess.run(

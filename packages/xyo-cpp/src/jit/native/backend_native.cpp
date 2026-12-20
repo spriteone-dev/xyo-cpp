@@ -502,7 +502,8 @@ std::unique_ptr<JitBackend> createNativeBackend() {
 // LLVM 非依存ビルド構成（CMake の XYO_JIT_BACKEND=native）では
 // LLVM バックエンドが存在しないため、createJitBackend は常に
 // native を返す（XYO_JIT_BACKEND 環境変数は不要）。
-std::unique_ptr<JitBackend> createJitBackend() {
+std::unique_ptr<JitBackend> createJitBackend(int, int* effectiveKind) {
+    if (effectiveKind) *effectiveKind = 1;
     return createNativeBackend();
 }
 #endif

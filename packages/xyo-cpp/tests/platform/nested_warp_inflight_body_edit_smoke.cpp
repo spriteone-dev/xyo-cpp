@@ -133,6 +133,8 @@ int main(int argc, char** argv) {
     const uint32_t nativeYieldsBeforeEdit = late ? 4 : 1;
     check(baseline || edited || mode == "positive", "unknown test mode");
     env("XYO_JIT_MODE", baseline ? "off" : "hotspot");
+    // このハーネスは LLVM OSR のログを検証するためバックエンドを固定する。
+    env("XYO_JIT_BACKEND", "llvm");
     env("XYO_JIT_ASYNC", "1");
     env("XYO_JIT_OSR", "1");
     env("XYO_JIT_OSR_NESTED", "1");

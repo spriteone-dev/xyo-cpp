@@ -4260,13 +4260,30 @@ extern "C" int xyo_rt001_orc_fde_live_pc(
 namespace xyo {
 std::unique_ptr<JitBackend> createNativeBackend();
 
-std::unique_ptr<JitBackend> createJitBackend() {
+std::unique_ptr<JitBackend> createJitBackend(int kind, int* effectiveKind) {
+    auto select = [&](bool native) {
+        if (effectiveKind) *effectiveKind = native ? 1 : 0;
+        if (native) return createNativeBackend();
+        return std::unique_ptr<JitBackend>(std::make_unique<LLVMBackend>());
+    };
+    if (kind == 1) return select(true);
+    if (kind == 0) return select(false);
     // XYO_JIT_BACKEND=native で LLVM 非依存の x86-64 直接 lowering へ
-    // 切り替える（既定は従来通り。native が扱えないスクリプトは
-    // compile が nullptr を返し、interpreter へフォールバックする）。
-    if (const char* backend = std::getenv("XYO_JIT_BACKEND");
-        backend && std::strcmp(backend, "native") == 0)
-        return createNativeBackend();
-    return std::make_unique<LLVMBackend>();
+    // 切り替える（native が扱えないスクリプトは compile が nullptr を
+    // 返し、interpreter へフォールバックする）。
+    if (const char* backend = std::getenv("XYO_JIT_BACKEND"))
+        return select(std::strcmp(backend, "native") == 0);
+    // バックエンド未指定時は HotSpot（既定モード）のコンパイルを
+    // native lowering で行う。巨大なスクリプトに対する LLVM の
+    // 同期コンパイルは実測で数百秒かかる（scratch-bench の
+    // performance.sb3 で 523 秒）一方、native は即時に終わる。
+    // Eager（テスト/ベンチ用）は従来通り LLVM を使う。LLVM が
+    // 必要な場合は XYO_JIT_BACKEND=llvm と明示する。
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || \
+    defined(_M_ARM64) || (defined(__arm__) && defined(__ARM_ARCH_7A__))
+    if (jitMode() == JitMode::HotSpot)
+        return select(true);
+#endif
+    return select(false);
 }
 } // namespace xyo

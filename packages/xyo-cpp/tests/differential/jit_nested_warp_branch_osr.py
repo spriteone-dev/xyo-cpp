@@ -132,6 +132,7 @@ def execute(binary: Path, project: Path, *,
     env.update({
         "SDL_VIDEODRIVER": "offscreen", "SDL_AUDIODRIVER": "dummy",
         "XYO_JIT_MODE": mode,
+        "XYO_JIT_BACKEND": "llvm",
         "XYO_JIT_ASYNC": "1", "XYO_JIT_OSR": "1",
         "XYO_JIT_OSR_NESTED": "1",
         "XYO_JIT_OSR_NESTED_DEEP": "1",
