@@ -609,6 +609,8 @@ private:
         bits = static_cast<uint64_t>(a->i);
         const xyo::Value constant{bits};
         if (!constant.isString()) return false;
+        double numeric = 0.0;
+        if (cast::numericCompareOperand(constant, numeric)) return false;
         const SStr* str = constant.asStrPtr();
         if (!str || str->len != 1) return false;
         *ch = static_cast<int32_t>(str->unitAt(0));

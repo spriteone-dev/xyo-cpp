@@ -94,6 +94,7 @@ def fixture(directory: Path, kind: str) -> Path:
             ("abc", "a"), ("Abc", "a"), ("abc", "A"),
             ("kbc", "k"), ("\u212abc", "k"),
             ("\u0130bc", "i"), ("あbc", "a"),
+            ("0bc", "\t"), ("0bc", "0"),
         ):
             statements.extend([
                 S_set("x", text(source)),
