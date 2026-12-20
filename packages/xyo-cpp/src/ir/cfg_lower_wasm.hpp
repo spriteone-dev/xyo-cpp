@@ -32,6 +32,7 @@ public:
         else if (externalSlots_ && nextLocal_ == 0) nextLocal_ = 1;
         const size_t n = program.ssa.definitions.size();
         locals_.resize(n);
+        nonNaN_.assign(n, 0);
         for (ValueId i = 0; i < n; ++i)
             locals_[i] = allocate(program.ssa.definitions[i].type);
         pc_ = allocate(Type::I32);
@@ -120,15 +121,24 @@ public:
         code_.if_();
     }
     void emit(const ExecInstruction& inst) {
-        if (inst.op == ExecOp::LessF64 || inst.op == ExecOp::GreaterF64 ||
-            inst.op == ExecOp::EqualF64) {
-            code_.localGet(locals_[inst.lhs]);
-            code_.localGet(locals_[inst.lhs]);
-            code_.f64Ne();
-            code_.localGet(locals_[inst.rhs]);
-            code_.localGet(locals_[inst.rhs]);
-            code_.f64Ne();
-            code_.i32Or();
+        if ((inst.op == ExecOp::LessF64 || inst.op == ExecOp::GreaterF64 ||
+             inst.op == ExecOp::EqualF64) &&
+            !(knownNonNaN(inst.lhs) && knownNonNaN(inst.rhs))) {
+            const bool checkLhs = !knownNonNaN(inst.lhs);
+            const bool checkRhs = !knownNonNaN(inst.rhs);
+            if (checkLhs) {
+                code_.localGet(locals_[inst.lhs]);
+                code_.localGet(locals_[inst.lhs]);
+                code_.f64Ne();
+            }
+            if (checkRhs) {
+                code_.localGet(locals_[inst.rhs]);
+                code_.localGet(locals_[inst.rhs]);
+                code_.f64Ne();
+            }
+            // Constants and other proven values do not need a runtime
+            // self-comparison; only unknown operands participate in the guard.
+            if (checkLhs && checkRhs) code_.i32Or();
             code_.if_();
             code_.i64Const(int64_t(resumable_
                 ? NumericExecutionAbi::status(NumericRunStatus::Failed)
@@ -161,7 +171,7 @@ public:
             return;
         case ExecOp::StoreNumber:
             beginStore(inst.slot);
-            encodeNumber(locals_[inst.lhs]);
+            encodeValueNumber(inst.lhs);
             endStore(inst.slot);
             return;
         case ExecOp::ChangeVar:
@@ -176,7 +186,7 @@ public:
             break;
         case ExecOp::ChangeNumber:
             loadNumber(inst.slot);
-            scratchNumber(locals_[inst.lhs]);
+            scratchValueNumber(inst.lhs);
             code_.f64Add();
             code_.localSet(f64Temp_);
             beginStore(inst.slot);
@@ -185,10 +195,10 @@ public:
             code_.localGet(f64Temp_);
             break;
         case ExecOp::EncodeNumber:
-            encodeNumber(locals_[inst.lhs]);
+            encodeValueNumber(inst.lhs);
             break;
         case ExecOp::RepeatCount:
-            scratchNumber(locals_[inst.lhs]);
+            scratchValueNumber(inst.lhs);
             code_.localSet(f64Temp_);
             code_.localGet(f64Temp_);
             code_.f64Const(0.0);
@@ -219,17 +229,17 @@ public:
         case ExecOp::FloorF64:
         case ExecOp::CeilF64:
         case ExecOp::SqrtF64:
-            scratchNumber(locals_[inst.lhs]);
+            scratchValueNumber(inst.lhs);
             if (inst.op == ExecOp::FloorF64) code_.f64Floor();
             else if (inst.op == ExecOp::CeilF64) code_.f64Ceil();
             else code_.f64Sqrt();
             break;
         case ExecOp::AbsF64:
-            scratchNumber(locals_[inst.lhs]);
+            scratchValueNumber(inst.lhs);
             code_.f64Abs();
             break;
         case ExecOp::RoundF64:
-            scratchNumber(locals_[inst.lhs]);
+            scratchValueNumber(inst.lhs);
             code_.localSet(f64Temp_);
             code_.localGet(f64Temp_);
             code_.f64Nearest();
@@ -256,8 +266,8 @@ public:
                 inst.op == ExecOp::GreaterF64 ||
                 inst.op == ExecOp::EqualF64;
             if (floatOp) {
-                scratchNumber(locals_[inst.lhs]);
-                scratchNumber(locals_[inst.rhs]);
+                scratchValueNumber(inst.lhs);
+                scratchValueNumber(inst.rhs);
             } else {
                 code_.localGet(locals_[inst.lhs]);
                 code_.localGet(locals_[inst.rhs]);
@@ -281,6 +291,27 @@ public:
         }
         }
         code_.localSet(locals_[inst.result]);
+        bool resultNonNaN = false;
+        switch (inst.op) {
+        case ExecOp::ConstF64: {
+            const double value = std::bit_cast<double>(uint64_t(inst.literal));
+            resultNonNaN = value == value;
+            break;
+        }
+        case ExecOp::Days2000F64:
+            resultNonNaN = true;
+            break;
+        case ExecOp::AbsF64: case ExecOp::RoundF64:
+        case ExecOp::FloorF64: case ExecOp::CeilF64:
+            // These operations coerce a NaN input to zero before execution,
+            // and cannot produce NaN from a non-NaN input. (sqrt differs.)
+            resultNonNaN = true;
+            break;
+        default:
+            break;
+        }
+        if (inst.result < nonNaN_.size())
+            nonNaN_[inst.result] = resultNonNaN ? 1 : 0;
         if (resumable_) saveFrameValue(inst.result);
     }
     void terminate(BlockId from, const Terminator& term) {
@@ -402,6 +433,25 @@ private:
         code_.i64Eq();
         code_.select();
     }
+    bool knownNonNaN(ValueId id) const {
+        return id < nonNaN_.size() && nonNaN_[id];
+    }
+    void scratchValueNumber(ValueId id) {
+        // Constants and monotone round/floor-style operations are exact f64
+        // values already, so Scratch's NaN-as-zero operand coercion is a no-op.
+        // LoadNumber deliberately stays unknown: a canonical NaN may have been
+        // written to the same staged slot earlier in this scheduler slice.
+        if (knownNonNaN(id)) code_.localGet(locals_[id]);
+        else scratchNumber(locals_[id]);
+    }
+    void encodeValueNumber(ValueId id) {
+        if (knownNonNaN(id)) {
+            code_.localGet(locals_[id]);
+            code_.i64ReinterpretF64();
+        } else {
+            encodeNumber(locals_[id]);
+        }
+    }
     // Each Scratch numeric operator re-coerces its inputs; an intermediate
     // NaN from 0/0 is treated as zero by a later operator.
     void scratchNumber(uint32_t numberLocal) {
@@ -480,6 +530,7 @@ private:
     std::vector<std::vector<uint32_t>> temps_;
     std::vector<std::vector<ValueId>> phiDestinations_;
     std::vector<uint8_t> framePreserve_;
+    std::vector<uint8_t> nonNaN_;
     uint32_t bitsTemp_ = 0;
     uint32_t f64Temp_ = 0;
     uint32_t roundedTemp_ = 0;
