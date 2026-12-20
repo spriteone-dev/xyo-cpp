@@ -125,6 +125,9 @@ static bool loopHasHotCall(mlir::Op& loopOp, const Shared* sh = nullptr) {
                 if (blockHasHotCall(*b, sh, 0)) return true;
     return false;
 }
+bool xyoLoopHasHotCall(mlir::Op& loopOp, const Shared* sh) {
+    return loopHasHotCall(loopOp, sh);
+}
 
 int loopHotUseCount(mlir::Op& loopOp, const mlir::Value& v,
                     const Shared* sh) {

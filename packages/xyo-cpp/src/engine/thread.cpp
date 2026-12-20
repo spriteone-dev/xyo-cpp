@@ -364,13 +364,7 @@ void Thread::tryCompile(const Block* topHint) {
         const char* env = std::getenv("XYO_JIT_READY_CLONE");
         return !env || env[0] != '0';
     }();
-    // Per-spawn tryCompile used to call getenv("XYO_JIT_COMMON_CFG")
-    // on every receiver launch. This is a process-wide experiment gate
-    // (tryAttachNumeric caches it the same way); read it once.
-    static const bool numericCfg = [] {
-        const char* cfg = std::getenv("XYO_JIT_COMMON_CFG");
-        return cfg && cfg[0] == '1' && cfg[1] == '\0';
-    }();
+    const bool numericCfg = numericCommonCfgEnabled();
     if (cloneReadyFast && !numericCfg &&
         top->opcode == "control_start_as_clone" &&
         !rt->blockCountEnabled) {

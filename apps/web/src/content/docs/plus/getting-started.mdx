@@ -1,0 +1,42 @@
+---
+title: Getting Started
+description: Build the unified xyo command from packages/plus, then run, test, analyze, optimize, and launch a Scratch project.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components'
+
+xyo+ is a unified toolchain for Scratch that allows you to build, run, test, analyze, optimize, and launch Scratch projects. It is built on top of the xyo compiler and runtime, which are written in C++ and provide a fast and efficient way to execute Scratch code.
+
+## Install `xyo` globally
+
+You can get a binary release from the [releases page](https://github.com/spriteone-dev/xyo-cpp/releases) or
+
+
+<Tabs syncKey="pkg">
+  <TabItem label="npm" icon="seti:npm">
+    ```sh
+    npm i -g @spriteone/xyo
+    ```
+  </TabItem>
+  <TabItem label="pnpm" icon="pnpm">
+    ```sh
+    pnpm add -g @spriteone/xyo
+    ```
+  </TabItem>
+  <TabItem label="Bun" icon="bun">
+    ```sh
+    bun add -g @spriteone/xyo
+    ```
+  </TabItem>
+  <TabItem label="Nix" icon="nix">
+    ```sh
+    nix run github:spriteone/xyo-cpp#plus
+    ```
+  </TabItem>
+  <TabItem label="Yarn" icon="seti:yarn">
+    ```sh
+    yarn add -g @spriteone/xyo
+    ```
+  </TabItem>
+</Tabs>
+

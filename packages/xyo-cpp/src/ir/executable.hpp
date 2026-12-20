@@ -6,6 +6,7 @@
 #pragma once
 
 #include "verifier.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -20,7 +21,7 @@ enum class ExecOp : uint8_t {
     ConstI64, AddI64, SubI64, LessI64,
     LoadVar, StoreVar, ChangeVar,
     ConstF64, AddF64, SubF64, MulF64, DivF64, AbsF64, FloorF64, CeilF64, SqrtF64, RoundF64,
-    LessF64, GreaterF64, EqualF64,
+    LessF64, GreaterF64, EqualF64, Days2000F64,
     AndI1, OrI1, NotI1,
     LoadNumber, StoreNumber, ChangeNumber, EncodeNumber,
     RepeatCount
@@ -65,7 +66,151 @@ struct Executable {
     // executing the next iteration. Non-resumable backends reject this
     // metadata by default; resumable backends publish a continuation frame.
     std::vector<LoopYieldBoundary> yieldBoundaries;
+    // SSA values that must survive a scheduler checkpoint for interpreter
+    // deopt even when ordinary CFG liveness does not need them after the
+    // yield (notably frozen nonwarp procedure arguments). Backends may
+    // save/restore only this set plus values live at a resume header.
+    std::vector<ValueId> preservedValues;
 };
+
+// Values needed when execution resumes at a yield header. This is a full
+// backward CFG liveness computation with phi inputs modeled on predecessor
+// edges. Phi destinations at resume headers are additionally preserved
+// because resumable execution enters the header directly instead of taking
+// the latch edge that would perform the phi move in a non-checkpointed CFG.
+inline std::vector<uint8_t> executableFramePreserveSet(
+        const Executable& program) {
+    const size_t valueCount = program.ssa.definitions.size();
+    const size_t blockCount = program.ssa.cfg.blocks().size();
+    std::vector<uint8_t> preserve(valueCount, 0);
+    if (!program.resumable || blockCount == 0) return preserve;
+
+    std::vector<std::vector<BlockId>> successors(blockCount);
+    for (BlockId b = 0; b < blockCount; ++b) {
+        const auto& term = program.ssa.cfg.block(b).terminator;
+        auto addSuccessor = [&](BlockId target) {
+            if (target < blockCount &&
+                std::find(successors[b].begin(), successors[b].end(), target) ==
+                    successors[b].end())
+                successors[b].push_back(target);
+        };
+        if (term.kind == TerminatorKind::Jump ||
+            term.kind == TerminatorKind::Branch)
+            addSuccessor(term.trueBlock);
+        if (term.kind == TerminatorKind::Branch)
+            addSuccessor(term.falseBlock);
+    }
+
+    std::vector<std::vector<uint8_t>> uses(
+        blockCount, std::vector<uint8_t>(valueCount, 0));
+    std::vector<std::vector<uint8_t>> defs(
+        blockCount, std::vector<uint8_t>(valueCount, 0));
+    auto markUse = [&](BlockId block, ValueId value) {
+        // use[b] in classical liveness is the upward-exposed set. SSA uses
+        // of a value defined earlier in the same block are killed there and
+        // must not leak into that block's live-in set.
+        if (block < blockCount && value < valueCount &&
+            program.ssa.definitions[value].block != block)
+            uses[block][value] = 1;
+    };
+    for (BlockId b = 0; b < blockCount; ++b) {
+        for (const auto& inst : program.instructions[b]) {
+            if (inst.result != kNoValue && inst.result < valueCount)
+                defs[b][inst.result] = 1;
+            const bool store = inst.op == ExecOp::StoreVar ||
+                               inst.op == ExecOp::StoreNumber;
+            const bool binaryF64 = inst.op == ExecOp::AddF64 ||
+                inst.op == ExecOp::SubF64 || inst.op == ExecOp::MulF64 ||
+                inst.op == ExecOp::DivF64;
+            const bool unaryF64 = inst.op == ExecOp::AbsF64 ||
+                inst.op == ExecOp::RoundF64 ||
+                inst.op == ExecOp::FloorF64 || inst.op == ExecOp::CeilF64 ||
+                inst.op == ExecOp::SqrtF64;
+            const bool compareF64 = inst.op == ExecOp::LessF64 ||
+                inst.op == ExecOp::GreaterF64 ||
+                inst.op == ExecOp::EqualF64;
+            const bool binaryBool = inst.op == ExecOp::AndI1 ||
+                                    inst.op == ExecOp::OrI1;
+            const bool unaryBool = inst.op == ExecOp::NotI1;
+            const bool binaryI64 = inst.op == ExecOp::AddI64 ||
+                inst.op == ExecOp::SubI64 || inst.op == ExecOp::LessI64;
+            const bool encode = inst.op == ExecOp::EncodeNumber;
+            const bool repeatCount = inst.op == ExecOp::RepeatCount;
+            if (store || inst.op == ExecOp::ChangeVar ||
+                inst.op == ExecOp::ChangeNumber || unaryF64 || unaryBool ||
+                encode || repeatCount) {
+                markUse(b, inst.lhs);
+            } else if (binaryF64 || binaryI64 || compareF64 || binaryBool) {
+                markUse(b, inst.lhs);
+                markUse(b, inst.rhs);
+            }
+        }
+        const auto& term = program.ssa.cfg.block(b).terminator;
+        if (term.kind == TerminatorKind::Branch)
+            markUse(b, term.condition);
+        if (term.kind == TerminatorKind::Return)
+            markUse(b, term.result);
+    }
+
+    for (ValueId value = 0; value < valueCount; ++value) {
+        const auto& definition = program.ssa.definitions[value];
+        if (definition.phi && definition.block < blockCount)
+            defs[definition.block][value] = 1;
+    }
+
+    std::vector<std::vector<uint8_t>> liveIn(
+        blockCount, std::vector<uint8_t>(valueCount, 0));
+    std::vector<std::vector<uint8_t>> liveOut(
+        blockCount, std::vector<uint8_t>(valueCount, 0));
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (BlockId rb = blockCount; rb-- > 0;) {
+            const BlockId b = static_cast<BlockId>(rb);
+            std::vector<uint8_t> out(valueCount, 0);
+            for (const BlockId succ : successors[b]) {
+                for (ValueId v = 0; v < valueCount; ++v) {
+                    if (!liveIn[succ][v]) continue;
+                    const auto& definition = program.ssa.definitions[v];
+                    if (!(definition.phi && definition.block == succ))
+                        out[v] = 1;
+                }
+                for (const auto& phi : program.ssa.cfg.block(succ).phis)
+                    for (const auto& input : phi.inputs)
+                        if (input.predecessor == b && input.value < valueCount)
+                            out[input.value] = 1;
+            }
+            std::vector<uint8_t> in = uses[b];
+            for (ValueId v = 0; v < valueCount; ++v)
+                if (out[v] && !defs[b][v]) in[v] = 1;
+            if (out != liveOut[b] || in != liveIn[b]) {
+                liveOut[b] = std::move(out);
+                liveIn[b] = std::move(in);
+                changed = true;
+            }
+        }
+    }
+
+    for (const auto& boundary : program.yieldBoundaries) {
+        if (boundary.header >= blockCount) continue;
+        for (ValueId v = 0; v < valueCount; ++v)
+            if (liveIn[boundary.header][v]) preserve[v] = 1;
+        for (ValueId v = 0; v < valueCount; ++v) {
+            const auto& definition = program.ssa.definitions[v];
+            if (definition.phi && definition.block == boundary.header)
+                preserve[v] = 1;
+        }
+        if (boundary.counterPhi != kNoValue &&
+            boundary.counterPhi < valueCount)
+            preserve[boundary.counterPhi] = 1;
+        if (boundary.limitValue != kNoValue &&
+            boundary.limitValue < valueCount)
+            preserve[boundary.limitValue] = 1;
+    }
+    for (const ValueId value : program.preservedValues)
+        if (value < valueCount) preserve[value] = 1;
+    return preserve;
+}
 
 inline VerifyResult verifyExecutable(const Executable& program) {
     const auto& graph = program.ssa.cfg;
@@ -93,6 +238,7 @@ inline VerifyResult verifyExecutable(const Executable& program) {
             const bool compareF64 = inst.op == ExecOp::LessF64 ||
                 inst.op == ExecOp::GreaterF64 ||
                 inst.op == ExecOp::EqualF64;
+            const bool days2000 = inst.op == ExecOp::Days2000F64;
             const bool binaryBool = inst.op == ExecOp::AndI1 ||
                 inst.op == ExecOp::OrI1;
             const bool unaryBool = inst.op == ExecOp::NotI1;
@@ -112,7 +258,7 @@ inline VerifyResult verifyExecutable(const Executable& program) {
                 return {VerifyError::BadCFG};
             if (!memoryOp && !binaryF64 && !binaryI64 &&
                 !compareF64 && !unaryF64 && !binaryBool && !unaryBool &&
-                !constOp && !encode && !repeatCount)
+                !constOp && !encode && !repeatCount && !days2000)
                 return {VerifyError::BadOpcode, static_cast<uint32_t>(i)};
             if (memoryOp && inst.slot >= program.variableSlots)
                 return {VerifyError::BadOperand, static_cast<uint32_t>(i)};
@@ -137,7 +283,7 @@ inline VerifyResult verifyExecutable(const Executable& program) {
                  binaryBool || unaryBool)
                 ? Type::I1 : (binaryF64 || unaryF64 || inst.op == ExecOp::ConstF64 ||
                     inst.op == ExecOp::LoadNumber ||
-                    inst.op == ExecOp::ChangeNumber
+                    inst.op == ExecOp::ChangeNumber || days2000
                     ? Type::F64 : Type::I64);
             if (def.type != resultType)
                 return {VerifyError::BadType, inst.result};
@@ -148,7 +294,7 @@ inline VerifyResult verifyExecutable(const Executable& program) {
                     inst.op == ExecOp::ChangeVar ? Type::I64 :
                     unaryBool ? Type::I1 : Type::F64,
                     uint32_t(i + 1)});
-            } else if (!constOp && !loadOp) {
+            } else if (!constOp && !loadOp && !days2000) {
                 const Type operand =
                     binaryBool ? Type::I1 :
                     (binaryF64 || compareF64) ? Type::F64 : Type::I64;

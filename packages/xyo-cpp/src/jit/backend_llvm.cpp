@@ -1608,7 +1608,9 @@ static void configureExperimentalCodegen(Builder& builder, const char* engine) {
     const bool useLarge = model
         ? std::strcmp(model, "large") == 0
         : asanLargeDefault;
+#if !defined(__APPLE__)
     if (!level && !useLarge) return;
+#endif
 
     auto host = llvm::orc::JITTargetMachineBuilder::detectHost();
     if (!host) {
@@ -1617,14 +1619,25 @@ static void configureExperimentalCodegen(Builder& builder, const char* engine) {
         llvm::consumeError(host.takeError());
         return;
     }
+    // HotSpot compilation is already amortized over many executions. macOS
+    // uses the aggressive machine-code tier measured on Apple Silicon; other
+    // platforms keep their established default unless explicitly overridden.
+#if defined(__APPLE__)
+    auto opt = llvmc::codeGenOptAggressive();
+#else
+    auto opt = llvmc::codeGenOptDefault();
+#endif
     if (level) {
-        auto opt = llvmc::codeGenOptDefault();
-        if (std::strcmp(level, "less") == 0)
+        if (std::strcmp(level, "default") == 0)
+            opt = llvmc::codeGenOptDefault();
+        else if (std::strcmp(level, "less") == 0)
             opt = llvmc::codeGenOptLess();
         else if (std::strcmp(level, "none") == 0)
             opt = llvmc::codeGenOptNone();
-        host->setCodeGenOptLevel(opt);
+        else if (std::strcmp(level, "aggressive") == 0)
+            opt = llvmc::codeGenOptAggressive();
     }
+    host->setCodeGenOptLevel(opt);
     if (useLarge)
         host->setCodeModel(llvm::CodeModel::Large);
     builder.setJITTargetMachineBuilder(std::move(*host));
@@ -1638,10 +1651,9 @@ LLVMBackend::LLVMBackend() {
         std::make_unique<llvm::LLVMContext>());
 
     llvm::orc::LLJITBuilder builder;
-    // Experimental backend-only compilation tiers. The IR optimization
-    // pipeline stays unchanged; this isolates machine-code lowering cost
-    // from O3's middle-end work when investigating large Scratch scripts.
-    // The default target/code-generation settings are entirely unchanged.
+    // Backend-only machine compilation tiers. The IR optimization pipeline
+    // stays unchanged; this isolates machine-code lowering cost from O3's
+    // middle-end work when investigating large Scratch scripts.
     configureExperimentalCodegen(builder, "eager");
     // Auto lazy materialization is available in HotSpot and for
     // exceptionally large Eager compilation units. No secondary engine is

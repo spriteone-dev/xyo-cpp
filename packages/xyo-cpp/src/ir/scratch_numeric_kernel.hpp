@@ -41,6 +41,24 @@ struct ScratchNumericKernel {
     bool requiresLoopScheduler = false;
 };
 
+// Slots statically proven writable by the typed CFG. Host transactions
+// use this to avoid changing the Scratch-visible type of read-only variables
+// when their input had to be coerced for numeric execution.
+inline std::vector<uint8_t> numericWritableSlots(
+        const ScratchNumericKernel& kernel) {
+    std::vector<uint8_t> written(kernel.slotIds.size(), 0);
+    for (const auto& block : kernel.executable.instructions) {
+        for (const auto& inst : block) {
+            const bool writes = inst.op == ExecOp::StoreNumber ||
+                inst.op == ExecOp::ChangeNumber ||
+                inst.op == ExecOp::StoreVar ||
+                inst.op == ExecOp::ChangeVar;
+            if (writes && inst.slot < written.size()) written[inst.slot] = 1;
+        }
+    }
+    return written;
+}
+
 inline std::optional<ScratchNumericKernel>
 lowerExactIntegerScript(const ScratchScript& source) {
     if (!source.valid()) return std::nullopt;

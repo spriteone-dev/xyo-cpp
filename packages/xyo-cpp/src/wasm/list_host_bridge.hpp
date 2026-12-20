@@ -37,6 +37,7 @@ struct NumericListTransaction {
         std::vector<Value> items;
         std::vector<Value> appended;
         std::unordered_map<uint32_t, Value> replacements;
+        uint32_t replaceCount = 0;
         bool modified = false;
         bool everNonNumeric = false;
         bool materialized = false;
@@ -303,6 +304,7 @@ struct NumericListTransaction {
         s.items.insert(s.items.end(), s.appended.begin(), s.appended.end());
         s.appended.clear();
         s.replacements.clear();
+        s.replaceCount = 0;
         s.materialized = true;
         publishDirect(binding);
         return true;
@@ -372,10 +374,14 @@ struct NumericListTransaction {
             else s.appended.push_back(value);
         } else if (op == Edit::Replace) {
             // Dense replace-heavy segments lose more time hashing every write
-            // than copying the backing store once. Keep isolated writes sparse,
-            // then materialize and serve later reads/writes from the vector.
+            // than copying the backing store once. Count repeated writes as
+            // well as distinct positions: small tapes (for example an
+            // 8-cell interpreter tape) otherwise stay in the sparse journal
+            // forever and force every later direct access back through host.
+            if (!s.materialized && offset < s.owner->list->len)
+                ++s.replaceCount;
             if (!s.materialized && offset < s.owner->list->len &&
-                s.replacements.size() >= 64 && !materialize(binding))
+                s.replaceCount >= 64 && !materialize(binding))
                 return false;
             if (s.materialized) s.items[offset] = value;
             else if (offset >= s.owner->list->len)

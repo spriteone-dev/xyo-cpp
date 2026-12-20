@@ -1043,6 +1043,11 @@ double xyo_sns_dayssince2000_f64(JitCtx*) {
     XYO_RT_PROF(kBlocks);
     return rt::daysSince2000();
 }
+// Shared numeric CFG ABI has no JitCtx; clock evaluation itself is
+// context-independent and uses the same interpreter millisecond clock.
+double xyo_numeric_days2000() {
+    return rt::daysSince2000();
+}
 uint64_t xyo_sns_loudness(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     Runtime* rt = c->runtime;

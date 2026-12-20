@@ -91,65 +91,96 @@ const lockupProduct =
 </Tag>
 
 <script>
-  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]');
-  const getTheme = (): 'light' | 'dark' =>
-    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  let controller: AbortController | undefined;
 
-  const applyTheme = (theme: 'light' | 'dark') => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem('starlight-theme', theme);
-    } catch {}
-    if (typeof (window as any).StarlightThemeProvider?.updatePickers === 'function') {
-      (window as any).StarlightThemeProvider.updatePickers(theme);
-    }
+  const initHeader = () => {
+    controller?.abort();
+    controller = new AbortController();
+    const { signal } = controller;
+
+    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]');
+    const getTheme = (): 'light' | 'dark' =>
+      document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+
+    const applyTheme = (theme: 'light' | 'dark') => {
+      document.documentElement.dataset.theme = theme;
+      try {
+        localStorage.setItem('starlight-theme', theme);
+      } catch {}
+      if (typeof (window as any).StarlightThemeProvider?.updatePickers === 'function') {
+        (window as any).StarlightThemeProvider.updatePickers(theme);
+      }
+    };
+
+    buttons.forEach((btn) => {
+      btn.addEventListener(
+        'click',
+        () => {
+          applyTheme(getTheme() === 'light' ? 'dark' : 'light');
+        },
+        { signal },
+      );
+    });
+
+    document.querySelectorAll<HTMLElement>('.site-menu').forEach((menu) => {
+      const btn = menu.querySelector<HTMLButtonElement>('[data-menu-button]');
+      const panel = menu.querySelector<HTMLElement>('[data-menu-panel]');
+      if (!btn || !panel) return;
+      let closeTimer: number | undefined;
+      const isOpen = () => btn.getAttribute('aria-expanded') === 'true';
+      const open = () => {
+        window.clearTimeout(closeTimer);
+        panel.hidden = false;
+        void panel.offsetHeight;
+        requestAnimationFrame(() => panel.classList.add('is-open'));
+        btn.setAttribute('aria-expanded', 'true');
+      };
+      const close = () => {
+        if (!isOpen()) return;
+        btn.setAttribute('aria-expanded', 'false');
+        panel.classList.remove('is-open');
+        window.clearTimeout(closeTimer);
+        closeTimer = window.setTimeout(() => {
+          panel.hidden = true;
+        }, 180);
+      };
+      btn.addEventListener(
+        'click',
+        () => {
+          if (isOpen()) close();
+          else open();
+        },
+        { signal },
+      );
+      panel.addEventListener(
+        'click',
+        (event) => {
+          if ((event.target as HTMLElement).closest('a')) close();
+        },
+        { signal },
+      );
+      document.addEventListener(
+        'click',
+        (event) => {
+          if (!menu.contains(event.target as Node)) close();
+        },
+        { signal },
+      );
+      document.addEventListener(
+        'keydown',
+        (event) => {
+          if (event.key === 'Escape' && !panel.hidden) {
+            close();
+            btn.focus();
+          }
+        },
+        { signal },
+      );
+    });
   };
 
-  buttons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      applyTheme(getTheme() === 'light' ? 'dark' : 'light');
-    });
-  });
-
-  document.querySelectorAll<HTMLElement>('.site-menu').forEach((menu) => {
-    const btn = menu.querySelector<HTMLButtonElement>('[data-menu-button]');
-    const panel = menu.querySelector<HTMLElement>('[data-menu-panel]');
-    if (!btn || !panel) return;
-    let closeTimer: number | undefined;
-    const isOpen = () => btn.getAttribute('aria-expanded') === 'true';
-    const open = () => {
-      window.clearTimeout(closeTimer);
-      panel.hidden = false;
-      void panel.offsetHeight;
-      requestAnimationFrame(() => panel.classList.add('is-open'));
-      btn.setAttribute('aria-expanded', 'true');
-    };
-    const close = () => {
-      if (!isOpen()) return;
-      btn.setAttribute('aria-expanded', 'false');
-      panel.classList.remove('is-open');
-      window.clearTimeout(closeTimer);
-      closeTimer = window.setTimeout(() => {
-        panel.hidden = true;
-      }, 180);
-    };
-    btn.addEventListener('click', () => {
-      if (isOpen()) close();
-      else open();
-    });
-    panel.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('a')) close();
-    });
-    document.addEventListener('click', (event) => {
-      if (!menu.contains(event.target as Node)) close();
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !panel.hidden) {
-        close();
-        btn.focus();
-      }
-    });
-  });
+  initHeader();
+  document.addEventListener('astro:page-load', initHeader);
 </script>
 
 <style>
