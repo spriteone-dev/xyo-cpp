@@ -191,3 +191,29 @@ emitWhile での割付（xmm15-12、backedge src が非 block-arg の f64 phi
 
 次の手順: XYO_NATIVE_DUMP で生成コードを見て backedge 周りを確認、
 または割付を 1 個だけに絞って再現するか確かめる。
+
+## macOS/native 計測に伴う既定無効化（2026-12-20、MACOS-002）
+
+`JIT_BACKEND=native` の scratch-bench 検証では、resident phi 有効時は
+`math_mandel` に加えて `app_raycast` も終了しないことを確認した。
+`app_raycast` は `rc_mx` などが 1 回だけ更新されて停滞し、interpreter の
+checksum 24094 に対し native が進まない。baseline を
+`XYO_MLIR_NOPROMOTE=1` で実行すると全 47 行が checksum 一致で完了する
+ため、少なくとも numeric promotion なしの経路は正しい。一方、promotion
+を残して resident phi だけ無効化した構成でも全 47 行が checksum 一致で
+完了したため、実害は resident phi lowering と promotion が作る f64 phi
+の組合せにある。
+
+Linux x86-64・1 ランの参考値では、正しい baseline
+（`XYO_MLIR_NOPROMOTE=1`）の official score が 171,894、resident phi を
+既定無効化した候補が 198,738（1.156×）で、非 scheduler 47/47 の
+checksum が一致した。候補では `math_mandel` 51.3k→84.5k ops/ms、
+`app_projection` 198→305、`list_replace` 160k→240k。`app_raycast` は
+7.64k→7.24k と単発ではわずかに低下したため、最終採否は GitHub Actions
+macOS x86-64 の interleaved rounds で確認する。
+
+この結果から resident phi は既定無効とし、既存コードは実験用の
+`XYO_NATIVE_RESIDENT_PHI=1` 指定時だけ有効にする。`XYO_NATIVE_RESCAP`
+を使う別ブランチの same-slot reload 修正を当てても raycast の停滞は
+解消しなかったため、既定再有効化にはさらなる修正と checksum/性能の
+両面検証が必要。

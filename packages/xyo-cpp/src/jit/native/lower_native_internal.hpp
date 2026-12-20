@@ -897,8 +897,19 @@ struct Lowerer {
             if (sk.owner == dk.owner && sk.index == dk.index &&
                 sk.blockArg == dk.blockArg)
                 continue;
+            // xyo.warp_yield の結果スロットは pass-through operand と共有
+            // されるが、結果自身が write-through されたわけではない。operand
+            // 側の実質 producer が同じ xmm を持たない限り、phi の xmm は
+            // 古いままなので reload が必要。
+            mlir::Value producer = srcs[i];
+            for (int depth = 0;
+                 depth < 8 && producer.valid() && producer.op &&
+                 producer.op->name == "xyo.warp_yield" &&
+                 producer.index < producer.op->operands.size();
+                 ++depth)
+                producer = producer.op->operands[producer.index];
             bool sxa = false;
-            const Xmm sr = xaRegOf(srcs[i], &sxa);
+            const Xmm sr = xaRegOf(producer, &sxa);
             if (sxa && sr == dr) continue;
             return true;
         }

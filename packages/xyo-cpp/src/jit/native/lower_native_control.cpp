@@ -647,7 +647,14 @@ void Lowerer::emitWhile(mlir::Op& op) {
         //    回避）。invariant（self pass-through）はコピー自体が
         //    skip されるため許可
         //  - f64 型で pin されていない before arg
-        if (!xyoLoopHasHotCall(op, sh)) {
+        // 実測では常駐化が edge/pass-through 共有スロットと相互作用して
+        // 古い phi を読むだけでなく、write-through 版より遅いケースが
+        // 多かった。既定では無効（実験用: XYO_NATIVE_RESIDENT_PHI=1）。
+        static const bool residentPhiEnabled = [] {
+            const char* e = std::getenv("XYO_NATIVE_RESIDENT_PHI");
+            return e && e[0] == '1';
+        }();
+        if (residentPhiEnabled && !xyoLoopHasHotCall(op, sh)) {
             mlir::Op* bt = body->lastOp();
             if (bt && bt->name == "xyo.yield") {
                 static const Xmm kResPool[4] = {Xmm::xmm15, Xmm::xmm14,
