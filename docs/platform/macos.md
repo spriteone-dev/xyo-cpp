@@ -57,6 +57,19 @@ CPU 別のコンパイルが必要（ユニバーサルバイナリは作らな�
 GUI が不要なら `-DXYO_SDL2=OFF` を指定する。
 `XYO_STATIC=ON` は macOS 非対応（システムの libc++ / dylib を静的リンクできない）。
 
+## LLVM JIT codegen tier
+
+macOS の LLVM ORC JIT は、HotSpot コンパイル済みコードの実行速度を優先して
+machine-code lowering を `aggressive` で行う。コンパイル時間と実行速度を
+切り分ける調査用に、環境変数 `XYO_JIT_CODEGEN_OPT` で
+`default` / `less` / `none` / `aggressive` を明示できる。
+中間表現の最適化パイプラインはこの指定では変わらない。
+
+手動実行の GitHub Actions workflow `macOS Performance Lab` は、pinned
+scratch-bench を release 相当の static LLVM ビルドで交互計測し、
+baseline / parser のみ / aggressive codegen を比較する。数値文字列解析だけを
+見る `macOS Number Parse Lab` もある。
+
 ## 依存機能と制約
 
 - SDL2 ウィンドウ/音声は Homebrew の SDL2 に依存。SVG は既定の

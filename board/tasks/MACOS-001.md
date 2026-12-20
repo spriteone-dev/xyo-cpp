@@ -21,9 +21,14 @@ GitHub Actions macOS runner 上で scratch-bench を interleaved rounds で測�
 ## Files / dependencies
 
 - `.github/workflows/macos-perf.yml`
+- `.github/workflows/macos-number-parse.yml`
+- `docs/platform/macos.md`
+- `docs/notes/perf/macos-actions-perf-2026-12-20.md`
 - `packages/xyo-cpp/CMakeLists.txt`
 - `packages/xyo-cpp/src/core/jsnum.cpp`
 - `packages/xyo-cpp/src/jit/backend_llvm.cpp`
 - `packages/xyo-cpp/src/jit/llvm_compat.hpp`
+- `packages/xyo-cpp/tests/unit/test_scratch_compat.cpp`
 - `packages/xyo-cpp/third_party/fast_float/`
+- `packages/xyo-cpp/tools/bench_number_parse.cpp`
 - `packages/xyo-cpp/tools/scratchbench-rounds.ts`
