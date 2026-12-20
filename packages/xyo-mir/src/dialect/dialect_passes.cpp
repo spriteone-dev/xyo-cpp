@@ -9022,8 +9022,10 @@ uint64_t hoistInvariantListSearch(Module& m) {
     };
     auto listId = [](const Value& v) -> std::string {
         if (!v.op || v.op->name != "xyo.list.ptr") return std::string();
-        return std::string(v.op->attrStr("id")) + "\x1f" +
-               std::string(v.op->attrStr("name"));
+        // SB3 の参照では id が本体で、name は表示用のスナップショットに
+        // すぎない。rename 後の古い name が残っていても同じ list として
+        // 衝突判定しなければ、書き込みをまたいだ hoist で古い結果を使う。
+        return std::string(v.op->attrStr("id"));
     };
 
     std::vector<Op*> loops;
