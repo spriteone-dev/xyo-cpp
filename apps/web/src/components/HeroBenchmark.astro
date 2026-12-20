@@ -1,6 +1,7 @@
 ---
 import blocksResults from '../../../../benchmarks/blocks/results.json';
 import cleanUpResults from '../../../../benchmarks/clean-up/results.json';
+import lintResults from '../../../../benchmarks/lint/results.json';
 import scratchBenchResults from '../../../../benchmarks/scratchbench/results.json';
 
 // Runtime tab (ScratchBench)
@@ -91,6 +92,30 @@ const formatRatio = (ms: number) => `${(ms / baseMs).toFixed(1)}x`;
 const osLabel = cleanUpResults.env.os.replace(/\s+\(([^)]+)\)/, ' $1');
 const updatedDate = scratchBenchResults.updatedAt ? scratchBenchResults.updatedAt.slice(0, 10) : '';
 
+// lint tab (xyo-lint check --detectors all)
+type LintWorkloadResult = {
+  check: { warm: { medianMs: number }; blocksPerSec: number };
+  stats: { warm: { medianMs: number }; blocksPerSec: number };
+};
+const lintByName = lintResults.results as Record<string, LintWorkloadResult>;
+const lintRows = lintResults.workloads.map((w, idx) => {
+  const r = lintByName[w.name];
+  const ms = r.check.warm.medianMs;
+  const bps = r.check.blocksPerSec;
+  return {
+    name: w.name === 'real-fixtures' ? '54 real projects' : `${w.blockCount.toLocaleString()} blocks`,
+    detail: w.name === 'real-fixtures' ? `${w.blockCount.toLocaleString()} blocks · JSON` : `${w.scripts} scripts · .sb3`,
+    ms,
+    bps,
+    barClass: idx === 0 ? 'bg-[#ad99ff]' : idx === 1 ? 'bg-[#8d79df]' : idx === 2 ? 'bg-[#6c55b8]' : 'bg-[#ad99ff]',
+    primary: w.name === 'real-fixtures',
+    logo: w.name === 'real-fixtures' ? '/logos/lint.svg' : undefined,
+  };
+});
+const lintMaxMs = Math.max(...lintRows.map((row) => row.ms), 1);
+const lintOsLabel = lintResults.env.os.replace(/\s+\(([^)]+)\)/, ' $1');
+const formatBps = (bps: number) => `${(bps / 1000).toFixed(1)}k/s`;
+
 // blocks tab (xyo-blocks vs scratchblocks)
 const blocksWorkload =
   blocksResults.workloads.find((item) => item.name === 'xlarge') ?? blocksResults.workloads.at(-1)!;
@@ -176,6 +201,18 @@ const blocksOsLabel = blocksResults.env.os.replace(/\s+\(([^)]+)\)/, ' $1');
       >
         <img src="/logos/fmt.svg" width="14" height="14" alt="" class="size-3.5" />
         <span>fmt</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="hero-tab-lint"
+        aria-controls="hero-panel-lint"
+        aria-selected="false"
+        data-bench-tab="lint"
+        class="relative flex cursor-pointer items-center gap-2 border-r border-[#2b2a34] bg-transparent px-5 py-3 text-xs font-semibold tracking-[.01em] text-[#9b98a8] transition-colors hover:bg-white/[0.03] hover:text-[#f6f5f8]"
+      >
+        <img src="/logos/lint.svg" width="14" height="14" alt="" class="size-3.5" />
+        <span>lint</span>
       </button>
     </div>
 
@@ -406,6 +443,86 @@ const blocksOsLabel = blocksResults.env.os.replace(/\s+\(([^)]+)\)/, ' $1');
         </p>
         <a
           href="https://github.com/spriteone-dev/xyo-cpp/tree/main/benchmarks/clean-up"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="shrink-0 text-[#a5a1b3] underline decoration-[#4c495a] underline-offset-4 transition-colors hover:text-[#f6f5f8] hover:decoration-[#ad99ff]"
+        >
+          reproduce
+        </a>
+      </div>
+    </div>
+
+    <!-- lint Panel -->
+    <div
+      id="hero-panel-lint"
+      role="tabpanel"
+      aria-labelledby="hero-tab-lint"
+      data-bench-panel="lint"
+      class="p-6 max-[680px]:p-5"
+      hidden
+    >
+      <div>
+        <h2 class="m-0 text-base font-semibold tracking-[-.02em] text-[#f6f5f8]">
+          Lint with all 120 LitterBox rules
+        </h2>
+        <p class="mt-1 mb-0 text-xs text-[#9b98a8]">
+          47 bugs · 44 smells · 29 perfumes · warm median CLI time (lower is better)
+        </p>
+      </div>
+
+      <div class="mt-5 grid grid-cols-[128px_minmax(0,1fr)_68px_56px] items-center gap-x-3 text-[10px] font-mono tracking-[.08em] text-[#7c788a] uppercase max-[520px]:grid-cols-[108px_minmax(0,1fr)_60px]">
+        <span></span>
+        <span></span>
+        <span class="text-right">Time</span>
+        <span class="text-right max-[520px]:hidden">Blocks</span>
+      </div>
+
+      <div class="mt-2.5 flex flex-col gap-3.5">
+        {lintRows.map((row) => {
+          const widthPct = Math.max(6, Math.round((row.ms / lintMaxMs) * 1000) / 10);
+          return (
+            <div class="grid grid-cols-[128px_minmax(0,1fr)_68px_56px] items-center gap-x-3 max-[520px]:grid-cols-[108px_minmax(0,1fr)_60px]">
+              <div class="min-w-0">
+                <div class:list={['truncate text-[13px] leading-tight', row.primary ? 'font-semibold text-[#f6f5f8]' : 'font-medium text-[#d5d2df]']}>
+                  {row.name}
+                </div>
+                <div class="mt-0.5 truncate font-mono text-[11px] text-[#7c788a]">{row.detail}</div>
+              </div>
+
+              <div class="relative flex h-6 items-center overflow-hidden rounded-[3px] bg-[#1c1b24]">
+                <div
+                  class:list={['h-full rounded-[3px] transition-[width] duration-300', row.barClass]}
+                  style={`width: ${widthPct}%`}
+                />
+                {row.logo && (
+                  <img
+                    src={row.logo}
+                    width="16"
+                    height="16"
+                    alt=""
+                    class="pointer-events-none absolute right-2 size-4 shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]"
+                  />
+                )}
+              </div>
+
+              <div class:list={['text-right font-mono tabular-nums', row.primary ? 'text-[15px] font-bold text-[#f6f5f8]' : 'text-[13px] text-[#c5c2d1]']}>
+                {formatMs(row.ms)}
+              </div>
+
+              <div class:list={['text-right font-mono text-xs tabular-nums max-[520px]:hidden', row.primary ? 'font-semibold text-[#ad99ff]' : 'text-[#8c8899]']}>
+                {formatBps(row.bps)}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div class="mt-6 flex items-end justify-between gap-4 border-t border-[#2b2a34] pt-4 text-[11px] leading-relaxed text-[#7c788a]">
+        <p class="m-0">
+          {lintResults.runs} runs · medians · {lintOsLabel}, {lintResults.env.cpu}
+        </p>
+        <a
+          href="https://github.com/spriteone-dev/xyo-cpp/tree/main/benchmarks/lint"
           target="_blank"
           rel="noopener noreferrer"
           class="shrink-0 text-[#a5a1b3] underline decoration-[#4c495a] underline-offset-4 transition-colors hover:text-[#f6f5f8] hover:decoration-[#ad99ff]"
