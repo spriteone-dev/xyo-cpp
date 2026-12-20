@@ -191,3 +191,22 @@ emitWhile での割付（xmm15-12、backedge src が非 block-arg の f64 phi
 
 次の手順: XYO_NATIVE_DUMP で生成コードを見て backedge 周りを確認、
 または割付を 1 個だけに絞って再現するか確かめる。
+
+## 常駐実装の計測結果（2026-12-20、branch devin/phi-residency-impl）
+
+正しさは確保（checksum 3142、cap1/cap4 とも）したが、**pinned
+interleaved A/B で約 15-20% 悪化**（main 中央約135k vs resident 約110k
+ops/ms。同一時間帯の交互測定なのでマシンドリフトの影響はない）。
+
+悪化の候補（未検証）:
+1. warp_yield の due check / cooperative yield が実際には高頻度で
+   call を実行し、そのたびに spill+reload が走っている可能性
+   （loopHasHotCall は yield 系を cold 扱いするが mega cooperative
+   では実質 hot になり得る）
+2. backedge の reload（エイリアス phi は 1 load/phi/反復）は残って
+   おり、コピー除去の利得を相殺している可能性
+3. xmm0 scratch を使う direct/fallback の連鎖が依存を長くしている
+
+次の手順: 生成コードで hot path に spill/reload が何回出るか静的に
+数える（手動 trace）か、warp_yield の呼出し頻度を計測して原因を
+特定する。XYO_NATIVE_NORES=1 / XYO_NATIVE_RESCAP=n で切り分け可能。
