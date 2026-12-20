@@ -1580,7 +1580,9 @@ Value motGlide(const ArgValues& a, BlockUtility& u) {
             t->setXY(sf.endX, sf.endY);
         }
     } else {
-        sf.timer = std::make_unique<Timer>([rt = u.runtime()] { return rt->currentMSecs; });
+        // The frame clock freezes during warp and may advance faster than
+        // real time in turbo mode. Match the stackless JIT's steady clock.
+        sf.timer = std::make_unique<Timer>();
         sf.timer->start();
         sf.duration = num(a, "SECS");
         sf.startX = t->x;
