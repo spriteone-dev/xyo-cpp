@@ -1,0 +1,158 @@
+name: macOS Native JIT Performance Lab
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-native-perf.yml'
+      - 'packages/xyo-cpp/src/jit/native/**'
+      - 'packages/xyo-mir/**'
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Interleaved scratch-bench rounds per configuration"
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-native-perf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SCRATCH_BENCH_REF: 4099437b264c56844ded45c612202815ea025a16
+  ROUNDS: ${{ inputs.rounds || '3' }}
+
+jobs:
+  compare:
+    name: macOS ${{ matrix.arch }} / JIT_BACKEND=native comparison
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - name: Check out candidate source
+        # pull_request の github.sha は base へ PR を仮 merge した commit。
+        # resident phi は環境変数で切り替えられるため、base 側を別ビルド
+        # せず同一バイナリを interleave して測る。コード配置差や base 側
+        # main のプラットフォーム build break を結果に混ぜない。
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: head
+
+      - name: Check out scratch-bench (pinned)
+        uses: actions/checkout@v5
+        with:
+          repository: gradylink/scratch-bench
+          ref: ${{ env.SCRATCH_BENCH_REF }}
+          path: head/packages/xyo-cpp/scratch-bench
+          persist-credentials: false
+
+      - name: Verify preinstalled build dependencies
+        run: |
+          cmake --version
+          ninja --version
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Install scratch-bench dependencies
+        working-directory: head/packages/xyo-cpp/scratch-bench
+        run: |
+          test -d performance/project
+          bun install --frozen-lockfile
+
+      - name: Build candidate (JIT_BACKEND=native)
+        run: |
+          cmake -S head/packages/xyo-cpp -B build/head -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_JIT=ON -DXYO_JIT_BACKEND=native \
+            -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
+            -DXYO_BINARYEN_C_API=OFF
+          cmake --build build/head --target xyo-cli --parallel 2
+
+      - name: Smoke built binaries
+        run: |
+          build/head/xyo run head/packages/xyo-cpp/examples/optimize_demo.sb3 --fps 30 >/dev/null
+          echo "optimize_demo smoke passed"
+          shasum -a 256 build/head/xyo
+          file build/head/xyo
+
+      - name: Validate candidate on the complete suite
+        working-directory: head/packages/xyo-cpp/scratch-bench
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/comparison"
+          XYO_BIN="$GITHUB_WORKSPACE/build/head/xyo" \
+            bun run bench --runtime xyo-cpp --suite performance \
+            --runs 1 --timeout 120 --no-variants --out results/native-full
+          cp results/native-full/performance-xyo-cpp.json \
+            "$GITHUB_WORKSPACE/comparison/head-full.json"
+
+      - name: Measure interleaved scratch-bench rounds
+        working-directory: head/packages/xyo-cpp/scratch-bench
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/comparison"
+          test "$ROUNDS" -ge 1
+          echo "=== warm-up run (discarded) ==="
+          XYO_NATIVE_RESIDENT_PHI=0 XYO_BIN="$GITHUB_WORKSPACE/build/head/xyo" \
+            bun run bench --runtime xyo-cpp --suite performance \
+            --runs 1 --timeout 120 --no-variants --out results/warmup
+          rm -rf results/warmup
+          run_bench() {
+            name="$1"
+            resident="$2"
+            round="$3"
+            out="results/${name}-r${round}"
+            rm -rf "$out"
+            XYO_NATIVE_RESIDENT_PHI="$resident" \
+              XYO_BIN="$GITHUB_WORKSPACE/build/head/xyo" \
+              bun run bench --runtime xyo-cpp --suite performance \
+              --runs 1 --timeout 120 --no-variants --out "$out"
+            cp "$out/performance-xyo-cpp.json" "$GITHUB_WORKSPACE/comparison/${name}-r${round}.json"
+          }
+          for round in $(seq 1 "$ROUNDS"); do
+            if [ $((round % 2)) -eq 1 ]; then
+              order="off on"
+            else
+              order="on off"
+            fi
+            for name in $order; do
+              case "$name" in
+                off) resident=0 ;;
+                on) resident=1 ;;
+              esac
+              echo "=== round ${round}/${ROUNDS}: resident phi ${name} ==="
+              run_bench "$name" "$resident" "$round"
+            done
+          done
+
+      - name: Compare and summarize
+        working-directory: head/packages/xyo-cpp
+        run: |
+          bun tools/scratchbench-rounds.ts \
+            --dir "$GITHUB_WORKSPACE/comparison" \
+            --out-md "$GITHUB_WORKSPACE/comparison/summary.md" \
+            --out-json "$GITHUB_WORKSPACE/comparison/summary.json" \
+            --pairs off:on
+          cat "$GITHUB_WORKSPACE/comparison/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: macos-native-performance-lab-${{ matrix.arch }}
+          path: |
+            comparison/
+            head/packages/xyo-cpp/scratch-bench/results/
+          if-no-files-found: warn

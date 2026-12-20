@@ -207,13 +207,42 @@ void Emitter::emitMaterialize(int rd, uint64_t u) {
         u32(movnW(rd, 0, 0));
         return;
     }
-    // If the high 48 bits are all ones, MOVN of the low halfword gives a
-    // compact encoding for common negative constants; otherwise MOVZ+MK.
+    // MOVZ 起点と MOVN 起点の両方の命令数を数えて短い方を使う。
+    // x64 ホストのヒープ/実行メモリアドレスは上位 halfword が 0 に
+    // なりやすく、負の型タグ/マスクは 0xffff 半語を含むため、常に
+    // low MOVZ + 残り MOVNK とするとどちらかで 1〜2 命令無駄になる。
     const uint16_t h[4] = {uint16_t(u), uint16_t(u >> 16),
                            uint16_t(u >> 32), uint16_t(u >> 48)};
-    u32(movzW(rd, 0, h[0]));
-    for (int i = 1; i < 4; ++i)
-        if (h[i] != 0) u32(movkW(rd, i, h[i]));
+    int zCost = 0;
+    for (int i = 0; i < 4; ++i)
+        if (h[i] != 0) ++zCost;
+    int nCost = 5;
+    int nBase = 0;
+    for (int base = 0; base < 4; ++base) {
+        int cost = 1;
+        for (int j = 0; j < 4; ++j)
+            if (j != base && h[j] != 0xFFFF) ++cost;
+        if (cost < nCost) {
+            nCost = cost;
+            nBase = base;
+        }
+    }
+    if (zCost <= nCost) {
+        bool first = true;
+        for (int i = 0; i < 4; ++i) {
+            if (h[i] == 0) continue;
+            if (first) {
+                u32(movzW(rd, i, h[i]));
+                first = false;
+            } else {
+                u32(movkW(rd, i, h[i]));
+            }
+        }
+        return;
+    }
+    u32(movnW(rd, nBase, static_cast<uint16_t>(~h[nBase])));
+    for (int j = 0; j < 4; ++j)
+        if (j != nBase && h[j] != 0xFFFF) u32(movkW(rd, j, h[j]));
 }
 
 void Emitter::movImm64(Reg dst, int64_t imm) {
@@ -224,16 +253,19 @@ void Emitter::movImm64(Reg dst, int64_t imm) {
         return;
     }
     const uint64_t u = static_cast<uint64_t>(imm);
-    const uint16_t h[4] = {uint16_t(u), uint16_t(u >> 16),
-                           uint16_t(u >> 32), uint16_t(u >> 48)};
-    // Fixed four-instruction sequence so AOT relocation patch logic is
-    // position-independent and uniform.
     lastImm64At_ = code_.size();
     hasImm64_ = true;
-    u32(movzW(rd, 0, h[0]));
-    u32(movkW(rd, 1, h[1]));
-    u32(movkW(rd, 2, h[2]));
-    u32(movkW(rd, 3, h[3]));
+    if (u == 0) {
+        // AOT relocation は movImm64(dst, 0) の直後に記録し、16 byte の
+        // MOVZ+3xMOVK 列を patch する。プレースホルダだけ従来の固定列を
+        // 残し、relocation を伴わない非ゼロ即値は短縮する。
+        u32(movzW(rd, 0, 0));
+        u32(movkW(rd, 1, 0));
+        u32(movkW(rd, 2, 0));
+        u32(movkW(rd, 3, 0));
+        return;
+    }
+    emitMaterialize(rd, u);
 }
 void Emitter::movImm(Reg dst, int64_t imm) {
     const int rd = xr(dst);
@@ -291,6 +323,13 @@ void Emitter::movsxdMR(Reg dst, Reg base, int32_t disp) {
 }
 void Emitter::movMRIdx(Reg dst, Reg base, Reg index, int32_t disp) {
     const int rb = xr(base), ri = xr(index);
+    if (disp == 0 && ri != XP) {
+        // LDR Xt, [Xn, Xm, LSL #3]。全ての呼出しは qword index で
+        // disp=0 なので、アドレス計算の 3 命令を 1 命令へ畳む。
+        u32(0xF8607800u | (uint32_t(ri) << 16) | (uint32_t(rb) << 5) |
+            uint32_t(xr(dst)));
+        return;
+    }
     if (rb == XP) u32(addSubImmW(false, false, S0, XP, 0));
     else u32(movRegW(S0, rb));
     u32(addSubRegW(false, false, S0, S0, ri, 3));
@@ -299,6 +338,12 @@ void Emitter::movMRIdx(Reg dst, Reg base, Reg index, int32_t disp) {
 }
 void Emitter::movRMIdx(Reg base, Reg index, int32_t disp, Reg src) {
     const int rb = xr(base), ri = xr(index);
+    if (disp == 0 && ri != XP) {
+        // STR Xt, [Xn, Xm, LSL #3]
+        u32(0xF8207800u | (uint32_t(ri) << 16) | (uint32_t(rb) << 5) |
+            uint32_t(xr(src)));
+        return;
+    }
     if (rb == XP) u32(addSubImmW(false, false, S0, XP, 0));
     else u32(movRegW(S0, rb));
     u32(addSubRegW(false, false, S0, S0, ri, 3));
@@ -415,9 +460,11 @@ void Emitter::andRR(Reg dst, Reg src) {
     int resultRd = rd;
     if (rs == XP) { u32(addSubImmW(false, false, S1, XP, 0)); rs = S1; }
     if (rd == XP) { u32(addSubImmW(false, false, S0, XP, 0)); rd = S0; resultRd = S0; }
-    u32(logicRegW(0x8A000000u, rd, rd, rs));
+    // ANDS は演算と flags 設定を 1 命令で行う（ORR/EOR には flags 設定
+    // 形式が無いため、そちらは従来どおり TST を伴う）。
+    u32(logicRegW(0xEA000000u, rd, rd, rs));
     if (xr(dst) == XP) u32(addSubImmW(false, false, XP, S0, 0));
-    emitLogicFlags(resultRd);
+    flagStyle_ = FlagStyle::Logic;
 }
 void Emitter::orRR(Reg dst, Reg src) {
     int rd = xr(dst), rs = xr(src);
@@ -561,6 +608,34 @@ void Emitter::xorImm(Reg dst, int32_t imm) {
 void Emitter::cmpImm(Reg dst, int32_t imm) {
     int ra = xr(dst);
     if (ra == XP) { u32(addSubImmW(false, false, S0, XP, 0)); ra = S0; }
+    auto encodablePos = [](int64_t v, unsigned* out, bool* sh) {
+        if (v < 0) return false;
+        if (v <= 0xFFF) {
+            *out = static_cast<unsigned>(v);
+            *sh = false;
+            return true;
+        }
+        if ((v & 0xFFF) == 0 && (v >> 12) <= 0xFFF) {
+            *out = static_cast<unsigned>(v >> 12);
+            *sh = true;
+            return true;
+        }
+        return false;
+    };
+    unsigned amount = 0;
+    bool sh = false;
+    if (encodablePos(imm, &amount, &sh)) {
+        u32(addSubImmW(true, true, 31, ra, amount, sh));
+        flagStyle_ = FlagStyle::Sub;
+        return;
+    }
+    // cmp x,-k は adds(cmn) x,k と同じ modulo-2^64 flags を作る。
+    if (imm != INT32_MIN && encodablePos(-static_cast<int64_t>(imm),
+                                         &amount, &sh)) {
+        u32(addSubImmW(false, true, 31, ra, amount, sh));
+        flagStyle_ = FlagStyle::Sub;
+        return;
+    }
     emitMaterialize(S1, static_cast<uint64_t>(static_cast<int64_t>(imm)));
     u32(addSubRegW(true, true, 31, ra, S1));
     flagStyle_ = FlagStyle::Sub;
@@ -791,11 +866,21 @@ void Emitter::cmovcc(Cond cc, Reg dst, Reg src) {
         u32(movRegW(rd, rs));
 }
 void Emitter::push(Reg r) {
+    if (r != Reg::rsp) {
+        // STR Xt, [sp, #-8]! — sub/mov/str の 3 命令と同じ結果。
+        u32(0xF81F8FE0u | uint32_t(xr(r)));
+        return;
+    }
     u32(addSubImmW(true, false, XP, XP, 8));
     u32(addSubImmW(false, false, S0, XP, 0));
     u32(0xF9000000u | (uint32_t(S0) << 5) | uint32_t(xr(r)));
 }
 void Emitter::pop(Reg r) {
+    if (r != Reg::rsp) {
+        // LDR Xt, [sp], #8
+        u32(0xF84087E0u | uint32_t(xr(r)));
+        return;
+    }
     u32(addSubImmW(false, false, S0, XP, 0));
     u32(0xF9400000u | (uint32_t(S0) << 5) | uint32_t(xr(r)));
     u32(addSubImmW(false, false, XP, XP, 8));

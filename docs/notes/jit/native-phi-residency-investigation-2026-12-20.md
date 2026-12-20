@@ -191,3 +191,70 @@ emitWhile での割付（xmm15-12、backedge src が非 block-arg の f64 phi
 
 次の手順: XYO_NATIVE_DUMP で生成コードを見て backedge 周りを確認、
 または割付を 1 個だけに絞って再現するか確かめる。
+
+## macOS/native 計測に伴う既定無効化（2026-12-20、MACOS-002）
+
+`JIT_BACKEND=native` の scratch-bench 検証では、resident phi 有効時は
+`math_mandel` に加えて `app_raycast` も終了しないことを確認した。
+`app_raycast` は `rc_mx` などが 1 回だけ更新されて停滞し、interpreter の
+checksum 24094 に対し native が進まない。baseline を
+`XYO_MLIR_NOPROMOTE=1` で実行すると全 47 行が checksum 一致で完了する
+ため、少なくとも numeric promotion なしの経路は正しい。一方、promotion
+を残して resident phi だけ無効化した構成でも全 47 行が checksum 一致で
+完了したため、実害は resident phi lowering と promotion が作る f64 phi
+の組合せにある。
+
+Linux x86-64・1 ランの参考値では、正しい baseline
+（`XYO_MLIR_NOPROMOTE=1`）の official score が 171,894、resident phi を
+既定無効化した候補が 198,738（1.156×）で、非 scheduler 47/47 の
+checksum が一致した。候補では `math_mandel` 51.3k→84.5k ops/ms、
+`app_projection` 198→305、`list_replace` 160k→240k。`app_raycast` は
+7.64k→7.24k と単発ではわずかに低下したため、最終採否は GitHub Actions
+macOS x86-64 の interleaved rounds で確認する。
+
+この結果から resident phi は既定無効とし、既存コードは実験用の
+`XYO_NATIVE_RESIDENT_PHI=1` 指定時だけ有効にする。`XYO_NATIVE_RESCAP`
+を使う別ブランチの same-slot reload 修正を当てても raycast の停滞は
+解消しなかったため、既定再有効化にはさらなる修正と checksum/性能の
+両面検証が必要。
+
+## ARM 対応マージ後の再評価（2026-12-20、MACOS-002）
+
+main の AArch64/native lowering 統合（`d93762d`）には phi edge ごとの
+選択的 reload（`xaReloadPhisOnEdge`）が入り、同じ x86-64 環境では
+resident phi 有効のまま scratch-bench performance 47/47 が完了する
+ようになった。したがって上記の「既定無効化が correctness 修正」という
+判断は現行 main にはそのまま適用できない。
+
+同一バイナリで `XYO_NATIVE_RESIDENT_PHI=1`（on）と無効（off）を
+interleaved 3 rounds で比較すると、off は `math_mandel` +68.5%、
+`math_collatz` +39.4% だった一方、loops/variables/applications が広く
+低下し、scheduler を除く compute total は on→off で 0.903×
+（round range 0.835×..1.112×）だった。checksum は非 scheduler 47/47 で
+一致した。現時点では resident phi の全面的な既定無効化は性能回帰なので
+採用しない。macOS arm64/x86_64 で別傾向が出るかだけを CI で確認し、
+採用する場合はアーキテクチャまたはループ形状で限定する。
+
+## GitHub Actions macOS 同一バイナリ計測（2026-12-20、MACOS-002）
+
+`macos-15`（arm64）と `macos-15-intel`（x86_64）で、同一ビルドを
+`XYO_NATIVE_RESIDENT_PHI=0/1` interleaved 3 rounds で実行した。base 側を
+別ビルドしない方式なので、コード配置差と main 側の macOS build break は
+結果に混入しない。
+
+結果は両アーキテクチャで Linux x86-64 の事前計測と逆だった。resident on
+では `sched_threads` が全 round で 404 ops / checksum 101 に停滞し、
+resident off では数百万 ops まで進行した。非 scheduler の checksum は
+47/47 で一致したが、scheduler workload の停滞が再現する以上、現行の
+resident phi lowering は実用上 broken と判断する。
+
+性能も resident off 側が悪くない。compute total（scheduler 除外）の
+on→off 換算は macOS arm64 で約 1.019×、macOS x86_64 で約 1.081×だった。
+`math_mandel`/`math_collatz` は on 側が速い一方、loops/strings/raycast
+などの退行が大きく、少なくとも全面有効化の利益はない。
+
+したがって既定無効（`XYO_NATIVE_RESIDENT_PHI=1` の場合のみ有効）を
+採用する。これは性能チューニングというより、macOS で再現した scheduler
+停滞の回避と、compute total が少なくとも悪化しないことの確認に基づく。
+再有効化する場合は sched_threads の停滞修正が先決で、その後にループ形状
+限定の選択的常駐を検討する。

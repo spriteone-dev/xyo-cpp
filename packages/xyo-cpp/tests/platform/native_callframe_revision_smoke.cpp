@@ -9,6 +9,7 @@
 #include "../../src/core/sstr.hpp"
 
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <utility>
 
@@ -636,7 +637,11 @@ static void verifyRootCountedRepeat() {
 // are not portable resume points, even when each individual PC exists.
 static void verifyLoopTopology() {
     // Enable opt-in loop diagnostic capture for fresh sessions in this test.
+#ifdef _WIN32
+    assert(_putenv("XYO_JIT_CALLFRAME_LOOP_SSA_DIAGNOSTIC=1") == 0);
+#else
     assert(setenv("XYO_JIT_CALLFRAME_LOOP_SSA_DIAGNOSTIC", "1", 1) == 0);
+#endif
     Blocks blocks(nullptr);
     add(blocks, "hat-loops", "event_whenflagclicked", "invoke-loops");
     add(blocks, "invoke-loops", "procedures_call");
