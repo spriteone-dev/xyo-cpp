@@ -57,6 +57,16 @@ extern "C" double xyo_wasm_mod(double lhs, double rhs) {
 extern "C" double xyo_wasm_mathop(int32_t op, double value) {
     return xyo_mathop(nullptr, op, value);
 }
+extern "C" XYO_JIT_HELPER_ABI const double* xyo_math_ln_table_data();
+extern "C" XYO_JIT_HELPER_ABI const double* xyo_math_exp_table_data();
+extern "C" XYO_JIT_HELPER_ABI const double* xyo_math_pow10_table_data();
+extern "C" uint32_t xyo_wasm_math_table(int32_t op) {
+    const double* table = nullptr;
+    if (op == 10) table = xyo_math_ln_table_data();
+    else if (op == 12) table = xyo_math_exp_table_data();
+    else if (op == 13) table = xyo_math_pow10_table_data();
+    return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(table));
+}
 extern "C" XYO_JIT_HELPER_ABI int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);extern "C" int32_t xyo_wasm_letter_eq(uint64_t letter, uint64_t str,
                                       int32_t ch) {
     return xyo_letter_eq(letter, str, ch);
