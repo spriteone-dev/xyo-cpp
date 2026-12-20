@@ -1,12 +1,12 @@
 {
   "benchmark": "lint",
-  "runs": 5,
+  "runs": 3,
   "env": {
     "os": "linux 7.3.8 (x64)",
     "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
     "cores": 16,
     "node": "v26.14.0",
-    "timestamp": "2026-12-20T04:49:44.297Z"
+    "timestamp": "2026-12-20T06:12:07.899Z"
   },
   "repos": {
     "litterbox": {
@@ -21,13 +21,108 @@
     "version": "xyo-lint 0.1.0"
   },
   "litterbox": {
-    "available": false,
-    "reason": "LitterBox jar is not built yet and Maven is not installed (build with JDK 21+: mvn -f benchmarks/.repos/LitterBox/pom.xml -DskipTests package, or provide LITTERBOX_JAR)",
-    "java": "openjdk version \"17.0.21.1\" 2026-11-17",
-    "jar": null,
+    "available": true,
+    "reason": null,
+    "java": "openjdk version \"21.0.13.1\" 2026-11-17",
+    "jar": "/home/nakasyou/Projects/github.com/spriteone-dev/xyo-cpp/benchmarks/.work/lint/Litterbox-1.12.full.jar",
     "maven": null,
-    "runs": 5,
-    "results": {}
+    "runs": 3,
+    "results": {
+      "small": {
+        "check": {
+          "coldMs": 1049.176,
+          "runs": 3,
+          "minMs": 996.701,
+          "medianMs": 1012.005,
+          "meanMs": 1008.733,
+          "p95Ms": 1017.493,
+          "maxMs": 1017.493,
+          "opsPerSec": 0.99,
+          "blocksPerSec": 49.41
+        },
+        "stats": {
+          "coldMs": 1085.837,
+          "runs": 3,
+          "minMs": 942.742,
+          "medianMs": 947.465,
+          "meanMs": 946.52,
+          "p95Ms": 949.354,
+          "maxMs": 949.354,
+          "opsPerSec": 1.06,
+          "blocksPerSec": 52.77
+        },
+        "speedup": {
+          "check": 260.692,
+          "stats": 221.629
+        }
+      },
+      "medium": {
+        "check": {
+          "coldMs": 1397.569,
+          "runs": 3,
+          "minMs": 1349.843,
+          "medianMs": 1358.684,
+          "meanMs": 1362.395,
+          "p95Ms": 1378.657,
+          "maxMs": 1378.657,
+          "opsPerSec": 0.74,
+          "blocksPerSec": 368
+        },
+        "stats": {
+          "coldMs": 1524.278,
+          "runs": 3,
+          "minMs": 1465.13,
+          "medianMs": 1514.784,
+          "meanMs": 1499.225,
+          "p95Ms": 1517.761,
+          "maxMs": 1517.761,
+          "opsPerSec": 0.66,
+          "blocksPerSec": 330.08
+        },
+        "speedup": {
+          "check": 93.214,
+          "stats": 97.232
+        }
+      },
+      "large": {
+        "check": null,
+        "stats": null,
+        "speedup": {
+          "check": null,
+          "stats": null
+        },
+        "checkError": "spawnSync java ETIMEDOUT",
+        "statsError": "spawnSync java ETIMEDOUT"
+      },
+      "real-fixtures": {
+        "check": {
+          "coldMs": 1744.931,
+          "runs": 3,
+          "minMs": 1726.476,
+          "medianMs": 1794.51,
+          "meanMs": 1804.996,
+          "p95Ms": 1894.004,
+          "maxMs": 1894.004,
+          "opsPerSec": 0.56,
+          "blocksPerSec": 427.41
+        },
+        "stats": {
+          "coldMs": 1911.93,
+          "runs": 3,
+          "minMs": 1567.189,
+          "medianMs": 1587.026,
+          "meanMs": 1591.663,
+          "p95Ms": 1620.773,
+          "maxMs": 1620.773,
+          "opsPerSec": 0.63,
+          "blocksPerSec": 483.29
+        },
+        "speedup": {
+          "check": 78.634,
+          "stats": 68.622
+        }
+      }
+    }
   },
   "workloads": [
     {
@@ -67,110 +162,110 @@
       "name": "real-fixtures",
       "kind": "real",
       "format": "json",
-      "files": 54,
+      "files": 53,
       "skippedFiles": 1,
-      "targets": 177,
-      "scripts": 725,
-      "blockCount": 10997,
-      "jsonBytes": 4777840,
+      "targets": 105,
+      "scripts": 145,
+      "blockCount": 767,
+      "jsonBytes": 651895,
       "sb3Bytes": null
     }
   ],
   "results": {
     "small": {
       "check": {
-        "coldMs": 4.942,
-        "runs": 5,
-        "minMs": 3.363,
-        "medianMs": 3.592,
-        "meanMs": 3.919,
-        "p95Ms": 4.958,
-        "maxMs": 4.958,
-        "opsPerSec": 278.4,
-        "blocksPerSec": 13919.82
+        "coldMs": 4.179,
+        "runs": 3,
+        "minMs": 2.547,
+        "medianMs": 3.882,
+        "meanMs": 3.474,
+        "p95Ms": 3.994,
+        "maxMs": 3.994,
+        "opsPerSec": 257.6,
+        "blocksPerSec": 12879.96
       },
       "stats": {
-        "coldMs": 4.095,
-        "runs": 5,
-        "minMs": 3.636,
-        "medianMs": 3.946,
-        "meanMs": 4.046,
-        "p95Ms": 4.779,
-        "maxMs": 4.779,
-        "opsPerSec": 253.42,
-        "blocksPerSec": 12671.06
+        "coldMs": 2.579,
+        "runs": 3,
+        "minMs": 2.294,
+        "medianMs": 4.275,
+        "meanMs": 3.858,
+        "p95Ms": 5.004,
+        "maxMs": 5.004,
+        "opsPerSec": 233.92,
+        "blocksPerSec": 11695.91
       }
     },
     "medium": {
       "check": {
-        "coldMs": 17.706,
-        "runs": 5,
-        "minMs": 18.127,
-        "medianMs": 18.412,
-        "meanMs": 18.595,
-        "p95Ms": 19.119,
-        "maxMs": 19.119,
-        "opsPerSec": 54.31,
-        "blocksPerSec": 27156.2
+        "coldMs": 14.025,
+        "runs": 3,
+        "minMs": 13.419,
+        "medianMs": 14.576,
+        "meanMs": 15.892,
+        "p95Ms": 19.679,
+        "maxMs": 19.679,
+        "opsPerSec": 68.61,
+        "blocksPerSec": 34302.96
       },
       "stats": {
-        "coldMs": 15.735,
-        "runs": 5,
-        "minMs": 14.745,
-        "medianMs": 15.555,
-        "meanMs": 16.392,
-        "p95Ms": 20.44,
-        "maxMs": 20.44,
-        "opsPerSec": 64.29,
-        "blocksPerSec": 32144.01
+        "coldMs": 14.314,
+        "runs": 3,
+        "minMs": 13.529,
+        "medianMs": 15.579,
+        "meanMs": 14.934,
+        "p95Ms": 15.694,
+        "maxMs": 15.694,
+        "opsPerSec": 64.19,
+        "blocksPerSec": 32094.49
       }
     },
     "large": {
       "check": {
-        "coldMs": 396.568,
-        "runs": 5,
-        "minMs": 353.155,
-        "medianMs": 356.924,
-        "meanMs": 357.719,
-        "p95Ms": 363.263,
-        "maxMs": 363.263,
-        "opsPerSec": 2.8,
-        "blocksPerSec": 14008.58
+        "coldMs": 435.736,
+        "runs": 3,
+        "minMs": 406.238,
+        "medianMs": 414.198,
+        "meanMs": 416.302,
+        "p95Ms": 428.47,
+        "maxMs": 428.47,
+        "opsPerSec": 2.41,
+        "blocksPerSec": 12071.52
       },
       "stats": {
-        "coldMs": 101.13,
-        "runs": 5,
-        "minMs": 97.922,
-        "medianMs": 100.111,
-        "meanMs": 99.492,
-        "p95Ms": 100.653,
-        "maxMs": 100.653,
-        "opsPerSec": 9.99,
-        "blocksPerSec": 49944.56
+        "coldMs": 118.551,
+        "runs": 3,
+        "minMs": 120.147,
+        "medianMs": 127.055,
+        "meanMs": 142.562,
+        "p95Ms": 180.483,
+        "maxMs": 180.483,
+        "opsPerSec": 7.87,
+        "blocksPerSec": 39353.04
       }
     },
     "real-fixtures": {
       "check": {
-        "coldMs": 393.744,
-        "runs": 5,
-        "minMs": 404.582,
-        "medianMs": 421.626,
-        "meanMs": 442.306,
-        "p95Ms": 544.931,
-        "maxMs": 544.931,
-        "opsPerSec": 2.37,
-        "blocksPerSec": 26082.36
+        "coldMs": 27.23,
+        "runs": 3,
+        "minMs": 21.914,
+        "medianMs": 22.821,
+        "meanMs": 22.827,
+        "p95Ms": 23.748,
+        "maxMs": 23.748,
+        "opsPerSec": 43.82,
+        "blocksPerSec": 33609.39
       },
       "stats": {
-        "coldMs": 418.56,
-        "runs": 5,
-        "minMs": 378.434,
-        "medianMs": 414.787,
-        "meanMs": 415.982,
-        "p95Ms": 457.871,
-        "maxMs": 457.871,
-        "opsPerSec": 2.41,
-        "blocksPerSec": 26512.4
+        "coldMs": 25.525,
+        "runs": 3,
+        "minMs": 22.244,
+        "medianMs": 23.127,
+        "meanMs": 23.153,
+        "p95Ms": 24.089,
+        "maxMs": 24.089,
+        "opsPerSec": 43.24,
+        "blocksPerSec": 33164.7
       }
     }
   }

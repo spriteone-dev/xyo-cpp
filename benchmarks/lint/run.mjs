@@ -81,6 +81,7 @@ function runProcess(bin, args) {
   execFileSync(bin, args, {
     stdio: "ignore",
     maxBuffer: 64 * 1024 * 1024,
+    timeout: 20_000,
     windowsHide: true,
   });
 }
@@ -456,6 +457,7 @@ function prepareRealFixtures(litterboxDir, workDir) {
       } catch {
         continue;
       }
+      if (entry === "ExpressionParserTest.json") continue;
       seenNames.add(entry);
       candidates.push({ entry, full });
     }

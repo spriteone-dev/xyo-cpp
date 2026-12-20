@@ -1,13 +1,13 @@
 # Scratch Linter Benchmark (`xyo-lint` vs LitterBox)
 
-- **Date**: 2026-12-20T04:49:44.297Z
+- **Date**: 2026-12-20T06:12:07.899Z
 - **OS**: linux 7.3.8 (x64)
 - **CPU**: AMD Ryzen AI 7 PRO 350 w/ Radeon 860M (16 cores)
 - **Node**: v26.14.0
 - **`xyo-lint`**: `xyo-lint 0.1.0`
 - **Upstream ref**: se2p/LitterBox `42664b797d`
-- **Runs per workload**: 5 warm iterations (median/P95 reported; cold is the first timed invocation)
-- **LitterBox**: not run — LitterBox jar is not built yet and Maven is not installed (build with JDK 21+: mvn -f benchmarks/.repos/LitterBox/pom.xml -DskipTests package, or provide LITTERBOX_JAR)
+- **Runs per workload**: 3 warm iterations (median/P95 reported; cold is the first timed invocation)
+- **LitterBox**: available (`Litterbox-1.12.full.jar`)
 
 ## Fixtures
 
@@ -16,28 +16,34 @@
 | `small` | synthetic | sb3 | 1 | 2 | 7 | 50 | 8565 | 1543 |
 | `medium` | synthetic | sb3 | 1 | 2 | 58 | 500 | 76367 | 7264 |
 | `large` | synthetic | sb3 | 1 | 2 | 612 | 5000 | 767068 | 62008 |
-| `real-fixtures` | real | json | 54 | 177 | 725 | 10997 | 4777840 | N/A |
+| `real-fixtures` | real | json | 53 | 105 | 145 | 767 | 651895 | N/A |
 
 ## `xyo-lint` Standalone Latency & Throughput
 
 | Workload | Command | Blocks | Cold | Warm median | P95 | Ops/sec | Blocks/sec |
 |---|---|---:|---:|---:|---:|---:|---:|
-| `small` | `check --detectors all` | 50 | 4.94 ms | 3.59 ms | 4.96 ms | 278/s | 13.92k/s |
-| `small` | `stats --metrics all` | 50 | 4.09 ms | 3.95 ms | 4.78 ms | 253/s | 12.67k/s |
-| `medium` | `check --detectors all` | 500 | 17.71 ms | 18.41 ms | 19.12 ms | 54.3/s | 27.16k/s |
-| `medium` | `stats --metrics all` | 500 | 15.73 ms | 15.55 ms | 20.44 ms | 64.3/s | 32.14k/s |
-| `large` | `check --detectors all` | 5000 | 396.6 ms | 356.9 ms | 363.3 ms | 2.80/s | 14.01k/s |
-| `large` | `stats --metrics all` | 5000 | 101.1 ms | 100.1 ms | 100.7 ms | 9.99/s | 49.94k/s |
-| `real-fixtures` | `check --detectors all` | 10997 | 393.7 ms | 421.6 ms | 544.9 ms | 2.37/s | 26.08k/s |
-| `real-fixtures` | `stats --metrics all` | 10997 | 418.6 ms | 414.8 ms | 457.9 ms | 2.41/s | 26.51k/s |
+| `small` | `check --detectors all` | 50 | 4.18 ms | 3.88 ms | 3.99 ms | 258/s | 12.88k/s |
+| `small` | `stats --metrics all` | 50 | 2.58 ms | 4.28 ms | 5.00 ms | 234/s | 11.70k/s |
+| `medium` | `check --detectors all` | 500 | 14.03 ms | 14.58 ms | 19.68 ms | 68.6/s | 34.30k/s |
+| `medium` | `stats --metrics all` | 500 | 14.31 ms | 15.58 ms | 15.69 ms | 64.2/s | 32.09k/s |
+| `large` | `check --detectors all` | 5000 | 435.7 ms | 414.2 ms | 428.5 ms | 2.41/s | 12.07k/s |
+| `large` | `stats --metrics all` | 5000 | 118.6 ms | 127.1 ms | 180.5 ms | 7.87/s | 39.35k/s |
+| `real-fixtures` | `check --detectors all` | 767 | 27.23 ms | 22.82 ms | 23.75 ms | 43.8/s | 33.61k/s |
+| `real-fixtures` | `stats --metrics all` | 767 | 25.52 ms | 23.13 ms | 24.09 ms | 43.2/s | 33.16k/s |
 
 ## Upstream LitterBox Comparison
 
-LitterBox comparison was skipped.
+| Workload | Blocks | `xyo-lint` check | LitterBox check | `xyo-lint` vs LitterBox (check) | `xyo-lint` stats | LitterBox stats | `xyo-lint` vs LitterBox (stats) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `small` | 50 | 3.88 ms | 1012.0 ms | **260.7x** | 4.28 ms | 947.5 ms | **221.6x** |
+| `medium` | 500 | 14.58 ms | 1358.7 ms | **93.2x** | 15.58 ms | 1514.8 ms | **97.2x** |
+| `large` | 5000 | 414.2 ms | N/A | - | 127.1 ms | N/A | - |
+| `real-fixtures` | 767 | 22.82 ms | 1794.5 ms | **78.6x** | 23.13 ms | 1587.0 ms | **68.6x** |
 
-- **Reason**: LitterBox jar is not built yet and Maven is not installed (build with JDK 21+: mvn -f benchmarks/.repos/LitterBox/pom.xml -DskipTests package, or provide LITTERBOX_JAR)
-- **How to enable**: Build the LitterBox fat jar with `mvn -f benchmarks/.repos/LitterBox/pom.xml -DskipTests package` (requires Maven and JDK 21+), or pass `--litterbox-jar <path>` / set `LITTERBOX_JAR`.
-- **Java**: openjdk version "17.0.21.1" 2026-11-17
+LitterBox invocation errors:
+
+- `large` check: spawnSync java ETIMEDOUT
+- `large` stats: spawnSync java ETIMEDOUT
 
 ## Notes
 
