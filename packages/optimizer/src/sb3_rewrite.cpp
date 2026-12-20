@@ -1,6 +1,7 @@
 // xyo-optimizer: sb3 の機械的な書き換え（意味を変えない範囲）。
 #include "xyo_optimizer/sb3_rewrite.hpp"
 #include "xyo_optimizer/sb3_minify.hpp"
+#include "xyo_mir/int128_compat.hpp"
 
 #include <cstdint>
 #include <cstdio>

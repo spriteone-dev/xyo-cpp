@@ -155,9 +155,67 @@ struct Parser {
         }
     }
 
+    // Exact element count of the array whose first element follows `q`,
+    // scanning to the matching ']' without decoding values. Used to reserve
+    // the vector up front: for a large numeric array (e.g. a project list
+    // with millions of items), geometric growth transiently doubles the
+    // allocation and dominates peak RSS. Returns 0 on malformed input (the
+    // real parser will report the error) or an empty array.
+    static size_t countArrayElements(const char* q, const char* end) {
+        size_t count = 0;
+        int depth = 0;
+        bool inString = false;
+        bool hasElement = false;
+        for (; q < end; ++q) {
+            const char c = *q;
+            if (inString) {
+                if (c == '\\') {
+                    if (q + 1 >= end) return 0;
+                    ++q;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            switch (c) {
+            case '"':
+                if (depth == 0) hasElement = true;
+                inString = true;
+                break;
+            case '[':
+            case '{':
+                if (depth == 0) hasElement = true;
+                ++depth;
+                break;
+            case ']':
+            case '}':
+                if (depth == 0) {
+                    if (c != ']') return 0;
+                    return hasElement ? count + 1 : 0;
+                }
+                --depth;
+                break;
+            case ',':
+                if (depth == 0) ++count;
+                break;
+            case ' ':
+            case '\t':
+            case '\r':
+            case '\n':
+                break;
+            default:
+                if (depth == 0) hasElement = true;
+                break;
+            }
+        }
+        return 0;
+    }
+
     JsonValue array() {
         ++p;
         JsonArray a;
+        const size_t reserved = countArrayElements(p, end);
+        if (reserved) a.reserve(reserved);
         ws();
         if (p < end && *p == ']') { ++p; return JsonValue(std::move(a)); }
         for (;;) {

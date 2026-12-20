@@ -1276,7 +1276,7 @@ bool hoistBarrier(const std::string& n) {
         "xyo.list.ptr", "xyo.list.item", "xyo.list.itemnum",
         "xyo.list.length", "xyo.list.contains", "xyo.list.contents",
         "xyo.list.add", "xyo.list.replace", "xyo.list.insert",
-        "xyo.list.delete", "xyo.list.deleteall",
+        "xyo.list.delete", "xyo.list.deleteall", "xyo.list.fill",
         // 昇格/融合で作られる変種（.num は f64 読み、.i は i32 索引）。
         "xyo.list.item.i", "xyo.list.item.num", "xyo.list.item.num.i",
         "xyo.list.replace.i",
@@ -1287,7 +1287,8 @@ bool hoistBarrier(const std::string& n) {
 bool listMutator(const std::string& n) {
     return n == "xyo.list.add" || n == "xyo.list.replace" ||
            n == "xyo.list.insert" || n == "xyo.list.delete" ||
-           n == "xyo.list.deleteall" || n == "xyo.list.replace.i";
+           n == "xyo.list.deleteall" || n == "xyo.list.replace.i" ||
+           n == "xyo.list.fill";
 }
 /// 構造を変えるミューテータ（伸縮・再配置し得る）。replace は値だけを
 /// 書き換え、SList*・len・items は不変なのでヘッダ共有できる。
@@ -1799,6 +1800,16 @@ LValue* Lowerer::numberShadow(const Value& v) {
             return d;
         }
     }
+    // days2000 は常に素の有限 double の bits を返すので bitcast だけで
+    // よい（タグ検査・NaN 正規化なし）。
+    if (v.op && v.op->name == "xyo.days2000") {
+        LValue* bits = value(v);
+        if (bits && bits->getType() == i64()) {
+            LValue* d = b.CreateBitCast(bits, f64());
+            numShadow_[key] = NumShadowEntry{d, b.GetInsertBlock()};
+            return d;
+        }
+    }
     // Static numeric-list inference is only a hint for choosing the
     // item.num lowering. It is not proof of the runtime element type:
     // hosts, monitors, editor code and uncompiled/interpreter actors may
@@ -1840,7 +1851,8 @@ LValue* Lowerer::numberShadow(const Value& v) {
         bool clean = false;
         if (v.op) {
             const std::string& pn = v.op->name;
-            clean = pn == "xyo.to_num" || pn == "xyo.const.f64";
+            clean = pn == "xyo.to_num" || pn == "xyo.const.f64" ||
+                    pn == "xyo.days2000.f64";
         }
         // 非 NaN が証明できた値（書き込み側で正規化済みのループ運搬値など）
         // は再検査しない。ループキャリーに vcmpord+blend(5cy) が乗ると
@@ -5774,11 +5786,12 @@ void Lowerer::emitOp(Op& op) {
     }
     if (n == "xyo.list.delete" ||
         n == "xyo.list.deleteall" || n == "xyo.list.insert" ||
-        n == "xyo.list.replace") {
+        n == "xyo.list.replace" || n == "xyo.list.fill") {
         const char* sym = n == "xyo.list.add" ? "xyo_list_add"
                         : n == "xyo.list.delete" ? "xyo_list_delete"
                         : n == "xyo.list.deleteall" ? "xyo_list_deleteall"
                         : n == "xyo.list.insert" ? "xyo_list_insert"
+                        : n == "xyo.list.fill" ? "xyo_list_fill"
                                                  : "xyo_list_replace";
         std::vector<LValue*> args{ctx, value(op.operands[0])};
         std::vector<llvm::Type*> sig{ptr(), ptr()};
@@ -6009,14 +6022,68 @@ void Lowerer::emitOp(Op& op) {
         b.SetInsertPoint(doneBB);
         return;
     }
-    if (n == "xyo.days2000" || n == "xyo.timer") {
-        const char* sym = n == "xyo.timer" ? "xyo_timer"
-                                           : "xyo_sns_dayssince2000_f64";
-        LValue* d = b.CreateCall(callee(sym, {ptr()}, f64()), {ctx});
+    if (n == "xyo.days2000" || n == "xyo.days2000.f64") {
+        const bool wantF64 = n == "xyo.days2000.f64";
+        // 共有サンプル（watchdog が 1ms 毎に更新する NaN-box 済み days
+        // bits）があれば 1 ロードで返す。無ければ同期ヘルパ（TSC ゲート）。
+        llvm::Value* daysField = b.CreateConstGEP1_32(
+            i8(), ctx, uint32_t(offsetof(JitCtx, sampledUnixDaysBits)));
+        llvm::Value* daysPtr = b.CreateLoad(ptr(), daysField);
+        BasicBlock* sampled = BasicBlock::Create(lc, "days.sampled", fn);
+        BasicBlock* fallback = BasicBlock::Create(lc, "days.fallback", fn);
+        BasicBlock* merge = BasicBlock::Create(lc, "days.merge", fn);
+        b.CreateCondBr(
+            b.CreateICmpNE(daysPtr,
+                           llvm::ConstantPointerNull::get(ptr())),
+            sampled, fallback, llvm::MDNode::get(lc, {
+                llvm::MDString::get(lc, "branch_weights"),
+                llvm::ConstantAsMetadata::get(
+                    llvm::ConstantInt::get(i64(), 1000)),
+                llvm::ConstantAsMetadata::get(
+                    llvm::ConstantInt::get(i64(), 1))}));
+        b.SetInsertPoint(sampled);
+        auto* cachedBits = b.CreateLoad(i64(), daysPtr);
+        cachedBits->setAtomic(llvm::AtomicOrdering::Monotonic);
+        llvm::Value* sampledV =
+            wantF64 ? static_cast<llvm::Value*>(b.CreateBitCast(cachedBits, f64()))
+                    : static_cast<llvm::Value*>(cachedBits);
+        b.CreateBr(merge);
+        b.SetInsertPoint(fallback);
+        LValue* d = b.CreateCall(
+            callee("xyo_sns_dayssince2000_f64", {ptr()}, f64()), {ctx});
+        llvm::Value* fallbackV =
+            wantF64 ? static_cast<llvm::Value*>(d)
+                    : static_cast<llvm::Value*>(b.CreateCall(
+                          callee("xyo_num", {f64()}, i64()), {d}));
+        b.CreateBr(merge);
+        b.SetInsertPoint(merge);
+        auto* result = b.CreatePHI(wantF64 ? f64() : i64(), 2);
+        result->addIncoming(sampledV, sampled);
+        result->addIncoming(fallbackV, fallback);
+        vals[k0] = result;
+        return;
+    }
+    if (n == "xyo.timer") {
+        LValue* d = b.CreateCall(callee("xyo_timer", {ptr()}, f64()), {ctx});
         vals[k0] = b.CreateCall(callee("xyo_num", {f64()}, i64()), {d});
         return;
     }
     if (n == "xyo.empty_repeat") {
+        // 昇格ループ内の空 repeat（pass が整数定数回数を trips 属性へ
+        // 焼き込み済み）: yield しない純カウンタ加算。
+        if (const Attr* ta = op.attr("trips")) {
+            if (ta->isInt()) {
+                if (ta->i > 0) {
+                    llvm::Value* ycField = b.CreateConstGEP1_32(
+                        i8(), ctx, uint32_t(offsetof(JitCtx, yieldCheckN)));
+                    LValue* cur = b.CreateLoad(i64(), ycField);
+                    LValue* next = b.CreateAdd(
+                        cur, llvm::ConstantInt::get(i64(), ta->i));
+                    b.CreateStore(next, ycField);
+                }
+                return;
+            }
+        }
         mayYield = true;
         b.CreateCall(callee("xyo_empty_repeat_warp", {ptr(), f64()},
                             b.getVoidTy()),

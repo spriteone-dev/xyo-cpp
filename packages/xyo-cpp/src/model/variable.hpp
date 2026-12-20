@@ -86,6 +86,9 @@ struct Variable {
 struct Costume {
     std::string assetId;
     std::u16string name;
+    // Cached GC string for `costume name`. Loaded costumes create it once
+    // (shared by clones); Runtime::markRoots marks it. 0 = not cached yet.
+    uint64_t nameBits = 0;
     std::string dataFormat;   // "png"/"svg"
     std::string md5;          // md5ext
     double bitmapResolution = 1;

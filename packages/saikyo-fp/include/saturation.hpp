@@ -25,7 +25,7 @@ inline Slice slice(const Arena& a,A::Request r){
         if(auto it=ids.find(i);it!=ids.end())return it->second;
         auto n=a.nodes.at(i);Id j;
         if(n.op==Op::var)j=s.arena.v(n.a);
-        else if(n.op==Op::constant)j=s.arena.c(n.c);
+        else if(n.op==Op::constant)j=s.arena.cb(n.bits);
         else {auto l=self(self,n.a),h=self(self,n.b);j=s.arena.make(n.op,l,h);}
         ids.emplace(i,j);return j;
     };
@@ -45,9 +45,9 @@ public:
     Id find(Id i){while(parent[i]!=i){parent[i]=parent[parent[i]];i=parent[i];}return i;}
     bool merge(Id a,Id b){a=find(a);b=find(b);if(a==b)return false;if(rank[a]<rank[b])std::swap(a,b);parent[b]=a;if(rank[a]==rank[b])++rank[a];return true;}
     unsigned rebuild(const Arena& a){grow(a.nodes.size());unsigned total=0;bool change;
-        do {change=false;std::map<std::tuple<Op,Id,Id,int64_t>,Id> seen;
+        do {change=false;std::map<std::tuple<Op,Id,Id,U>,Id> seen;
             for(Id i=0;i<a.nodes.size();++i){auto n=a.nodes[i];if(!a.leaf(i)){n.a=find(n.a);n.b=find(n.b);if((n.op==Op::add||n.op==Op::mul)&&n.a>n.b)std::swap(n.a,n.b);}
-                auto [it,fresh]=seen.emplace(std::tuple{n.op,n.a,n.b,n.c},i);
+                auto [it,fresh]=seen.emplace(std::tuple{n.op,n.a,n.b,n.bits},i);
                 if(!fresh&&merge(i,it->second)){++total;change=true;}}
         }while(change);return total;
     }
@@ -66,7 +66,7 @@ inline std::optional<Id> synthesize(Arena& a,const Poly& p,unsigned depth=0){
     Id x=a.v(chosen),result=0;unsigned prev=0;bool first=true;
     for(auto& [e,c]:coefficients){auto v=synthesize(a,c,depth+1);if(!v)return {};if(first){result=*v;first=false;}else{if(prev>e)result=a.mul(result,power(a,x,prev-e));result=a.add(result,*v);}prev=e;}
     if(!prev)return result;
-    Id factor=power(a,x,prev);auto n=a.nodes[result];return n.op==Op::constant&&n.c==1?factor:a.mul(result,factor);
+    Id factor=power(a,x,prev);auto n=a.nodes[result];return n.op==Op::constant&&n.bits==ieee::from_int(1)?factor:a.mul(result,factor);
 }
 // Detect a univariate perfect square from coefficients, not syntax.
 inline std::optional<Id> square_candidate(Arena& a,const Poly& p){
@@ -83,7 +83,7 @@ inline std::optional<Id> square_candidate(Arena& a,const Poly& p){
 inline unsigned algebraic_target(const Poly& p){unsigned degree=0,mask=0;for(auto [m,k]:p){unsigned d=0;for(unsigned i=0;i<vars;++i){d+=m[i];if(m[i])mask|=1u<<i;}degree=std::max(degree,d);}return std::max(degree?unsigned(std::bit_width(degree-1)):0u,mask?unsigned(std::popcount(mask)-1):0u);}
 inline void extend_polynomials(const Arena& a,std::vector<std::optional<Poly>>& ps){
     ps.reserve(a.nodes.size());
-    for(size_t i=ps.size();i<a.nodes.size();++i) {auto n=a.nodes[i];if(n.op==Op::var){Monomial m{};m[n.a]=1;ps.emplace_back(Poly{{m,1}});}else if(n.op==Op::constant){Poly p;if(n.c)p[{}]=n.c;ps.emplace_back(std::move(p));}else if(ps[n.a]&&ps[n.b])ps.push_back(combine(n.op,*ps[n.a],*ps[n.b]));else ps.emplace_back();}
+    for(size_t i=ps.size();i<a.nodes.size();++i) {auto n=a.nodes[i];if(n.op==Op::var){Monomial m{};m[n.a]=1;ps.emplace_back(Poly{{m,1}});}else if(n.op==Op::constant){auto iv=ieee::integer_value(n.bits);if(iv){Poly p;if(*iv)p[{}]=*iv;ps.emplace_back(std::move(p));}else ps.emplace_back();}else if(ps[n.a]&&ps[n.b])ps.push_back(combine(n.op,*ps[n.a],*ps[n.b]));else ps.emplace_back();}
 }
 struct Result {Id original=0,replacement=0;unsigned before=0,after=0;A::Certificate certificate;Statistics stats;std::vector<Id> speculative;};
 class Session {

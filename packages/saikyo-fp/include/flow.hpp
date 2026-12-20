@@ -52,7 +52,7 @@ inline unsigned deps(const Arena& a,Id id){std::vector<unsigned> m(id+1);for(Id 
 struct Split { unsigned var; int64_t mid; };
 inline std::optional<Split> widest(const Domain& d,unsigned mask=15){I width=0;std::optional<Split> s;for(unsigned j=0;j<vars;++j){I w=I(d[j].hi)-d[j].lo;if((mask&(1u<<j))&&w>width){width=w;s=Split{j,int64_t(I(d[j].lo)+w/2)};}}return s;}
 // Split immediately at a variable/constant comparison boundary, not at arbitrary midpoints.
-inline std::optional<Split> threshold(const Arena& a,Id l,Id r,const Domain& d){auto x=a.nodes[l],y=a.nodes[r];if(y.op==Op::var&&x.op==Op::constant)std::swap(x,y);if(x.op!=Op::var||y.op!=Op::constant)return {};auto g=d[x.a];U c=ieee::from_int(y.c);for(bool strict:{false,true}){I lo=g.lo,hi=I(g.hi)+1;while(lo<hi){I m=lo+(hi-lo)/2;int k=cmp(ieee::from_int(int64_t(m),g.q),c);if(strict?k>0:k>=0)hi=m;else lo=m+1;}if(lo>g.lo&&lo<=g.hi)return Split{x.a,int64_t(lo-1)};}return {};}
+inline std::optional<Split> threshold(const Arena& a,Id l,Id r,const Domain& d){auto x=a.nodes[l],y=a.nodes[r];if(y.op==Op::var&&x.op==Op::constant)std::swap(x,y);if(x.op!=Op::var||y.op!=Op::constant)return {};auto g=d[x.a];U c=y.bits;for(bool strict:{false,true}){I lo=g.lo,hi=I(g.hi)+1;while(lo<hi){I m=lo+(hi-lo)/2;int k=cmp(ieee::from_int(int64_t(m),g.q),c);if(strict?k>0:k>=0)hi=m;else lo=m+1;}if(lo>g.lo&&lo<=g.hi)return Split{x.a,int64_t(lo-1)};}return {};}
 struct Limits { unsigned regions=1024, steps=8192, nodes=8192, unroll=256; };
 struct Stats { U regions=0, symbolic=0, points=0, splits=0, branches=0, summaries=0, elided=0, unrolled=0, reduced=0; };
 struct Stop { std::optional<Split> split; }; // resource exhaustion or unresolved condition

@@ -12,8 +12,42 @@ namespace saikyo_fp_cli {
 
 namespace {
 
-saikyo::flow::Program load_program(const std::string& path) {
-    std::string src = read_file(path);
+struct ProgramSpec {
+    std::string file;
+    std::string source;
+    std::string positional;
+    bool have_file = false;
+    bool have_source = false;
+    bool have_positional = false;
+
+    bool any() const { return have_file || have_source || have_positional; }
+    void set_file(std::string v) {
+        if (any()) usage_error("multiple program inputs");
+        file = std::move(v);
+        have_file = true;
+    }
+    void set_source(std::string v) {
+        if (any()) usage_error("multiple program inputs");
+        source = std::move(v);
+        have_source = true;
+    }
+    void set_positional(std::string v) {
+        if (any()) usage_error("multiple program inputs");
+        positional = std::move(v);
+        have_positional = true;
+    }
+    std::string read_text() const {
+        if (have_source) return source;
+        if (have_file) return read_file(file);
+        if (have_positional) {
+            if (looks_like_program_source(positional)) return positional;
+            return read_file(positional);
+        }
+        usage_error("program file or source is required");
+    }
+};
+
+saikyo::flow::Program parse_program_text(const std::string& src) {
     try {
         return saikyo::flow::parse(src);
     } catch (const std::exception& e) {
@@ -158,8 +192,7 @@ bool valid_method(const std::string& m) {
 int cmd_loop_analyze(const std::vector<std::string>& args) {
     auto start = std::chrono::steady_clock::now();
     GlobalOptions g;
-    std::string program_file;
-    bool have_program = false;
+    ProgramSpec program_spec;
     std::string method = "auto";
     GridSpec grid;
     IntSpec ints;
@@ -171,9 +204,7 @@ int cmd_loop_analyze(const std::vector<std::string>& args) {
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
         if (!tok) {
-            if (have_program) usage_error("multiple program files");
-            program_file = args[i];
-            have_program = true;
+            program_spec.set_positional(args[i]);
             continue;
         }
         const std::string& name = tok->name;
@@ -183,9 +214,9 @@ int cmd_loop_analyze(const std::vector<std::string>& args) {
         }
         if (consume_global(*tok, g, args, i)) continue;
         if (name == "--program-file") {
-            if (have_program) usage_error("multiple program files");
-            program_file = take_value(*tok, args, i);
-            have_program = true;
+            program_spec.set_file(take_value(*tok, args, i));
+        } else if (name == "--source" || name == "--program-source") {
+            program_spec.set_source(take_value(*tok, args, i));
         } else if (name == "--method") {
             method = take_value(*tok, args, i);
         } else if (name == "--grid") {
@@ -207,12 +238,12 @@ int cmd_loop_analyze(const std::vector<std::string>& args) {
             usage_error("unknown option: " + name);
         }
     }
-    if (!have_program) usage_error("program file is required");
+    if (!program_spec.any()) usage_error("program file or source is required");
     if (!valid_method(method)) usage_error("unknown --method: " + method);
 
     if (method == "auto") {
         if (!grid.any && !ints.any)
-            usage_error("--method auto requires --grid or --int");
+            usage_error("--method auto requires --grid or --int (for example --grid w=0:10:0 or --int w=0:10)");
     } else if (method == "closed") {
         if (!grid.any) usage_error("--method closed requires --grid");
         if (ints.any) usage_error("--int is not valid with --method closed");
@@ -235,7 +266,7 @@ int cmd_loop_analyze(const std::vector<std::string>& args) {
             usage_error("--budget/--discover-degree are not valid with --method piecewise");
     }
 
-    auto program = load_program(program_file);
+    auto program = parse_program_text(program_spec.read_text());
     std::optional<Point> eval;
     if (have_eval) eval = eval_point;
 
@@ -344,8 +375,7 @@ int cmd_loop_partition(const std::vector<std::string>& args) {
     rep.command = "loop.partition";
     GlobalOptions g;
 
-    std::string program_file;
-    bool have_program = false;
+    ProgramSpec program_spec;
     IntSpec ints;
     std::optional<unsigned> boxes, phases;
     std::optional<saikyo::U> intervals;
@@ -353,9 +383,7 @@ int cmd_loop_partition(const std::vector<std::string>& args) {
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
         if (!tok) {
-            if (have_program) usage_error("multiple program files");
-            program_file = args[i];
-            have_program = true;
+            program_spec.set_positional(args[i]);
             continue;
         }
         const std::string& name = tok->name;
@@ -365,9 +393,9 @@ int cmd_loop_partition(const std::vector<std::string>& args) {
         }
         if (consume_global(*tok, g, args, i)) continue;
         if (name == "--program-file") {
-            if (have_program) usage_error("multiple program files");
-            program_file = take_value(*tok, args, i);
-            have_program = true;
+            program_spec.set_file(take_value(*tok, args, i));
+        } else if (name == "--source" || name == "--program-source") {
+            program_spec.set_source(take_value(*tok, args, i));
         } else if (name == "--int") {
             parse_int_option(take_value(*tok, args, i), ints);
         } else if (name == "--boxes") {
@@ -380,11 +408,11 @@ int cmd_loop_partition(const std::vector<std::string>& args) {
             usage_error("unknown option: " + name);
         }
     }
-    if (!have_program) usage_error("program file is required");
+    if (!program_spec.any()) usage_error("program file or source is required");
     if (!ints.any) usage_error("--int is required");
     rep.domain_json = int_domain_json(ints);
 
-    auto program = load_program(program_file);
+    auto program = parse_program_text(program_spec.read_text());
     saikyo::piecewise::PartitionLimits lim;
     lim.boxes = boxes.value_or(128);
     lim.phase.intervals = intervals.value_or(20000);

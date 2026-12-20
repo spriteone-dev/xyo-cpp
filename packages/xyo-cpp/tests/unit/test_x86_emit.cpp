@@ -82,10 +82,17 @@ int test_x86_emit_main() {
         expect("mov rax,42 (c7)", e, {0x48, 0xc7, 0xc0, 42, 0, 0, 0});
     }
     {
-        // movImm picks the compact sign-extended form when possible
+        // Register writes zero-extend even when bit 31 is set. Zero must
+        // preserve flags too (mov, not xor); negatives still need REX.W.
         Emitter e;
         e.movImm(Reg::rax, 42);
-        expect("movImm rax,42 compact", e, {0x48, 0xc7, 0xc0, 42, 0, 0, 0});
+        expect("mov eax,42", e, {0xb8, 42, 0, 0, 0});
+        e.movImm(Reg::r11, 0);
+        expect("mov r11d,0", e, {0x41, 0xbb, 0, 0, 0, 0});
+        e.movImm(Reg::r8, UINT32_MAX);
+        expect("mov r8d,UINT32_MAX", e, {0x41, 0xb8, 0xff, 0xff, 0xff, 0xff});
+        e.movImm(Reg::rax, -1);
+        expect("mov rax,-1", e, {0x48, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff});
     }
     {
         // ...and the imm64 form when it does not fit in int32

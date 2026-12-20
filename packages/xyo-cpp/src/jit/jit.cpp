@@ -1021,6 +1021,16 @@ void JitEngine::installMegaDispatch(Runtime& runtime) {
 // vector remains authoritative throughout the nested wait.
 void JitEngine::installMegaBroadcastReceivers(
     Runtime& runtime, const std::vector<Thread*>& started) {
+#if defined(XYO_JIT_BACKEND_NATIVE)
+    // The direct-lowering native backend has no LLVM switch(pc) Mega
+    // yield-batch emitter (compileMegaYieldBatch returns nullptr). The
+    // generic path below still verifies every receiver and proves every
+    // source on each broadcast before getting that nullptr back; for a
+    // 101-clone fan-wait that cost ~20us per broadcast (~1.5x overall).
+    (void)runtime;
+    (void)started;
+    return;
+#endif
     static const bool enabled = [] {
         const char* yield = std::getenv("XYO_JIT_MEGA_BATCH_YIELD");
         const char* receivers = std::getenv("XYO_JIT_MEGA_BCAST_RECEIVERS");
@@ -1458,10 +1468,18 @@ const CompiledScript* JitEngine::compile(Thread& thread, Runtime& runtime,
         return nullptr;
     }
     // Scheduling policy is independent from the native code generator.
-    const auto it = profiles_.find(top);
+    // The structural scan used to exist only for HotSpot promotion, so
+    // Eager native threads (the default `run` tier) never learned that
+    // a tiny, loop-free event receiver is safe to run in-order and may
+    // skip per-spawn compilation probes. Scan once here when missing
+    // (hasLoop==0 means unscanned; scan returns 1/2).
+    ScriptProfile& profile = profiles_[top];
+    if (profile.hasLoop == 0 && thread.blockContainer)
+        profile.hasLoop = scanScriptLoop(*thread.blockContainer, top,
+                                         &profile.nodeCount);
     code->shortSync = !code->mayYield && !code->mainThread &&
-        it != profiles_.end() && it->second.hasLoop == 1 &&
-        it->second.nodeCount > 0 && it->second.nodeCount <= 8;
+        profile.hasLoop == 1 && profile.nodeCount > 0 &&
+        profile.nodeCount <= 8;
     entry.code = std::move(code);
     return entry.code.get();
 }

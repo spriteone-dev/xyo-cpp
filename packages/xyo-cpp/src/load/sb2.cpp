@@ -568,6 +568,9 @@ Target* parseScratchObject(Sb2Ctx& ctx, const JsonValue& object,
     for (const auto& c : obj.get("costumes").asArray()) {
         Costume costume;
         costume.name = utf8ToU16(c.get("costumeName").asString());
+        if (!costume.name.empty())
+            costume.nameBits =
+                Value::string(SStr::create(costume.name)).bits;
         costume.md5 = c.get("baseLayerMD5").asString();
         costume.assetId = costume.md5;
         costume.bitmapResolution =

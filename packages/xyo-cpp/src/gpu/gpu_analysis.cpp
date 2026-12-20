@@ -1,5 +1,6 @@
 // xyo-cpp: GPU 並列 VM バイトコードの CFG 解析（gpu_analysis.hpp 参照）。
 #include "gpu_analysis.hpp"
+#include "xyo_mir/int128_compat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -683,9 +684,9 @@ struct Sym {
                 int64_t vv = 0;
                 bool okv = true;
                 if (op == OP_MUL) {
-                    __int128 prod = (__int128)a.v * (__int128)b.v;
-                    if (prod < -__int128(int64_t(kExactIntLimit)) ||
-                        prod > __int128(int64_t(kExactIntLimit)))
+                    xyo_i128 prod = (xyo_i128)a.v * (xyo_i128)b.v;
+                    if (prod < -xyo_i128(int64_t(kExactIntLimit)) ||
+                        prod > xyo_i128(int64_t(kExactIntLimit)))
                         okv = false;
                     else
                         vv = int64_t(prod);

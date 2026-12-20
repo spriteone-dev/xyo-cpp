@@ -46,8 +46,11 @@
 using namespace xyo;
 
 namespace xyo {
-
-} // namespace xyo
+// Release completed join threads to the runtime's eager short-receiver
+// storage reuse list (defined in engine/runtime.cpp).
+void xyo_release_joined_short_threads(Runtime& rt,
+                                      const std::vector<Thread*>& threads);
+}
 
 namespace {
 
@@ -306,8 +309,24 @@ void xyo_loop_yield(JitCtx* c);
 // Split empty warp repeat for stackless coroutines: begin records the loop
 // state in JitCtx, step runs chunks until the next suspension point (1) or
 // completion (0).  xyo_empty_repeat_warp is the Fiber wrapper (yield on 1).
+//
+// 空本体 repeat 専用の量子上限（既定 4M、XYO_EMPTY_Q で上書き）は
+// layq.hpp の emptyRepeatQuantumCap()（native lowering の inline fast
+// path と共用）。
+
+// Scratch の repeat は Math.round した回数（負なら 0 回）。xyo.empty_repeat
+// は MLIR 経路で生の toNumber 値をそのまま受けるため、ここで正規化する
+// （2.7→3、-5→0。旧 truncation だと負数が巨大な uint64 になり空ループが
+// 事実上止まらなかった）。
+static uint64_t emptyRepeatTrips(double repetitions) {
+    const double r = jsnum::jsRound(repetitions);
+    if (!(r >= 1.0)) return 0;
+    if (r >= 18446744073709551616.0) return ~uint64_t(0);
+    return static_cast<uint64_t>(r);
+}
+
 void xyo_empty_repeat_begin(JitCtx* c, double repetitions) {
-    c->emptyRepeatLeft = static_cast<uint64_t>(repetitions);
+    c->emptyRepeatLeft = emptyRepeatTrips(repetitions);
     c->emptyRepeatCounter = c->yieldCheckN;
     c->emptyRepeatObserved = c->stopEpochPtr->load(std::memory_order_relaxed);
     c->emptyRepeatEpoch = 0;
@@ -320,8 +339,16 @@ int32_t xyo_empty_repeat_step(JitCtx* c) {
     uint64_t counter = c->emptyRepeatCounter;
     uint64_t observed = c->emptyRepeatObserved;
     const LayqMode mode = static_cast<LayqMode>(c->emptyRepeatMode);
+    // 空本体 repeat はチャンク毎に isStuck（steady_clock ~20ns）と
+    // stop-epoch を読むが、チャンクはカウンタを飛ばすだけで壁時計の
+    // チェック頻度は quantum に依らず ~chunk 時間で一定。つまり quantum
+    // を大きくしても stop/stuck の検出レイテンシは変わらず、総チャンク
+    // 数＝総実行時間だけが減る。qmaxPure(16384) のままだと repeat 40000
+    // で 3 チャンク・~50ns かかるので、空ループ専用に大きな上限を使う
+    // （XYO_EMPTY_Q で上書き可、既定 4M）。
+    const uint64_t emptyCap = emptyRepeatQuantumCap();
     const uint64_t pureCap =
-        mode == LayqMode::Off ? 64 : layqConfig().qmaxPure;
+        mode == LayqMode::Off ? 64 : emptyCap;
     auto finish = [&]() -> int32_t {
         c->emptyRepeatLeft = 0;
         c->emptyRepeatCounter = counter;
@@ -352,9 +379,13 @@ int32_t xyo_empty_repeat_step(JitCtx* c) {
                 q = pinned < pureCap ? pinned : pureCap;
                 if (q < layqConfig().qmin) q = layqConfig().qmin;
             } else if (mode == LayqMode::Adaptive) {
-                const uint64_t hint = c->quantumHintPtr->load(
-                    std::memory_order_relaxed);
-                q = hint < pureCap ? hint : pureCap;
+                // 空本体 repeat はカウンタを進めるだけで、1 反復の仕事が
+                // ゼロに等しい。hint は「重い本体の反復をどれだけ溜めて
+                // から時計を読むか」の調整なので、空ループでは量子を
+                // 上限一杯にして chunk 数を最小化する（hint=16384 のままだと
+                // repeat 40000 が 3 chunk・~50ns かかる）。time/stop 検査は
+                // chunk 境界で従来どおり行われる。
+                q = pureCap;
             }
             // Quantum is always a power of two by construction; fall back
             // to 64 rather than breaking the phase math if it ever is not.
@@ -394,6 +425,20 @@ int32_t xyo_empty_repeat_step(JitCtx* c) {
 }
 
 void xyo_empty_repeat_warp(JitCtx* c, double repetitions) {
+    // 高速路: Adaptive の空ループは量子が emptyRepeatQuantumCap() なので、
+    // 残量子の中に収まる回数ならチャンク境界（stop-epoch / isStuck）
+    // を跨がない = 検査は元々走らない。begin/step の状態往復を省いて
+    // カウンタだけ進める。境界を跨ぐ場合は従来経路で完全に同じ処理。
+    if (layqMode() == LayqMode::Adaptive) {
+        const uint64_t cap = emptyRepeatQuantumCap();
+        const uint64_t n = emptyRepeatTrips(repetitions);
+        const uint64_t counter = c->yieldCheckN;
+        const uint64_t untilCheck = cap - (counter & (cap - 1));
+        if (n < untilCheck) {
+            c->yieldCheckN = counter + n;
+            return;
+        }
+    }
     xyo_empty_repeat_begin(c, repetitions);
     while (xyo_empty_repeat_step(c) != 0) xyo_yield(c);
 }
@@ -1041,8 +1086,8 @@ void xyo_varslot_init(JitCtx* c, uint64_t idx, const char* id,
     }();
     const auto* compiled = directShortSlots && t->isCompiled
         ? static_cast<const CompiledScript*>(t->compiled) : nullptr;
-    if (compiled && compiled->entry && compiled->shortSync &&
-        !compiled->mayYield && !nativeGuardVarSlots() && t->jitVarCache.empty()) {
+    if (compiled && compiled->entry && !nativeGuardVarSlots() &&
+        t->jitVarCache.empty()) {
         // codegen deduplicates each (id, exact name, list-kind) slot and
         // initializes it once per entry. An existing ID can bind directly,
         // without a one-use helper hash node or an eager UTF-16 name copy.
@@ -1052,15 +1097,85 @@ void xyo_varslot_init(JitCtx* c, uint64_t idx, const char* id,
 #if !defined(XYO_DISABLE_RT_PROF)
         if (RTProf::get().enabled) ++g_varCtrs[0];
 #endif
-        Variable* variable = c->target->lookupVariableById(id);
-        if (!variable) {
-            // Name fallback/creation can alias a later initializer with the
-            // same absent ID but a different name. Preserve the original
-            // helper-cache binding in that case, and use the ordinary path
-            // for all subsequent slots once the cache is nonempty.
-            variable = isList ? c->target->lookupOrCreateList(id, name)
-                              : c->target->lookupOrCreateVariable(id, name);
-            t->jitVarCache.emplace(JitVarCacheKey{id, name, isList}, variable);
+        // Short-lived broadcast/clone receivers run the same compiled
+        // binder on every spawn. Cache the resolved Variable* per OS
+        // thread by (target, interned id/name pointers, list kind) and
+        // validate the complete structural binding stamp before use. A
+        // miss falls back to the ordinary id lookup, so editor mutations,
+        // clone-local bindings and stage shadowing stay exact.
+        struct SlotCacheEntry {
+            const Target* target = nullptr;
+            const char* id = nullptr;
+            const char16_t* name = nullptr;
+            Variable* variable = nullptr;
+            const Target* stage = nullptr;
+            uint64_t localGeneration = 0;
+            uint64_t stageGeneration = 0;
+            int32_t isList = 0;
+        };
+        constexpr size_t kSlotCacheSize = 128;
+        static thread_local SlotCacheEntry slotCache[kSlotCacheSize];
+        const uint64_t slotHash = [&] {
+            uint64_t h = reinterpret_cast<uintptr_t>(c->target) *
+                         0x9e3779b97f4a7c15ull;
+            h ^= reinterpret_cast<uintptr_t>(id) + 0x9e3779b97f4a7c15ull +
+                 (h << 6) + (h >> 2);
+            h ^= reinterpret_cast<uintptr_t>(name) + 0x9e3779b97f4a7c15ull +
+                 (h << 6) + (h >> 2);
+            h ^= uint64_t(uint32_t(isList)) * 0x94d049bb133111ebull;
+            return h;
+        }();
+        SlotCacheEntry& cached = slotCache[slotHash & (kSlotCacheSize - 1)];
+        // Inline variableBindingStamp(): this runs on every short receiver
+        // entry and the out-of-line target.cpp call showed in profiles.
+        Target* const cacheTarget = c->target;
+        const Target* cacheStage = nullptr;
+        if (cacheTarget && cacheTarget->runtime && !cacheTarget->isStage) {
+            const auto& targets = cacheTarget->runtime->targets;
+            cacheStage = (!targets.empty() && targets.front()->isStage)
+                ? targets.front()
+                : cacheTarget->runtime->getTargetForStage();
+        }
+        const uint64_t localGen = cacheTarget->variables.generation();
+        const uint64_t stageGen =
+            cacheStage ? cacheStage->variables.generation() : uint64_t(0);
+        Variable* variable = nullptr;
+        if (cached.target == cacheTarget && cached.id == id &&
+            cached.name == name && cached.isList == isList &&
+            cached.variable && cached.stage == cacheStage &&
+            cached.localGeneration == localGen &&
+            cached.stageGeneration == stageGen) {
+            variable = cached.variable;
+        } else {
+            variable = c->target->lookupVariableById(id);
+            if (!variable) {
+                // Name fallback/creation can alias a later initializer with
+                // the same absent ID but a different name. Preserve the
+                // original helper-cache binding in that case, and use the
+                // ordinary path for all subsequent slots once the cache is
+                // nonempty.
+                variable = isList ? c->target->lookupOrCreateList(id, name)
+                                  : c->target->lookupOrCreateVariable(id, name);
+                t->jitVarCache.emplace(JitVarCacheKey{id, name, isList},
+                                       variable);
+            }
+            // Resolution may have created a variable; refresh the stamp.
+            const Target* missStage = nullptr;
+            if (cacheTarget->runtime && !cacheTarget->isStage) {
+                const auto& targets = cacheTarget->runtime->targets;
+                missStage = (!targets.empty() && targets.front()->isStage)
+                    ? targets.front()
+                    : cacheTarget->runtime->getTargetForStage();
+            }
+            cached.target = cacheTarget;
+            cached.id = id;
+            cached.name = name;
+            cached.variable = variable;
+            cached.stage = missStage;
+            cached.localGeneration = cacheTarget->variables.generation();
+            cached.stageGeneration =
+                missStage ? missStage->variables.generation() : uint64_t(0);
+            cached.isList = isList;
         }
         t->jitVarSlots[size_t(idx)] = variable;
     } else {
@@ -1315,7 +1430,10 @@ void xyo_broadcast_v(JitCtx* c, uint64_t v) {
     // Own the name across startBroadcast: allocating/compiling a receiver
     // may collect the temporary SStr, invalidating a borrowed string_view.
     const std::u16string name(cast::toString(toV(v))->view());
-    if (std::getenv("XYO_JIT_VERBOSE")) {
+    // Process-wide diagnostic flag; do not scan the environment on every
+    // broadcast in scheduler benchmarks.
+    static const bool verbose = std::getenv("XYO_JIT_VERBOSE") != nullptr;
+    if (verbose) {
         std::string s; for (char16_t ch : name)
             s += ch < 128 ? char(ch) : '?';
         std::fprintf(stderr, "xyo-jit: broadcast '%s'\n", s.c_str());
@@ -1421,6 +1539,7 @@ static void broadcastWaitName(
 #endif
     c->joinRefs = nullptr;
     c->thread->status = STATUS_RUNNING;
+    xyo_release_joined_short_threads(*rt, started);
 }
 
 void xyo_broadcast_wait_v(JitCtx* c, uint64_t v) {
@@ -1501,6 +1620,7 @@ int32_t xyo_bcastwait_step(JitCtx* c) {
         }
     }
     if (!waiting) {
+        xyo_release_joined_short_threads(*rt, *c->coroJoinRefs);
         delete c->coroJoinRefs;
         c->coroJoinRefs = nullptr;
         c->joinRefs = nullptr;
@@ -2460,6 +2580,12 @@ extern "C" void xyo_coro_pop_frame(JitCtx* c, void* handle) {
 
 void xyo_coro_clear_frames(JitCtx* c) {
     if (!c) return;
+    // Fast exit: ordinary (non-coroutine) contexts have no nested frames.
+    // The mutex lock is otherwise paid for every short native release.
+    if (!c->coroFrames) {
+        c->coroDepth = 0;
+        return;
+    }
     std::vector<void*> handles;
     {
         std::lock_guard<std::mutex> lk(coroFrameMutex());

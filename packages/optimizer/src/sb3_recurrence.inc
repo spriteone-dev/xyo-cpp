@@ -156,8 +156,8 @@ uint64_t recSatAdd(uint64_t x, uint64_t y) {
 uint64_t recSatMul(uint64_t x, uint64_t y) {
     if (x == 0 || y == 0) return 0;
     if (x >= kRecCap || y >= kRecCap) return kRecCap;
-    const __uint128_t p = __uint128_t(x) * y;
-    return p >= kRecCap ? kRecCap : uint64_t(p);
+    if (x > (kRecCap - 1) / y) return kRecCap;
+    return x * y;
 }
 
 RecMatrix recMatMul(const RecMatrix& x, const RecMatrix& y) {
@@ -295,9 +295,9 @@ bool recParseBlockRef(RecParseCtx& c, const std::string& blockId,
         std::vector<int64_t> r(static_cast<size_t>(c.k + 1), 0);
         if (op == "operator_add" || op == "operator_subtract") {
             for (int i = 0; i <= c.k; ++i) {
-                const __int128 sum = __int128(a.vec[size_t(i)]) +
-                    (op == "operator_add" ? __int128(d.vec[size_t(i)])
-                                          : -__int128(d.vec[size_t(i)]));
+                const xyo_i128 sum = xyo_i128(a.vec[size_t(i)]) +
+                    (op == "operator_add" ? xyo_i128(d.vec[size_t(i)])
+                                          : -xyo_i128(d.vec[size_t(i)]));
                 if (sum > kRecCoeffLimit || sum < -kRecCoeffLimit)
                     return false;
                 r[size_t(i)] = int64_t(sum);
@@ -310,7 +310,7 @@ bool recParseBlockRef(RecParseCtx& c, const std::string& blockId,
                                           : d.vec[size_t(c.k)];
             const auto& src = aConst ? d.vec : a.vec;
             for (int i = 0; i <= c.k; ++i) {
-                const __int128 prod = __int128(src[size_t(i)]) * scalar;
+                const xyo_i128 prod = xyo_i128(src[size_t(i)]) * scalar;
                 if (prod > kRecCoeffLimit || prod < -kRecCoeffLimit)
                     return false;
                 r[size_t(i)] = int64_t(prod);
@@ -978,8 +978,8 @@ bool optimizeRecurrenceLoop(JsonObject& blocks, JsonObject& vars,
                 std::vector<int64_t> sum(static_cast<size_t>(k + 1));
                 bool zeroExpr = (rv.vec[size_t(k)] == 0);
                 for (int i = 0; i <= k; ++i) {
-                    const __int128 s =
-                        __int128(curVec[size_t(vi)][size_t(i)]) +
+                    const xyo_i128 s =
+                        xyo_i128(curVec[size_t(vi)][size_t(i)]) +
                         rv.vec[size_t(i)];
                     if (s > kRecCoeffLimit || s < -kRecCoeffLimit)
                         return false;

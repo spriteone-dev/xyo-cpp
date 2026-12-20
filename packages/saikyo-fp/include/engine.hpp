@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <charconv>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <set>
@@ -25,27 +26,35 @@ inline I mag(I a){return a<0?-a:a;}
 constexpr I bound=I{1}<<60;
 inline void validate(const Domain& d){for(auto g:d){if(g.lo>g.hi||mag(g.lo)>(I{1}<<53)||mag(g.hi)>(I{1}<<53)||g.q< -1074||g.q>970)throw std::invalid_argument("invalid exact dyadic grid");}}
 enum class Op { var,constant,add,sub,mul };
-struct Node { Op op; Id a=0,b=0; int64_t c=0; };
+// Constants are exact finite binary64 values in bits; never NaN or infinity.
+struct Node { Op op; Id a=0,b=0; U bits=0; };
 class Arena {
-    std::map<std::tuple<Op,Id,Id,int64_t>,Id> intern;
+    std::map<std::tuple<Op,Id,Id,U>,Id> intern;
 public:
     std::vector<Node> nodes;
-    Id make(Op op,Id a=0,Id b=0,int64_t c=0){
+    Id make(Op op,Id a=0,Id b=0,U bits=0){
         if((op==Op::add||op==Op::mul)&&a>b)std::swap(a,b);
-        auto [it,fresh]=intern.try_emplace({op,a,b,c},Id(nodes.size()));
-        if(fresh)nodes.push_back({op,a,b,c});
+        auto [it,fresh]=intern.try_emplace({op,a,b,bits},Id(nodes.size()));
+        if(fresh)nodes.push_back({op,a,b,bits});
         return it->second;
     }
     Id v(unsigned i){if(i>=vars)throw std::invalid_argument("variable");return make(Op::var,i);}
-    Id c(int64_t k){if(mag(k)>(I{1}<<53))throw std::invalid_argument("constant not exactly representable");return make(Op::constant,0,0,k);}
+    Id c(int64_t k){U bits=ieee::from_int(k);auto exact=ieee::integer_value(bits);if(!exact||*exact!=k)throw std::invalid_argument("constant not exactly representable");return make(Op::constant,0,0,bits);}
+    Id cb(U bits){if(!ieee::finite(bits))throw std::invalid_argument("constant not finite");return make(Op::constant,0,0,bits);}
     Id add(Id a,Id b){return make(Op::add,a,b);} Id sub(Id a,Id b){return make(Op::sub,a,b);} Id mul(Id a,Id b){return make(Op::mul,a,b);}
     bool leaf(Id x)const{return nodes[x].op==Op::var||nodes[x].op==Op::constant;}
-    std::string str(Id id)const{const auto n=nodes[id];if(n.op==Op::var)return std::string(1,"xyzw"[n.a]);if(n.op==Op::constant)return std::to_string(n.c);return "("+str(n.a)+(n.op==Op::add?"+":n.op==Op::sub?"-":"*")+str(n.b)+")";}
+    std::string str(Id id)const{const auto n=nodes[id];if(n.op==Op::var)return std::string(1,"xyzw"[n.a]);if(n.op==Op::constant){
+        if(ieee::negative_zero(n.bits))return "-0.0";
+        if(auto v=ieee::integer_value(n.bits))return std::to_string(*v);
+        double d;std::memcpy(&d,&n.bits,8);char buf[32];auto [end,ec]=std::to_chars(buf,buf+sizeof buf,d);
+        std::string out(buf,end);
+        if(ec==std::errc{}&&out.find_first_of(".eE")==std::string::npos){auto [e2,ec2]=std::to_chars(buf,buf+sizeof buf,d,std::chars_format::scientific);if(ec2==std::errc{})return std::string(buf,e2);}
+        return ec==std::errc{}?out:"?";}return "("+str(n.a)+(n.op==Op::add?"+":n.op==Op::sub?"-":"*")+str(n.b)+")";}
     unsigned cost(Id root)const{std::set<Id> seen;std::function<void(Id)> f=[&](Id x){if(leaf(x)||!seen.insert(x).second)return;f(nodes[x].a);f(nodes[x].b);};f(root);return unsigned(seen.size());}
     U eval(Id root,const Input& x)const{
         std::vector<U> cache(root+1);std::vector<bool> seen(root+1);
         auto visit=[&](auto&& self,Id i)->U{if(seen[i])return cache[i];seen[i]=true;auto n=nodes[i];U r=0;
-            switch(n.op){case Op::var:r=x[n.a];break;case Op::constant:r=ieee::from_int(n.c);break;default:{U a=self(self,n.a),b=self(self,n.b);r=n.op==Op::add?ieee::add(a,b):n.op==Op::sub?ieee::sub(a,b):ieee::mul(a,b);}}
+            switch(n.op){case Op::var:r=x[n.a];break;case Op::constant:r=n.bits;break;default:{U a=self(self,n.a),b=self(self,n.b);r=n.op==Op::add?ieee::add(a,b):n.op==Op::sub?ieee::sub(a,b):ieee::mul(a,b);}}
             return cache[i]=r;};return visit(visit,root);
     }
 };
@@ -75,7 +84,7 @@ inline Lattice poly_bound(const Poly& p,const Domain& d){Lattice sum{0,0,0,true}
 struct Facts { std::optional<Poly> poly;Lattice real;bool exact=false,positive_zero=false,children_exact=false; };
 inline std::vector<Facts> analyze(const Arena& a,const Domain& d){std::vector<Facts> f;f.reserve(a.nodes.size());for(auto n:a.nodes){Facts z;
     if(n.op==Op::var){auto g=d[n.a];Monomial m{};m[n.a]=1;z.poly=Poly{{m,1}};z.real={g.lo,g.hi,g.q,true};z.exact=representable(z.real);z.positive_zero=true;z.children_exact=true;}
-    else if(n.op==Op::constant){z.poly=Poly{};if(n.c)(*z.poly)[{}]=n.c;z.real={n.c,n.c,0,true};z.exact=true;z.positive_zero=true;z.children_exact=true;}
+    else if(n.op==Op::constant){if(auto iv=ieee::integer_value(n.bits);iv&&mag(I(*iv))<=(I{1}<<53)){z.poly=Poly{};if(*iv)(*z.poly)[{}]=*iv;}auto dv=ieee::dyadic_value(n.bits);if(dv)z.real=normalize({dv->first,dv->first,dv->second,true});z.exact=true;z.positive_zero=n.bits!=ieee::sign;z.children_exact=true;}
     else{const auto& x=f[n.a];const auto& y=f[n.b];if(x.poly&&y.poly)z.poly=combine(n.op,*x.poly,*y.poly);z.real=calc(n.op,x.real,y.real);if(z.poly){auto p=poly_bound(*z.poly,d);if(p.valid&&(!z.real.valid||representable(p)))z.real=p;}
         z.children_exact=x.exact&&y.exact;z.exact=z.children_exact&&representable(z.real);
         // Sound signed-zero rule: nonnegative operands with +0 for add/mul.
@@ -131,8 +140,8 @@ inline std::vector<Id> rewrites(Arena& a,Id x){auto n=a.nodes[x];std::vector<Id>
     if(op==Op::add||op==Op::mul){if(l.op==op){out.push_back(a.make(op,l.a,a.make(op,l.b,n.b)));out.push_back(a.make(op,l.b,a.make(op,l.a,n.b)));}if(r.op==op){out.push_back(a.make(op,r.a,a.make(op,r.b,n.a)));out.push_back(a.make(op,r.b,a.make(op,r.a,n.a)));}}
     if(op==Op::add||op==Op::sub){if(l.op==Op::mul&&r.op==Op::mul)for(Id i:{l.a,l.b})for(Id j:{r.a,r.b})if(i==j)out.push_back(a.mul(i,a.make(op,i==l.a?l.b:l.a,j==r.a?r.b:r.a)));if(op==Op::sub&&n.a==n.b)out.push_back(a.c(0));}
     if(op==Op::mul){if(l.op==Op::add||l.op==Op::sub)out.push_back(a.make(l.op,a.mul(l.a,n.b),a.mul(l.b,n.b)));if(r.op==Op::add||r.op==Op::sub)out.push_back(a.make(r.op,a.mul(r.a,n.a),a.mul(r.b,n.a)));}
-    if(l.op==Op::constant){if(l.c==0&&(op==Op::add))out.push_back(n.b);if(l.c==1&&op==Op::mul)out.push_back(n.b);if(l.c==0&&op==Op::mul)out.push_back(n.a);}
-    if(r.op==Op::constant){if(r.c==0&&(op==Op::add||op==Op::sub))out.push_back(n.a);if(r.c==1&&op==Op::mul)out.push_back(n.a);if(r.c==0&&op==Op::mul)out.push_back(n.b);}
+    if(l.op==Op::constant){if(ieee::zero(l.bits)&&(op==Op::add))out.push_back(n.b);if(l.bits==ieee::from_int(1)&&op==Op::mul)out.push_back(n.b);if(ieee::zero(l.bits)&&op==Op::mul)out.push_back(n.a);}
+    if(r.op==Op::constant){if(ieee::zero(r.bits)&&(op==Op::add||op==Op::sub))out.push_back(n.a);if(r.bits==ieee::from_int(1)&&op==Op::mul)out.push_back(n.a);if(ieee::zero(r.bits)&&op==Op::mul)out.push_back(n.b);}
     return out;
 }
 inline std::vector<Id> anywhere(Arena& a,Id x,unsigned depth=0){if(depth>=16||a.leaf(x))return {};auto n=a.nodes[x];auto out=rewrites(a,x);for(Id y:anywhere(a,n.a,depth+1)){if(out.size()>=256)break;out.push_back(a.make(n.op,y,n.b));}for(Id y:anywhere(a,n.b,depth+1)){if(out.size()>=256)break;out.push_back(a.make(n.op,n.a,y));}return out;}
@@ -140,8 +149,12 @@ struct Opt { Id best; unsigned explored=0,accepted=0; };
 inline Opt optimize(Arena& a,Id root,const Domain& d,unsigned limit=256){Opt o{root};std::vector<Id> queue{root};std::set<Id> seen{root};for(size_t i=0;i<queue.size()&&i<limit;++i){Id x=queue[i];++o.explored;if(a.cost(x)<a.cost(o.best)&&symbolic(a,root,x,d)){o.best=x;++o.accepted;}for(Id y:anywhere(a,x)){if(queue.size()>=limit)break;if(seen.insert(y).second)queue.push_back(y);}}return o;}
 // Small expression parser. ^n expands to sequential multiplication, not libm pow.
 class Parser { Arena& a;std::string_view s;size_t i=0;void ws(){while(i<s.size()&&(s[i]==' '||s[i]=='\t'))++i;}bool eat(char c){ws();if(i<s.size()&&s[i]==c){++i;return true;}return false;}
-    int64_t integer(){ws();int64_t n;auto [p,e]=std::from_chars(s.data()+i,s.data()+s.size(),n);if(e!=std::errc{})throw std::invalid_argument("expected integer");i=size_t(p-s.data());return n;}
-    Id atom(){ws();if(eat('(')){Id x=expr();if(!eat(')'))throw std::invalid_argument("missing )");return x;}if(i<s.size()){auto v=std::string_view("xyzw").find(s[i]);if(v!=std::string_view::npos){++i;return a.v(unsigned(v));}}return a.c(integer());}
+    int64_t integer(){ws();int64_t n;auto [p,e]=std::from_chars(s.data()+i,s.data()+s.size(),n);if(e==std::errc::result_out_of_range)throw std::invalid_argument("constant not exactly representable");if(e!=std::errc{})throw std::invalid_argument("expected integer");i=size_t(p-s.data());return n;}
+    // Pure integers stay exact int64 constants; anything with a fraction or
+    // exponent is rounded once to the nearest binary64, like a C++ literal.
+    bool decimal_ahead(){size_t j=i;if(j<s.size()&&s[j]=='-')++j;bool digits=false;while(j<s.size()&&s[j]>='0'&&s[j]<='9'){++j;digits=true;}if(!digits)return false;if(j<s.size()&&s[j]=='.')return true;if(j<s.size()&&(s[j]=='e'||s[j]=='E')){size_t k=j+1;if(k<s.size()&&(s[k]=='+'||s[k]=='-'))++k;if(k<s.size()&&s[k]>='0'&&s[k]<='9')return true;}return false;}
+    Id number(){ws();if(!decimal_ahead())return a.c(integer());double v;auto [p,e]=std::from_chars(s.data()+i,s.data()+s.size(),v);if(e==std::errc::result_out_of_range)throw std::invalid_argument("constant not finite");if(e!=std::errc{})throw std::invalid_argument("expected number");i=size_t(p-s.data());U bits;std::memcpy(&bits,&v,8);return a.cb(bits);}
+    Id atom(){ws();if(eat('(')){Id x=expr();if(!eat(')'))throw std::invalid_argument("missing )");return x;}if(i<s.size()){auto v=std::string_view("xyzw").find(s[i]);if(v!=std::string_view::npos){++i;return a.v(unsigned(v));}}return number();}
     Id power(){Id x=atom();if(eat('^')){auto n=integer();if(n<0||n>32)throw std::invalid_argument("power 0..32");if(!n)return a.c(1);Id p=x;for(int64_t k=1;k<n;++k)p=a.mul(p,x);return p;}return x;}
     Id term(){Id x=power();while(eat('*'))x=a.mul(x,power());return x;}
     Id expr(){Id x=term();for(;;){if(eat('+'))x=a.add(x,term());else if(eat('-'))x=a.sub(x,term());else return x;}}

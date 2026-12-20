@@ -8,6 +8,7 @@
 #pragma once
 
 #include "scratch_effect.hpp"
+#include "xyo_mir/int128_compat.hpp"
 #include "executable.hpp"
 
 #include <cmath>
@@ -130,9 +131,9 @@ lowerExactIntegerScript(const ScratchScript& source) {
             if (!left) return std::nullopt;
             const auto right = self(self, b->selectedId(), depth + 1);
             if (!right) return std::nullopt;
-            const __int128 result = node->opcode == "operator_add"
-                ? __int128(left->exact) + right->exact
-                : __int128(left->exact) - right->exact;
+            const xyo_i128 result = node->opcode == "operator_add"
+                ? xyo_i128(left->exact) + right->exact
+                : xyo_i128(left->exact) - right->exact;
             if (result < kExactMin || result > kExactMax)
                 return std::nullopt;
             const ExecOp op = node->opcode == "operator_add"
@@ -162,8 +163,8 @@ lowerExactIntegerScript(const ScratchScript& source) {
         const uint32_t slot = slotOf(node->variableId);
         ValueId value = rhs->id;
         if (change) {
-            const __int128 sum =
-                __int128(known.at(node->variableId)) + rhs->exact;
+            const xyo_i128 sum =
+                xyo_i128(known.at(node->variableId)) + rhs->exact;
             if (sum < kExactMin || sum > kExactMax)
                 return std::nullopt;
             resulting = int64_t(sum);

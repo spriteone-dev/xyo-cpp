@@ -2,6 +2,8 @@
 #include "runtime_helpers.hpp"
 #include "../ir/list_access.hpp"
 
+#include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -429,9 +431,50 @@ inline uint32_t scanBlockScalar(const Value* items, uint32_t from, uint32_t to,
 
 #if defined(XYO_X86_SIMD) && defined(__GNUC__)
 __attribute__((target("avx2"))) uint32_t scanNumericAvx2(
-    const Value* items, uint32_t n, double needle, const Value& item) {
+    const Value* items, uint32_t n, double needle, const Value& item,
+    bool plain) {
     const __m256d nv = _mm256_set1_pd(needle);
     uint32_t i = 0;
+    if (plain) {
+        // numericOnly: 全要素が数値なのでタグ（NaN ボックス）検査は不要。
+        // 一致ビットだけで判定し、16 要素/反復にアンロールする。
+        for (; i + 16 <= n; i += 16) {
+            const __m256d v0 = _mm256_loadu_pd(
+                reinterpret_cast<const double*>(items + i));
+            const __m256d v1 = _mm256_loadu_pd(
+                reinterpret_cast<const double*>(items + i + 4));
+            const __m256d v2 = _mm256_loadu_pd(
+                reinterpret_cast<const double*>(items + i + 8));
+            const __m256d v3 = _mm256_loadu_pd(
+                reinterpret_cast<const double*>(items + i + 12));
+            const int m0 = _mm256_movemask_pd(
+                _mm256_cmp_pd(v0, nv, _CMP_EQ_OQ));
+            const int m1 = _mm256_movemask_pd(
+                _mm256_cmp_pd(v1, nv, _CMP_EQ_OQ));
+            const int m2 = _mm256_movemask_pd(
+                _mm256_cmp_pd(v2, nv, _CMP_EQ_OQ));
+            const int m3 = _mm256_movemask_pd(
+                _mm256_cmp_pd(v3, nv, _CMP_EQ_OQ));
+            if ((m0 | m1 | m2 | m3) == 0) continue;
+            if (m0) return i + static_cast<uint32_t>(__builtin_ctz(m0));
+            if (m1) return i + 4 + static_cast<uint32_t>(__builtin_ctz(m1));
+            if (m2) return i + 8 + static_cast<uint32_t>(__builtin_ctz(m2));
+            return i + 12 + static_cast<uint32_t>(__builtin_ctz(m3));
+        }
+        for (; i + 4 <= n; i += 4) {
+            const __m256d v = _mm256_loadu_pd(
+                reinterpret_cast<const double*>(items + i));
+            const int eq = _mm256_movemask_pd(
+                _mm256_cmp_pd(v, nv, _CMP_EQ_OQ));
+            if (eq)
+                return i + static_cast<uint32_t>(__builtin_ctz(eq));
+        }
+        for (; i < n; ++i) {
+            const double d = items[i].asNumberUnchecked();
+            if (d == needle) return i;
+        }
+        return n;
+    }
     for (; i + 4 <= n; i += 4) {
         const __m256d v = _mm256_loadu_pd(
             reinterpret_cast<const double*>(items + i));
@@ -448,15 +491,29 @@ __attribute__((target("avx2"))) uint32_t scanNumericAvx2(
 
 /// 連続格納リストの数値走査。最初に一致した 0 始まり index、無ければ n。
 uint32_t scanNumericContiguous(const Value* items, uint32_t n, double needle,
-                               const Value& item) {
+                               const Value& item, bool plain) {
 #if defined(XYO_X86_SIMD)
 #  if defined(__GNUC__)
     static const bool avx2 = __builtin_cpu_supports("avx2");
-    if (avx2) return scanNumericAvx2(items, n, needle, item);
+    if (avx2) return scanNumericAvx2(items, n, needle, item, plain);
 #  endif
     // SSE2（x86_64 の基準命令セット）で 2 要素ずつ。
     const __m128d nv = _mm_set1_pd(needle);
     uint32_t i = 0;
+    if (plain) {
+        for (; i + 2 <= n; i += 2) {
+            const __m128d v = _mm_loadu_pd(
+                reinterpret_cast<const double*>(items + i));
+            const int eq = _mm_movemask_pd(_mm_cmpeq_pd(v, nv));
+            if (eq)
+                return i + static_cast<uint32_t>(__builtin_ctz(eq));
+        }
+        for (; i < n; ++i) {
+            const double d = items[i].asNumberUnchecked();
+            if (d == needle) return i;
+        }
+        return n;
+    }
     for (; i + 2 <= n; i += 2) {
         const __m128d v = _mm_loadu_pd(
             reinterpret_cast<const double*>(items + i));
@@ -468,6 +525,11 @@ uint32_t scanNumericContiguous(const Value* items, uint32_t n, double needle,
     }
     return scanBlockScalar(items, i, n, needle, item);
 #else
+    if (plain) {
+        for (uint32_t i = 0; i < n; ++i)
+            if (items[i].asNumberUnchecked() == needle) return i;
+        return n;
+    }
     return scanBlockScalar(items, 0, n, needle, item);
 #endif
 }
@@ -495,7 +557,8 @@ bool listContains(SList* list, Value item) {
     }
     if (numericNeedleValid && list && !list->extra) {
         const uint32_t hit = scanNumericContiguous(
-            list->items, list->len, numericNeedle, item);
+            list->items, list->len, numericNeedle, item,
+            list->numericOnly);
         noteScanned(hit + 1 <= list->len ? hit + 1 : list->len);
         if (hit < list->len) {
             noteHit(hit + 1);
@@ -533,7 +596,8 @@ double listIndexOf(SList* list, Value item) {
         const uint32_t n = list->len;
         if (item.isNumber() && !std::isnan(item.asNumberUnchecked())) {
             const double needle = item.asNumberUnchecked();
-            const uint32_t hit = scanNumericContiguous(items, n, needle, item);
+            const uint32_t hit = scanNumericContiguous(items, n, needle, item,
+                                                       list->numericOnly);
             if (hit < n) {
                 noteScanned(hit + 1);
                 noteHit(hit + 1);
@@ -577,17 +641,22 @@ double listIndexOf(SList* list, Value item) {
     return 0;
 }
 
-Value listContents(SList* list) {
+Value listContents(SList* list, bool turboWarpCompilerJoin) {
     if (list && list->extra && xyo_list_storage_mode == 7)
         list->makeContiguous();
-    // scratch-vm getListContents: 全要素が「文字列かつ長さ 1」のときだけ
-    // join('')、さもなければ join(' ')。数値 1 は typeof が string ではない
-    // ので区切りが入る（TurboWarp コンパイラの (item + '').length 判定とは
-    // ここで異なる。公式 Scratch に合わせる）。
+    // Two historical behaviors:
+    //   scratch-vm/getListContents: join('') only when every item is an
+    //     actual string of length 1; numbers (even 1) force join(' ').
+    //   TurboWarp compiler: (String(item)).length == 1 is enough, so numeric
+    //     1 joins without a separator.
+    // The project loader selects the TurboWarp behavior for projects authored
+    // in TurboWarp and keeps the official Scratch behavior for everything else.
     bool allSingleLetters = true;
     for (uint32_t i = 0; i < list->len; ++i) {
         const Value it = list->get0(i);
-        SStr* s = it.isString() ? it.asStrPtr() : nullptr;
+        SStr* s = turboWarpCompilerJoin
+            ? cast::toString(it)
+            : (it.isString() ? it.asStrPtr() : nullptr);
         if (!s || s->len != 1) { allSingleLetters = false; break; }
     }
     std::u16string out;
@@ -602,17 +671,8 @@ Value listContents(SList* list) {
 
 Rgb colorToList(Value v) { return cast::toRgbColorList(v); }
 
-double daysSince2000() {
-    // Scratch と同じ UTC 起点・ms 精度（scratch-vm の local/DST 補正は
-    // 代数的に打ち消し合い Date.now()-Date.UTC(2000,0,1) に帰着する）。
-    // std::time は秒精度で fps.time のような差分計測を整数秒へ量子化
-    // してしまうため chrono を使う。
-    const double nowMs = double(std::chrono::duration_cast<
-        std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count());
-    return (nowMs - 946684800000.0) / (24 * 60 * 60 * 1000);
-}
-
+// daysSince2000() は runtime_helpers.hpp の inline 定義（TSC ゲート
+// 付き）。JIT helper・interp 双方からインライン展開される。
 
 std::time_t wallTimeForCurrent(bool deterministic) {
     // deterministic harness は clock override で scheduler time を固定する。

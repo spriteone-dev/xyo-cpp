@@ -44,6 +44,6 @@ XYO_SYMBOL(xyo_fiber_trampoline):
     mov x0, x19
     b XYO_SYMBOL(xyo_fiber_main)
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
 .section .note.GNU-stack,"",@progbits
 #endif

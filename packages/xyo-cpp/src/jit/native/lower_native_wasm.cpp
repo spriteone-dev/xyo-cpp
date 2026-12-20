@@ -98,7 +98,9 @@ struct Scan {
             // xyo.setvar op in the loop body.
             else if (op->name == "xyo.for_each") variable(*op, true);
             else if (op->name == "xyo.list.ptr") list(*op);
-            else if (op->name == "xyo.days2000") usesDays2000 = true;
+            else if (op->name == "xyo.days2000" ||
+                     op->name == "xyo.days2000.f64")
+                usesDays2000 = true;
             else if (op->name == "xyo.mod" || op->name == "xyo.mod.f")
                 usesMod = true;
             else if (op->name == "xyo.mathop" || op->name == "xyo.mathop.f")
@@ -3734,8 +3736,14 @@ private:
             storeResult(op.result(0));
             return;
         }
-        if (n == "xyo.timer" || n == "xyo.days2000") {
+        if (n == "xyo.timer" || n == "xyo.days2000" ||
+            n == "xyo.days2000.f64") {
             const uint32_t scratch = scratchOffset();
+            if (n == "xyo.days2000.f64") {
+                c().call(nowHelper_);
+                storeResult(op.result(0));
+                return;
+            }
             if (n == "xyo.days2000") {
                 c().call(nowHelper_);
             } else {

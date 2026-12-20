@@ -1329,6 +1329,41 @@ bool ScriptBuilder::emitStatement(Builder& b, const xyo::Block& blk) {
                 return true;
             }
         }
+        // list-fill: warp repeat 本体が「counter += step; list[counter] =
+        // <数値定数>」だけなら、等差 index への定数 fill（xyo_list_fill
+        // helper）へ置き換える。非 warp は反復毎 yield するので対象外。
+        // counter の最終値（S + count*step）は setVar で書き戻す。
+        if (repeat && inWarp_) {
+            std::string fillWhy;
+            auto fillOpt =
+                jit::analyzeListFill(blocks_, &blk, &fillWhy);
+            if (fillOpt) {
+                jit::ListFillPlan& plan = *fillOpt;
+                Value lp = listPtr(b, *plan.listField);
+                Value ctr = b.getVar(plan.counterField->id,
+                                     fieldName(*plan.counterField));
+                // startIdx = S + (changeBefore ? step : 0)（1 始まりの
+                // 最初の書込 index）。replaceBefore は S が先に書かれる。
+                Value startV = ctr;
+                const double offset =
+                    plan.changeBeforeReplace ? plan.step : 0.0;
+                if (offset != 0.0)
+                    startV = b.add(ctr, b.cstNum(offset));
+                Value cntV = b.cstNum(plan.count);
+                Value stV = b.cstNum(plan.step);
+                Value valV = b.cst(plan.valueBits);
+                b.create("xyo.list.fill",
+                         {lp, startV, cntV, stV, valV}, {});
+                // counter = S + count*step（N 回の change を畳んだ最終値）。
+                const double finalDelta = plan.count * plan.step;
+                Value finV = ctr;
+                if (finalDelta != 0.0)
+                    finV = b.add(ctr, b.cstNum(finalDelta));
+                b.setVar(plan.counterField->id,
+                         fieldName(*plan.counterField), finV);
+                return true;
+            }
+        }
         // 空本体の warp repeat は既存 JIT と同じ専用ヘルパで回す（呼出しも
         // 代入も無いので、本体を回す代わりに C 側のタイトループで数える）。
         const xyo::BlockInput* sub = findInput(blk, "SUBSTACK");

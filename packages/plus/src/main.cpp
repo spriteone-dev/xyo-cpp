@@ -522,6 +522,9 @@ static int runLoaded(Runtime& rt, const Sb3LoadResult* r, int maxFrames,
             std::fprintf(stderr, "[startup] first-step       %.3fms\n",
                 std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - startupT0).count());
+        // --print-list: 採取側（scratch-bench 等）は行の到着時刻で
+        // startup/run を分解する。フレームごとに flush しないと出力が
+        // プロセス終了まで一括になり、run_ms が 0 に潰れる。
         if (g_printList) flushList(list, printed);
         if (g_hotSave && g_hotSaveFrame > 0 &&
             step + 1 == g_hotSaveFrame) {

@@ -63,7 +63,22 @@ public:
 
         mlir::Module m;
         m.singleSpawn = top->opcode == "event_whenflagclicked";
-        mlir::computeIntEligibilityForBackend(runtime, thread.target, blocks, m);
+        m.scriptRootId = topId;
+        // Native compiles synchronously at spawn. Both type proofs walk the
+        // entire project (and live lists) for each new script. During lazy
+        // playback leave those optional facts unknown; local MIR passes and
+        // the normal guarded value paths still apply. Keep explicit eager
+        // auto mode, headless execution and browser compilation unchanged.
+#if defined(__EMSCRIPTEN__)
+        constexpr bool localOnly = false;
+#else
+        const auto lazy = jitLazyMode();
+        const bool localOnly = runtime.renderer &&
+            (lazy == JitLazyMode::On ||
+             (lazy == JitLazyMode::Auto && jitMode() == JitMode::HotSpot));
+#endif
+        if (!localOnly)
+            mlir::computeIntEligibilityForBackend(runtime, thread.target, blocks, m);
         // coroMode=true だと builder が循環呼出しに rec 属性を付ける。
         // この backend はコルーチン化できないため rec 付き呼出しは
         // lowering が unsupported として落とし、スクリプト全体が
@@ -96,8 +111,8 @@ public:
                              topId.c_str(), built.reason.c_str());
             return {};
         }
-        mlir::computeNumericTypesForBackend(runtime, thread.target, blocks,
-                                            m);
+        if (!localOnly)
+            mlir::computeNumericTypesForBackend(runtime, thread.target, blocks, m);
         std::vector<mlir::Diagnostic> errors;
         if (!mlir::verify(m, &errors)) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
@@ -120,6 +135,8 @@ public:
             native::lowerNativeWasm(m, entryName);
 #endif
 
+        if (std::getenv("XYO_NATIVE_DUMP_PRE"))
+            std::fprintf(stderr, "%s\n", m.print().c_str());
         mlir::PassStats stats;
         // 小さな純粋手続き（sha256 の ROTR/SHR/AND 系）を呼出し側へ
         // inline してから標準 pipeline を回す。xyo.call は
@@ -143,6 +160,8 @@ public:
                 std::fprintf(stderr, "[native] verify2-fail %s: %s\n",
                              topId.c_str(),
                              errors.empty() ? "?" : errors.front().message.c_str());
+            if (std::getenv("XYO_NATIVE_DUMP_INVALID"))
+                std::fprintf(stderr, "%s\n", m.print().c_str());
             return {};
         }
         if (const char* dump = std::getenv("XYO_NATIVE_DUMP");
@@ -251,9 +270,9 @@ public:
         cs->mlirFrontend = true;
         if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
             dbg && dbg[0] == '1')
-            std::fprintf(stderr, "[native] compiled %s (mayYield=%d coro=%d)\n",
+            std::fprintf(stderr, "[native] compiled %s (mayYield=%d coro=%d) analysis=%s\n",
                          topId.c_str(), int(cs->mayYield),
-                         int(cs->coroResume != nullptr));
+                         int(cs->coroResume != nullptr), localOnly ? "local" : "global");
         return cs;
     }
 

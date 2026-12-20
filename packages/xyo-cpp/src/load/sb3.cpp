@@ -591,6 +591,9 @@ Target* loadTargetObject(Runtime& runtime, const JsonValue& obj,
         Costume costume;
         costume.assetId = c.get("assetId").asString();
         costume.name = utf8ToU16(c.get("name").asString());
+        if (!costume.name.empty())
+            costume.nameBits =
+                Value::string(SStr::create(costume.name)).bits;
         costume.bitmapResolution = c.get("bitmapResolution").isNumber()
                                        ? c.get("bitmapResolution").asNumber()
                                        : 1;
@@ -695,7 +698,12 @@ Target* loadTargetObject(Runtime& runtime, const JsonValue& obj,
         Variable v = Variable::create(replaceUnsafeChars(listId),
                                       utf8ToU16(a[0].asString()),
                                       Variable::kListType, false);
+        const uint32_t listLimit = xyo_list_limit;
         for (const JsonValue& item : a[1].asArray()) {
+            // Once the Scratch-compatible limit is reached every further
+            // push is dropped; avoid converting the remaining (possibly
+            // millions of) JSON items into SStr/Value first.
+            if (listLimit && v.list->len >= listLimit) break;
             if (item.isNumber()) v.list->push(Value::num(item.asNumber()));
             else if (item.isBool())
                 v.list->push(Value::boolean(item.asBool()));
@@ -876,11 +884,20 @@ void applyTwProjectOptions(Runtime& runtime,
     }
     if (!hasTwComment) return;
 
+    // Only the comments are needed to find the option block. Copying the
+    // whole targets here deep-copied every variable/list value: a project
+    // with a 67M-item list transiently doubled the parsed JSON (multi-GB).
     JsonObject rootObj;
     JsonArray targets;
     targets.reserve(targetObjs.size());
-    for (const JsonValue* targetObj : targetObjs)
-        targets.push_back(*targetObj);
+    for (const JsonValue* targetObj : targetObjs) {
+        JsonObject t;
+        if (targetObj->isObject()) {
+            const JsonValue& comments = targetObj->get("comments");
+            if (comments.isObject()) t.emplace("comments", comments);
+        }
+        targets.push_back(JsonValue(std::move(t)));
+    }
     rootObj["targets"] = JsonValue(std::move(targets));
     auto project =
         mir::parseSb3Json(JsonValue(std::move(rootObj)), "project");
@@ -921,7 +938,26 @@ static Sb3LoadResult loadSb3Parsed(Runtime& runtime, const JsonValue& json,
         result.error = "project.json parse failed";
         return result;
     }
-    runtime.origin = json.get("meta").get("origin").asString();
+    const JsonValue& meta = json.get("meta");
+    runtime.origin = meta.get("origin").asString();
+    {
+        const std::string platform =
+            meta.get("platform").get("name").asString();
+        // TurboWarp's compiler intentionally joins single-character list
+        // items (including numbers) with no separator. Use that behavior only
+        // for projects authored in TurboWarp; otherwise keep scratch-vm's
+        // official space-joining semantics.
+        bool tw = platform.rfind("TurboWarp", 0) == 0;
+        if (const char* mode = std::getenv("XYO_LIST_CONTENTS")) {
+            if (std::string(mode) == "tw" ||
+                std::string(mode) == "turbowarp")
+                tw = true;
+            else if (std::string(mode) == "scratch" ||
+                     std::string(mode) == "official")
+                tw = false;
+        }
+        runtime.turboWarpListContents = tw;
+    }
     // extensionStorage / extensionURLs は project 全体にも存在する
     for (const auto& [id, value] : json.get("extensionStorage").asObject())
         runtime.extensionStorage[id] = value;

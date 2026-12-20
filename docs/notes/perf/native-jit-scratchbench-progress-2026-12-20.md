@@ -1,0 +1,163 @@
+# native JIT scratch-bench 進捗 (2026-12-20)
+
+## ゴール
+xyo-cpp native JIT バックエンドの scratch-bench 性能を Mistwarp に対して改善
+(Lists/Algorithms/Applications/Scheduler で負けていた)。
+
+## 達成 (clean bench vs Mistwarp baseline)
+| カテゴリ | geomean | 状態 |
+|---------|---------|------|
+| Lists | 1.80x | **WINNING** (元は負け) |
+| Scheduler | 1.77x | **WINNING** (元は負け) |
+| Applications | 0.87x (1.15x負け) | 3.22x→1.15x 大幅改善 |
+| Algorithms | 0.80x (1.25x負け) | 1.90x→1.25x 改善 |
+
+## 主な改善 (サブエージェント作業)
+- **primes 2.48x** (19.9K→49.2K ops/ms): p-demotion + variable-divisor mod 修正
+- **variable-divisor mod 修正**: xyo-mir の `#ifdef XYO_JIT_BACKEND_NATIVE` が
+  ビルド時未定義で variable-divisor mod が常に generic f64 に落ちていた。
+  `dialect::pairKindsSupported()` に置き換え `.mod.i` が出るように。
+- **while/until ran-flag + p→i demotion**: 書き込み p 変数を i32 iv で運搬、
+  `select(ran, from_int(iv), initBits)` で入口値保持。XYO_MLIR_NOPROMOTEW=1 で無効。
+- **pBitsReadSafe**: 直接 xyo.getvar 被演算子のみ検査（祖先式木を辿らない）。
+- **list read CSE**: 同一 SSA index の基本ブロック内再読をキャッシュ。
+
+## 残りの負けカーネルと律速
+- algo_sort 0.53x, app_life 0.58x, algo_sieve 0.58x, algo_matmul 0.63x,
+  algo_primes 0.66x, app_projection 0.68x, app_raycast 0.70x, sched_threads 0.78x
+- **共通律速**: REPEAT ループ内のリスト演算 (.item.i/.replace.i)。
+  - bounds check `(uint32)(idx-1)<len` がアクセス毎 (~3命令)
+  - `ucomisd xmm0,xmm0` NaN 正規化チェックが多数 (逆アセンブル確認)
+  - Value=f64 load/store
+- primes の k_n は条件付き文字列書き込みで 'p' 維持 (意図的)。
+
+## 検証
+- xyo-tests 0 failures、全カーネルチェックサム一致
+  (sieve=669, sort=150504, life=53, primes=110, raycast=24094,
+   projection=56, matmul=710, fib=2584, ack=61002432, brainfuck=931125, ast=403)
+- p-demotion/ran-flag 正しさを独立検証 (整数+非整数+0-trip+入れ子 全合格)
+
+## 変更ファイル (未コミット)
+- packages/xyo-mir/src/dialect/dialect_passes.cpp (+1067/-83)
+- packages/xyo-cpp/src/jit/native/lower_native_list.cpp (+159)
+
+## 次のレバー
+bounds-check 省略 (index 範囲証明) / NaN-check 省略 (非 NaN 証明) /
+list-op fast path。新サブエージェント a7dbc6a3 が対応中。
+
+## 追記 (13:55)
+- サブエージェント a7dbc6a3 は mod fast path の負被除数正しさ修正
+  (lower_native_arith.cpp +22/-4: floor + -0 処理) を行いコンテキスト切れ。
+  テスト 0 failures、性能 regress なし。リスト演算最適化は未実施。
+- `.item.num.i` のリスト読みは既に高速 (untagged double で cmp+movqToXmm、
+  NaN チェックなし)。`ucomisd xmm0,xmm0` は f64 比較演算の NaN 処理由来。
+- 律速確定: bounds-check `(uint32)(idx-1)<len` (~3命令/アクセス) が主因。
+- 新サブエージェント 3fc2195d を bounds-check 省略で起動:
+  ループ不変 max-index 証明 + preheader 1回チェックの安全フォールバック。
+
+## 最終状態 (14:00, clean bench)
+| カテゴリ | geomean vs Mistwarp | 状態 |
+|---------|-------------------|------|
+| Lists | 1.87x | WINNING |
+| Scheduler | 1.80x | WINNING |
+| Applications | 0.92x (1.08x負け) | 3.22x→1.08x ほぼ拮抗 |
+| Algorithms | 0.83x (1.20x負け) | 1.90x→1.20x |
+
+- bounds-check 省略サブエージェント 3fc2195d もコンテキスト切れ（変更なし）。
+- `.item.num.i` リスト読みは既に高速。f64 比較も ordered-only で高速。
+- 残り律速: bounds-check `(uint32)(idx-1)<len` (~3-4命令/アクセス)。
+  sort 内側 ~33%、matmul ~33% が bounds-check。
+- 省略には静的長さ追跡 or 実行時ガード+ループ複製が必要で複雑。
+  payoff は ~1.3x/カーネルで部分的（Algorithms/Applications を完全勝利には
+  届かない見込み）。V8 の根本的コードgen差が残る。
+- 検証: xyo-tests 0 failures (29 suites)、全チェックサム一致、regress なし。
+
+## 追記 (14:05)
+- primes の k_n は条件付き `k_n=0` 書き込みで 'p' 維持（正しさ制約、subagent 確認済み）。
+- bounds-check 省略の安全な一般解 = 実行時ガード（preheader で max_index≤len を
+  1回検査）+ loop unswitching（trusted vs checked の2版）。guard/deopt 基盤は未整備。
+- 新サブエージェント 71871f87 を loop unswitching で起動（具体的手順+安全要件を明示）。
+- payoff 見積: ~1.5x/カーネル → Algorithms 0.83→~0.95, Applications 0.92→~1.0（拮抗止まりの可能性）。
+
+## 最終評価 (14:02)
+- bounds-check 省略サブエージェント 3fc2195d/71871f87 もコンテキスト切れ（変更なし）。
+  MIR 基盤（guard/deopt/loop unswitching/trusted variant）が未整備で大規模。
+- `.replace.i` は既に `boxedNumericBitsGuaranteed` で numericOnly 更新を省略済み。
+  `.item.num.i` 高速経路・f64 比較 ordered-only・list header hoist も実装済み。
+- list ops は bounds-check `(uint32)(idx-1)<len` 以外ほぼ最適化済み。
+- bounds-check 省略の安全な実装には (a) 静的長さ証明+unshared 証明 or
+  (b) 実行時ガード+loop unswitching が必要。どちらも大規模 MIR 変換。
+- payoff ~1.5x/カーネル → Applications 0.92→~1.0, Algorithms 0.83→~0.95（拮抗止まり）。
+  残りは V8 の根本的コードgen差が主因の可能性。
+- 結論: bounds-check 省略は有力だが MIR 基盤構築が前提で、単一セッションでは困難。
+  現状の改善（Lists/Scheduler 勝利、Applications/Algorithms 大幅改善）は確定済み。
+
+## LLVM vs native 直接比較 (14:10) — 重要な新データ
+同一 MIR パイプライン（mlir::runStandardPipeline 共有）で lowering のみ差。
+build-llvm/xyo (XYO_JIT_BACKEND=llvm) vs build/xyo (native) を performance suite で比較:
+
+| kernel | native/mw | llvm/mw | nat/llvm | 判定 |
+|--------|-----------|---------|----------|------|
+| algo_sort | 0.54 | **1.54** | 0.35 | LLVM が Mistwarp に勝つ。native 大敗 |
+| app_projection | 0.70 | **1.09** | 0.64 | LLVM 勝ち |
+| sched_threads | 0.81 | **1.13** | 0.72 | LLVM 勝ち |
+| algo_fib/ack/brainfuck/ast/list_* | >1 | >1 | <1 | 両方勝ち、LLVM が更に速い |
+| sieve/matmul/primes/life/raycast | <1 | <1 | >1 | 両方負け、native≥LLVM（根本的差） |
+
+### bounds-check は律速でない（実験で否定）
+XYO_NOBOUNDS=1 で .item.num.i/.item.i の bounds check を除去しても sort は
+162K→149K ops/ms と**むしろ微減**。bounds-check 省略は無意味と判明。
+
+### sort 2.8x 差の核心 = list header のフレームスロット vs レジスタ
+- native: `funcListHdr` が len/items/ok を**フレームスロット**(rbp+slot)に
+  キャッシュ。`.item.num.i`/`.replace.i` がアクセス毎に `movMR32/movMR
+  [rbp+slot]` でメモリから再ロード。`reloadFuncListHdr()` が call/yield/
+  ループ境界で再読込。
+- LLVM: `lenPhi`/`itemsPhi` で SSA PHI 化 → LLVM regalloc が**レジスタ保持**。
+- native の regalloc (lower_native_regalloc.cpp) は SSA phi/xmm/GPR を
+  pin するが、list header は SSA 値でなくフレームスロットなので対象外。
+
+### 次のレバー（具体的）
+list header (len/items/ok) をループ不変時に callee-saved レジスタへ昇格。
+reloadFuncListHdr と同じ無効化点でレジスタも再読込すれば正しい。
+regalloc との競合（r12-r14 は pin 使用中）を調整する必要あり。高リスク。
+対象: algo_sort(2.8x), app_projection(1.55x), sched_threads(1.40x)。
+sieve/matmul/primes/life/raycast は native≥LLVM で根本的差（bounds-check
+でも header でもない、V8 の総合コードgen差）の可能性が高い。
+
+## list-fill 最適化の実装計画 (14:20) — Applications 勝利の可能性
+### 動機
+app_projection (0.70x, LLVM 1.09x) のホットループは
+`repeat 576 { pr_i+=1; lists["pr_buf"][pr_i]=0 }` — 連続 index への
+定数 fill = memset 相当。until-iter 毎に 576writes×4pr_f=2304 writes が
+全体の ~50-60% を占める。fill 化で ~7x 高速化 → projection 0.70→~1.4x
+→ Applications geomean 0.92→~1.05x で**カテゴリ勝利の可能性**。
+
+### 検出パターン (ブロックレベル、analyzeParFor と同層)
+`control_repeat`(const N) の本体が厳密に:
+- `change counter by 1` (induction、他で未使用 or 最終値保存)
+- `data_replaceitemoflist(list=L, index=counter, value=loop不変/const)`
+- counter は loop 前に既知値で開始、毎反復 +1 で連続 index を踏む
+
+### 実装ステップ
+1. `src/jit/parfor.cpp` に `analyzeListFill` を追加（analyzeParFor を雛形に、
+   append→replaceitemoflist、index==counter、value 不変を検査）。
+2. 検出したら `xyo.list.fill` MIR op を生成（list, startIdx, count, valueBits）。
+   または直接 `xyo_list_fill` helper 呼出し。
+3. helper `xyo_list_fill(Variable*, i64 start, i64 count, u64 bits)`:
+   - SList::items が contiguous (extra==null) なら items[start-1..] へ
+     bits を count 個 store。extra 有りは extra->set で fallback。
+   - bounds: start-1+count <= len のみ書く（replace の no-op 意味論を保持）。
+   - value=0 (f64 0.0 bits=0) なら memset(items+start-1, 0, count*8)。
+4. native lowering (lower_native_list.cpp) で `xyo.list.fill` を inline 化
+   または helper 呼出し。LLVM は loop のまま fallback でよい。
+
+### 安全性の要点
+- counter 最終値を保持（pr_i=576 が後で使われる場合に備え setvar）。
+- list len < start+count-1 の場合は in-bounds 分のみ書く（replace no-op）。
+- value の bits 表現を `.replace.i` の loadBitsConstRaw/loadAsBits と一致させる。
+- extra (非 contiguous) リストは helper fallback。
+
+### リスク
+パターンの edge case（counter が index 以外でも使われる、value が非不変、
+list が loop 内で length 変更）が多い。検出は保守的に（不一致なら loop のまま）。

@@ -103,11 +103,16 @@ Fiber::Fiber(FiberEntry entry, void* arg, size_t stackReserve)
     // （トランポリンが "call から来た" 形で関数規約を満たすように rsp%16==8）
 #if defined(XYO_WII)
     // A Wii build never enters the fiber trampoline.
-#elif defined(__aarch64__)
+#elif (defined(__aarch64__) || defined(_M_ARM64))
     // AAPCS64 and Darwin require 16-byte SP alignment at function entry.
     regs_.sp = reinterpret_cast<uintptr_t>(stackBase_) & ~uintptr_t(15);
     regs_.x30 = reinterpret_cast<uintptr_t>(&xyo_fiber_trampoline);
     regs_.x19 = reinterpret_cast<uintptr_t>(this);
+#elif defined(__arm__) || defined(_M_ARM)
+    // AArch32 EABI requires 8-byte SP alignment at public interfaces.
+    regs_.sp = reinterpret_cast<uintptr_t>(stackBase_) & ~uintptr_t(7);
+    regs_.lr = reinterpret_cast<uintptr_t>(&xyo_fiber_trampoline);
+    regs_.r4 = reinterpret_cast<uintptr_t>(this);
 #else
     uintptr_t sp = reinterpret_cast<uintptr_t>(stackBase_) - 8;
     regs_.rsp = sp;
@@ -227,7 +232,8 @@ extern "C" void xyo_yield_fast(Fiber* f) {
 void* Fiber::suspendedSp() const {
 #if defined(XYO_WII)
     return nullptr;
-#elif defined(__aarch64__)
+#elif (defined(__aarch64__) || defined(_M_ARM64)) || \
+      defined(__arm__) || defined(_M_ARM)
     return reinterpret_cast<void*>(regs_.sp);
 #else
     return reinterpret_cast<void*>(regs_.rsp);
@@ -245,10 +251,15 @@ void Fiber::reset(FiberEntry entry, void* arg) {
     regs_ = FiberRegs{};
 #if defined(XYO_WII)
     // Interpreter-only; no native context to reset.
-#elif defined(__aarch64__)
+#elif (defined(__aarch64__) || defined(_M_ARM64))
     regs_.sp = reinterpret_cast<uintptr_t>(stackBase_) & ~uintptr_t(15);
     regs_.x30 = reinterpret_cast<uintptr_t>(&xyo_fiber_trampoline);
     regs_.x19 = reinterpret_cast<uintptr_t>(this);
+#elif defined(__arm__) || defined(_M_ARM)
+    // AArch32 EABI requires 8-byte SP alignment at public interfaces.
+    regs_.sp = reinterpret_cast<uintptr_t>(stackBase_) & ~uintptr_t(7);
+    regs_.lr = reinterpret_cast<uintptr_t>(&xyo_fiber_trampoline);
+    regs_.r4 = reinterpret_cast<uintptr_t>(this);
 #else
     uintptr_t sp = reinterpret_cast<uintptr_t>(stackBase_) - 8;
     regs_.rsp = sp;

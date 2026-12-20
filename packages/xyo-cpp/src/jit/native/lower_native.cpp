@@ -142,6 +142,17 @@ void Lowerer::emitOp(mlir::Op& op) {
         storeResult(op.result(0));
         return;
     }
+    // xyo.to_num(xyo.days2000): days2000 は常に素の有限 double の bits
+    // を返す（days は有限・NaN なし）ので bitcast だけでよい。until の
+    // 経過時間条件を f64 連鎖へ昇格させたときにタグ検査を省く。
+    if (n == "xyo.to_num" && !op.operands.empty() &&
+        op.operands[0].valid() && op.operands[0].op &&
+        op.operands[0].op->name == "xyo.days2000") {
+        ldI(op.operands[0], Reg::rax);
+        e().movqToXmm(Xmm::xmm0, Reg::rax);
+        storeResult(op.result(0));
+        return;
+    }
     if (emitConvOp(op)) return;
     if (emitArithOp(op)) return;
     if (emitCmpOp(op)) return;
@@ -491,6 +502,31 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
         }
     };
     walkNum(body);
+    // to_num(box.f(x)) の箱化往復を消す: 単一使用の box.f を elide し、
+    // emitConvOp の to_num 特化は f64 影 x を直接 heal する。
+    // A/B 用: XYO_NATIVE_NOBOXNUMFUSE=1 で無効化。
+    static const bool noBoxNumFuse = [] {
+        const char* e = std::getenv("XYO_NATIVE_NOBOXNUMFUSE");
+        return e && e[0] == '1';
+    }();
+    if (!noBoxNumFuse) {
+        std::function<void(mlir::Block&)> walkBoxToNum =
+            [&](mlir::Block& b) {
+                for (mlir::Op* op : b.ops) {
+                    if (op->name == "xyo.to_num" &&
+                        op->operands.size() == 1 &&
+                        op->operands[0].valid() && op->operands[0].op &&
+                        op->operands[0].op->name == "xyo.box.f" &&
+                        op->operands[0].op->operands.size() == 1 &&
+                        useCount[op->operands[0].op] == 1)
+                        l.elidedOps.insert(op->operands[0].op);
+                    for (auto& r : op->regions)
+                        if (r)
+                            for (auto& rb : r->blocks) walkBoxToNum(*rb);
+                }
+            };
+        walkBoxToNum(body);
+    }
     for (mlir::Op* num : fromIntNumCandidates) {
         mlir::Op* fi = num->operands[0].op;
         if (fi && fi->operands.size() == 1 && useCount[fi] == 1) {
@@ -670,6 +706,295 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
             }
         };
         walkCmp(body);
+    }
+    // letterof(idx, s) == <1 文字定数> の融合を計画する。LLVM の
+    // emitLetterEqFast と同様、flat 文字列なら char16 を直接比較し、
+    // 端ケースだけ xyo_letter_eq(_i) helper へ落とす。比較のためだけに
+    // 使われている letterof（とその from_int / 単一使用の影 to_num）は
+    // emit を省く。
+    {
+        auto sameValue = [](const mlir::Value& a, const mlir::Value& b) {
+            if (!a.valid() || !b.valid()) return false;
+            if (a.isBlockArg() != b.isBlockArg()) return false;
+            if (a.isBlockArg())
+                return a.block == b.block && a.argIndex == b.argIndex &&
+                       a.type == b.type;
+            return a.op == b.op && a.index == b.index && a.type == b.type;
+        };
+        auto oneChar = [](const mlir::Value& v, int32_t* ch) -> bool {
+            if (!v.valid() || !v.op || v.op->name != "xyo.const")
+                return false;
+            const mlir::Attr* a = v.op->attr("bits");
+            if (!a || !a->isInt()) return false;
+            const xyo::Value cv{static_cast<uint64_t>(a->i)};
+            if (!cv.isString()) return false;
+            const SStr* str = cv.asStrPtr();
+            if (!str || str->len != 1) return false;
+            *ch = static_cast<int32_t>(str->unitAt(0));
+            return true;
+        };
+        std::function<void(mlir::Block&)> walkLetterEq =
+            [&](mlir::Block& b) {
+                for (mlir::Op* op : b.ops) {
+                    const bool isEq = op->name == "xyo.eq" &&
+                                      op->operands.size() == 2;
+                    const bool isGuarded =
+                        op->name == "xyo.cmp.guarded" &&
+                        op->operands.size() >= 4 && op->attrInt("pred") == 4;
+                    if ((isEq || isGuarded) &&
+                        !l.cmpLetterEqFuse.count(op)) {
+                        for (size_t side = 0; side < 2; ++side) {
+                            const mlir::Value& a0 = op->operands[side];
+                            const mlir::Value& a1 = op->operands[1 - side];
+                            if (!a0.valid() || !a0.op ||
+                                a0.op->name != "xyo.letterof" ||
+                                a0.op->operands.size() != 2)
+                                continue;
+                            mlir::Op* lo = a0.op;
+                            int32_t ch = 0;
+                            if (!oneChar(a1, &ch)) continue;
+                            mlir::Value idx = lo->operands[0];
+                            mlir::Op* fromInt = nullptr;
+                            if (idx.valid() && idx.op &&
+                                idx.op->name == "xyo.from_int" &&
+                                !idx.op->operands.empty()) {
+                                fromInt = idx.op;
+                                idx = idx.op->operands[0];
+                            }
+                            const mlir::Type it =
+                                (idx.op &&
+                                 idx.index < idx.op->resultTypes.size())
+                                    ? idx.op->resultTypes[idx.index]
+                                    : idx.type;
+                            Lowerer::CmpLetterEqFuse f;
+                            f.idx = idx;
+                            f.str = lo->operands[1];
+                            f.ch = ch;
+                            f.idxI32 = (it == mlir::Type::i32());
+                            int accounted = 0;
+                            for (const mlir::Value& v : op->operands)
+                                if (sameValue(v, a0)) ++accounted;
+                            if (isGuarded) {
+                                for (int sd = 0; sd < 2; ++sd) {
+                                    const mlir::Value& bits =
+                                        op->operands[sd];
+                                    const mlir::Value& sh =
+                                        op->operands[2 + sd];
+                                    if (!sh.valid() || !sh.op ||
+                                        sh.op->name != "xyo.to_num" ||
+                                        sh.op->operands.size() != 1)
+                                        continue;
+                                    if (useCount[sh.op] != 1 ||
+                                        !sameValue(sh.op->operands[0], bits))
+                                        continue;
+                                    l.elidedOps.insert(sh.op);
+                                    if (sameValue(bits, a0)) ++accounted;
+                                }
+                            }
+                            if (useCount[lo] == accounted) {
+                                l.elidedOps.insert(lo);
+                                if (fromInt && f.idxI32 &&
+                                    useCount[fromInt] == 1)
+                                    l.elidedOps.insert(fromInt);
+                            }
+                            l.cmpLetterEqFuse[op] = f;
+                            break;
+                        }
+                    }
+                    for (auto& r : op->regions)
+                        if (r)
+                            for (auto& rb : r->blocks) walkLetterEq(*rb);
+                }
+            };
+        walkLetterEq(body);
+    }
+    // list.item / list.replace の boxed 添字が整数値 f64 式なら、f64 を
+    // 経由せず i64 で評価する（±2^53 に収まることを証明できたときだけ）。
+    // 元の f64 演算 op と box.f は elide し、grow しない単一使用の木だけ対象。
+    {
+        constexpr int64_t kLim = 9007199254740992LL; // 2^53
+        auto constF64Int = [](const mlir::Value& v, int64_t* out) -> bool {
+            if (!v.valid() || !v.op || v.op->name != "xyo.const.f64")
+                return false;
+            const mlir::Attr* a = v.op->attr("d");
+            double d = 0.0;
+            if (!a) return false;
+            if (a->isDouble()) d = a->d;
+            else if (a->isInt()) d = static_cast<double>(a->i);
+            else return false;
+            if (!std::isfinite(d) || std::floor(d) != d) return false;
+            if (d < -9.007199254740992e15 || d > 9.007199254740992e15)
+                return false;
+            *out = static_cast<int64_t>(d);
+            return true;
+        };
+        std::function<void(mlir::Block&)> walkIntIndex =
+            [&](mlir::Block& b) {
+                for (mlir::Op* op : b.ops) {
+                    const bool isItem =
+                        op->name == "xyo.list.item" ||
+                        op->name == "xyo.list.item.num";
+                    const bool isReplace = op->name == "xyo.list.replace";
+                    if (((isItem && op->operands.size() >= 2) ||
+                         (isReplace && op->operands.size() >= 3)) &&
+                        !l.intIndexPlans.count(op)) {
+                        const mlir::Value& idxv = op->operands[1];
+                        if (idxv.valid() && idxv.op &&
+                            idxv.op->name == "xyo.box.f" &&
+                            idxv.op->operands.size() == 1 &&
+                            useCount[idxv.op] == 1) {
+                            Lowerer::IntIndexExprPlan plan;
+                            std::vector<const mlir::Op*> toElide;
+                            std::vector<int64_t> lo, hi;
+                            bool ok = true;
+                            std::function<int(const mlir::Value&, int)> build =
+                                [&](const mlir::Value& v, int depth) -> int {
+                                if (depth > 24 || !v.valid() || !v.op) {
+                                    ok = false;
+                                    return -1;
+                                }
+                                mlir::Op* o = v.op;
+                                const std::string& nm = o->name;
+                                int64_t cval = 0;
+                                if (nm == "xyo.const.f64") {
+                                    if (!constF64Int(v, &cval)) {
+                                        ok = false;
+                                        return -1;
+                                    }
+                                    Lowerer::IntIndexExprPlan::Node n;
+                                    n.kind = Lowerer::IntIndexExprPlan::Node::ConstI64;
+                                    n.c = cval;
+                                    if (useCount[o] == 1) toElide.push_back(o);
+                                    plan.nodes.push_back(n);
+                                    lo.push_back(cval);
+                                    hi.push_back(cval);
+                                    return static_cast<int>(plan.nodes.size()) - 1;
+                                }
+                                if (nm == "xyo.to_num" && o->operands.size() == 1) {
+                                    if (useCount[o] != 1) {
+                                        ok = false;
+                                        return -1;
+                                    }
+                                    const mlir::Value& in = o->operands[0];
+                                    if (!in.valid() || !in.op ||
+                                        in.op->name != "xyo.from_int" ||
+                                        in.op->operands.size() != 1 ||
+                                        in.op->operands[0].type != mlir::Type::i32()) {
+                                        ok = false;
+                                        return -1;
+                                    }
+                                    Lowerer::IntIndexExprPlan::Node n;
+                                    n.kind = Lowerer::IntIndexExprPlan::Node::LeafI32;
+                                    n.leaf = in.op->operands[0];
+                                    toElide.push_back(o);
+                                    if (useCount[in.op] == 1) toElide.push_back(in.op);
+                                    plan.nodes.push_back(n);
+                                    lo.push_back(-2147483648LL);
+                                    hi.push_back(2147483647LL);
+                                    return static_cast<int>(plan.nodes.size()) - 1;
+                                }
+                                if ((nm == "xyo.add.f" || nm == "xyo.sub.f" ||
+                                     nm == "xyo.mul.f" || nm == "xyo.mod.f") &&
+                                    o->operands.size() == 2) {
+                                    if (useCount[o] != 1) {
+                                        ok = false;
+                                        return -1;
+                                    }
+                                    if (nm == "xyo.mod.f") {
+                                        int64_t d = 0;
+                                        if (!constF64Int(o->operands[1], &d) ||
+                                            d == 0 || d == INT64_MIN) {
+                                            ok = false;
+                                            return -1;
+                                        }
+                                        int left = build(o->operands[0], depth + 1);
+                                        if (!ok) return -1;
+                                        int64_t ad = d < 0 ? -d : d;
+                                        if (ad - 1 > kLim) {
+                                            ok = false;
+                                            return -1;
+                                        }
+                                        Lowerer::IntIndexExprPlan::Node n;
+                                        n.kind = Lowerer::IntIndexExprPlan::Node::ModConst;
+                                        n.c = d;
+                                        n.left = left;
+                                        plan.nodes.push_back(n);
+                                        lo.push_back(-(ad - 1));
+                                        hi.push_back(ad - 1);
+                                        toElide.push_back(o);
+                                        return static_cast<int>(plan.nodes.size()) - 1;
+                                    }
+                                    int left = build(o->operands[0], depth + 1);
+                                    if (!ok) return -1;
+                                    int right = build(o->operands[1], depth + 1);
+                                    if (!ok) return -1;
+                                    __int128 nlo = 0, nhi = 0;
+                                    if (nm == "xyo.add.f") {
+                                        nlo = (__int128)lo[left] + lo[right];
+                                        nhi = (__int128)hi[left] + hi[right];
+                                    } else if (nm == "xyo.sub.f") {
+                                        nlo = (__int128)lo[left] - hi[right];
+                                        nhi = (__int128)hi[left] - lo[right];
+                                    } else {
+                                        __int128 p[4] = {
+                                            (__int128)lo[left] * lo[right],
+                                            (__int128)lo[left] * hi[right],
+                                            (__int128)hi[left] * lo[right],
+                                            (__int128)hi[left] * hi[right]};
+                                        nlo = nhi = p[0];
+                                        for (int k = 1; k < 4; ++k) {
+                                            if (p[k] < nlo) nlo = p[k];
+                                            if (p[k] > nhi) nhi = p[k];
+                                        }
+                                    }
+                                    if (nlo < -(__int128)kLim || nhi > (__int128)kLim) {
+                                        ok = false;
+                                        return -1;
+                                    }
+                                    Lowerer::IntIndexExprPlan::Node n;
+                                    n.kind = nm == "xyo.add.f"
+                                                 ? Lowerer::IntIndexExprPlan::Node::Add
+                                                 : nm == "xyo.sub.f"
+                                                       ? Lowerer::IntIndexExprPlan::Node::Sub
+                                                       : Lowerer::IntIndexExprPlan::Node::Mul;
+                                    n.left = left;
+                                    n.right = right;
+                                    plan.nodes.push_back(n);
+                                    lo.push_back(static_cast<int64_t>(nlo));
+                                    hi.push_back(static_cast<int64_t>(nhi));
+                                    toElide.push_back(o);
+                                    return static_cast<int>(plan.nodes.size()) - 1;
+                                }
+                                ok = false;
+                                return -1;
+                            };
+                            int root = build(idxv.op->operands[0], 0);
+                            if (ok && root >= 0) {
+                                plan.root = root;
+                                toElide.push_back(idxv.op);
+                                l.elidedOps.insert(toElide.begin(), toElide.end());
+                                // 二項演算ノードに退避スロットを割り当てる。
+                                for (auto& n : plan.nodes) {
+                                    if (n.kind == Lowerer::IntIndexExprPlan::Node::Add ||
+                                        n.kind == Lowerer::IntIndexExprPlan::Node::Sub ||
+                                        n.kind == Lowerer::IntIndexExprPlan::Node::Mul ||
+                                        n.kind == Lowerer::IntIndexExprPlan::Node::ModConst)
+                                        n.tmpSlot = l.allocSlot();
+                                }
+                                l.intIndexPlans[op] = std::move(plan);
+                            }
+                        }
+                    }
+                    for (auto& r : op->regions)
+                        if (r)
+                            for (auto& rb : r->blocks) walkIntIndex(*rb);
+                }
+            };
+        static const bool intIdxOff = [] {
+            const char* e = std::getenv("XYO_NATIVE_NOINTIDX");
+            return e && e[0] == '1';
+        }();
+        if (!intIdxOff) walkIntIndex(body);
     }
     // while condition の pure boolean tree（and/or/bnot/cmp.i）を、bool を
     // 実体化せず分岐へ直接落とす計画を立てる。tree node は同一 before
@@ -1023,11 +1348,11 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
 
     // ---- Variable* preload（entry では varslot_init の後）----
     if (!l.varPtrSlots.empty()) {
-        l.e().movMR(Reg::rax, Reg::rbx,
-                    static_cast<int32_t>(offsetof(JitCtx, varSlotData)));
+        nloadPtr(l.e(), Reg::rax, Reg::rbx,
+                 static_cast<int32_t>(offsetof(JitCtx, varSlotData)));
         for (const auto& kv : l.varPtrSlots) {
-            l.e().movMR(Reg::rcx, Reg::rax,
-                        static_cast<int32_t>(kv.first) * 8);
+            nloadPtr(l.e(), Reg::rcx, Reg::rax,
+                     static_cast<int32_t>(kv.first) * kNativePtrBytes);
             l.e().movRM(Reg::rbp, kv.second, Reg::rcx);
         }
     }
@@ -1036,8 +1361,8 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
         auto vit = l.varPtrSlots.find(kv.first);
         if (vit == l.varPtrSlots.end()) continue;
         l.e().movMR(Reg::rcx, Reg::rbp, vit->second);
-        l.e().movMR(Reg::rcx, Reg::rcx,
-                    static_cast<int32_t>(offsetof(xyo::Variable, list)));
+        nloadPtr(l.e(), Reg::rcx, Reg::rcx,
+                 static_cast<int32_t>(offsetof(xyo::Variable, list)));
         l.e().movRM(Reg::rbp, kv.second, Reg::rcx);
     }
     // ---- 不変 arg / to_num(arg) を 1 回だけ計算 ----
@@ -1252,7 +1577,8 @@ bool emitOneFunction(
     };
     if (mf.body) scanFlags(*mf.body);
     const bool needWarpSet = l.warpFn && (observesWarp || callsNonWarp);
-    const int32_t nPush = 1 + (hasRegions ? 3 : 0) + (usesR15 ? 1 : 0);
+    const int32_t nPush = 1 + (hasRegions ? 3 : 0) + (usesR15 ? 1 : 0) +
+                          (kWin64 ? 2 : 0);
     l.coroHasRegions = hasRegions;
     l.coroUsesR15 = usesR15;
 
@@ -1266,12 +1592,31 @@ bool emitOneFunction(
         e.push(Reg::r14);
     }
     if (usesR15) e.push(Reg::r15);
+    if (kWin64) {
+        // Win64 では rdi/rsi も callee-saved。生成コードは内部 ABI として
+        // rdi/rsi を使うので保存する（+2 push で rsp の奇偶は SysV と同じ）。
+        e.push(Reg::rdi);
+        e.push(Reg::rsi);
+        // xmm6-15 は callee-saved。ループ phi/LSA 割付が使うので退避する。
+        // 位置は push 領域の直下・ローカルフレームの上手前（rbp からの
+        // 固定オフセット）。コルーチン suspend のフレームコピーは
+        // [rsp, rsp+frame) だけを対象にするのでこの領域はコピーされず、
+        // 再開時にもエントリ時点のホスト値のまま残る。
+        e.subImm(Reg::rsp, 160);
+        for (int i = 6; i <= 15; ++i)
+            e.movdquStore(Reg::rsp, (i - 6) * 16, static_cast<Xmm>(i));
+    }
     // rsp アライン用フレーム。imm32 形式（0x81）で発行し、本体 emit 後に
     // 確定サイズを書き込む（1024 は imm32 エンコードを強制する仮置き）。
     e.subImm(Reg::rsp, 1024);
     const size_t framePatchPos = e.offset() - 4;
-    // rbx = ctx（rdi）、r15 = yield カウンタ（使う関数のみ）。
-    e.movRR(Reg::rbx, Reg::rdi);
+    // rbx = ctx。内部手続き ABI は両プラットフォームで SysV 風（rdi）。
+    // entry 関数だけは C++ から直接呼ばれるため Win64 では rcx で届く
+    // （コルーチンの resume wrapper は両方のレジスタに ctx を入れて
+    // tail-jump するので、どちらの入口でも正しく読める）。
+    // r15 = yield カウンタ（使う関数のみ）。
+    const Reg ctxArgReg = (kWin64 && isEntry) ? Reg::rcx : Reg::rdi;
+    e.movRR(Reg::rbx, ctxArgReg);
     if (usesR15) {
         e.movMR(Reg::rax, Reg::rbx,
                 static_cast<int32_t>(offsetof(JitCtx, yieldCheckN)));
@@ -1332,16 +1677,16 @@ bool emitOneFunction(
             e.jmp(l.coroResumeBB);
             e.bind(l.coroBodyStart);
         } else {
-            e.movMR(Reg::rax, Reg::rbx,
-                    static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)));
+            nloadPtr(e, Reg::rax, Reg::rbx,
+                     static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)));
             e.testRR(Reg::rax, Reg::rax);
             e.jcc(Cond::ne, l.coroResumeBB);
             e.movImm32signext(Reg::rcx, 0);
             e.movRM(Reg::rbp, l.coroSelfSlot, Reg::rcx);
-            e.movRM(Reg::rbx,
-                    static_cast<int32_t>(offsetof(JitCtx,
-                                                  nativeCoroSuspended)),
-                    Reg::rcx);
+            nstorePtr(e, Reg::rbx,
+                      static_cast<int32_t>(offsetof(JitCtx,
+                                                    nativeCoroSuspended)),
+                      Reg::rcx);
             e.bind(l.coroBodyStart);
         }
     }
@@ -1387,7 +1732,8 @@ bool emitOneFunction(
                 e.movImm64(Reg::rdx, reinterpret_cast<int64_t>(idp));
                 e.movImm64(Reg::rcx, reinterpret_cast<int64_t>(np));
                 e.movImm32signext(Reg::r8, sh.slotDefs[i].isList ? 1 : 0);
-                e.callAbs((void*)&xyo_varslot_init);
+                // callSym 経由にする（Win64 では shim へ流す必要がある）。
+                l.callSym((void*)&xyo_varslot_init);
             }
         }
     }
@@ -1421,9 +1767,9 @@ bool emitOneFunction(
                 Reg::rdx);
         e.bind(noHandle);
         e.movImm32signext(Reg::rcx, 0);
-        e.movRM(Reg::rbx,
-                static_cast<int32_t>(offsetof(JitCtx, nativeCoroSuspended)),
-                Reg::rcx);
+        nstorePtr(e, Reg::rbx,
+                  static_cast<int32_t>(offsetof(JitCtx, nativeCoroSuspended)),
+                  Reg::rcx);
     }
     // warp 復元。スクラッチは rcx を使う: reporter 手続きの戻り値は
     // rax に乗ったまま epilogue を通過させる（out スロット廃止）。
@@ -1435,7 +1781,19 @@ bool emitOneFunction(
     if (usesR15)
         e.movRM(Reg::rbx, static_cast<int32_t>(offsetof(JitCtx, yieldCheckN)),
                 Reg::r15);
+    if (kWin64) {
+        // prologue で退避した xmm6-15 を復元する。領域は push の直下・
+        // ローカルフレームの上手前（rbp から固定オフセット）にある。
+        const int32_t xbase = -8 * nPush - 160;
+        for (int i = 6; i <= 15; ++i)
+            e.movdquLoad(static_cast<Xmm>(i), Reg::rbp,
+                         xbase + (i - 6) * 16);
+    }
     e.lea(Reg::rsp, Reg::rbp, -8 * nPush);
+    if (kWin64) {
+        e.pop(Reg::rsi);
+        e.pop(Reg::rdi);
+    }
     if (usesR15) e.pop(Reg::r15);
     if (hasRegions) {
         e.pop(Reg::r14);
@@ -1453,23 +1811,23 @@ bool emitOneFunction(
         Emitter::Label firstRun = e.newLabel();
         if (l.coroIsEntry) {
             // entry の prologue は無条件にここへ来る。active が null なら初回。
-            e.movMR(Reg::rax, Reg::rbx,
-                    static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)));
+            nloadPtr(e, Reg::rax, Reg::rbx,
+                     static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)));
             e.testRR(Reg::rax, Reg::rax);
             e.jcc(Cond::e, firstRun);
         } else {
             // 手続きは prologue で active != null のときだけここへ来る。
-            e.movMR(Reg::rax, Reg::rbx,
-                    static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)));
+            nloadPtr(e, Reg::rax, Reg::rbx,
+                     static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)));
         }
         // resume: rax = handle。active/suspended をクリアしてフレーム復元。
         e.movImm32signext(Reg::rcx, 0);
-        e.movRM(Reg::rbx,
-                static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)),
-                Reg::rcx);
-        e.movRM(Reg::rbx,
-                static_cast<int32_t>(offsetof(JitCtx, nativeCoroSuspended)),
-                Reg::rcx);
+        nstorePtr(e, Reg::rbx,
+                  static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)),
+                  Reg::rcx);
+        nstorePtr(e, Reg::rbx,
+                  static_cast<int32_t>(offsetof(JitCtx, nativeCoroSuspended)),
+                  Reg::rcx);
         e.movRM(Reg::rbp, l.coroSelfSlot, Reg::rax);
         // 保存済みの局所フレーム [rsp, rsp+frameBytes) を復元し、
         // 保存した callee-saved レジスタと resume 先へ飛ぶ。
@@ -1531,7 +1889,17 @@ bool emitOneFunction(
             e.movRM(Reg::rbx,
                     static_cast<int32_t>(offsetof(JitCtx, yieldCheckN)),
                     Reg::r15);
+        if (kWin64) {
+            const int32_t xbase = -8 * nPush - 160;
+            for (int i = 6; i <= 15; ++i)
+                e.movdquLoad(static_cast<Xmm>(i), Reg::rbp,
+                             xbase + (i - 6) * 16);
+        }
         e.lea(Reg::rsp, Reg::rbp, -8 * nPush);
+        if (kWin64) {
+            e.pop(Reg::rsi);
+            e.pop(Reg::rdi);
+        }
         if (usesR15) e.pop(Reg::r15);
         if (hasRegions) {
             e.pop(Reg::r14);
@@ -1602,7 +1970,7 @@ static bool opInlineSafe(const mlir::Op& op) {
         {"xyo.pfctr", true},       {"xyo.pfwrite", true},
         {"xyo.yield", true},       {"xyo.condition", true},
         {"xyo.timer", true},
-        {"xyo.days2000", true},
+        {"xyo.days2000", true}, {"xyo.days2000.f64", true},
     };
     if (banned.count(n)) return false;
     // リスト系 helper はフレームをまたぐ純粋さが疑わしいものは外すが、
@@ -2012,6 +2380,7 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
     collectParFors(source, sh);
     {
         Emitter probeE;
+        if (kWin64) sh.win64shim = probeE.newLabel();
         for (size_t i = 0; i < sh.parforRegions.size(); ++i) {
             std::string err;
             if (!emitParForBody(probeE, sh, sh.parforRegions[i], &err)) {
@@ -2029,6 +2398,7 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
     // 未対応 op はここで検出してコンパイル全体を fallback させる ----
     {
         Emitter probeE;
+        if (kWin64) sh.win64shim = probeE.newLabel();
         std::unordered_map<std::string, Emitter::Label> probeLabels;
         for (auto& f : source.functions())
             probeLabels.emplace(f.name, probeE.newLabel());
@@ -2097,6 +2467,29 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
         aotOut->fnOffsets.clear();
     }
     Emitter e;
+#if defined(__arm__) && !defined(__EMSCRIPTEN__)
+    struct A32AotHookState {
+        AotBuild* build = nullptr;
+        AotScriptOut* out = nullptr;
+        bool ok = true;
+    } a32AotState{aotBuild, aotOut, true};
+    if (wantAot) {
+        e.aotRelocHook = +[](void* ctx, uint32_t codeOff, const void* sym,
+                             int64_t addend) {
+            auto* st = static_cast<A32AotHookState*>(ctx);
+            const char* name = aotHelperName(sym);
+            if (!name) {
+                st->ok = false;
+                return;
+            }
+            const uint32_t si =
+                st->build->internSym(name, AotSymKind::Helper, 0);
+            st->out->relocs.push_back(AotReloc{codeOff, si, addend});
+        };
+        e.aotRelocCtx = &a32AotState;
+    }
+#endif
+    if (kWin64) sh.win64shim = e.newLabel();
     std::unordered_map<std::string, Emitter::Label> labels;
     for (auto& f : source.functions())
         labels.emplace(f.name, e.newLabel());
@@ -2140,7 +2533,16 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
     // parfor 本体関数（valid なものだけ）。
     for (size_t i = 0; i < sh.parforRegions.size(); ++i) {
         if (sh.parforInvalid[i]) continue;
+        Emitter::Label bodyLabel = e.newLabel();
         e.bind(pfLabels[i]);
+#if defined(__aarch64__) || defined(_M_ARM64)
+        e.emitHostEntryAdapter(bodyLabel);
+        e.bind(bodyLabel);
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+        e.emitHostParforAdapter(bodyLabel);
+        e.bind(bodyLabel);
+#endif
+        (void)bodyLabel;
         std::string err;
         if (!emitParForBody(e, sh, sh.parforRegions[i], &err)) {
             out.error = std::move(err);
@@ -2168,33 +2570,131 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
                 return out;
             }
             e.bind(rit->second);
+#if defined(__arm__) && !defined(__EMSCRIPTEN__)
+            e.saveCallerLr();
+#endif
             if (f.name == entryName) coroResumeOff = e.offset();
-            e.movMR(Reg::rax, Reg::rdi,
+            // handle は SysV では rdi、Win64 では rcx で届く（C++ からも
+            // 生成コードからも同じ wrapper を呼ぶ。生成コード内の呼出しは
+            // Win64 では rcx を使うよう emitCall 側で揃えてある）。
+            const Reg hreg = kWin64 ? Reg::rcx : Reg::rdi;
+            e.movMR(Reg::rax, hreg,
                     static_cast<int32_t>(NativeCoroFrame::kCtxOff));
-            e.movRM(Reg::rax,
-                    static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)),
-                    Reg::rdi);
+            nstorePtr(e, Reg::rax,
+                      static_cast<int32_t>(offsetof(JitCtx, nativeCoroActive)),
+                      hreg);
+            // entry 関数は Win64 では rcx から ctx を読み、手続きは rdi
+            // から読む。ここでは両方へ入れておけばどちらへ飛んでも正しい。
             e.movRR(Reg::rdi, Reg::rax);
+            e.movRR(Reg::rcx, Reg::rax);
+#if defined(__arm__) && !defined(__EMSCRIPTEN__)
+            e.restoreCallerLr();
+#endif
             e.jmp(lit->second);
         }
         auto doneL = e.newLabel();
         auto destroyL = e.newLabel();
         e.bind(doneL);
         coroDoneOff = e.offset();
-        e.movMR(Reg::rax, Reg::rdi,
+#if defined(__aarch64__) || defined(_M_ARM64)
+        e.emitHostCoroDone(
+            static_cast<uint32_t>(NativeCoroFrame::kDoneOff));
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+        e.emitHostCoroDone(
+            static_cast<uint32_t>(NativeCoroFrame::kDoneOff));
+#else
+        e.movMR(Reg::rax, kWin64 ? Reg::rcx : Reg::rdi,
                 static_cast<int32_t>(NativeCoroFrame::kDoneOff));
         e.ret();
+#endif
         e.bind(destroyL);
         coroDestroyOff = e.offset();
+#if defined(__aarch64__) || defined(_M_ARM64)
+        e.emitHostCoroDestroy(
+            reinterpret_cast<const void*>(&xyo_native_coro_destroy));
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+        e.emitHostCoroDestroy(
+            reinterpret_cast<const void*>(&xyo_native_coro_destroy));
+#else
         e.push(Reg::rbp);
         e.movRR(Reg::rbp, Reg::rsp);
-        e.movImm64(Reg::rax,
-                   reinterpret_cast<int64_t>(&xyo_native_coro_destroy));
-        e.call(Reg::rax);
+        if (kWin64) {
+            // Win64 のホスト ABI で xyo_native_coro_destroy を直接呼ぶ。
+            // handle は rcx に既に入っている。shadow space 32 を確保する
+            // （push rbp 後 rsp ≡ 0 mod 16、sub 32 でアラインを保つ）。
+            e.subImm(Reg::rsp, 32);
+            e.movImm64(Reg::rax,
+                       reinterpret_cast<int64_t>(&xyo_native_coro_destroy));
+            e.call(Reg::rax);
+            e.addImm(Reg::rsp, 32);
+        } else {
+            e.movImm64(Reg::rax,
+                       reinterpret_cast<int64_t>(&xyo_native_coro_destroy));
+            e.call(Reg::rax);
+        }
         e.pop(Reg::rbp);
         e.ret();
+#endif
+    }
+#if defined(__aarch64__) || defined(_M_ARM64)
+    if (sh.coroEntry) {
+        auto rit = resumeLabels.find(entryName);
+        if (rit != resumeLabels.end()) {
+            // The scheduler calls coroResume with the normal C ABI.  Wrap
+            // the internal tail-jump resume entry in a host adapter that
+            // supplies the x86-style 8-byte entry slot/return path.
+            coroResumeOff = e.offset();
+            e.emitHostEntryAdapter(rit->second);
+        }
+    }
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+    if (sh.coroEntry) {
+        auto rit = resumeLabels.find(entryName);
+        if (rit != resumeLabels.end()) {
+            coroResumeOff = e.offset();
+            e.emitHostCoroResumeAdapter(rit->second);
+        }
+    }
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+    {
+        auto eit = labels.find(entryName);
+        if (eit != labels.end()) {
+            entryOff = e.offset();
+            e.emitHostEntryAdapter(eit->second);
+            if (wantAot) {
+                for (auto& fo : aotOut->fnOffsets)
+                    if (fo.first == entryName)
+                        fo.second = static_cast<uint32_t>(entryOff);
+            }
+        }
+    }
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+    {
+        auto eit = labels.find(entryName);
+        if (eit != labels.end()) {
+            entryOff = e.offset();
+            e.emitHostEntryAdapter(eit->second);
+            if (wantAot) {
+                for (auto& fo : aotOut->fnOffsets)
+                    if (fo.first == entryName)
+                        fo.second = static_cast<uint32_t>(entryOff);
+            }
+        }
+    }
+#endif
+    // Win64: SysV→Win64 トランスレータ（全 helper 呼出しがここを通る）。
+    if (kWin64) {
+        e.bind(sh.win64shim);
+        emitWin64shim(e);
     }
     e.resolve();
+#if defined(__arm__) && !defined(__EMSCRIPTEN__)
+    if (wantAot && !a32AotState.ok) {
+        out.error = "aot: unknown AArch32 adapter helper";
+        return out;
+    }
+#endif
 
     const std::vector<uint8_t>& code = e.code();
     if (const char* dis = std::getenv("XYO_NATIVE_DISASM"); dis && dis[0]) {

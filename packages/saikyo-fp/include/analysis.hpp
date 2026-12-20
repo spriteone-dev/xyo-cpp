@@ -89,7 +89,7 @@ inline void validate_request(const Arena& a,const Request& r){
     auto valid=[](DomainFact d){return d.range.lo>=-limit&&d.range.hi<=limit&&d.congruence.modulus>=0&&d.congruence.modulus<=limit&&d.congruence.residue>=-limit&&d.congruence.residue<=limit;};
     for(auto d:r.inputs)if(!d.empty&&(!valid(d)||d.range.lo< -input_limit||d.range.hi>input_limit))throw std::invalid_argument("expected exact integer inputs in [-2^53,2^53]");
     for(auto c:r.assumptions)if(c.node>=a.nodes.size()||(!c.allowed.empty&&!valid(c.allowed)))throw std::invalid_argument("invalid constraint");
-    for(Id i=0;i<a.nodes.size();++i){auto n=a.nodes[i];if(n.op==Op::var){if(n.a>=vars)throw std::invalid_argument("variable");}else if(n.op==Op::constant){if(mag(n.c)>input_limit)throw std::invalid_argument("constant");}else if(n.a>=i||n.b>=i)throw std::invalid_argument("DAG order");}
+    for(Id i=0;i<a.nodes.size();++i){auto n=a.nodes[i];if(n.op==Op::var){if(n.a>=vars)throw std::invalid_argument("variable");}else if(n.op==Op::constant){auto iv=ieee::integer_value(n.bits);if(!iv)throw std::invalid_argument("non-integer constant in exact integer analysis");if(mag(I(*iv))>input_limit)throw std::invalid_argument("constant");}else if(n.a>=i||n.b>=i)throw std::invalid_argument("DAG order");}
 }
 inline DomainFact bounded(Range r,Congruence c={}) {r.lo=std::max(r.lo,-limit);r.hi=std::min(r.hi,limit);if(r.lo>r.hi)return bottom();if(c.modulus>limit)c={0,1};return reduce({r,c});}
 // Pull back an exact (or constant-error) operation through a multiplication by a constant.
@@ -119,7 +119,7 @@ inline State analyze(const Arena& a,const Request& r){
         // Forward transfer. Only nodes known to have finite integer values get facts.
         for(Id i=0;i<a.nodes.size()&&!s.infeasible;++i){auto n=a.nodes[i];auto& f=s.facts[i];
             if(n.op==Op::var){narrow(f.value,s.inputs[n.a],false);f.error=0;f.may_negative_zero=false;f.dependencies=1u<<n.a;if(!f.value->empty)f.polynomial=leaf_polynomial(n.a,*f.value);continue;}
-            if(n.op==Op::constant){narrow(f.value,box(n.c,n.c),false);f.error=0;f.may_negative_zero=false;if(!f.value->empty)f.polynomial=leaf_polynomial(0,*f.value,true);continue;}
+            if(n.op==Op::constant){auto iv=ieee::integer_value(n.bits);if(iv){narrow(f.value,box(I(*iv),I(*iv)),false);f.error=0;f.may_negative_zero=ieee::negative_zero(n.bits);if(!f.value->empty)f.polynomial=leaf_polynomial(0,*f.value,true);}continue;}
             auto& x=s.facts[n.a];auto& y=s.facts[n.b];f.dependencies=x.dependencies|y.dependencies;
             if(!x.value||!y.value)continue;
             auto v=raw(n.op,*x.value,*y.value,n.a==n.b);

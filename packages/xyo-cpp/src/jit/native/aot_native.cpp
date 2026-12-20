@@ -8,6 +8,10 @@
 
 #include "lower_native_internal.hpp"
 #include "lower_native.hpp"
+#if defined(__arm__) && !defined(__EMSCRIPTEN__)
+#include "a32_abi.hpp"
+#include "native_coro.hpp"
+#endif
 
 #include <cstdio>
 #include <cstring>
@@ -33,6 +37,17 @@ const std::pair<const char*, const void*> kAuxHelpers[] = {
     {"xyo_native_intExactOk",
      reinterpret_cast<const void*>(&xyo::native_detail::intExactOk)},
     {"puts", reinterpret_cast<const void*>(&::puts)},
+#if defined(__arm__) && !defined(__EMSCRIPTEN__)
+    // AArch32 host adapters embed these addresses.  They need object
+    // relocations in AOT mode and a helper-table lookup when the object is
+    // loaded into another process.
+    {"xyo_a32_helper_table",
+     reinterpret_cast<const void*>(xyo_a32_helper_table)},
+    {"xyo_native_coro_create",
+     reinterpret_cast<const void*>(&::xyo_native_coro_create)},
+    {"xyo_native_coro_destroy",
+     reinterpret_cast<const void*>(&::xyo_native_coro_destroy)},
+#endif
 };
 
 } // namespace
@@ -225,6 +240,7 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
 
             mlir::Module m;
             m.singleSpawn = top->opcode == "event_whenflagclicked";
+            m.scriptRootId = sid;
             mlir::computeIntEligibilityForBackend(rt, t, t->blocks, m);
             mlir::BuildOptions buildOpts;
             buildOpts.coroMode = true;
@@ -240,13 +256,33 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
             std::map<std::string, std::string> procNames;
             const mlir::BuildOutcome built = mlir::buildScriptFromBlocks(
                 m, *t->blocks, sid, entry, pin, &procNames, &buildOpts);
-            if (!built.ok) continue;
+            if (!built.ok) {
+                if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
+                    dbg && dbg[0] == '1')
+                    std::fprintf(stderr, "[aot-native] build-fail %s: %s\n",
+                                 sid.c_str(), built.reason.c_str());
+                continue;
+            }
             mlir::computeNumericTypesForBackend(rt, t, t->blocks, m);
             std::vector<mlir::Diagnostic> errors;
-            if (!mlir::verify(m, &errors)) continue;
+            if (!mlir::verify(m, &errors)) {
+                if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
+                    dbg && dbg[0] == '1')
+                    std::fprintf(stderr, "[aot-native] verify-fail %s: %s\n",
+                                 sid.c_str(),
+                                 errors.empty() ? "?" : errors.front().message.c_str());
+                continue;
+            }
             mlir::PassStats stats;
             mlir::runStandardPipeline(m, &stats);
-            if (!mlir::verify(m, &errors)) continue;
+            if (!mlir::verify(m, &errors)) {
+                if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
+                    dbg && dbg[0] == '1')
+                    std::fprintf(stderr, "[aot-native] verify2-fail %s: %s\n",
+                                 sid.c_str(),
+                                 errors.empty() ? "?" : errors.front().message.c_str());
+                continue;
+            }
             for (void* s : m.pinnedStrings)
                 keepAlive.push_back(static_cast<SStr*>(s));
 
@@ -255,7 +291,13 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
             AotScriptOut aotOut;
             NativeLowered lowered = lowerNative(
                 m, entry, scratch, &build, &aotOut, uint32_t(ti));
-            if (!lowered.ok) continue;
+            if (!lowered.ok) {
+                if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
+                    dbg && dbg[0] == '1')
+                    std::fprintf(stderr, "[aot-native] lower-fail %s: %s\n",
+                                 sid.c_str(), lowered.error.c_str());
+                continue;
+            }
 
             // mainThread: 生成コードが呼ぶ helper が xyo_rt_* または
             // clone 生成/削除なら mainThread 固定（lower_llvm.cpp と同規則）。
@@ -294,11 +336,19 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
     }
 
     // ---- code セクションのレイアウト確定 + Code シンボル採番 ----
+    // AArch64: ADRP page arithmetic assumes every script block starts on a
+    // 4 KiB boundary.  Pad each script to a page under AArch64 (x86 AOT
+    // layout stays byte-packed for compatibility).
     std::vector<uint64_t> codeBase(metas.size(), 0);
     uint64_t codeLen = 0;
     for (size_t i = 0; i < metas.size(); ++i) {
         codeBase[i] = codeLen;
+#if defined(__aarch64__) || defined(_M_ARM64)
+        const uint64_t sz = scriptOuts[i].code.size();
+        codeLen += (sz + 4095) & ~uint64_t(4095);
+#else
         codeLen += scriptOuts[i].code.size();
+#endif
     }
     // 各関数（entry + proc）を Code シンボルとして登録。値は code
     // セクション先頭からの絶対オフセット。
@@ -359,8 +409,17 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
 
     std::vector<uint8_t> codeBytes;
     codeBytes.reserve(size_t(codeLen));
+#if defined(__aarch64__) || defined(_M_ARM64)
+    for (const AotScriptOut& so : scriptOuts) {
+        codeBytes.insert(codeBytes.end(), so.code.begin(), so.code.end());
+        const size_t pad =
+            ((so.code.size() + 4095) & ~size_t(4095)) - so.code.size();
+        codeBytes.insert(codeBytes.end(), pad, 0);
+    }
+#else
     for (const AotScriptOut& so : scriptOuts)
         codeBytes.insert(codeBytes.end(), so.code.begin(), so.code.end());
+#endif
 
     std::vector<uint8_t> dataBytes;
     dataBytes.reserve(size_t(dataLen));
@@ -504,13 +563,50 @@ bool NativeAotObject::load(const void* object, size_t size) {
             const int64_t addend = int64_t(getU64(rp + 8));
             rp += 16;
             if (symIdx >= syms_.size()) return false;
+#if defined(__aarch64__) || defined(_M_ARM64)
+            // movImm64 emits MOVZ low + 3 MOVK halves with the same Rd.
+            if (uint64_t(codeOff) + 16 > codeLen_) return false;
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+            // movImm64 emits movw/movt r2 (low 32) + movw/movt r3 (high 32).
+            if (uint64_t(codeOff) + 16 > codeLen_) return false;
+#else
             if (uint64_t(codeOff) + 8 > codeLen_) return false;
+#endif
             void* resolved = resolve(syms_[symIdx]);
             if (!resolved) return false;
             const uint64_t val =
                 uint64_t(reinterpret_cast<uintptr_t>(resolved)) +
                 uint64_t(addend);
+#if defined(__aarch64__) || defined(_M_ARM64)
+            uint32_t w0 = 0;
+            std::memcpy(&w0, codeBase_ + codeOff, 4);
+            const uint32_t rd = w0 & 31u;
+            for (uint32_t hw = 0; hw < 4; ++hw) {
+                const uint32_t imm =
+                    static_cast<uint32_t>((val >> (16 * hw)) & 0xFFFFu);
+                const uint32_t w =
+                    (hw == 0 ? 0xD2800000u : 0xF2800000u) |
+                    (hw << 21) | (imm << 5) | rd;
+                std::memcpy(codeBase_ + codeOff + 4 * hw, &w, 4);
+            }
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+            const uint32_t lo = static_cast<uint32_t>(val);
+            const uint32_t hi = static_cast<uint32_t>(val >> 32);
+            auto putMov = [&](uint32_t off, uint32_t rd, uint16_t imm,
+                              bool top) {
+                const uint32_t w =
+                    (top ? 0xE3400000u : 0xE3000000u) |
+                    (((static_cast<uint32_t>(imm) >> 12) & 0xFu) << 16) |
+                    (rd << 12) | (static_cast<uint32_t>(imm) & 0xFFFu);
+                std::memcpy(codeBase_ + off, &w, 4);
+            };
+            putMov(codeOff + 0, 2, static_cast<uint16_t>(lo), false);
+            putMov(codeOff + 4, 2, static_cast<uint16_t>(lo >> 16), true);
+            putMov(codeOff + 8, 3, static_cast<uint16_t>(hi), false);
+            putMov(codeOff + 12, 3, static_cast<uint16_t>(hi >> 16), true);
+#else
             std::memcpy(codeBase_ + codeOff, &val, 8);
+#endif
         }
     }
 

@@ -81,6 +81,29 @@ std::u16string u16(Value v) {
 std::u16string u16lower(Value v) {
     return u16ToLower(cast::toString(v)->view());
 }
+/// ASCII effect-name lowercasing without allocating an std::u16string and a
+/// UTF-8 std::string on every looks_seteffect/changeeffect block execution.
+bool asciiLowerEffectName(Value v, char (&buf)[32], size_t& n) {
+    if (!v.isString()) return false;
+    SStr* s = v.asStrPtr();
+    if (!s) return false;
+    const auto view = s->view();
+    if (view.size() > sizeof(buf)) return false;
+    for (size_t i = 0; i < view.size(); ++i) {
+        char16_t ch = view[i];
+        if (ch >= 0x80) return false;
+        char c = static_cast<char>(ch);
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        buf[i] = c;
+    }
+    n = view.size();
+    return true;
+}
+double clampEffectName(std::string_view name, double value) {
+    if (name == "ghost") return std::min(std::max(value, 0.0), 100.0);
+    if (name == "brightness") return std::min(std::max(value, -100.0), 100.0);
+    return value;
+}
 
 /// 解決済み Variable* → SList（lookupOrCreateList は list を必ず持つが、
 /// ロード時点で既存 var が list=null になりうるためガード+生成）。
@@ -331,6 +354,49 @@ void xyo_list_replace(JitCtx* c, Variable* v, uint64_t idx, uint64_t item) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) rt::listReplace(l, toV(idx), toV(item));
 }
+// 連続/等差 index への定数 fill（repeat ループの replaceitemoflist 列を
+// 一括化したもの）。startIdx/count/stride は 1 始まり index の等差、
+// valueBits は格納する Value.bits そのもの。範囲外 index は replace と
+// 同じく no-op。contiguous かつ全要素が範囲内なら bounds check を省く。
+void xyo_list_fill(JitCtx* c, Variable* v, uint64_t startIdx, uint64_t count,
+                   uint64_t stride, uint64_t valueBits) {
+    XYO_RT_PROF(kList);
+    SList* l = listOfVar(v);
+    if (!l) return;
+    const double s = cast::toNumber(toV(startIdx));
+    const int64_t n = static_cast<int64_t>(cast::toNumber(toV(count)));
+    const int64_t st = static_cast<int64_t>(cast::toNumber(toV(stride)));
+    const Value val{valueBits};
+    if (n <= 0 || st == 0) return;
+    // fast path: contiguous・整数始点・等差全体が [0,len) に収まる。
+    // s は 1 始まり index なので 0 始まりへ -1 する。
+    if (!l->extra && s == std::floor(s) && s > -9.0e15 && s < 9.0e15) {
+        const int64_t s0 = static_cast<int64_t>(s) - 1;
+        const int64_t last = s0 + (n - 1) * st;
+        const int64_t lo = st > 0 ? s0 : last;
+        const int64_t hi = st > 0 ? last : s0;
+        if (lo >= 0 && hi < static_cast<int64_t>(l->len)) {
+            if (st == 1 && valueBits == 0) {
+                std::memset(l->items + s0, 0, static_cast<size_t>(n) *
+                                              sizeof(Value));
+            } else {
+                for (int64_t k = 0; k < n; ++k)
+                    l->items[s0 + k * st] = val;
+            }
+            l->monitorDirty = true;
+            return;
+        }
+    }
+    // general: 要素ごとに listIndex で 0 始まり化し、範囲外は no-op
+    // （rt::listReplace と同じ意味論）。extra リストも write0 が処理する。
+    for (int64_t k = 0; k < n; ++k) {
+        const double idxD = s + static_cast<double>(k) *
+                                       static_cast<double>(st);
+        const int32_t i = cast::listIndex(Value::num(idxD), l->len);
+        if (i >= 0) l->write0(static_cast<uint32_t>(i), val);
+    }
+    l->monitorDirty = true;
+}
 // Sample before the real LLVM/helper list read, not inside the after-read
 // observer. A zero token is an in-flight/untracked mutation, never proof.
 uint64_t xyo_ir001_list_read_epoch() {
@@ -421,7 +487,9 @@ uint64_t xyo_list_contains(JitCtx* c, Variable* v, uint64_t item) {
 }
 uint64_t xyo_list_contents(JitCtx* c, Variable* v) {
     XYO_RT_PROF(kList);
-    if (SList* l = listOfVar(v)) return toB(rt::listContents(l));
+    if (SList* l = listOfVar(v))
+        return toB(rt::listContents(
+            l, c && c->runtime && c->runtime->turboWarpListContents));
     return toB(Value::emptyStr());
 }
 void xyo_var_monitor(JitCtx* c, const char* id, int32_t visible) {
@@ -793,8 +861,18 @@ void xyo_looks_switchbackdropwait(JitCtx* c, uint64_t backdrop) {
 }
 void xyo_looks_changeeffect(JitCtx* c, uint64_t change, uint64_t effect) {
     XYO_RT_PROF(kBlocks);
-    std::u16string e = u16lower(toV(effect));
+    Value ev = toV(effect);
     Target* t = c->target;
+    char buf[32];
+    size_t n = 0;
+    if (asciiLowerEffectName(ev, buf, n)) {
+        const std::string_view name(buf, n);
+        if (!t->effects.count(name)) return;
+        double nv = cast::toNumber(toV(change)) + t->effects.get(name);
+        t->setEffect(name, clampEffectName(name, nv));
+        return;
+    }
+    std::u16string e = u16lower(ev);
     std::string e8 = SStr::toUtf8(e);
     if (!t->effects.count(e8)) return;
     double nv = cast::toNumber(toV(change)) + t->effects[e8];
@@ -802,7 +880,16 @@ void xyo_looks_changeeffect(JitCtx* c, uint64_t change, uint64_t effect) {
 }
 void xyo_looks_seteffect(JitCtx* c, uint64_t value, uint64_t effect) {
     XYO_RT_PROF(kBlocks);
-    std::u16string e = u16lower(toV(effect));
+    Value ev = toV(effect);
+    char buf[32];
+    size_t n = 0;
+    if (asciiLowerEffectName(ev, buf, n)) {
+        const std::string_view name(buf, n);
+        c->target->setEffect(
+            name, clampEffectName(name, cast::toNumber(toV(value))));
+        return;
+    }
+    std::u16string e = u16lower(ev);
     c->target->setEffect(SStr::toUtf8(e),
                        clampEffect(e, cast::toNumber(toV(value))));
 }
@@ -841,6 +928,7 @@ uint64_t xyo_looks_costumenumname(JitCtx* c, uint64_t numname) {
     if (u16(toV(numname)) == u"number")
         return toB(V(t->currentCostume + 1.0));
     const Costume* cs = t->getCurrentCostume();
+    if (cs && cs->nameBits) return cs->nameBits;
     return cs ? toB(VS(cs->name)) : toB(Value::emptyStr());
 }
 uint64_t xyo_looks_backdropnumname(JitCtx* c, uint64_t numname) {
@@ -850,6 +938,7 @@ uint64_t xyo_looks_backdropnumname(JitCtx* c, uint64_t numname) {
     if (u16(toV(numname)) == u"number")
         return toB(V(stage->currentCostume + 1.0));
     const Costume* cs = stage->getCurrentCostume();
+    if (cs && cs->nameBits) return cs->nameBits;
     return cs ? toB(VS(cs->name)) : toB(Value::emptyStr());
 }
 
@@ -857,7 +946,12 @@ uint64_t xyo_looks_backdropnumname(JitCtx* c, uint64_t numname) {
 
 uint64_t xyo_sns_touchingobj(JitCtx* c, uint64_t menu) {
     XYO_RT_PROF(kBlocks);
-    return toB(V(c->target->isTouchingObject(u16(toV(menu)))));
+    Value mv = toV(menu);
+    if (mv.isString()) {
+        if (SStr* s = mv.asStrPtr())
+            return toB(V(c->target->isTouchingObject(s->view())));
+    }
+    return toB(V(c->target->isTouchingObject(u16(mv))));
 }
 uint64_t xyo_sns_touchingcolor(JitCtx* c, uint64_t color) {
     XYO_RT_PROF(kBlocks);

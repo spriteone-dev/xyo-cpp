@@ -36,6 +36,23 @@ bool Lowerer::emitConvOp(mlir::Op& op) {
             storeResult(op.result(0));
             return true;
         }
+        // to_num(box.f(x)) は heal(x)（NaN→+0、それ以外はビット恒等）。
+        // box.f の NaN 正準化 + 箱化成敗のタグ検査を往復せず、f64 影から
+        // 直接 heal して格納する。単一使用の box.f は plan で elide 済み。
+        static const bool noBoxNumFuse = [] {
+            const char* e = std::getenv("XYO_NATIVE_NOBOXNUMFUSE");
+            return e && e[0] == '1';
+        }();
+        if (!noBoxNumFuse && !op.operands.empty() &&
+            op.operands[0].valid() && op.operands[0].op &&
+            op.operands[0].op->name == "xyo.box.f" &&
+            op.operands[0].op->operands.size() == 1) {
+            const mlir::Value& src = op.operands[0].op->operands[0];
+            ldD(src, Xmm::xmm0);
+            if (!f64IsNonNan(src)) healXmm(Xmm::xmm0);
+            storeResult(op.result(0));
+            return true;
+        }
         // fast: 数値 bits が静的に証明できるならタグ検査ごと省略して
         // ビット写像だけ（from_int / 数値 const / 数値リストの item）。
         if (boxedNumericBitsGuaranteed(op.operands[0])) {
@@ -45,15 +62,9 @@ bool Lowerer::emitConvOp(mlir::Op& op) {
             return true;
         }
         // fast: 素の double は bitcast するだけ。タグ付きのみ helper。
-        Emitter::Label slow = e().newLabel();
         Emitter::Label done = e().newLabel();
         ldI(op.operands[0], Reg::rax);
-        e().movImm64(Reg::rcx, kNumBitsLimit);
-        e().cmpRR(Reg::rax, Reg::rcx);
-        e().jcc(Cond::ge, slow);
-        e().movqToXmm(Xmm::xmm0, Reg::rax);
-        e().jmp(done);
-        e().bind(slow);
+        branchIfPlainNumber(done);
         e().movRR(Reg::rdi, Reg::rax);
         callSym((void*)&xyo_to_num);
         e().bind(done);

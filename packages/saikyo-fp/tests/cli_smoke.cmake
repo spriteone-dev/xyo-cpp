@@ -41,6 +41,37 @@ expect_substr(prove-int-json "${LAST_OUT}" "\"passes\":")
 run_cli(prove-full-fp 0 expr prove --lhs "x+x" --rhs "2*x" --full-fp)
 expect_substr(prove-full-fp "${LAST_OUT}" "status: PROVED")
 
+run_cli(prove-full-fp-rewrite 0 expr prove
+    --lhs "((x+x)+(x+x))*y" --rhs "(4*x)*y" --full-fp)
+expect_substr(prove-full-fp-rewrite "${LAST_OUT}" "status: PROVED")
+expect_substr(prove-full-fp-rewrite "${LAST_OUT}" "method: exact algebraic rewrite")
+expect_substr(prove-full-fp-rewrite "${LAST_OUT}" "work: 0")
+
+run_cli(prove-full-fp-final-boss 1 expr prove
+    --lhs "((x+y)-(x-y))*((z+w)-(z-w))+((x+y)+(x-y))*((z+w)+(z-w))"
+    --rhs "((z+w)+(z-w))*((y+x)-(y-x))+((z+w)-(z-w))*((y+x)+(y-x))"
+    --full-fp)
+expect_substr(prove-full-fp-final-boss "${LAST_OUT}" "status: DISPROVED")
+expect_substr(prove-full-fp-final-boss "${LAST_OUT}" "method: edge-class concrete witness")
+expect_substr(prove-full-fp-final-boss "${LAST_OUT}" "work: 0")
+expect_substr(prove-full-fp-final-boss "${LAST_OUT}" "x=-0(0x8000000000000000)")
+expect_substr(prove-full-fp-final-boss "${LAST_OUT}" "rhs=0(0x0000000000000000)")
+
+run_cli(prove-full-fp-decimal-scaling 1 expr prove
+    --lhs "((x*0.5)*0.5)*4" --rhs "x" --full-fp)
+expect_substr(prove-full-fp-decimal-scaling "${LAST_OUT}" "status: DISPROVED")
+expect_substr(prove-full-fp-decimal-scaling "${LAST_OUT}" "work: 0")
+expect_substr(prove-full-fp-decimal-scaling "${LAST_OUT}" "x=5e-324(0x0000000000000001)")
+
+run_cli(prove-full-fp-decimal-fold 0 expr prove
+    --lhs "x*(0.5*2)" --rhs "x" --full-fp)
+expect_substr(prove-full-fp-decimal-fold "${LAST_OUT}" "status: PROVED")
+expect_substr(prove-full-fp-decimal-fold "${LAST_OUT}" "method: exact algebraic rewrite")
+
+run_cli(prove-decimal-reject 2 expr prove
+    --lhs "x+9007199254740993" --rhs "x" --full-fp)
+expect_substr(prove-decimal-reject "${LAST_ERR}" "constant not exactly representable")
+
 run_cli(optimize-grid 0 expr optimize --expr "x*y+x*z"
     --grid "x=1:100:0" --grid "y=1:100:0" --grid "z=1:100:0")
 expect_substr(optimize-grid "${LAST_OUT}" "status: IMPROVED")
@@ -70,6 +101,17 @@ run_cli(loop-polynomial 0 loop analyze "${poly_file}" --method polynomial
     --eval "x=0,y=0,z=0,w=300000")
 expect_substr(loop-polynomial "${LAST_OUT}" "status: PROVED")
 expect_substr(loop-polynomial "${LAST_OUT}" "eval: 8999955000050000")
+
+set(inline_poly "for i in 0..w {y=y+x*x\; x=x+1\;} return y\;")
+set(inline_cubic "for i in 0..w { x=x+y\; y=y+z\; z=z+1\; } return x\;")
+run_cli(loop-inline-source 0 loop analyze "${inline_poly}" --method polynomial
+    --int "x=0:0" --int "y=0:0" --int "z=0:0" --int "w=0:300000"
+    --eval "x=0,y=0,z=0,w=300000")
+expect_substr(loop-inline-source "${LAST_OUT}" "status: PROVED")
+expect_substr(loop-inline-source "${LAST_OUT}" "eval: 8999955000050000")
+
+run_cli(expr-program-hint 2 expr optimize "${inline_cubic}")
+expect_substr(expr-program-hint "${LAST_ERR}" "loop analyze")
 
 run_cli(loop-recurrence 0 loop analyze
     "${SOURCE_DIR}/examples/recurrence/fibonacci.sai" --method recurrence

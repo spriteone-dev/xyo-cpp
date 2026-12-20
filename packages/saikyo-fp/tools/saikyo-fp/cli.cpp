@@ -203,6 +203,24 @@ void parse_point_option(const std::string& value, Point& point) {
     }
 }
 
+bool looks_like_program_source(const std::string& s) {
+    return s.find('{') != std::string::npos ||
+           s.find(';') != std::string::npos ||
+           s.find("return") != std::string::npos ||
+           s.find('\n') != std::string::npos;
+}
+
+[[noreturn]] void unexpected_positional(const std::string& arg) {
+    if (looks_like_program_source(arg)) {
+        usage_error(
+            "unexpected positional argument (flow program source): " + arg +
+            "\n  hint: use 'saikyo-fp loop analyze --source TEXT ...' (or a "
+            "program file) with --grid/--int; for program commands use "
+            "--lhs-file/--rhs-file.");
+    }
+    usage_error("unexpected positional argument: " + arg);
+}
+
 std::string read_file(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw CliError(CliError::Kind::io, "cannot open file: " + path);
@@ -220,6 +238,15 @@ std::string hex64(uint64_t v) {
     s.append(size_t(16 - (p - buf)), '0');
     s.append(buf, p);
     return s;
+}
+
+std::string fp_value_str(uint64_t bits) {
+    double v;
+    std::memcpy(&v, &bits, sizeof(v));
+    char buf[64];
+    auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), v);
+    if (ec == std::errc()) return std::string(buf, p);
+    return format_double(v);
 }
 
 std::string dec_i128(saikyo::I v) {
@@ -358,23 +385,17 @@ void append_witness(Report& rep, const saikyo::Input& in,
                     std::optional<saikyo::U> lhs, std::optional<saikyo::U> rhs) {
     std::string line;
     std::vector<JField> fields;
-    for (unsigned i = 0; i < saikyo::vars; ++i) {
-        std::string k(1, "xyzw"[i]);
-        std::string v = hex64(in[i]);
+    auto append = [&](const std::string& k, uint64_t bits) {
+        std::string v = fp_value_str(bits);
+        std::string h = hex64(bits);
         if (!line.empty()) line += " ";
-        line += k + "=" + v;
-        fields.push_back({k, jstr(v)});
-    }
-    if (lhs) {
-        std::string v = hex64(*lhs);
-        line += " lhs=" + v;
-        fields.push_back({"lhs", jstr(v)});
-    }
-    if (rhs) {
-        std::string v = hex64(*rhs);
-        line += " rhs=" + v;
-        fields.push_back({"rhs", jstr(v)});
-    }
+        line += k + "=" + v + "(" + h + ")";
+        fields.push_back({k, jobj({{"value", jstr(v)}, {"bits", jstr(h)}})});
+    };
+    for (unsigned i = 0; i < saikyo::vars; ++i)
+        append(std::string(1, "xyzw"[i]), in[i]);
+    if (lhs) append("lhs", *lhs);
+    if (rhs) append("rhs", *rhs);
     rep.text("witness", line);
     rep.witness_json = jobj(fields);
 }
@@ -458,13 +479,15 @@ static const UsageEntry kUsage[] = {
      "usage: saikyo-fp program classify --lhs-file A.sai --rhs-file B.sai --grid ...\n"
      "       [--budget N] [--json] [--time] [--quiet]\n"},
     {"loop", "analyze",
-     "usage: saikyo-fp loop analyze FILE\n"
+     "usage: saikyo-fp loop analyze FILE|SOURCE\n"
      "       --method auto|closed|recurrence|polynomial|piecewise\n"
-     "       [--grid ...] [--int ...] [--budget N] [--intervals N] [--phases N]\n"
-     "       [--discover-degree N] [--eval x=INT,y=INT,...] [--json] [--time]\n"},
+     "       [--source TEXT] [--grid ...] [--int ...] [--budget N] [--intervals N]\n"
+     "       [--phases N] [--discover-degree N] [--eval x=INT,y=INT,...]\n"
+     "       [--json] [--time]\n"},
     {"loop", "partition",
-     "usage: saikyo-fp loop partition FILE --int ...\n"
-     "       [--boxes N] [--intervals N] [--phases N] [--json] [--time]\n"},
+     "usage: saikyo-fp loop partition FILE|SOURCE --int ...\n"
+     "       [--source TEXT] [--boxes N] [--intervals N] [--phases N]\n"
+     "       [--json] [--time]\n"},
 };
 
 static const char* kGlobalHelp = R"(usage: saikyo-fp <group> <command> [options]

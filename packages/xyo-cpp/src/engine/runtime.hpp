@@ -463,6 +463,10 @@ public:
 
     bool compilerOptionsEnabled = true;   // argument 'is compiled?' 用
     std::string origin;                    // meta.origin（sb3）
+    /// TurboWarp 作プロジェクト（meta.platform.name == "TurboWarp"）は
+    /// TurboWarp コンパイラと同じ list contents 区切りを使う。公式 Scratch
+    /// 作プロジェクトは scratch-vm 準拠のスペース区切りのまま。
+    bool turboWarpListContents = false;
     /// 拡張のプロジェクト全体 storage（sb3 の extensionStorage）
     std::map<std::string, JsonValue> extensionStorage;
     /// 拡張 id → URL（sb3 の extensionURLs）。既定では自動取得しない。
@@ -646,7 +650,7 @@ public:
     void disposeTarget(Target* target);
     Target* getTargetForStage() const;
     Target* getTargetById(const std::string& id) const;
-    Target* getSpriteTargetByName(const std::u16string& name) const;
+    Target* getSpriteTargetByName(std::u16string_view name) const;
     Target* getTargetByDrawableId(int drawableId) const;
     void requestTargetsUpdate(Target*) { refreshTargets = true; }
     void changeCloneCounter(int delta) { cloneCounter += delta; }

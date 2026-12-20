@@ -1,7 +1,7 @@
 // xyo-cpp: matrix-exponentiation ランタイム — 線形漸化式ループの O(log n) 実行。
 //
 // 検出器（matpow.cpp）が作った拡大行列 Ã（(k+1)x(k+1)、int64）で
-// [v; 1] を trip = floor(n + 0.5) 回更新する。計算は __int128 で行い、
+// [v; 1] を trip = floor(n + 0.5) 回更新する。計算は xyo_i128 で行い、
 // 以下を全て検証して初めて適用する（満たさなければ 0 を返して逐次へ）。
 //
 // 範囲証明（逐次実行と bit 一致の十分条件）:
@@ -14,10 +14,11 @@
 //      含む保守的上界）。これで「逐次評価の全中間値」「行列累乗の全中間
 //      行列要素・最終値」が 2^53 未満の整数と分かる → 両者の結果は bit 一致。
 //
-// 行列累乗自体も __int128 で行う（bound 証明済みなので f64 評価と同じ
+// 行列累乗自体も xyo_i128 で行う（bound 証明済みなので f64 評価と同じ
 // 結果になるが、証明と同じ表現で評価する方が素直）。
 // 戻り値: 0 = 逐次フォールバック、1 = out[] に結果、2 = 0 反復（書き込み無し）。
 #include <cmath>
+#include "xyo_mir/int128_compat.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
@@ -39,7 +40,7 @@ int64_t xyo_matpow_rejects = 0; // 範囲証明が通らず逐次へ戻した回
 
 namespace {
 
-using i128 = __int128;
+using i128 = xyo_i128;
 
 constexpr int64_t kEntryLim = int64_t(1) << 60;   // matmul 内部の要素上限
 constexpr double kVarLim = 4.5e15;                // 変数の初期値上限 (< 2^53)

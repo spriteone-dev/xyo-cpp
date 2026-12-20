@@ -166,8 +166,12 @@ void test_list_contents() {
     auto* l = SList::create();
     l->push(n(1)); l->push(n(2)); l->push(n(3));
     check(ts(rt::listContents(l)) == "1 2 3", "numeric list uses spaces");
+    check(ts(rt::listContents(l, true)) == "123",
+          "TurboWarp compiler joins single-digit numbers");
     l->clear(); l->push(s("a")); l->push(n(1));
     check(ts(rt::listContents(l)) == "a 1", "mixed list uses spaces");
+    check(ts(rt::listContents(l, true)) == "a1",
+          "TurboWarp compiler joins mixed single-char items");
     l->clear(); l->push(s("a")); l->push(s("b"));
     check(ts(rt::listContents(l)) == "ab", "single-char strings join");
     l->clear(); l->push(s("a")); l->push(s("bc"));

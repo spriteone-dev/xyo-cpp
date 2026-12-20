@@ -109,7 +109,7 @@ cmake --build build-asan -j 4
 - **静的リンク（リリース用）**: `-DXYO_STATIC_LLVM=ON`（静的 LLVM+libstdc++/libgcc）、`-DXYO_STATIC=ON`（完全 `-static`）、`-DXYO_LLVM_MODE=auto|config|llvm-config`（既定 auto）。静的リンクは **`llvm-18-dev`（静的アーカイブ同梱）+ `llvm-config-18 --link-static`** を使う（llvm-23-dev は同梱しない）。LLVM 18〜23 の API 差は `src/jit/llvm_compat.hpp` が吸収。Linux 完全静的は SDL2/librsvg 無し headless のみ、Windows は `SDL2::SDL2-static` 込み可（SVG は nanosvg）。`-static` 時は `libz.a` を明示リンク。
 - **静的リンクでは ORC の dlsym が効かない**: バックエンド生成の libcall（`fmod`/`log`/`bcmp` 等）を `-static` では `DynamicLibrarySearchGenerator` が解決できず `JIT session error: Symbols not found` になる（interp へ静かにフォールバック）。`jit.cpp` の `hostLibcallSymbols()` を absoluteSymbols として JITDylib へ define する — **新たな libcall はこの表へ追加**。
 - `-fno-exceptions -fno-rtti`。例外は使わず error コード/`std::optional`。
-- アセンブリ: `src/engine/fiber_x86_64_sysv.S`（FiberRegs レイアウトは fiber.hpp と厳密一致）。aarch64 は未実装。Windows x86-64 は `fiber_x86_64_win64.S`（Win64 ABI: rdi/rsi/xmm6-15 も callee-saved、`this` は r15→rcx）。
+- アセンブリ: `src/engine/fiber_x86_64_sysv.S`（FiberRegs レイアウトは fiber.hpp と厳密一致）。`fiber_aarch64.S`（AArch64 Linux/macOS/Windows ARM64、LLVM 非依存 native JIT/AOT は `src/jit/native/a64_emit.cpp`）、`fiber_armv7.S`（ARMv7、interpreter 用。LLVM 非依存 native JIT/AOT は `src/jit/native/a32_emitter.cpp` / `a32_runtime.cpp` / `a32_wrappers.cpp`）。Windows x86-64 は `fiber_x86_64_win64.S`（Win64 ABI: rdi/rsi/xmm6-15 も callee-saved、`this` は r15→rcx）。
 
 ### Windows .exe（MSYS2 ネイティブ = JIT）
 

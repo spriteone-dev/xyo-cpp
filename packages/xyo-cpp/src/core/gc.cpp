@@ -1,4 +1,14 @@
 #include "gc.hpp"
+
+#if defined(__x86_64__) || defined(_M_X64)
+#define XYO_SCHED_SP rsp
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define XYO_SCHED_SP sp
+#elif defined(__arm__) || defined(_M_ARM)
+#define XYO_SCHED_SP sp
+#else
+#define XYO_SCHED_SP rsp
+#endif
 #include "../jit/rtprof.hpp"
 #include "../engine/fiber.hpp"
 #include "slist.hpp"
@@ -18,6 +28,8 @@
 #include <emscripten/stack.h>
 #else
 #include <pthread.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 // 保守的スタックスキャンは poisoned redzone を読むため ASan 計装対象外。
@@ -67,6 +79,79 @@ struct PoolTls {
 thread_local PoolTls g_poolTls{nullptr, 0, {}, 0};
 std::atomic<uint64_t> g_poolGenCounter{0};
 } // namespace
+
+#if defined(__linux__) && !defined(__GLIBC__) && !defined(__EMSCRIPTEN__)
+namespace {
+// musl's pthread_getattr_np probes the stack with mremap(); that is both
+// expensive and unreliable under some sandboxes/emulators (e.g. qemu-user
+// returns ENOMEM forever).  Locate the containing mapping from
+// /proc/self/maps instead, without allocating.
+bool parseHexAddress(const char*& p, uintptr_t* out) {
+    uintptr_t v = 0;
+    int digits = 0;
+    for (;; ++p) {
+        const char c = *p;
+        int d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else break;
+        v = (v << 4) | static_cast<uintptr_t>(d);
+        ++digits;
+    }
+    if (digits == 0) return false;
+    *out = v;
+    return true;
+}
+bool parseMapRange(const char* line, uintptr_t* start, uintptr_t* end) {
+    const char* p = line;
+    if (!parseHexAddress(p, start) || *p != '-') return false;
+    ++p;
+    return parseHexAddress(p, end);
+}
+bool stackMappingContaining(uintptr_t addr, uintptr_t* start,
+                            uintptr_t* end) {
+    const int fd = open("/proc/self/maps", O_RDONLY);
+    if (fd < 0) return false;
+    char buf[4096];
+    char line[512];
+    size_t len = 0;
+    bool found = false;
+    for (;;) {
+        const ssize_t n = read(fd, buf, sizeof(buf));
+        if (n <= 0) break;
+        for (ssize_t i = 0; i < n; ++i) {
+            const char c = buf[i];
+            if (c == '\n') {
+                line[len] = '\0';
+                uintptr_t s = 0, e = 0;
+                if (parseMapRange(line, &s, &e) && addr >= s && addr < e) {
+                    *start = s;
+                    *end = e;
+                    found = true;
+                    break;
+                }
+                len = 0;
+            } else if (len + 1 < sizeof(line)) {
+                line[len++] = c;
+            }
+        }
+        if (found) break;
+    }
+    if (!found && len > 0) {
+        line[len] = '\0';
+        uintptr_t s = 0, e = 0;
+        if (parseMapRange(line, &s, &e) && addr >= s && addr < e) {
+            *start = s;
+            *end = e;
+            found = true;
+        }
+    }
+    close(fd);
+    return found;
+}
+} // namespace
+#endif
 
 GcMemBalancer::GcMemBalancer()
     : allocationStart_(Clock::now()) {}
@@ -713,7 +798,7 @@ void Gc::collect() {
         if (xyo::currentFiber() != nullptr) {
             if (g_mainStackLo < g_mainStackHi) {
                 uintptr_t lo = static_cast<uintptr_t>(
-                    xyo::detail::gSchedulerRegs.rsp);
+                    xyo::detail::gSchedulerRegs.XYO_SCHED_SP);
                 const uintptr_t hi = static_cast<uintptr_t>(g_mainStackHi);
                 if (lo < g_mainStackLo) lo = g_mainStackLo;
                 if (lo < hi)
@@ -737,6 +822,7 @@ void Gc::collect() {
             }
         }
 #elif defined(__linux__)
+#if defined(__GLIBC__)
         pthread_attr_t attr;
         if (pthread_getattr_np(pthread_self(), &attr) == 0) {
             void* stackAddr = nullptr;
@@ -751,7 +837,7 @@ void Gc::collect() {
                 // ファイバ自身のスタックは Runtime::markRoots が走査するので、
                 // ここではスケジューラ（呼出し元）の退避 rsp から先だけ見る。
                 uintptr_t lo = xyo::currentFiber()
-                    ? reinterpret_cast<uintptr_t>(xyo::detail::gSchedulerRegs.rsp)
+                    ? reinterpret_cast<uintptr_t>(xyo::detail::gSchedulerRegs.XYO_SCHED_SP)
                     : reinterpret_cast<uintptr_t>(__builtin_alloca(0));
                 uintptr_t base = reinterpret_cast<uintptr_t>(stackAddr);
                 uintptr_t top = base + stackSize;
@@ -763,6 +849,29 @@ void Gc::collect() {
             }
             pthread_attr_destroy(&attr);
         }
+#else
+        // Non-glibc Linux (notably musl on 32-bit ARM): avoid musl's
+        // pthread_getattr_np() mremap probing loop.  Use the mapping that
+        // contains the current (or saved scheduler) stack pointer.
+        const bool onFiber = xyo::currentFiber() != nullptr;
+        const uintptr_t probe = onFiber
+            ? static_cast<uintptr_t>(xyo::detail::gSchedulerRegs.XYO_SCHED_SP)
+            : reinterpret_cast<uintptr_t>(__builtin_alloca(0));
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        uintptr_t base = 0, top = 0;
+        if (stackMappingContaining(probe, &base, &top) && top > base) {
+            uintptr_t lo = onFiber
+                ? static_cast<uintptr_t>(xyo::detail::gSchedulerRegs.XYO_SCHED_SP)
+                : reinterpret_cast<uintptr_t>(__builtin_alloca(0));
+            if (lo < base) lo = base;
+            if (lo < top)
+                scanRange(reinterpret_cast<void*>(lo),
+                          reinterpret_cast<void*>(top));
+        }
+#else
+        (void)probe;
+#endif
+#endif
 #elif defined(__APPLE__)
         // pthread_get_stackaddr_np returns the high end of the *native*
         // thread stack. During a fiber switch SP points into mmap memory;
@@ -777,9 +886,9 @@ void Gc::collect() {
                 uintptr_t lo = reinterpret_cast<uintptr_t>(__builtin_alloca(0));
                 if (xyo::currentFiber()) {
 #if defined(__aarch64__)
-                    lo = static_cast<uintptr_t>(xyo::detail::gSchedulerRegs.sp);
+                    lo = static_cast<uintptr_t>(xyo::detail::gSchedulerRegs.XYO_SCHED_SP);
 #else
-                    lo = static_cast<uintptr_t>(xyo::detail::gSchedulerRegs.rsp);
+                    lo = static_cast<uintptr_t>(xyo::detail::gSchedulerRegs.XYO_SCHED_SP);
 #endif
                 }
                 if (lo < base) lo = base;

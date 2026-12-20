@@ -335,7 +335,7 @@ const Costume* Target::getCurrentCostume() const {
     return &sprite->costumes[i];
 }
 
-void Target::setEffect(const std::string& name, double value) {
+void Target::setEffect(std::string_view name, double value) {
     if (!effects.count(name)) return;
     // Avoid redraw requests when an effect value is unchanged. Repeated
     // identical effects otherwise terminate the current Scratch scheduler
@@ -433,7 +433,7 @@ bool Target::getBounds(Bounds& out) const {
     return runtime->renderer->hasDrawable(drawableID);
 }
 
-bool Target::isTouchingObject(const std::u16string& obj) {
+bool Target::isTouchingObject(std::u16string_view obj) {
     if (obj == u"_mouse_") {
         if (!runtime) return false;
         return isTouchingPoint(runtime->ioDevices.mouse.getClientX(),
@@ -462,15 +462,28 @@ bool Target::isTouchingEdge() const {
            b.bottom + inset < -runtime->stageHeight / 2.0;
 }
 
-bool Target::isTouchingSprite(const std::u16string& spriteName) {
+bool Target::isTouchingSprite(std::u16string_view spriteName) {
     if (!runtime || !runtime->renderer) return false;
     Target* first = runtime->getSpriteTargetByName(spriteName);
     if (!first || !first->sprite) return false;
-    std::vector<int> candidates;
-    for (Target* c : first->sprite->clones)
-        if (!c->dragging) candidates.push_back(c->drawableID);
-    return runtime->renderer->isTouchingDrawables(
-        drawableID, candidates.data(), candidates.size());
+    // Most sprites have a handful of clones; keep the common case on the
+    // stack instead of allocating a vector on every touch query.
+    int stackIds[8];
+    std::vector<int> heapIds;
+    int* ids = stackIds;
+    size_t count = 0;
+    size_t capacity = sizeof(stackIds) / sizeof(stackIds[0]);
+    for (Target* c : first->sprite->clones) {
+        if (c->dragging) continue;
+        if (count == capacity) {
+            heapIds.assign(ids, ids + count);
+            heapIds.reserve(count * 2);
+            ids = heapIds.data();
+            capacity = heapIds.capacity();
+        }
+        ids[count++] = c->drawableID;
+    }
+    return runtime->renderer->isTouchingDrawables(drawableID, ids, count);
 }
 
 bool Target::isTouchingColor(uint32_t rgb) const {

@@ -54,7 +54,7 @@ int cmd_expr_prove(const std::vector<std::string>& args) {
 
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
-        if (!tok) usage_error("unexpected positional argument: " + args[i]);
+        if (!tok) unexpected_positional(args[i]);
         const std::string& name = tok->name;
         if (name == "--help") {
             print_command_help("expr", "prove");
@@ -125,6 +125,8 @@ int cmd_expr_prove(const std::vector<std::string>& args) {
                                      !sat_only, !sat_only);
         rep.status = fp_status_name(res.status);
         rep.method = res.method;
+        rep.stat_num("rewrites", res.rewrites);
+        rep.stat_num("samples", res.samples);
         rep.stat_num("work", res.work);
         rep.stat_num("conflicts", res.conflicts);
         rep.stat_num("clauses", res.clauses);
@@ -200,7 +202,7 @@ int cmd_expr_optimize(const std::vector<std::string>& args) {
 
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
-        if (!tok) usage_error("unexpected positional argument: " + args[i]);
+        if (!tok) unexpected_positional(args[i]);
         const std::string& name = tok->name;
         if (name == "--help") {
             print_command_help("expr", "optimize");
@@ -310,7 +312,7 @@ int cmd_expr_guard(const std::vector<std::string>& args) {
 
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
-        if (!tok) usage_error("unexpected positional argument: " + args[i]);
+        if (!tok) unexpected_positional(args[i]);
         const std::string& name = tok->name;
         if (name == "--help") {
             print_command_help("expr", "guard");
@@ -413,7 +415,7 @@ int cmd_expr_classify(const std::vector<std::string>& args) {
     GridSpec grid;
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
-        if (!tok) usage_error("unexpected positional argument: " + args[i]);
+        if (!tok) unexpected_positional(args[i]);
         const std::string& name = tok->name;
         if (name == "--help") {
             print_command_help("expr", "classify");
@@ -465,7 +467,7 @@ int cmd_expr_emit(const std::vector<std::string>& args) {
 
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
-        if (!tok) usage_error("unexpected positional argument: " + args[i]);
+        if (!tok) unexpected_positional(args[i]);
         const std::string& name = tok->name;
         if (name == "--help") {
             print_command_help("expr", "emit");
