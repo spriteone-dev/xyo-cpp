@@ -701,7 +701,10 @@ private:
     // bitsLocal_ の tagged value を Scratch ToNumber する。heap string は
     // 正確さのため env.h id=5 のホスト UTF-16 parser を使う。
     void ensureStringCacheLocals() {
-        ensureStringCacheLocals();
+        if (!strPtrLocal_) {
+            strPtrLocal_ = nextLocal(wasm::ValType::I32);
+            strStateLocal_ = nextLocal(wasm::ValType::I32);
+        }
     }
 
     void emitImmediateToNumber() {
