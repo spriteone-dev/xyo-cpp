@@ -366,6 +366,10 @@ public:
     int stageHeight = 360;
     int maxClones = 300;
 
+    // Set when any thread enters warp execution. Browser WASM has no
+    // background watchdog clock, so frame-budget clock reuse is suspended
+    // once warp-scale work can appear inside a scheduler pass.
+    bool warpClockObserved = false;
     /// warp スレッドが 1 ティック内で連続実行できる時間予算（ms）。
     /// TurboWarp の `WARP_TIME`(500ms) 相当 — 超えると他スレッドへ譲る。
     /// dangerMode では判定自体を飛ばす（予算が無い）。
