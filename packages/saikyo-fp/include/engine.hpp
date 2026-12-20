@@ -4,11 +4,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cerrno>
 #include <charconv>
 #if __has_include(<fast_float/fast_float.h>)
 #include <fast_float/fast_float.h>
 #define SAIKYO_HAS_FAST_FLOAT 1
 #endif
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -20,6 +23,10 @@
 #include <vector>
 #include <sstream>
 #include <limits>
+#if defined(__APPLE__)
+#include <locale.h>
+#include <xlocale.h>
+#endif
 namespace saikyo {
 using U=uint64_t; using I=__int128_t; using W=__uint128_t; using Id=unsigned;
 constexpr unsigned vars=4;
@@ -157,15 +164,19 @@ class Parser { Arena& a;std::string_view s;size_t i=0;void ws(){while(i<s.size()
     // Pure integers stay exact int64 constants; anything with a fraction or
     // exponent is rounded once to the nearest binary64, like a C++ literal.
     bool decimal_ahead(){size_t j=i;if(j<s.size()&&s[j]=='-')++j;bool digits=false;while(j<s.size()&&s[j]>='0'&&s[j]<='9'){++j;digits=true;}if(!digits)return false;if(j<s.size()&&s[j]=='.')return true;if(j<s.size()&&(s[j]=='e'||s[j]=='E')){size_t k=j+1;if(k<s.size()&&(s[k]=='+'||s[k]=='-'))++k;if(k<s.size()&&s[k]>='0'&&s[k]<='9')return true;}return false;}
-    Id number(){ws();if(!decimal_ahead())return a.c(integer());double v;
+    Id number(){ws();if(!decimal_ahead())return a.c(integer());double v;const char* first=s.data()+i;const char* last=s.data()+s.size();const char* p;
 #if SAIKYO_HAS_FAST_FLOAT
         // Xcode libc++ では floating-point std::from_chars が使えない
         // 環境がある。fast_float も IEEE 最近傍丸めなので結果は同じ。
-        auto [p,e]=fast_float::from_chars(s.data()+i,s.data()+s.size(),v);
+        auto parsed=fast_float::from_chars(first,last,v);p=parsed.ptr;if(parsed.ec==std::errc::result_out_of_range)throw std::invalid_argument("constant not finite");if(parsed.ec!=std::errc{})throw std::invalid_argument("expected number");
+#elif defined(__APPLE__)
+        // fast_float が無い Apple libc++ では floating-point std::from_chars
+        // が使えない。C locale の bounded copy で locale 非依存にparseする。
+        std::string copy(first,last);static locale_t cLocale=newlocale(LC_ALL_MASK,"C",static_cast<locale_t>(0));char* end=nullptr;errno=0;v=strtod_l(copy.c_str(),&end,cLocale);if(errno==ERANGE)throw std::invalid_argument("constant not finite");if(end==copy.c_str())throw std::invalid_argument("expected number");p=first+(end-copy.c_str());
 #else
-        auto [p,e]=std::from_chars(s.data()+i,s.data()+s.size(),v);
+        auto parsed=std::from_chars(first,last,v);p=parsed.ptr;if(parsed.ec==std::errc::result_out_of_range)throw std::invalid_argument("constant not finite");if(parsed.ec!=std::errc{})throw std::invalid_argument("expected number");
 #endif
-        if(e==std::errc::result_out_of_range)throw std::invalid_argument("constant not finite");if(e!=std::errc{})throw std::invalid_argument("expected number");i=size_t(p-s.data());U bits;std::memcpy(&bits,&v,8);return a.cb(bits);}
+        i=size_t(p-s.data());U bits;std::memcpy(&bits,&v,8);return a.cb(bits);}
     Id atom(){ws();if(eat('(')){Id x=expr();if(!eat(')'))throw std::invalid_argument("missing )");return x;}if(i<s.size()){auto v=std::string_view("xyzw").find(s[i]);if(v!=std::string_view::npos){++i;return a.v(unsigned(v));}}return number();}
     Id power(){Id x=atom();if(eat('^')){auto n=integer();if(n<0||n>32)throw std::invalid_argument("power 0..32");if(!n)return a.c(1);Id p=x;for(int64_t k=1;k<n;++k)p=a.mul(p,x);return p;}return x;}
     Id term(){Id x=power();while(eat('*'))x=a.mul(x,power());return x;}
