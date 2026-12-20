@@ -375,6 +375,7 @@ private:
     std::set<const Op*> fusedLetterEq_;
     std::set<const Op*> elidedLetterOf_;
     std::set<const Op*> elidedLetterShadows_;
+    std::set<const Op*> elidedLetterFromInts_;
     std::string error_;
     bool usedHost_ = false;
     bool usesDirectListAccess_ = false;
@@ -621,6 +622,7 @@ private:
         fusedLetterEq_.clear();
         elidedLetterOf_.clear();
         elidedLetterShadows_.clear();
+        elidedLetterFromInts_.clear();
         std::map<const Op*, uint32_t> uses;
         std::function<void(Block*)> countBlock = [&](Block* block) {
             if (!block) return;
@@ -685,6 +687,12 @@ private:
                         elidedLetterOf_.insert(letterResult.op);
                         for (Op* shadow : shadows)
                             elidedLetterShadows_.insert(shadow);
+                        const Value& index = letterResult.op->operands[0];
+                        if (index.op && index.op->name == "xyo.from_int" &&
+                            index.op->operands.size() == 1 &&
+                            typeOf(index.op->operands[0]) == Type::i32() &&
+                            uses[index.op] == 1)
+                            elidedLetterFromInts_.insert(index.op);
                         break;
                     }
                 }
@@ -5301,6 +5309,7 @@ private:
             return;
         }
         if (n == "xyo.from_int") {
+            if (elidedLetterFromInts_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "from_int needs one operand");
                 c().f64Const(0.0);
