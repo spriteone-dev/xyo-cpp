@@ -261,6 +261,16 @@ compilation tier）を native binary に要求するため失敗する。失敗�
   最小 repro（20 clone）は timing が合わず native/llvm 共に sc_n=0 で再現せず
   — real は 100 clone + suite 先行 kernel の状態が必要。要 fiber/yield/
   broadcast scheduler の instrument 調査（do-not-touch ファイルは避ける）。
+- **追加検証 (round 9)**: `XYO_DANGER=1`（`waitShouldYield` を強制 true にして
+  wait_until を必ず yield させる）でも chk=101 のまま → **busy-poll 飢餓説は
+  誤り**。global counter 入り repro では両 backend とも `w_entered=21,
+  w_iters=0`（worker が sc_stop=1 後にしか handler を回らない）で一致 —
+  real の native/llvm 差は broadcast receiver の schedule タイミングの繊細な
+  差で、最小 repro では再現できない。worker の `until` 自体は sc_done=21 で
+  完走しているので until ループの誤コンパイルではなく、**budget wait 中に
+  receiver が一度も schedule されない**のが実態。LLVM では receiver が
+  budget 中に走る（warp timer/isStuck の backend 差、または receiver の
+  fiber vs thread 配置差）と推定。要 runtime instrument。
 
 ### scheduler カテゴリへの影響
 sched_threads を除く scheduler カーネルは全て >=1（looptick 0.70 を除き
