@@ -169,3 +169,25 @@ math_round は分岐のない直線 fp ループなのに 2.4x 開いている�
 5. ループ出口で xmm→slot を 1 回書き戻してから exit edge copy
 6. `emitCoroSuspend` でも同様に suspend 前 spill が必要（resume 後の
    xaReloadAll は既存）
+
+## 実装 WIP（2026-12-20、commit "wip(jit): xmm-resident f64 phi experiment"）
+
+実装済み: callSym 前 spill / emitCoroSuspend 前 spill / edgeCopyPhis
+の xmmDirect・fallback・xmmSrc 処理 / xaReloadPhis の resident skip /
+emitWhile での割付（xmm15-12、backedge src が非 block-arg の f64 phi
+のみ、invariant・pinned 除外）/ 初期ロード / exit writeback。
+
+**現状: collatz がハング（timeout、crash ではない）**。デバッグ仮説:
+1. 最も怪しい: ループ内に call が無くても cond 評価が phi を ldD
+   以外で読む経路（cmp.guarded の boxed bits 参照等）があると stale
+   メモリを読み条件が永久に偽/真になる
+2. xmmDirect の ldD(src) が xmm0 を汚し、同じ edge 内の後続コピーに
+   影響する可能性
+3. slotForKey/slots の不整合で spill が別スロットに書いている可能性
+4. warp_yield の noHand pass-through edgeCopy（edgeCopyPhis ではなく
+   素の edgeCopy）が resident phi 絡みのスロットを stale コピー
+5. そもそも collatz の while が xyo.while ではなく chunk 化された
+   xyo.repeat 等で、想定外の経路に割付が効いている可能性
+
+次の手順: XYO_NATIVE_DUMP で生成コードを見て backedge 周りを確認、
+または割付を 1 個だけに絞って再現するか確かめる。
