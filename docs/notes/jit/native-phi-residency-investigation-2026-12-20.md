@@ -50,10 +50,30 @@ move が要るためメモリロード（store forwarding で 4-5 cycle）とほ
   cold path で spill）が必要だが、deopt/handoff の正しさに関わる大きな
   変更になる。
 
+## cond → body 共有の実験（追記: 不採用）
+
+body phi を cond phi とスロット共有する実装を試した。共有は実際に発火
+する（collatz while で 4/4 index）が、生成コードは baseline と**同一
+サイズ・同一命令統計**だった。つまり pass-through のコピーは既存機構
+で既に no-op 化されており、この方向に削減余地は無かった。revert 済み。
+
+## 生成コードの静的観察メモ
+
+- cmp.guarded の fast path は bits 型チェック（cmp/jge）+ movq で
+  operand あたり 4-6 命令。2 反復ごとに 2 回出る collatz では無視でき
+  ないが、分岐は完全予測なので大きな bottleneck ではない可能性が高い
+- outer repeat 本体の prologue（getvar/to_num/boxed sub/select）に
+  helper call が多数出る。inner while の反復数が多いベンチでは影響は
+  小さいが、反復数の少ないループではこちらが支配し得る
+- backward jump 解析では inner while と outer repeat を区別しにくい
+  ため、動的プロファイル無しの静的推測には限界がある（VM では
+  perf_event_paranoid=4 で perf 不可）
+
 ## 次に有効そうな方向（未実施）
 
-1. cond → body の pass-through コピー除去（body phi を cond phi と
-   スロット共有。本体で共有スロットが書き換わる前の use 順序解析が必要）
-2. cmp.guarded の bits チェック連鎖の削減（同じ値への重複型チェックを
-   ループ内で省略）
-3. `xyo.if` 合流コピーの write-through 直接化
+1. 本命: phi のレジスタ常駐（materialize-at-yield 的な限定版。
+   write-through をやめ、hot path に無条件 call が無いループで phi を
+   xmm に保持し、due/exit/handoff の cold path でのみ spill する）
+2. cmp.guarded の bits 型チェックを loop-invariant として扱うには
+   multi-versioning（入口で 1 回チェックして最適化 loop へ分岐）が必要で、
+   これも構造的な変更になる
