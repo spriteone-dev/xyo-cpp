@@ -264,7 +264,10 @@ def main():
                 if fast != baseline:
                     raise AssertionError(
                         f"{kind}/{mode}: baseline={baseline} fast={fast}")
-                compiled = "[fast-sched-loop] compile" in fast_log
+                compiled = any(
+                    line.startswith("[fast-sched-loop] compile") and
+                    "valid=1" in line
+                    for line in fast_log.splitlines())
                 if mode == "off" and (kind in should_compile) != compiled:
                     raise AssertionError(
                         f"{kind}: unexpected compile state {compiled}\n{fast_log[-1600:]}")
