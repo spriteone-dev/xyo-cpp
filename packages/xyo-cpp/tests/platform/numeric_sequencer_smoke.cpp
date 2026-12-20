@@ -318,6 +318,8 @@ int main(int argc, char** argv) {
         {
             // A guard failure after a dynamic repeat has partially run must
             // restore the ROUNDED initial count, not re-read a changed y.
+            // Use the empty string: booleans are valid Scratch numeric
+            // comparison operands and are accepted by the exact coercion gate.
             Runtime rt;
             Target* target = makeTarget(rt);
             useDynamicRepeat(*target);
@@ -326,7 +328,7 @@ int main(int argc, char** argv) {
             assert(thread && thread->numericSession);
             rt.sequencer->stepThread(*thread);
             assert(num(*target, "x") == 12);
-            target->variables.at("y").value = Value::boolean(false);
+            target->variables.at("y").value = Value::emptyStr();
             rt.sequencer->stepThread(*thread);
             assert(thread->interpreterStarted && !thread->numericSession);
             for (int i = 0; i < 10 && thread->status != STATUS_DONE; ++i)
@@ -376,7 +378,7 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 4; ++i)
                 rt.sequencer->stepThread(*thread);
             assert(num(*target, "x") == 21);
-            target->variables.at("x").value = Value::boolean(false);
+            target->variables.at("x").value = Value::emptyStr();
             rt.sequencer->stepThread(*thread);
             assert(!thread->numericSession && thread->interpreterStarted);
             for (int i = 0; i < 10 && thread->status != STATUS_DONE; ++i)
@@ -440,7 +442,7 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 3; ++i)
                 rt.sequencer->stepThread(*thread);
             assert(num(*target, "x") == 16);
-            target->variables.at("x").value = Value::boolean(false);
+            target->variables.at("x").value = Value::emptyStr();
             rt.sequencer->stepThread(*thread);
             assert(!thread->numericSession && thread->interpreterStarted);
             for (int i = 0; i < 12 && thread->status != STATUS_DONE; ++i)
@@ -478,7 +480,7 @@ int main(int argc, char** argv) {
             // poison the shared CFG code cache or make compiled code run.
             Runtime rt;
             Target* target = makeTarget(rt);
-            target->variables.at("x").value = Value::boolean(false);
+            target->variables.at("x").value = Value::emptyStr();
             Thread* thread = rt.pushThread("hat", target, false, false);
             assert(thread && !thread->numericSession);
             rt.stopThread(thread);
@@ -595,7 +597,7 @@ int main(int argc, char** argv) {
         Thread* thread = attach(rt, *target, native);
         rt.sequencer->stepThread(*thread);
         assert(num(*target, "x") == 12);
-        target->variables.at("x").value = Value::boolean(false);
+        target->variables.at("x").value = Value::emptyStr();
         rt.sequencer->stepThread(*thread);
         assert(!thread->numericSession && thread->interpreterStarted);
         assert(thread->status == STATUS_RUNNING);
@@ -684,7 +686,7 @@ int main(int argc, char** argv) {
         Thread* thread = attach(rt, *target, native);
         rt.sequencer->stepThread(*thread);
         assert(num(*target, "x") == 12);
-        target->variables.at("x").value = Value::boolean(false);
+        target->variables.at("x").value = Value::emptyStr();
         rt.sequencer->stepThread(*thread);
         assert(!thread->numericSession && num(*target, "x") == 2);
         for (int i = 0; i < 10 && thread->status != STATUS_DONE; ++i)
@@ -703,7 +705,7 @@ int main(int argc, char** argv) {
         Thread* thread = attach(rt, *target, native);
         rt.sequencer->stepThread(*thread);
         assert(thread->numericSession && num(*target, "x") == 12);
-        target->variables.at("x").value = Value::boolean(false);
+        target->variables.at("x").value = Value::emptyStr();
         rt.sequencer->stepThread(*thread);
         assert(!thread->numericSession && num(*target, "x") == 2);
         for (int i = 0; i < 4010 && thread->status != STATUS_DONE; ++i)
@@ -760,7 +762,7 @@ int main(int argc, char** argv) {
         Thread* thread = attach(rt, *target, native);
         rt.sequencer->stepThread(*thread);
         assert(thread->numericSession && num(*target, "x") == 12);
-        target->variables.at("x").value = Value::boolean(false);
+        target->variables.at("x").value = Value::emptyStr();
         rt.sequencer->stepThread(*thread);
         assert(!thread->numericSession && num(*target, "x") == 2);
         for (int i = 0; i < 20 && thread->status != STATUS_DONE; ++i)
@@ -778,7 +780,7 @@ int main(int argc, char** argv) {
         assert(thread->numericSession && num(*target, "x") == 12);
         rt.sequencer->stepThread(*thread);
         assert(thread->numericSession && num(*target, "x") == 14);
-        target->variables.at("x").value = Value::boolean(false);
+        target->variables.at("x").value = Value::emptyStr();
         rt.sequencer->stepThread(*thread);
         assert(!thread->numericSession && num(*target, "x") == 2);
         for (int i = 0; i < 3; ++i) rt.sequencer->stepThread(*thread);
@@ -849,7 +851,7 @@ int main(int argc, char** argv) {
         Thread* thread = attach(rt, *target, native);
         rt.sequencer->stepThread(*thread);
         assert(thread->numericSession && num(*target, "x") == 12);
-        target->variables.at("x").value = Value::boolean(false);
+        target->variables.at("x").value = Value::emptyStr();
         rt.sequencer->stepThread(*thread);
         assert(!thread->numericSession && num(*target, "x") == 2);
         for (int i = 0; i < 30 && thread->status != STATUS_DONE; ++i)
@@ -877,7 +879,7 @@ int main(int argc, char** argv) {
         Thread* thread = attach(rt, *target, native);
         rt.sequencer->stepThread(*thread);
         assert(thread->numericSession && num(*target, "x") == 12);
-        target->variables.at("x").value = Value::boolean(false);
+        target->variables.at("x").value = Value::emptyStr();
         rt.sequencer->stepThread(*thread);
         assert(!thread->numericSession && num(*target, "x") == 2);
         for (int i = 0; i < 30 && thread->status != STATUS_DONE; ++i)
