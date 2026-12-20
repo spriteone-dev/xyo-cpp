@@ -90,8 +90,9 @@ jobs:
 
       - name: Smoke built binaries
         run: |
-          build/base/xyo run head/packages/xyo-cpp/examples/optimize_fib.sb3 --print-list output | tail -2
-          build/head/xyo run head/packages/xyo-cpp/examples/optimize_fib.sb3 --print-list output | tail -2
+          build/base/xyo run head/packages/xyo-cpp/examples/optimize_demo.sb3 --fps 30 >/dev/null
+          build/head/xyo run head/packages/xyo-cpp/examples/optimize_demo.sb3 --fps 30 >/dev/null
+          echo "optimize_demo smoke passed"
           shasum -a 256 build/base/xyo build/head/xyo
           file build/base/xyo build/head/xyo
 
