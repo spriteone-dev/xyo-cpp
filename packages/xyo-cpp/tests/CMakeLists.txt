@@ -3,6 +3,14 @@
 # 参照するため、コンパイル時だけ include path を揃える。
 include_directories("${XYO_MIR_DIR}/include")
 
+if(WIN32)
+  if(MSVC)
+    add_compile_options(/FI"${CMAKE_CURRENT_SOURCE_DIR}/test_env_compat.hpp")
+  else()
+    add_compile_options(-include "${CMAKE_CURRENT_SOURCE_DIR}/test_env_compat.hpp")
+  endif()
+endif()
+
 # Hand-written integer formatter is opt-in and target-specific. Validate
 # its standalone i64 ABI (including INT64_MIN and 2-digit boundaries).
 if(XYO_ASM_NUM_TO_STR)
