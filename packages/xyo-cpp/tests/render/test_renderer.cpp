@@ -1379,6 +1379,18 @@ int test_svg_text_usage() {
     CHECK(ren.isTouchingColor(id, 0xFF0000));
     CHECK(!ren.isTouchingColor(id, 0x00FF00));
 
+    // The tester's ghost is ignored, but its colour mask follows RGB effects.
+    sp->effects["ghost"] = 100;
+    sp->effects["brightness"] = 100;
+    CHECK(ren.colorTouchingColor(0xFFFFFF, 0xFF0000, id));
+    CHECK(!ren.colorTouchingColor(0xFF0000, 0xFF0000, id));
+    sp->effects.erase("brightness");
+    sp->effects["color"] = 100;
+    CHECK(ren.colorTouchingColor(0x00FFFF, 0xFF0000, id));
+    CHECK(!ren.colorTouchingColor(0xFF0000, 0xFF0000, id));
+    sp->effects.erase("color");
+    sp->effects.erase("ghost");
+
     ren.penClear(penSkin);
     ren.penStamp(penSkin, id);
     uint8_t* pen = TA::penPx(ren);

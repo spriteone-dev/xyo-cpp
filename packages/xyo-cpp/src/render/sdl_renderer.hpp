@@ -303,11 +303,11 @@ private:
     double scratchY(double py) const { return stageH_ / 2.0 - py; }
     /// ステージ論理 px の色を合成サンプル（タッチ判定用）。skipId 自身は除外。
     bool stageColorAt(double px, double py, int skipId, uint8_t out[4]) const;
-    /// スキン色のサンプル。ignoreVisibility は pen stamp 用 —
-    /// scratch-render の penStamp は ignoreVisibility:true で描く。
+    // Collision masks ignore ghost. Only colour masks need the tester's RGB.
+    enum class SkinSample { Visible, Silhouette, ColorMask };
     bool skinPxAt(const Drawable& d, double stagePx, double stagePy,
                   uint8_t out[4], bool ignoreVisibility = false,
-                  bool ignoreGhost = false) const;
+                  SkinSample sample = SkinSample::Visible) const;
 
     // --- 描画 ---
     void drawStageArea();

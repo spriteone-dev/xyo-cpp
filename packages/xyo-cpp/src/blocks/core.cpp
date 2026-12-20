@@ -702,11 +702,9 @@ static bool tryInterpMatPow(int mode, double times, BlockUtility& u) {
     Runtime* rt = u.runtime();
     if (!rt || rt->blockCountEnabled) return false;
     // XYO_MATPOW=0 で完全に無効化（事前計算 fast path も含む）。
-    static const bool matpowOn = [] {
-        const char* e = std::getenv("XYO_MATPOW");
-        return !e || e[0] != '0';
-    }();
-    if (!matpowOn) return false;
+    // JIT と同じくループ開始時に判定し、別の Runtime の設定を持ち越さない。
+    if (const char* e = std::getenv("XYO_MATPOW"); e && e[0] == '0')
+        return false;
 
     const BlockCached* op = u.op;
     const Block* source = target->blocks->getBlock(op->id);
@@ -1582,7 +1580,9 @@ Value motGlide(const ArgValues& a, BlockUtility& u) {
             t->setXY(sf.endX, sf.endY);
         }
     } else {
-        sf.timer = std::make_unique<Timer>([rt = u.runtime()] { return rt->currentMSecs; });
+        // The frame clock freezes during warp and may advance faster than
+        // real time in turbo mode. Match the stackless JIT's steady clock.
+        sf.timer = std::make_unique<Timer>();
         sf.timer->start();
         sf.duration = num(a, "SECS");
         sf.startX = t->x;

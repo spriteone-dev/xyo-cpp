@@ -4,6 +4,7 @@
 //   - 実行: メモ化の有無で結果が一致し、メモ用リストの長さが引数の種類数になる
 //   - MLIR（既定の Mega 経路）で fib（2 か所再帰）が正しく動く
 //     = 変換後もコンパイルでき、if の then で return した後続文が消えない
+#include "scoped_env.hpp"
 #include <cmath>
 #include "../platform/win_setenv_compat.hpp"
 #include <cstdlib>
@@ -327,9 +328,8 @@ void testRunMatchesNoMemo() {
     const std::string json = buildProject(kSumBody, true);
     RunOut on = runProject(json);
     CHECK(on.ok);
-    setenv("XYO_DP", "0", 1);
+    ScopedTestEnv noMemo("XYO_DP", "0");
     RunOut off = runProject(json);
-    unsetenv("XYO_DP");
     CHECK(off.ok);
     CHECK_EQ(int64_t(off.r), int64_t(on.r));
     CHECK(!off.hasMemoLists);

@@ -1486,7 +1486,7 @@ bool SdlRenderer::xformFor(const Drawable& d, const Skin& s,
 
 // stage 論理 px 座標 → skin texel RGBA。範囲外/透明は false。
 bool SdlRenderer::skinPxAt(const Drawable& d, double px, double py,
-                           uint8_t out[4], bool ignoreVisibility, bool ignoreGhost) const {
+                           uint8_t out[4], bool ignoreVisibility, SkinSample sample) const {
     Target* t = d.target;
     if (!t || (!t->visible && !t->isStage && !ignoreVisibility)) return false;
     const Skin* s = skinForTarget(t);
@@ -1495,15 +1495,14 @@ bool SdlRenderer::skinPxAt(const Drawable& d, double px, double py,
     if (!xformFor(d, *s, f)) return false;
     Rendered r;
     const Rendered* rd;
-    if (ignoreGhost) {
-        // Scratch collision/mask passes ignore the ghost alpha of the tester.
-        // Color and brightness only rewrite RGB and never change the alpha
-        // mask we sample here, so do not build/upload an effect bitmap (or
-        // create an SDL texture) just to test presence. Geometric effects
-        // (fisheye/whirl/pixelate/mosaic) still resample and are applied.
+    if (sample != SkinSample::Visible) {
         GraphicEffects mask = t->effects;
-        mask.values[GraphicEffects::index("color")] = 0.0;
-        mask.values[GraphicEffects::index("brightness")] = 0.0;
+        // Silhouette queries only read alpha, so skip RGB-only effects there.
+        // colorTouchingColor must match the tester's transformed colour.
+        if (sample == SkinSample::Silhouette) {
+            mask.values[GraphicEffects::index("color")] = 0.0;
+            mask.values[GraphicEffects::index("brightness")] = 0.0;
+        }
         mask.values[GraphicEffects::index("ghost")] = 0.0;
         if (hasActiveEffects(mask)) {
             rd = renderedFor(t, s, &r, &mask);
@@ -1977,7 +1976,7 @@ bool SdlRenderer::isTouchingDrawables(int drawableID, const int* others,
                               py >= 0.0 && py < stageH_)) return false;
                         uint8_t color[4];
                         for (double dx : {-eps, eps}) for (double dy : {-eps, eps})
-                            if (skinPxAt(item, px + dx, py + dy, color, false, true)) return true;
+                            if (skinPxAt(item, px + dx, py + dy, color, false, SkinSample::Silhouette)) return true;
                         return false;
                     };
                     if (inside(*a) && inside(*b)) return true;
@@ -1989,8 +1988,8 @@ bool SdlRenderer::isTouchingDrawables(int drawableID, const int* others,
         uint8_t pa[4], pb[4];
         for (int y = y0; y < y1; ++y)
             for (int x = x0; x < x1; ++x)
-                if (skinPxAt(*a, x + 0.5, y + 0.5, pa, false, true) &&
-                    skinPxAt(*b, x + 0.5, y + 0.5, pb, false, true))
+                if (skinPxAt(*a, x + 0.5, y + 0.5, pa, false, SkinSample::Silhouette) &&
+                    skinPxAt(*b, x + 0.5, y + 0.5, pb, false, SkinSample::Silhouette))
                     return true;
     }
     return false;
@@ -2027,7 +2026,7 @@ bool SdlRenderer::isTouchingColor(int drawableID, uint32_t rgb) {
     uint8_t tr = (rgb >> 16) & 0xFF, tg = (rgb >> 8) & 0xFF, tb = rgb & 0xFF;
     for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x) {
-            if (!skinPxAt(*d, x + 0.5, y + 0.5, self, true, true)) continue;
+            if (!skinPxAt(*d, x + 0.5, y + 0.5, self, true, SkinSample::Silhouette)) continue;
             if (!stageColorAt(x + 0.5, y + 0.5, drawableID, behind)) continue;
             if (colorMatches(behind[0], behind[1], behind[2], tr, tg, tb))
                 return true;
@@ -2040,7 +2039,7 @@ bool SdlRenderer::isTouchingColor(int drawableID, uint32_t rgb) {
     const double top = stageY(std::max(b[2], b[3]));
     const double bottom = stageY(std::min(b[2], b[3]));
     auto edgeMatches = [&](double x, double y, double outwardX, double outwardY) {
-        if (!skinPxAt(*d, x - outwardX, y - outwardY, self, true, true))
+        if (!skinPxAt(*d, x - outwardX, y - outwardY, self, true, SkinSample::Silhouette))
             return false;
         if (!stageColorAt(x + outwardX, y + outwardY, drawableID, behind))
             return false;
@@ -2082,7 +2081,7 @@ bool SdlRenderer::colorTouchingColor(uint32_t color, uint32_t target,
     uint8_t self[4], behind[4];
     for (int y = y0; y < y1; ++y)
         for (int x = x0; x < x1; ++x) {
-            if (!skinPxAt(*d, x + 0.5, y + 0.5, self, true, true)) continue;
+            if (!skinPxAt(*d, x + 0.5, y + 0.5, self, true, SkinSample::ColorMask)) continue;
             if (!maskColorMatches(self[0], self[1], self[2], c1r, c1g, c1b))
                 continue;
             if (!stageColorAt(x + 0.5, y + 0.5, drawableID, behind)) continue;
