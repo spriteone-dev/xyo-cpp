@@ -642,3 +642,50 @@ frame-slot 2-3 load/回 → register 参照。概算 list アクセス 15-30% �
 
 **リスク**: 大規模（~500行、3ファイル+）。共有ツリーで段階的に。
 検証: xcheck 45/45（LLVM lowering 必須）+ algo checksum + A/B 計測。
+
+## 実装の具体的技術詳細 (round 17)
+
+### algo read の実 op 分布（MIR dump 集計）
+`xyo_native_0_p46-p49`（algo 系）が支配的に使うのは **`xyo.list.item.i`
+（boxed read）** で `.item.num.i` は少数。read は `.item.i`→`to_num`→
+`cmp.guarded` パターン。→ 最適化対象は **`.item.h`（boxed read with
+header operands）** が主。`.num.i`/`.replace.i` も同様に `.h` 化。
+
+### 既存機構で自動化できる部分（重要）
+- **`collectListHoistOps`**（lower_native_list.cpp L1153）: 既に
+  「loop 本体に unsafe op（`listHoistUnsafeOp`: add/replace/insert/
+  delete/deleteall/fill/call/compat/wait/stop/parfor/matpow）が無い」
+  ことを検査し、不変 list op（現状 contains/itemnum のみ）を preheader
+  へ hoist する。**header 昇格の安全性検査はこれを再利用できる**。
+- **emitRepeat invariant hoisting**（control.cpp L993-）: loop-invariant
+  な純粋 op を preheader へ移し、結果は SSA 値 → **LSA/gprAlloc が
+  自動で register 化**。`xyo.list.items`/`len` を純粋 op として emit
+  すれば、この機構がそのまま header を register 化する。
+- **`eraseLoopHoistedAllocs`**（L1201）: hoist 済み op の結果を
+  xmmAlloc/gprAlloc/lsaGpr/lsaXmm から消す — .h variant でも同様に必要。
+
+### Type 表現
+- `xyo.list.items(ptr)` → `Type::ptr()`（items ポインタ、GPR 保持）
+- `xyo.list.len(ptr)` → `Type::i32()`（len、GPR 保持）
+- `.h` variant は `operands[2]=items_v`, `operands[3]=len_v` を追加。
+
+### lowering での値読み出し
+- items_v/len_v は SSA 値 → `gprAllocOf`/`lsaGprOf`/`ldI` で register へ。
+  loop-invariant なので LSA が register 割当（slot 無し）。
+- `.item.h` lowering: operands[2]→items reg、operands[3]→len reg を使い、
+  bounds check `(u32)(idx-1)<len` + `items[idx-1]` load のみ emit
+  （itemsSlot/lenSlot の slot load を完全省略）。
+
+### backend 波及の扱い
+- LLVM: `.h` variant を base op と同じ lowering にし、items_v/len_v
+  operand を参照しない → dead → LLVM DCE が items/len op を除去 →
+  LLVM は従来の PHI 機構のまま（正しさのみ担保、速度は既に速い）。
+- aot/wasm: 同様に base lowering 流用 or pass を native JIT のみに gate
+  （`XYO_JIT_BACKEND` 環境変数 or Module backend フラグ）。
+
+### 実装ステップ（各段階で build 可能・検証可能に）
+1. native lowering に `xyo.list.items`/`len`/`*.h` を追加（未使用 op、
+   挙動不変 → build+xcheck 安全）
+2. LLVM lowering に同 op の fallback 追加（base 流用）
+3. dialect_passes.cpp に MIR pass 追加（env gate 既定 OFF）
+4. native で gate ON → A/B 計測 → xcheck/fixtures/algo checksum 検証
