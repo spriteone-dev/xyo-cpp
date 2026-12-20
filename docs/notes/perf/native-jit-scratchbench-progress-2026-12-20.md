@@ -316,3 +316,56 @@ frame-slot load + bounds + to_num**（`.item.num.i`/`.replace.i` fast path は
    analyzeListFill を until+可変 stride/value へ。検出複雑・中リスク。
 4. **sort compare→swap CSE**（algo_sort 個別）— compare の list read を
    swap で再利用。region 跨ぎの値保持が必要・中リスク。
+
+## list header register promotion — LLVM 仕組みと native 移植計画 (round 10)
+
+### LLVM が速い理由（判明）
+`lower_llvm.cpp` の `ListHeader`（L511-）: 各 list に `itemsSlot`/`lenSlot`
+alloca を作り、**loop scope 毎に `itemsPhi`/`lenPhi` PHI ノードを生成**
+（L3213-3414 `phiHeaders`）。mem2reg+regalloc で header が loop 中
+**レジスタ保持**される。`.item.num.i`/`.replace.i` は `lh->lenPhi ?
+lh->lenPhi : load(lenSlot)` で PHI 優先（L5201,5278,5303）。
+**適用条件**: `structMutatedLists`/`callStructMut` に無い list のみ
+（L1480）— つまり add/insert/delete/clear を含まない loop で
+item read/replace のみの list が対象。sort/sieve/matmul/life/raycast
+の inner loop がまさにこれ。
+
+### native の現状
+`funcListHdr`（lower_native.cpp L1487）が ok/len/items を **frame slot**
+にキャッシュし、`.item.num.i`/`.replace.i` が **アクセス毎に 3 load**
+（ok/len/items）。`reloadFuncListHdr()` が call/yield/loop 境界で更新。
+register 昇格機構は無い → LLVM の PHI 相当が無いのが 0.4-0.6x の主因。
+
+### native 移植の現実的アプローチ
+完全な PHI は大規模だが、native には既に **loop-invariant 純粋 op の
+preheader hoist + LSA regalloc** がある（emitRepeat L982-1020,
+emitWhile L609-616）。これを使う:
+
+1. **新 MIR op** `xyo.list.items` / `xyo.list.len`（または複合
+   `xyo.list.header`）— list.ptr から items/len を読む**純粋 op**。
+   `.item.num.i`/`.replace.i` が header を operand に取る形へ変更、
+   または lowering が「同 loop の hoist 済み header 値」を参照。
+2. **安全性**: その list に structural op（add/insert/delete/clear/
+   deleteall/fill/replace以外の構造変更）や call/yield が loop 内に
+   無いことを静的検査（LLVM の structMutatedLists 相当）。
+   `listHoistUnsafeOp`（lower_native_list.cpp L1138）の unsafe 集合を
+   参考に、replace.i は「構造不変」として許可、add/insert/delete 系は不可。
+3. **invalidation**: hoist した header は structural op/call/yield で
+   stale になる → それらを含む loop では hoist しない（保守的）。
+   yield を含む warp loop は 64 反復 batch 毎に spill/reload する既存
+   機構（warp_yield）と整合させる。
+4. **両 backend**: 新 op は LLVM lowering にも必要（shared MIR）。
+   LLVM は既に PHI を持つので、新 op を「header load」として lower するか、
+   既存 PHI 経路に統合。
+
+### 期待効果
+sort/sieve/matmul/life/raycast の `.item.num.i`/`.replace.i` が
+frame-slot 3 load/アクセス → register 参照へ。概算 15-30% の list
+アクセス高速化 → algo/apps の geomean を 0.7→0.85+ へ押し上げる
+可能性。**高リスク・大規模**（MIR schema + 両 backend + invalidation）。
+
+### 検証手順
+- 新 op を含む MIR が build-llvm で xcheck 45/45（LLVM lowering 必須）
+- native で algo_sort/sieve/matmul/life/raycast の ops/ms A/B
+  （XYO_NATIVE_NO* 環境変数で無効化 A/B を用意）
+- checksum 一致（b_chk）で correctness 確認
