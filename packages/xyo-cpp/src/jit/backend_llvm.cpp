@@ -366,7 +366,8 @@ XYO_JIT_HELPER_ABI void xyo_transient_flush(void*, uint64_t*);
 XYO_JIT_HELPER_ABI void xyo_transient_finish(void*, uint64_t*);
 XYO_JIT_HELPER_ABI void* xyo_transient_resume(void*, uint64_t*);
 #if defined(XYO_STRING_JOIN_SPECIALIZED)
-XYO_JIT_HELPER_ABI uint64_t xyo_join_strings(uint64_t, uint64_t);#endif
+XYO_JIT_HELPER_ABI uint64_t xyo_join_strings(uint64_t, uint64_t);
+#endif
 XYO_JIT_HELPER_ABI uint64_t xyo_letterof(uint64_t, uint64_t);
 XYO_JIT_HELPER_ABI uint64_t xyo_strlen(uint64_t);
 XYO_JIT_HELPER_ABI uint64_t xyo_strcontains(uint64_t, uint64_t);
