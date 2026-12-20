@@ -161,3 +161,61 @@ app_projection (0.70x, LLVM 1.09x) のホットループは
 ### リスク
 パターンの edge case（counter が index 以外でも使われる、value が非不変、
 list が loop 内で length 変更）が多い。検出は保守的に（不一致なら loop のまま）。
+
+## list-fill 実装完了 (14:57) — app_projection +28%
+
+### 実装（全てコミット済み）
+- `src/jit/parfor.{hpp,cpp}`: `analyzeListFill` + `ListFillPlan`。
+  `control_repeat`(const N) 本体が `change counter by ±step` +
+  `replaceitemoflist(list, index=counter, item=const)` のみのとき検出。
+  changeBeforeReplace / step 符号の 4 組合せで start index を算出。
+- `src/mlir/scratch_build.cpp`: warp 内 repeat で plan 成立時に
+  `xyo.list.fill(listPtr, startV, cntV, stV, valV)` を emit し、
+  counter を `start + count*step` へ畳んで return（ループ消去）。
+  `XYO_LISTFILL_DEBUG=1` で reject 理由を stderr へ。
+- `src/jit/rt_blocks.cpp`: `xyo_list_fill(ctx, Variable*, startIdx, count,
+  stride, valueBits)`。contiguous+in-bounds なら store ループ
+  （valueBits==0 なら memset）、それ以外は要素毎に listIndex+write0。
+- `src/jit/native/lower_native_list.cpp`: `xyo.list.fill` を callList で
+  helper 呼出し（operands[1..4]→rdx,rcx,r8,r9）。`listHoistUnsafeOp` 登録。
+- `src/mlir/lower_llvm.cpp`: `xyo.list.fill` を list-helper 呼出し群へ追加
+  + `kSafe`/`listMutator` 登録（**共有 MIR なので両 backend 必須**）。
+
+### 重要な落とし穴（ITEM の値表現）
+`replace item i of list with 0` の ITEM `[4,"0"]` は math_number shadow で、
+NUM field の `Value` は**数値でなく文字列 "0"**（生リテラル、
+numericLiteralValue が型保存のため文字列のまま保持）。通常経路は
+`constFromValue` で文字列 "0" を pin して格納する。最初 `isNumber()` を
+要求して `item is not numeric` で全 reject した。**`valueBits` を事前計算
+せず生の `xyo::Value` を plan に保持し、emit 側で `constFromValue` に
+通す**ことで通常経路と同一 bits（文字列 pin・NaN 正規化込み）を得る。
+→ このため value は数値 0 でなく文字列 "0" なので memset fast path は
+  発火せず store ループ（それでも +28%）。
+
+### 検証
+- `XYO_LISTFILL_DEBUG=1`: performance suite で plan=1 は `~Ah`
+  （app_projection の fill ループ）のみ。他カーネルは非該当で正しく reject。
+- app_projection: checksum=56（interp 一致）、ops/ms 362-380 → **470-490（約+28%）**。
+- 全決定的カーネル checksum が interp と一致（sched_* の timing 依存を除く）。
+- `xcheck.py build-llvm/xyo`: **45/45 PASS**（lower_llvm の fill lowering 正しい）。
+- LLVM backend でも app_projection checksum=56・ops/ms 731-753 で正常動作。
+
+### ctest 失敗の切り分け（全て私の回帰ではない）
+`build/` は `XYO_JIT_BACKEND=native` で LLVM frontend を含まない
+（nm で tryEmitScript=0）。ctest の differential テスト群は LLVM 前提の
+機能（XYO_MLIR emit trace / XYO_JIT_IF_PHI stats / for_each i32 /
+compilation tier）を native binary に要求するため失敗する。失敗した
+全テストで `replaceitemoflist`=0 を確認 — fill パターンを一切使わず、
+私の変更経路（control_repeat + change + replaceitemoflist）に非該当。
+- xyo-mlir-frontend: native build に LLVM 無し（xcheck を build-llvm で
+  回すと 45/45）。
+- jit-if-phi/osr/async-compile 等: LLVM JIT opt stats を要求。
+- jit-induction-ranges/foreach-i32/ssa-scheduler: control_for_each 系。
+- jit-lazy-integration: tier 'lazy' assertion（コンパイル方針）。
+
+### 残課題
+- fill が効くのは現状 app_projection のみ（他カーネルに該当パターン無し）。
+- value が文字列 "0" のため memset 不発。数値 0 fill を持つカーネルが
+  あれば memset で更に高速化する余地（ただし格納型を変えると parity リスク）。
+- Applications カテゴリ全体への寄与は projection のみ。他の負け
+  （life/raycast/brainfuck/ast）は別要因。

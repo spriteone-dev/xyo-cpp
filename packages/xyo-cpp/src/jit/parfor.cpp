@@ -291,14 +291,13 @@ std::optional<ListFillPlan> analyzeListFill(Blocks& blocks, const Block* loop,
     // INDEX は counter 変数の読み出しでなければならない。
     if (!indexIsVariable(blocks, replaceBlk, "INDEX", counterId))
         return reject("index is not the counter");
-    // ITEM は数値定数（ループ不変の式は今回は弾く）。
+    // ITEM は定数 shadow（ループ不変の式・変数参照は今回は弾く）。
+    // 生の Value を保持し、emit 側で constFromValue に通して通常経路と
+    // 同じ bits（文字列 pin・NaN 正規化を含む）にする。
     xyo::Value itemVal;
     if (!constantItemValue(blocks, replaceBlk, "ITEM", &itemVal))
         return reject("item is not a numeric constant");
-    if (!itemVal.isNumber()) return reject("item is not numeric");
-    // constFromValue の数値経路と同じ canonical bits を格納する
-    // （.replace.i が実際に書く値と一致させる）。
-    plan.valueBits = xyo::Value::numCanonical(itemVal.asNumberUnchecked()).bits;
+    plan.itemValue = itemVal;
     return plan;
 }
 
