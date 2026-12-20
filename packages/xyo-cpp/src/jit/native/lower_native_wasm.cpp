@@ -3007,6 +3007,9 @@ private:
             hostCall(contains ? 24 : 25, static_cast<int32_t>(binding));
             loadScratchF64();
         };
+        const bool numericList = op.operands[0].op &&
+            op.operands[0].op->name == "xyo.list.ptr" &&
+            op.operands[0].op->attrInt("numeric") != 0;
 
         emitListDescriptorLoad(binding, possible, length, dataPtr);
 
@@ -3051,6 +3054,15 @@ private:
             c().i32Shl();
             c().i32Add();
             c().v128Load(0, byteOffset);
+            if (numericList) {
+                // A proven numeric list cannot contain tagged strings or
+                // booleans. Numeric NaN lanes simply compare false for the
+                // nonzero non-NaN needle accepted by the direct scan, so no
+                // unordered-lane fallback check is needed.
+                c().localGet(needleVec);
+                c().f64x2Eq();
+                return;
+            }
             c().localTee(tempVec);
             c().localGet(needleVec);
             c().f64x2Eq();
@@ -3119,14 +3131,16 @@ private:
         // A NaN-bitboxed non-number needs full Scratch equality (numeric
         // strings in particular). Rescan through the host rather than
         // duplicating Unicode/numeric coercion in the generated module.
-        c().localGet(scanBits);
-        c().i64Const(static_cast<int64_t>(val::kNan));
-        c().i64GtS();
-        c().if_();
-        c().i32Const(1);
-        c().localSet(tagged);
-        c().br(2);
-        c().end();
+        if (!numericList) {
+            c().localGet(scanBits);
+            c().i64Const(static_cast<int64_t>(val::kNan));
+            c().i64GtS();
+            c().if_();
+            c().i32Const(1);
+            c().localSet(tagged);
+            c().br(2);
+            c().end();
+        }
 
         c().localGet(index);
         c().i32Const(1);
