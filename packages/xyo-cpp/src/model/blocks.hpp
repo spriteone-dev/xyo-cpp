@@ -308,6 +308,10 @@ public:
 /// 各入力子ブロックの _ops が順に連結され、最後に自分が push される。
 struct BlockCached {
     std::string id;
+    // Blocks::revision() when this cache generation was materialized.
+    // Retired generations keep their old revision, letting scheduler hot
+    // paths prove a frame-cached pointer is still the current source.
+    uint64_t sourceRevision = 0;
     // Cached immutable successor; avoids another block-id hash lookup after execution.
     std::string nextBlockId;
     std::string opcode;
