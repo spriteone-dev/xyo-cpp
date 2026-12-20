@@ -2,7 +2,7 @@
 //
 // 本体の set/change を「拡大状態ベクトル [v;1] の affine 変換」として
 // 順に合成し、整数行列 (M, b) を作る。全て int64 の厳密演算（途中は
-// __int128 で範囲検査）で、非整数係数・非 affine 形は拒否する。
+// xyo_i128 で範囲検査）で、非整数係数・非 affine 形は拒否する。
 //
 // 構造:
 //   pass 0  本体で使われる全変数を先に登録して行列次元 k を固定する
@@ -15,7 +15,9 @@
 //   逐次評価の任意の文中間値 ≤ stmtBound × (ループ反復中の値の上界)
 //   で押さえられる（文は順に適用される積変換なので）。
 #include "matpow.hpp"
+#include "xyo_mir/int128_compat.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -23,6 +25,7 @@
 #include <unordered_map>
 
 #include "../core/cast.hpp"
+#include "../core/jsnum.hpp"
 #include "../core/sstr.hpp"
 #include "../core/value.hpp"
 #include "../model/blocks.hpp"
@@ -30,7 +33,7 @@
 namespace xyo::jit {
 namespace {
 
-using i128 = __int128;
+using i128 = xyo_i128;
 
 constexpr int64_t kCap = kMatPowCoeffLimit;        // 係数・行列要素の上限
 constexpr int64_t kBoundCap = int64_t(1) << 60;    // stmtBound の蓄積上限
@@ -44,6 +47,26 @@ bool literalShadowOpcode(const std::string& op) {
 }
 
 bool capCheck(i128 v) { return v >= -i128(kCap) && v <= i128(kCap); }
+
+/// TIMES が数値リテラル定数なら、ctlRepeat と同じ丸め（jsRound）後の
+/// 反復数を返す（キャッシュした plan の事前計算に使う）。
+bool literalTrip(const Block* tb, int64_t& trip) {
+    if (!tb) return false;
+    const std::string& op = tb->opcode;
+    if (op != "math_number" && op != "math_integer" &&
+        op != "math_whole_number" && op != "math_positive_number" &&
+        op != "math_angle")
+        return false;
+    auto fit = tb->fields.find("NUM");
+    if (fit == tb->fields.end()) return false;
+    const double n = cast::toNumber(fit->second.value);
+    if (!std::isfinite(n)) return false;
+    const double r = jsnum::jsRound(n);
+    if (!std::isfinite(r) || r < 0.0 || r > 4.0e15) return false;
+    if (r != std::floor(r)) return false;
+    trip = r == 0.0 ? 0 : int64_t(r);
+    return true;
+}
 
 struct Aff {
     std::vector<i128> c;  // 状態変数係数（k 個、変数登録後に resize する）
@@ -72,6 +95,14 @@ struct Analyzer {
     /// モデルでは「反復中に見える値 - 1」を状態として持ち、data_variable の
     /// 読みを +1 の affine 式として扱う。
     int forEachVar = -1;
+    /// mod 還元付き affine ループの検出状態。本体は affine 更新の列のあとに
+    /// `set v to v % M` の還元列が並ぶ。modBase != 0 なら condKind == 4 の
+    /// インタプリタ専用プランになる。
+    int64_t modBase = 0;
+    bool modPhase = false;
+    bool sawInnerLoop = false;
+    std::vector<char> modReduced;
+    std::vector<char> modAffineWritten;
 
     int k() const { return int(plan.vars.size()); }
 
@@ -182,6 +213,38 @@ struct Analyzer {
         const BlockInput* in = b->inputs.find(name);
         if (!in) return bad(std::string("missing ") + name);
         if (!affine(*in, out)) return false;
+        return true;
+    }
+
+    /// `set v to v % M`（v は同じ変数、M は正の整数リテラル）なら true で
+    /// modOut に M を入れる。mod 還元検出はトップレベル文専用。
+    bool modReduction(const Block* vb, const BlockField& target,
+                      int64_t& modOut) {
+        if (!vb || vb->opcode != "operator_mod") return false;
+        const BlockInput* n1 = vb->inputs.find("NUM1");
+        const BlockInput* n2 = vb->inputs.find("NUM2");
+        if (!n1 || !n2) return false;
+        const Block* v1 = inputBlock(*n1);
+        const Block* v2 = inputBlock(*n2);
+        if (!v1 || !v2) return false;
+        if (v1->opcode != "data_variable") return false;
+        auto vit = v1->fields.find("VARIABLE");
+        if (vit == v1->fields.end() || vit->second.id.empty() ||
+            vit->second.id != target.id)
+            return false;
+        const std::string& op = v2->opcode;
+        if (op != "math_number" && op != "math_integer" &&
+            op != "math_whole_number" && op != "math_positive_number" &&
+            op != "math_angle")
+            return false;
+        auto fit = v2->fields.find("NUM");
+        if (fit == v2->fields.end()) return false;
+        const double d = cast::toNumber(fit->second.value);
+        // 実行時は int64 の mod 乗算で扱うので 2^30 以下に制限する。
+        if (!std::isfinite(d) || d != std::floor(d) || d <= 0.0 ||
+            d > 1073741824.0)
+            return false;
+        modOut = int64_t(d);
         return true;
     }
 
@@ -411,9 +474,36 @@ struct Analyzer {
                 if (j < 0) return bad("unregistered variable");
                 if (j == forEachVar)
                     return bad("for_each writes its loop variable");
-                Aff aff;
                 const BlockInput* vin = s->inputs.find("VALUE");
                 if (!vin) return bad("set/change without VALUE");
+                // mod 還元: `set v to v % M`（v は自身、M は正の整数リテラル）。
+                // 本体後半に全書き込み変数ぶん並ぶパターンを Z/MZ 上の線形
+                // 漸化式として扱う。還元の後に affine 更新が来ると順序が
+                // 変わるので拒否する。
+                if (op == "data_setvariableto" && depth == 0) {
+                    int64_t redMod = 0;
+                    if (modReduction(inputBlock(*vin), it->second, redMod)) {
+                        if (!modPhase) {
+                            modPhase = true;
+                            modBase = redMod;
+                            modAffineWritten = plan.written;
+                            modReduced.assign(size_t(kv), 0);
+                        } else if (redMod != modBase) {
+                            return bad("mod loop mixes moduli");
+                        }
+                        if (modReduced[size_t(j)])
+                            return bad("mod loop reduces a variable twice");
+                        modReduced[size_t(j)] = 1;
+                        plan.written[size_t(j)] = 1;
+                        plan.postSrc[size_t(j)] = -1;
+                        s = s->next.empty() ? nullptr
+                                            : blocks.getBlock(s->next);
+                        continue;
+                    }
+                }
+                if (modPhase)
+                    return bad("affine statement after mod reduction");
+                Aff aff;
                 if (!affine(*vin, aff)) return false;
                 if (op == "data_changevariableby") {
                     aff.c[size_t(j)] += 1;
@@ -459,6 +549,9 @@ struct Analyzer {
                 if (!growBound(aff.peak))
                     return bad("statement bound overflow");
             } else if (op == "control_repeat" && depth < kMaxDepth) {
+                if (modPhase)
+                    return bad("affine statement after mod reduction");
+                sawInnerLoop = true;
                 // 内側 repeat:
                 //  * TIMES が数値定数 → 内側行列の t 乗を厳密に畳む。
                 //  * TIMES が affine（状態依存）→ 本体が「定数加算だけ」なら
@@ -693,6 +786,12 @@ std::optional<MatPowPlan> analyzeMatPow(Blocks& blocks, const Block* loop,
     if (!an.analyzeChain(head, M, bv, nStmts))
         return reject(an.why);
 
+    // mod 還元プランは単純な回数付き repeat（condKind == 4）専用。
+    // 条件付きループや for_each に還元文が混ざると、affine 行列から mod を
+    // 落とした誤ったプランになるので必ず拒否する。
+    if (an.modBase != 0 && !isRepeat)
+        return reject("mod reduction outside a counted repeat");
+
     if (isForEach) {
         // ループ機構が反復ごとにループ変数を 1 ずつ進める。モデル変数 u は
         // 「その反復で本体から見える値 - 1」なので、移行は u' = u + 1。
@@ -807,6 +906,222 @@ std::optional<MatPowPlan> analyzeMatPow(Blocks& blocks, const Block* loop,
         an.plan.diff.resize(size_t(dim));
         for (int j = 0; j < dim; ++j)
             an.plan.diff[size_t(j)] = int64_t(d[size_t(j)]);
+    }
+
+    // --- インタプリタ専用の事前計算 -----------------------------------------
+    // どちらもインタプリタ経路（blocks/core.cpp）だけが使う。mod は
+    // condKind == 4 にして JIT 側が受理しないようにする。
+    if (isRepeat && !isForEach) {
+        if (an.modBase != 0) {
+            const int64_t mm = an.modBase;
+            const int dim2 = kv + 1;
+            if (an.sawInnerLoop || an.plan.needsNonnegState)
+                return reject("mod loop with inner repeat");
+            for (int i = 0; i < kv; ++i)
+                if (an.modAffineWritten[size_t(i)] &&
+                    !an.modReduced[size_t(i)])
+                    return reject("mod loop leaves a written variable unreduced");
+            const BlockInput* tin = loop->inputs.find("TIMES");
+            const Block* tb = tin ? an.inputBlock(*tin) : nullptr;
+            int64_t trip = 0;
+            if (!literalTrip(tb, trip))
+                return reject("mod loop TIMES not a constant integer");
+            // f64 で厳密に扱える中間値の上界: stmtBound·(M-1) < 2^52。
+            if (i128(an.stmtBound) * i128(mm - 1) >= (i128(1) << 52))
+                return reject("mod loop intermediate bound not exact");
+            auto mulMod = [&](const std::vector<int64_t>& A,
+                              const std::vector<int64_t>& B,
+                              std::vector<int64_t>& C) {
+                for (int r = 0; r < dim2; ++r)
+                    for (int c = 0; c < dim2; ++c) {
+                        i128 sum = 0;
+                        for (int l = 0; l < dim2; ++l)
+                            sum += i128(A[size_t(r) * dim2 + l]) *
+                                   i128(B[size_t(l) * dim2 + c]);
+                        sum %= i128(mm);
+                        if (sum < 0) sum += i128(mm);
+                        C[size_t(r) * dim2 + c] = int64_t(sum);
+                    }
+            };
+            std::vector<int64_t> base(size_t(dim2) * dim2, 0);
+            for (int r = 0; r < dim2; ++r)
+                for (int c = 0; c < dim2; ++c) {
+                    int64_t v = an.plan.mat[size_t(r) * dim2 + c] % mm;
+                    if (v < 0) v += mm;
+                    base[size_t(r) * dim2 + c] = v;
+                }
+            std::vector<int64_t> res(size_t(dim2) * dim2, 0);
+            for (int i = 0; i < dim2; ++i) res[size_t(i) * dim2 + i] = 1;
+            int64_t ee = trip;
+            while (ee > 0) {
+                if (ee & 1) {
+                    std::vector<int64_t> t(size_t(dim2) * dim2, 0);
+                    mulMod(res, base, t);
+                    res.swap(t);
+                }
+                ee >>= 1;
+                if (ee > 0) {
+                    std::vector<int64_t> t(size_t(dim2) * dim2, 0);
+                    mulMod(base, base, t);
+                    base.swap(t);
+                }
+            }
+            an.plan.modBase = mm;
+            an.plan.modTrip = trip;
+            an.plan.modF.assign(size_t(kv) * kv, 0);
+            an.plan.modC.assign(size_t(kv), 0);
+            for (int r = 0; r < kv; ++r) {
+                for (int c = 0; c < kv; ++c)
+                    an.plan.modF[size_t(r) * kv + c] =
+                        res[size_t(r) * dim2 + c];
+                an.plan.modC[size_t(r)] = res[size_t(r) * dim2 + kv];
+            }
+            an.plan.condKind = 4;
+        } else {
+            // 定数回数 repeat の affine 事前計算。
+            const BlockInput* tin = loop->inputs.find("TIMES");
+            const Block* tb = tin ? an.inputBlock(*tin) : nullptr;
+            int64_t trip = 0;
+            if (literalTrip(tb, trip)) {
+                bool typeSimple = true;
+                for (int i = 0; i < kv; ++i)
+                    if (an.plan.postSrc[size_t(i)] < -1) {
+                        typeSimple = false;
+                        break;
+                    }
+                if (typeSimple) {
+                    std::vector<int32_t> cur(size_t(kv), 0);
+                    for (int i = 0; i < kv; ++i) cur[size_t(i)] = i;
+                    int64_t steps = trip;
+                    int guard = 0;
+                    bool settled = false;
+                    while (steps > 0) {
+                        std::vector<int32_t> nxt(size_t(kv), 0);
+                        for (int i = 0; i < kv; ++i) {
+                            const int32_t src = an.plan.postSrc[size_t(i)];
+                            nxt[size_t(i)] = src < 0 ? -1 : cur[size_t(src)];
+                        }
+                        if (nxt == cur) {
+                            settled = true;
+                            break;
+                        }
+                        cur.swap(nxt);
+                        --steps;
+                        if (++guard > kv + 2) break;
+                    }
+                    bool allNumeric = (steps == 0 || settled);
+                    if (allNumeric)
+                        for (int i = 0; i < kv; ++i)
+                            if (an.plan.written[size_t(i)] &&
+                                cur[size_t(i)] != -1)
+                                allNumeric = false;
+                    if (allNumeric) {
+                        const i128 cap = i128(kCap);
+                        const int dim2 = kv + 1;
+                        auto mulCap = [&](const std::vector<i128>& A,
+                                          const std::vector<i128>& B,
+                                          std::vector<i128>& C) -> bool {
+                            for (int r = 0; r < dim2; ++r)
+                                for (int c = 0; c < dim2; ++c) {
+                                    i128 sum = 0;
+                                    for (int l = 0; l < dim2; ++l)
+                                        sum += A[size_t(r) * dim2 + l] *
+                                               B[size_t(l) * dim2 + c];
+                                    if (sum < -cap || sum > cap) return false;
+                                    C[size_t(r) * dim2 + c] = sum;
+                                }
+                            return true;
+                        };
+                        std::vector<i128> A(size_t(dim2) * dim2, 0);
+                        for (int i = 0; i < dim2 * dim2; ++i)
+                            A[size_t(i)] = i128(an.plan.mat[size_t(i)]);
+                        std::vector<i128> F(size_t(dim2) * dim2, 0);
+                        for (int i = 0; i < dim2; ++i)
+                            F[size_t(i) * dim2 + i] = 1;
+                        std::vector<i128> base = A;
+                        int64_t ee = trip;
+                        bool ok = true;
+                        while (ee > 0 && ok) {
+                            if (ee & 1) {
+                                std::vector<i128> t(size_t(dim2) * dim2, 0);
+                                if (!mulCap(F, base, t)) {
+                                    ok = false;
+                                    break;
+                                }
+                                F.swap(t);
+                            }
+                            ee >>= 1;
+                            if (ee > 0) {
+                                std::vector<i128> t(size_t(dim2) * dim2, 0);
+                                if (!mulCap(base, base, t)) {
+                                    ok = false;
+                                    break;
+                                }
+                                base.swap(t);
+                            }
+                        }
+                        if (ok) {
+                            std::vector<i128> U(size_t(dim2) * dim2, 0);
+                            std::vector<i128> P(size_t(dim2) * dim2, 0);
+                            for (int i = 0; i < dim2; ++i) {
+                                U[size_t(i) * dim2 + i] = 1;
+                                P[size_t(i) * dim2 + i] = 1;
+                            }
+                            std::vector<i128> B(size_t(dim2) * dim2, 0);
+                            for (int i = 0; i < dim2 * dim2; ++i)
+                                B[size_t(i)] = A[size_t(i)] < 0
+                                                   ? -A[size_t(i)]
+                                                   : A[size_t(i)];
+                            int msb = 0;
+                            while (msb < 62 && (trip >> (msb + 1)) != 0)
+                                ++msb;
+                            for (int bit = msb; bit >= 0 && ok; --bit) {
+                                std::vector<i128> PU(size_t(dim2) * dim2, 0);
+                                if (!mulCap(P, U, PU)) {
+                                    ok = false;
+                                    break;
+                                }
+                                for (size_t i = 0; i < PU.size(); ++i)
+                                    if (PU[i] > U[i]) U[i] = PU[i];
+                                std::vector<i128> PP(size_t(dim2) * dim2, 0);
+                                if (!mulCap(P, P, PP)) {
+                                    ok = false;
+                                    break;
+                                }
+                                P.swap(PP);
+                                if ((trip >> bit) & 1) {
+                                    std::vector<i128> PB(
+                                        size_t(dim2) * dim2, 0);
+                                    if (!mulCap(P, B, PB)) {
+                                        ok = false;
+                                        break;
+                                    }
+                                    for (size_t i = 0; i < PB.size(); ++i)
+                                        if (PB[i] > U[i]) U[i] = PB[i];
+                                    P.swap(PB);
+                                }
+                            }
+                            if (ok) {
+                                an.plan.fastAffine = true;
+                                an.plan.fastTrip = trip;
+                                an.plan.fastF.assign(size_t(kv) * kv, 0);
+                                an.plan.fastC.assign(size_t(kv), 0);
+                                for (int r = 0; r < kv; ++r) {
+                                    for (int c = 0; c < kv; ++c)
+                                        an.plan.fastF[size_t(r) * kv + c] =
+                                            int64_t(F[size_t(r) * dim2 + c]);
+                                    an.plan.fastC[size_t(r)] =
+                                        int64_t(F[size_t(r) * dim2 + kv]);
+                                }
+                                an.plan.fastU.assign(size_t(dim2) * dim2, 0);
+                                for (size_t i = 0; i < U.size(); ++i)
+                                    an.plan.fastU[i] = int64_t(U[i]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (why) why->clear();

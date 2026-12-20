@@ -10,6 +10,8 @@
 #include "../ir/commit_once_effects.hpp"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <limits>
@@ -25,6 +27,7 @@
 
 #include "../core/cast.hpp"
 #include "../core/gc.hpp"
+#include "../core/sstr.hpp"
 #include "../engine/block_utility.hpp"
 #include "../engine/runtime.hpp"
 #include "../engine/sequencer.hpp"
@@ -665,6 +668,30 @@ extern "C" int xyo_matpow(void*, double n, const Value* const* vars,
                           int32_t flags, int32_t condKind, int32_t cmpKind,
                           const int64_t* diff);
 
+/// matpow のインタプリタ fast path 用: 変数値を厳密整数へ変換する
+/// （matpow_rt pass 1 と同じ受理規則: 数値または正準数値文字列、
+/// 有限・整数・-0 と範囲外は拒否）。
+static bool interpStateInt(const Value* v, int64_t& out) {
+    if (!v || v->isNaN()) return false;
+    double val = 0;
+    if (v->isNumber()) {
+        val = v->asNumberUnchecked();
+    } else if (v->isString()) {
+        if (!v->asStrPtr()) return false;
+        const double parsed = cast::toNumberOrNaN(*v);
+        if (std::isnan(parsed)) return false;
+        if (v->asStrPtr()->loadNumState() != 1) return false;
+        val = parsed;
+    } else {
+        return false;
+    }
+    if (!std::isfinite(val) || val != std::floor(val)) return false;
+    if (val == 0.0 && std::signbit(val)) return false;
+    if (val > 4.5e15 || val < -4.5e15) return false;
+    out = int64_t(val);
+    return true;
+}
+
 /// warp 中の repeat / repeat_until / while / for_each を matpow（行列累乗）で
 /// 直接評価する。mode: 0 = counted repeat、1 = 条件付きループ
 /// (repeat_until / while)、2 = control_for_each。成功なら結果を書き戻して
@@ -674,6 +701,12 @@ static bool tryInterpMatPow(int mode, double times, BlockUtility& u) {
     if (!target || !target->blocks || !u.op) return false;
     Runtime* rt = u.runtime();
     if (!rt || rt->blockCountEnabled) return false;
+    // XYO_MATPOW=0 で完全に無効化（事前計算 fast path も含む）。
+    static const bool matpowOn = [] {
+        const char* e = std::getenv("XYO_MATPOW");
+        return !e || e[0] != '0';
+    }();
+    if (!matpowOn) return false;
 
     const BlockCached* op = u.op;
     const Block* source = target->blocks->getBlock(op->id);
@@ -697,7 +730,9 @@ static bool tryInterpMatPow(int mode, double times, BlockUtility& u) {
     if (!plan) return false;
     const bool planCond = plan->condKind == 1 || plan->condKind == 2;
     const bool planForEach = plan->condKind == 3;
+    const bool planMod = plan->condKind == 4;
     if ((mode == 1) != planCond || (mode == 2) != planForEach) return false;
+    if (planMod && mode != 0) return false;
 
     const int64_t k = int64_t(plan->vars.size());
     if (k <= 0 || k > 32) return false;
@@ -719,6 +754,110 @@ static bool tryInterpMatPow(int mode, double times, BlockUtility& u) {
         vslot[i] = var;
         vars[i] = (mode == 2 && i == plan->forEachVar) ? &forEachZero
                                                        : &var->value;
+    }
+
+    // --- mod 還元付き affine ループ（condKind == 4、インタプリタ専用）------
+    // 値は毎反復 [0,M) に還元されるので Z/MZ の線形漸化式。実行時は入力が
+    // [0,M) の整数であることだけ確認し、事前計算した (modF, modC) を O(k²)
+    // で適用する。条件が外れたら逐次へ（このプランは JIT に渡さない）。
+    if (planMod) {
+        const int64_t mm = plan->modBase;
+        static const bool mpDbg = std::getenv("XYO_MATPOW_DEBUG") != nullptr;
+        if (!(times > 0.4)) return true;   // 0 反復: 書き込みなし
+        if (!std::isfinite(times) || std::floor(times + 0.5) != double(plan->modTrip))
+            return false;
+        int64_t xval[32];
+        for (int64_t i = 0; i < k; ++i) {
+            int64_t iv = 0;
+            if (!interpStateInt(vars[i], iv)) return false;
+            if (iv < 0 || iv >= mm) return false;
+            xval[i] = iv;
+        }
+        if (mpDbg)
+            std::fprintf(stderr, "xyo-matpow-interp: mod M=%lld trip=%lld\n",
+                         (long long)mm, (long long)plan->modTrip);
+        for (int64_t i = 0; i < k; ++i) {
+            if (!plan->written[size_t(i)]) continue;
+            int64_t acc = plan->modC[size_t(i)] % mm;
+            for (int64_t j = 0; j < k; ++j)
+                acc = (acc + plan->modF[size_t(i) * k + j] * xval[j]) % mm;
+            if (acc < 0) acc += mm;
+            Variable* var = vslot[i];
+            var->value = Value::num(double(acc));
+            rt->notifyWaitVariableWrite(*var);
+            if (jitMode() == JitMode::HotSpot)
+                var->observeValueType(var->value);
+        }
+        return true;
+    }
+
+    // --- 定数回数 repeat の事前計算 affine 写像（インタプリタ専用）---------
+    // 計画時に F = A^trip と上界行列 U = max_{e≤trip}|A|^e を求めてある。
+    // 入力検査・上界検査は matpow_rt の pass 1/2/3 と同じ規則。条件を満たせ
+    // ば O(k²) で終わり、満たせなければ下の汎用 xyo_matpow に任せる。
+    if (plan->condKind == 0 && plan->fastAffine) {
+        auto tryFast = [&]() -> bool {
+            static const bool mpDbg = std::getenv("XYO_MATPOW_DEBUG") != nullptr;
+            if (!(times > 0.4)) return true;   // 0 反復: 書き込みなし
+            if (!std::isfinite(times) || times > 4.5e18 ||
+                std::floor(times + 0.5) != double(plan->fastTrip))
+                return false;
+            const int64_t kk = k;
+            const int64_t dim = kk + 1;
+            int64_t x0[33];
+            int64_t absx[33];
+            for (int64_t i = 0; i < kk; ++i) {
+                int64_t iv = 0;
+                if (!interpStateInt(vars[i], iv)) return false;
+                if (plan->needsNonnegState && iv < 0) return false;
+                x0[i] = iv;
+                absx[i] = iv < 0 ? -iv : iv;
+            }
+            x0[kk] = 1;
+            absx[kk] = 1;
+            const int64_t varLim = 4500000000000000LL;
+            int64_t wmax = 0;
+            for (int64_t r = 0; r < kk; ++r) {
+                int64_t w = 0;
+                for (int64_t c = 0; c < dim; ++c) {
+                    const int64_t u = plan->fastU[size_t(r) * dim + c];
+                    if (u == 0 || absx[c] == 0) continue;
+                    if (u > varLim / absx[c]) return false;
+                    w += u * absx[c];
+                    if (w > varLim) return false;
+                }
+                if (w > wmax) wmax = w;
+            }
+            const int64_t sb = plan->stmtBound < 1 ? 1 : plan->stmtBound;
+            const int64_t exactLim = int64_t(1) << 52;
+            if (sb > exactLim || wmax > (exactLim - 1) / sb) return false;
+            // 先に全書き込み変数の範囲を検査してから書き戻す（途中で
+            // 失敗して逐次へ落ちるときに部分更新が残らないように）。
+            int64_t res[32];
+            for (int64_t i = 0; i < kk; ++i) {
+                if (!plan->written[size_t(i)]) continue;
+                int64_t r = plan->fastC[size_t(i)];
+                for (int64_t j = 0; j < kk; ++j)
+                    r += plan->fastF[size_t(i) * kk + j] * x0[j];
+                if (r < -varLim || r > varLim) return false;
+                res[i] = r;
+            }
+            if (mpDbg)
+                std::fprintf(stderr,
+                             "xyo-matpow-interp: fastAffine trip=%lld\n",
+                             (long long)plan->fastTrip);
+            for (int64_t i = 0; i < kk; ++i) {
+                if (!plan->written[size_t(i)]) continue;
+                Variable* var = vslot[i];
+                var->value = Value::num(double(res[i]));
+                rt->notifyWaitVariableWrite(*var);
+                if (jitMode() == JitMode::HotSpot)
+                    var->observeValueType(var->value);
+            }
+            return true;
+        };
+        if (tryFast()) return true;
+        // 条件が合わなかったら汎用 xyo_matpow（同じ検査を再確認する）へ。
     }
 
     uint8_t writ[32];
