@@ -139,6 +139,12 @@ public:
     void end() { op(0x0b); }
     void br(uint32_t depth) { op(0x0c); w.uleb(depth); }
     void brIf(uint32_t depth) { op(0x0d); w.uleb(depth); }
+    void brTable(const std::vector<uint32_t>& depths, uint32_t fallback) {
+        op(0x0e);
+        w.uleb(depths.size());
+        for (uint32_t depth : depths) w.uleb(depth);
+        w.uleb(fallback);
+    }
     void return_() { op(0x0f); }
     void call(uint32_t f) { op(0x10); w.uleb(f); }
 
@@ -176,11 +182,15 @@ public:
         w.uleb(alignLog2);
         w.uleb(offset);
     }
+    void i16x8Splat() { simdOp(0x10); }
     void f64x2Splat() { simdOp(0x14); }
+    void i16x8Eq() { simdOp(0x2d); }
     void f64x2Eq() { simdOp(0x47); }
     void f64x2Ne() { simdOp(0x48); }
+    void v128And() { simdOp(0x4e); }
     void v128Or() { simdOp(0x50); }
     void v128AnyTrue() { simdOp(0x53); }
+    void i16x8Bitmask() { simdOp(132); }
     void memoryGrow() { op(0x40); w.uleb(0); }
 
     // --- 定数 ---

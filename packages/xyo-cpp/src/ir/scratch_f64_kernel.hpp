@@ -129,6 +129,8 @@ lowerNumericF64Script(
             return emit(ExecOp::ConstF64, 0, 0,
                         std::bit_cast<int64_t>(number));
         }
+        if (op == "sensing_dayssince2000")
+            return emit(ExecOp::Days2000F64);
         if (node->kind == ScratchNodeKind::ReadVariable) {
             if (node->variableId.empty()) return std::nullopt;
             return emit(ExecOp::LoadNumber, 0, 0, 0,
@@ -338,7 +340,8 @@ lowerNumericF64Script(
                             (step->opcode == "control_repeat" ||
                              step->opcode == "control_while" ||
                              step->opcode == "control_repeat_until" ||
-                             step->opcode == "control_forever");
+                             step->opcode == "control_forever" ||
+                             step->opcode == "control_wait_until");
                         if (!branch && !loop && step->opcode != "data_setvariableto" &&
                             step->opcode != "data_changevariableby" &&
                             step->opcode != "procedures_call") return false;
@@ -402,6 +405,29 @@ lowerNumericF64Script(
                     TerminatorKind::Jump, join
                 };
                 current = join;
+            } else if (node->opcode == "control_wait_until") {
+                if (!options.enableResumableLoops) return false;
+                const auto* input = effects.inputOf(id, "CONDITION");
+                if (!input) return false;
+                kernel.requiresLoopScheduler = true;
+                const BlockId header = newBlock();
+                const BlockId latch = newBlock();
+                const BlockId exit = newBlock();
+                program.ssa.cfg.block(current).terminator = {
+                    TerminatorKind::Jump, header};
+                current = header;
+                // Wait-until re-evaluates its condition after every scheduler
+                // yield. Keeping the expression in the header preserves that
+                // exact input sampling instead of caching the first result.
+                const auto flag = booleanExpr(booleanExpr,
+                                              input->selectedId(), 0);
+                if (!flag) return false;
+                program.ssa.cfg.block(current).terminator = {
+                    TerminatorKind::Branch, exit, latch, *flag};
+                program.ssa.cfg.block(latch).terminator = {
+                    TerminatorKind::Jump, header};
+                program.yieldBoundaries.push_back({latch, header, id});
+                current = exit;
             } else if (node->opcode == "control_while" ||
                        node->opcode == "control_repeat_until" ||
                        node->opcode == "control_forever") {
@@ -558,9 +584,10 @@ lowerNumericF64Script(
                 const uint32_t slot = getSlot(node->variableId);
                 if (node->kind == ScratchNodeKind::ChangeVariable) {
                     // Scratch change-by casts both operands to number.
-                    const auto updated = emit(
-                        ExecOp::ChangeNumber, *value, 0, 0, slot);
-                    store(updated, slot);
+                    // ChangeNumber is itself the committed slot mutation in
+                    // the shared executable ABI; emitting a second StoreNumber
+                    // would only repeat the same encode and write.
+                    emit(ExecOp::ChangeNumber, *value, 0, 0, slot);
                 } else {
                     store(*value, slot);
                 }
@@ -578,6 +605,23 @@ lowerNumericF64Script(
         TerminatorKind::Return, 0, 0, 0, result
     };
     kernel.resultVariable = lastVariable;
+    // Deopt reconstructs nonwarp procedure frames from the exact argument
+    // values observed when the call began. Those values may be dead to the
+    // generated CFG after a checkpoint, but they are still continuation
+    // state and must be preserved in the frame.
+    for (const auto& [_, variants] : kernel.procedureArguments) {
+        (void)_;
+        for (const auto& variant : variants) {
+            for (const auto& [name, value] : variant.numbers) {
+                (void)name;
+                program.preservedValues.push_back(value);
+            }
+            for (const auto& [name, value] : variant.booleans) {
+                (void)name;
+                program.preservedValues.push_back(value);
+            }
+        }
+    }
     if (!verifyExecutable(program)) return std::nullopt;
     return kernel;
 }

@@ -215,18 +215,25 @@ public:
             break;
         case ExecOp::StoreVar:
             builder_.CreateStore(values_[inst.lhs], slots_[inst.slot]);
+            markSlotDirty(inst.slot);
             return;
         case ExecOp::ChangeVar: {
             auto* previous = builder_.CreateLoad(type(Type::I64),
                                                  slots_[inst.slot]);
             value = builder_.CreateAdd(previous, values_[inst.lhs]);
             builder_.CreateStore(value, slots_[inst.slot]);
+            markSlotDirty(inst.slot);
             break;
         }
         case ExecOp::ConstF64:
             value = llvm::ConstantFP::get(
                 type(Type::F64),
                 std::bit_cast<double>(uint64_t(inst.literal)));
+            break;
+        case ExecOp::Days2000F64:
+            value = builder_.CreateCall(module_.getOrInsertFunction(
+                "xyo_numeric_days2000",
+                llvm::FunctionType::get(type(Type::F64), false)));
             break;
         case ExecOp::AddF64:
             value = builder_.CreateFAdd(
@@ -307,12 +314,14 @@ public:
         case ExecOp::StoreNumber:
             builder_.CreateStore(encodeNumber(values_[inst.lhs]),
                                  slots_[inst.slot]);
+            markSlotDirty(inst.slot);
             return;
         case ExecOp::ChangeNumber: {
             value = builder_.CreateFAdd(
                 loadNumber(inst.slot),
                 scratchNumber(values_[inst.lhs]));
             builder_.CreateStore(encodeNumber(value), slots_[inst.slot]);
+            markSlotDirty(inst.slot);
             break;
         }
         case ExecOp::EncodeNumber:
@@ -422,6 +431,13 @@ private:
         return builder_.CreateInBoundsGEP(
             type(Type::I64), function_->getArg(1),
             builder_.getInt32(index));
+    }
+    void markSlotDirty(uint32_t slot) {
+        if (!externalSlots_) return;
+        auto* dirty = builder_.CreateInBoundsGEP(
+            type(Type::I64), function_->getArg(0),
+            builder_.getInt32(program_->variableSlots + slot));
+        builder_.CreateStore(llvm::ConstantInt::get(type(Type::I64), 1), dirty);
     }
     llvm::Value* asBits(llvm::Value* value) {
         if (value->getType()->isDoubleTy())

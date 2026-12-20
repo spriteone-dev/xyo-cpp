@@ -62,7 +62,8 @@ public:
           stagedFrame_(frame_.size(), 0),
           program_(&kernel.executable),
           verified_(bool(verifyExecutable(kernel.executable))),
-          resumeHeaders_(kernel.executable.ssa.cfg.blocks().size(), 0) {
+          resumeHeaders_(kernel.executable.ssa.cfg.blocks().size(), 0),
+          framePreserve_(executableFramePreserveSet(kernel.executable)) {
         if (!verified_) return;
         for (const auto& boundary : kernel.executable.yieldBoundaries)
             resumeHeaders_[boundary.header] = 1;
@@ -101,6 +102,7 @@ private:
     const Executable* program_ = nullptr;
     bool verified_ = false;
     std::vector<uint8_t> resumeHeaders_;
+    std::vector<uint8_t> framePreserve_;
     bool started_ = false;
     bool completed_ = false;
     NumericSliceTransition lastTransition_ = NumericSliceTransition::None;
@@ -136,8 +138,9 @@ NumericSliceResult resumeNumericKernel(
     }
 
     if (!continuation.slots_) {
+        const std::vector<uint8_t> writable = numericWritableSlots(kernel);
         continuation.slots_ = std::make_unique<ScratchNumericSlots>(
-            target, kernel.slotIds);
+            target, kernel.slotIds, &writable);
         continuation.owner_ = &target;
         if (!continuation.slots_->valid())
             return rollback(NumericRollbackReason::InvalidBindings);
@@ -149,9 +152,24 @@ NumericSliceResult resumeNumericKernel(
     if (staged.size() != program.variableSlots)
         return rollback(NumericRollbackReason::InvalidBindings);
     // The original and scratch frame arrays stay allocated for the entire
-    // thread lifetime; copying fixed-width words replaces per-yield malloc.
-    std::copy(continuation.frame_.begin(), continuation.frame_.end(),
-              continuation.stagedFrame_.begin());
+    // thread lifetime. Copy only the values generated code can read at a
+    // resume header; dead SSA temporaries are intentionally undefined in
+    // the staging area and are never consumed by either backend or deopt.
+    if (continuation.frame_.size() <= 64) {
+        // Tiny frames are cheaper to copy as one contiguous word range than
+        // with a branch for every SSA definition.
+        std::copy(continuation.frame_.begin(), continuation.frame_.end(),
+                  continuation.stagedFrame_.begin());
+    } else {
+        continuation.stagedFrame_[NumericExecutionAbi::kPcWord] =
+            continuation.frame_[NumericExecutionAbi::kPcWord];
+        for (ValueId value = 0;
+             value < continuation.framePreserve_.size(); ++value) {
+            if (!continuation.framePreserve_[value]) continue;
+            const uint32_t word = NumericExecutionAbi::valueWord(value);
+            continuation.stagedFrame_[word] = continuation.frame_[word];
+        }
+    }
     auto& nextFrame = continuation.stagedFrame_;
     // 0: completed, 1: checkpoint, 2+: error. The callback MUST return
     // synchronously, with no scheduler yield or observable side effects.

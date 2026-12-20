@@ -69,9 +69,10 @@ inline ScratchEffect externalEffectFlags(std::string_view opcode) {
 }
 
 // Only verified, fully staged effects are eligible for speculative replay.
-// External writes, threads, clock-dependent reads, yields, calls and unknown
-// extensions remain interpreter-owned until a shared continuation/effect
-// commit protocol is implemented.
+// External writes, threads, yields, calls and unknown extensions remain
+// interpreter-owned until a shared continuation/effect commit protocol is
+// implemented. A pure wall-clock reporter may be modeled explicitly as a
+// replayable input when the backend uses the same clock as the interpreter.
 constexpr bool mayReplaySpeculatively(ScratchEffect effects) {
     return !hasEffect(effects, ScratchEffect::Unknown) &&
            !hasEffect(effects, ScratchEffect::MayYield) &&
@@ -225,6 +226,12 @@ struct ScratchEffects {
             } else if (op == "operator_and" || op == "operator_or" ||
                        op == "operator_not") {
                 set(ScratchNodeKind::Boolean, ScratchEffect::None);
+                node.isReporter = true;
+            } else if (op == "sensing_dayssince2000") {
+                // A clock read is nondeterministic input, not externally
+                // visible work. Replaying it after rollback is safe: the
+                // interpreter-visible execution simply observes a later time.
+                set(ScratchNodeKind::Effect, ScratchEffect::ReadState);
                 node.isReporter = true;
             } else if (op == "control_if" ||
                        op == "control_if_else") {

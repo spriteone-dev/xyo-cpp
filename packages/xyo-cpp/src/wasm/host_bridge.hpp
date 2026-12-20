@@ -20,7 +20,13 @@ void beginAotCapture();
 void endAotCapture();
 const std::vector<uint8_t>& aotCapturedBytes(int handle);
 bool hasHostOptimizer();
-int instantiate(const void* bytes, int len, bool optimizeWithHost = false);
+enum class InstantiateEntryKind : int {
+    Unknown = 0,
+    Hot = 1,     // f(ctx) -> i32
+    Numeric = 2, // f(slots, frame) -> i32
+};
+int instantiate(const void* bytes, int len, bool optimizeWithHost = false,
+                InstantiateEntryKind entryKind = InstantiateEntryKind::Unknown);
 
 /// 生成モジュールの entry `f(ctxPtr)` を呼ぶ。handle が無効なら何もしない。
 int invoke(int handle, int ctxPtr);

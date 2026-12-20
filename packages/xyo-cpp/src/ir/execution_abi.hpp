@@ -18,6 +18,11 @@ enum class NumericRunStatus : uint64_t {
 // The generated function takes two pointers to independent, caller-owned
 // arrays of 64-bit words:
 //   run(uint64_t* stagedScratchSlots, uint64_t* stagedFrame) -> uint64_t
+// Numeric-input slots occupy words [0, variableSlots). When the host
+// transaction tracks exact writes, words [variableSlots, 2*variableSlots)
+// are per-slot dirty flags; generated stores set the matching flag even if
+// they rewrite the numerically same value. This preserves the Scratch type
+// of read-only numeric strings without confusing them for executed writes.
 //   frame[0] = resume CFG block ID (0 at entry; UINT64_MAX when done)
 //   frame[1] = final, raw Scratch Value bits (valid on completion only)
 //   frame[2 + SSA id] = exact raw SSA bits (i1/i32 extended to 64 bits)

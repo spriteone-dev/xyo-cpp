@@ -13,6 +13,7 @@
 #include <cmath>
 #include "thread.hpp"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -31,6 +32,16 @@ struct NumericStackSite {
 };
 using NumericLoopPaths = std::unordered_map<BlockId, std::vector<NumericStackSite>>;
 
+// Per-compiled-script negative feedback. Broadcast restart semantics can
+// destroy a continuation before it has done enough slices to amortize its
+// transactional attach/resume overhead; remember that behavior without
+// poisoning other targets or edited sources permanently at compile time.
+struct NumericFeedback {
+    static constexpr uint64_t kProductiveSlices = 8;
+    std::atomic<uint32_t> productive{0};
+    std::atomic<uint32_t> abandoned{0};
+};
+
 struct NumericThreadSession {
     using Runner = std::function<uint64_t(uint64_t*, uint64_t*)>;
     std::shared_ptr<const ScratchNumericKernel> kernel;
@@ -39,8 +50,18 @@ struct NumericThreadSession {
     NumericLoopPaths loopAncestors;
     bool warp = false;
     bool progressed = false;
+    std::shared_ptr<NumericFeedback> feedback;
     const Blocks* sourceBlocks = nullptr;
     uint64_t sourceRevision = 0;
+
+    ~NumericThreadSession() {
+        if (!feedback) return;
+        if (continuation.completed() ||
+            continuation.committedSlices() >= NumericFeedback::kProductiveSlices)
+            feedback->productive.fetch_add(1, std::memory_order_relaxed);
+        else
+            feedback->abandoned.fetch_add(1, std::memory_order_relaxed);
+    }
 
     bool sourceUnchanged(const Thread& thread) const {
         return thread.blockContainer == sourceBlocks && sourceBlocks &&
@@ -48,9 +69,10 @@ struct NumericThreadSession {
     }
 
     NumericThreadSession(std::shared_ptr<const ScratchNumericKernel> kernel_,
-                         Runner runner, bool warp_)
+                         Runner runner, bool warp_,
+                         std::shared_ptr<NumericFeedback> feedback_ = {})
         : kernel(std::move(kernel_)), continuation(*kernel),
-          run(std::move(runner)), warp(warp_) {}
+          run(std::move(runner)), feedback(std::move(feedback_)), warp(warp_) {}
 
     // Compare the executable contract produced from the current live script
     // to the one held by the compiled machine-code runner. This prevents
@@ -138,7 +160,8 @@ struct NumericThreadSession {
             program.yieldBoundaries.size() > 16 ||
             !verifyExecutable(program) ||
             kernel.slotIds.empty()) return false;
-        ScratchNumericSlots guard(*thread.target, kernel.slotIds);
+        const std::vector<uint8_t> writable = numericWritableSlots(kernel);
+        ScratchNumericSlots guard(*thread.target, kernel.slotIds, &writable);
         if (!guard.valid()) return false;
         // Every checkpoint must correspond to a unique reachable loop.
         // Reconstruct the complete branch, call, and loop ancestry so a
@@ -163,7 +186,8 @@ struct NumericThreadSession {
                 const bool repeat = block->opcode == "control_repeat";
                 const bool loop = repeat || block->opcode == "control_while" ||
                     block->opcode == "control_repeat_until" ||
-                    block->opcode == "control_forever";
+                    block->opcode == "control_forever" ||
+                    block->opcode == "control_wait_until";
                 if (loop) {
                     const auto found = boundaries.find(id);
                     if (found == boundaries.end()) return false;
@@ -242,13 +266,14 @@ struct NumericThreadSession {
 
 inline bool attachNumericThread(
     Thread& thread, std::shared_ptr<const ScratchNumericKernel> kernel,
-    NumericThreadSession::Runner runner, bool warp = false) {
+    NumericThreadSession::Runner runner, bool warp = false,
+    std::shared_ptr<NumericFeedback> feedback = {}) {
     NumericLoopPaths paths;
     if (!kernel || !runner || thread.numericSession ||
         !NumericThreadSession::safeToAttach(thread, *kernel, &paths))
         return false;
     thread.numericSession = std::make_unique<NumericThreadSession>(
-        std::move(kernel), std::move(runner), warp);
+        std::move(kernel), std::move(runner), warp, std::move(feedback));
     thread.numericSession->loopAncestors = std::move(paths);
     thread.numericSession->sourceBlocks = thread.blockContainer;
     thread.numericSession->sourceRevision = thread.blockContainer->revision();
@@ -346,7 +371,9 @@ inline bool restoreNumericInterpreter(Thread& thread,
         if (!block || (counted ? block->opcode != "control_repeat" :
             (block->opcode != "control_while" &&
              block->opcode != "control_repeat_until" &&
-             block->opcode != "control_forever"))) return false;
+             block->opcode != "control_forever" &&
+             block->opcode != "control_wait_until"))) return false;
+        const bool waitBoundary = block->opcode == "control_wait_until";
         uint64_t remaining = 0;
         if (counted) {
             const auto word = NumericExecutionAbi::valueWord(boundary->counterPhi);
@@ -363,7 +390,10 @@ inline bool restoreNumericInterpreter(Thread& thread,
                 (ancestor && completed == limit)) return false;
             remaining = limit - completed - (ancestor ? 1 : 0);
         }
-        restored.push_back({id, counted, double(remaining), true});
+        // A wait-until checkpoint is not a Scratch loop frame. Restoring it
+        // as an ordinary frame makes the interpreter re-evaluate the same
+        // condition, while true loop frames retain their yield-on-exit role.
+        restored.push_back({id, counted, double(remaining), !waitBoundary});
     }
     thread.stack.clear();
     thread.stackFrames.clear();

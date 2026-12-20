@@ -250,9 +250,11 @@ uint8_t JitEngine::scanScriptLoop(Blocks& blocks, const Block* top,
                                   uint32_t* nodes) {
     if (nodes) *nodes = 0;
     if (!top) return 1;
+    // wait_until is not a loop opcode, but it can park a script for an
+    // unbounded number of scheduler steps just like a conditional loop.
     static const std::unordered_set<std::string> kLoops = {
         "control_forever", "control_repeat", "control_repeat_until",
-        "control_while", "control_for_each",
+        "control_while", "control_for_each", "control_wait_until",
     };
     std::unordered_set<const Block*> seen;
     std::vector<const Block*> work;
@@ -661,14 +663,12 @@ void JitEngine::pollAsync() {
 }
 
 bool JitEngine::tryAttachNumeric(Thread& thread, const Block* top) {
-    // Explicit experimentation flag. Avoid an additional source scan,
-    // compilation, or code-cache lookup on the default JIT hot path.
-    static const bool enabled = [] {
-        const char* env = std::getenv("XYO_JIT_COMMON_CFG");
-        return env && env[0] == '1' && env[1] == '\0';
-    }();
-    if (!enabled || (thread.target && thread.target->runtime &&
-                     thread.target->runtime->blockCountEnabled) ||
+    // Avoid an additional source scan, compilation, or code-cache lookup
+    // when this tier is disabled. Browser WASM enables it by default; x86
+    // keeps exact opt-in because its coroutine scheduler is already mature.
+    if (!numericCommonCfgEnabled() ||
+        (thread.target && thread.target->runtime &&
+         thread.target->runtime->blockCountEnabled) ||
         !ok() || !top || !thread.target ||
         !thread.blockContainer || thread.isCompiled ||
         thread.interpreterStarted || thread.numericSession ||
@@ -682,6 +682,15 @@ bool JitEngine::tryAttachNumeric(Thread& thread, const Block* top) {
     if (existing != cache_.end() && existing->second.aot)
         return false;
     auto cached = numericCache_.find(key);
+    if (cached != numericCache_.end() && cached->second->feedback) {
+        const auto& feedback = *cached->second->feedback;
+        const uint32_t abandoned =
+            feedback.abandoned.load(std::memory_order_relaxed);
+        const uint32_t productive =
+            feedback.productive.load(std::memory_order_relaxed);
+        if (abandoned >= 4 && abandoned > productive * 2)
+            return false;
+    }
     if (cached == numericCache_.end()) {
         if (numericRejected_.count(key)) {
             if (JitCompileTelemetry::enabled())
@@ -732,12 +741,15 @@ bool JitEngine::tryAttachNumeric(Thread& thread, const Block* top) {
             numericRejected_.insert(key);
             return false;
         }
+        if (!code->feedback)
+            code->feedback = std::make_shared<ir::NumericFeedback>();
         cached = numericCache_.emplace(key, std::move(code)).first;
     }
     // Each Scratch thread owns a separate continuation frame. The runner
     // points into backend-owned executable code (same contract as normal JIT).
     const bool attached = ir::attachNumericThread(
-        thread, cached->second->kernel, cached->second->run, false);
+        thread, cached->second->kernel, cached->second->run, false,
+        cached->second->feedback);
     if (!attached && JitCompileTelemetry::enabled())
         impl_->telemetry.noteRefusal(JitRefusalReason::NumericAttachFailure);
     return attached;

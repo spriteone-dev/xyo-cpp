@@ -14,6 +14,7 @@
 #include "../wasm/wasm_emit.hpp"
 
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 namespace xyo::ir {
@@ -63,9 +64,14 @@ public:
                 phiDestinations_[definition.block][definition.phiIndex] = id;
         }
         if (resumable_) {
-            // Rehydrate SSA locals from the persistent caller-owned frame.
+            framePreserve_ = executableFramePreserveSet(program);
+            // Rehydrate only SSA values that can be observed after a
+            // scheduler checkpoint. Most arithmetic temporaries are
+            // recomputed in every slice and never need frame traffic.
             // frame = [pc, returnBits, value0, value1, ...].
             for (ValueId id = 0; id < locals_.size(); ++id) {
+                if (id >= framePreserve_.size() || !framePreserve_[id])
+                    continue;
                 code_.localGet(1);
                 code_.i64Load(3, NumericExecutionAbi::byteOffset(NumericExecutionAbi::valueWord(id)));
                 switch (program.ssa.definitions[id].type) {
@@ -82,11 +88,32 @@ public:
             code_.i32Const(0);
         }
         code_.localSet(pc_);
-        code_.block();
-        code_.loop();
+        useJumpTable_ = [] {
+            const char* env = std::getenv("XYO_WASM_NUMERIC_BRTABLE");
+            return !(env && env[0] == '0' && env[1] == '\0');
+        }();
+        const size_t blockCount = program.ssa.cfg.blocks().size();
+        if (useJumpTable_) {
+            // Dispatch through a jump table rather than a linear chain of
+            // per-block equality tests. One trap block is the out-of-range
+            // default target; normal cases branch back to the dispatch loop.
+            code_.loop();
+            code_.block(); // invalid-pc trap target
+            for (size_t i = blockCount; i-- > 0;) code_.block();
+            code_.localGet(pc_);
+            std::vector<uint32_t> depths(blockCount);
+            for (uint32_t i = 0; i < depths.size(); ++i) depths[i] = i;
+            code_.brTable(depths, uint32_t(blockCount));
+            code_.end(); // case 0 body starts here
+        } else {
+            code_.block();
+            code_.loop();
+        }
     }
+    void setDays2000Import(uint32_t function) { days2000Import_ = function; }
     void declarePhi(BlockId, uint32_t, const Phi&) {}
     void beginBlock(BlockId block) {
+        if (useJumpTable_) return;
         code_.localGet(pc_);
         code_.i32Const(int32_t(block));
         code_.i32Eq();
@@ -115,6 +142,10 @@ public:
             break;
         case ExecOp::ConstF64:
             code_.f64Const(std::bit_cast<double>(uint64_t(inst.literal)));
+            break;
+        case ExecOp::Days2000F64:
+            if (days2000Import_ == UINT32_MAX) code_.unreachable();
+            else code_.call(days2000Import_);
             break;
         case ExecOp::LoadVar:
             loadSlotBits(inst.slot);
@@ -257,15 +288,41 @@ public:
         case TerminatorKind::Jump:
             jump(from, term.trueBlock);
             break;
-        case TerminatorKind::Branch:
+        case TerminatorKind::Branch: {
+            const BlockId fallthrough = BlockId(from + 1);
+            const bool trueFalls = useJumpTable_ &&
+                term.trueBlock == fallthrough &&
+                !isYieldEdge(from, term.trueBlock);
+            const bool falseFalls = useJumpTable_ &&
+                term.falseBlock == fallthrough &&
+                !isYieldEdge(from, term.falseBlock);
+            if (trueFalls && falseFalls) {
+                movePhis(from, fallthrough);
+                break;
+            }
+            if (trueFalls || falseFalls) {
+                // A scheduler slice cannot cross a yield edge. Most acyclic
+                // CFG edges are forward edges to the next emitted block, so
+                // keep those edges as real WASM fallthrough instead of paying
+                // another program-counter dispatch inside the same slice.
+                const BlockId dispatched = trueFalls ? term.falseBlock : term.trueBlock;
+                code_.localGet(locals_[term.condition]);
+                if (trueFalls) code_.i32Eqz();
+                code_.if_();
+                jump(from, dispatched, true, 1);
+                code_.end();
+                movePhis(from, fallthrough);
+                break;
+            }
             code_.localGet(locals_[term.condition]);
             code_.if_();
             jump(from, term.trueBlock, false);
             code_.else_();
             jump(from, term.falseBlock, false);
             code_.end();
-            code_.br(1); // leave the per-block if, re-enter dispatcher loop
+            code_.br(dispatchDepth(from)); // re-enter the jump-table loop
             break;
+        }
         case TerminatorKind::Return:
             if (resumable_) {
                 code_.localGet(1);
@@ -287,13 +344,14 @@ public:
     }
     void wirePhi(BlockId, uint32_t, const Phi&) {}
     void finish() {
-        code_.unreachable(); // a valid CFG never has an unknown PC
-        code_.end(); // loop
-        code_.end(); // block
+        code_.unreachable(); // invalid jump-table PC
+        code_.end(); // dispatch loop
+        if (!useJumpTable_) code_.end(); // legacy outer block
         code_.i64Const(0); // unreachable fallback to satisfy type checker
     }
 private:
     void saveFrameValue(ValueId id) {
+        if (id >= framePreserve_.size() || !framePreserve_[id]) return;
         code_.localGet(1);
         code_.localGet(locals_[id]);
         switch (program_->ssa.definitions[id].type) {
@@ -323,8 +381,14 @@ private:
         (void)slot;
     }
     void endStore(uint32_t slot) {
-        if (externalSlots_) code_.i64Store(3, slot * 8);
-        else code_.localSet(slots_[slot]);
+        if (externalSlots_) {
+            code_.i64Store(3, slot * 8);
+            code_.localGet(0);
+            code_.i64Const(1);
+            code_.i64Store(3, (program_->variableSlots + slot) * 8);
+        } else {
+            code_.localSet(slots_[slot]);
+        }
     }
     void loadNumber(uint32_t slot) {
         // A numeric guard in the host guarantees no pointer or non-number
@@ -368,7 +432,11 @@ private:
         }
         return id;
     }
-    void jump(BlockId from, BlockId to, bool branch = true) {
+    uint32_t dispatchDepth(BlockId from) const {
+        return useJumpTable_
+            ? uint32_t(program_->ssa.cfg.blocks().size() - from) : 1;
+    }
+    void movePhis(BlockId from, BlockId to) {
         const auto& phis = program_->ssa.cfg.block(to).phis;
         // Parallel moves: read *all* predecessor inputs before committing any.
         for (uint32_t i = 0; i < phis.size(); ++i) {
@@ -388,6 +456,10 @@ private:
             code_.localSet(locals_[phiDestinations_[to][i]]);
             if (resumable_) saveFrameValue(phiDestinations_[to][i]);
         }
+    }
+    void jump(BlockId from, BlockId to, bool branch = true,
+              uint32_t extraDepth = 0) {
+        movePhis(from, to);
         code_.i32Const(int32_t(to));
         code_.localSet(pc_);
         if (resumable_ && isYieldEdge(from, to)) {
@@ -396,7 +468,7 @@ private:
             code_.i64Store(3, NumericExecutionAbi::byteOffset(NumericExecutionAbi::kPcWord));
             code_.i64Const(int64_t(NumericExecutionAbi::status(NumericRunStatus::Yielded))); // yielded
             code_.return_();
-        } else if (branch) code_.br(1);
+        } else if (branch) code_.br(dispatchDepth(from) + extraDepth);
     }
 
     xyo::wasm::Code& code_;
@@ -407,11 +479,14 @@ private:
     std::vector<uint32_t> slots_;
     std::vector<std::vector<uint32_t>> temps_;
     std::vector<std::vector<ValueId>> phiDestinations_;
+    std::vector<uint8_t> framePreserve_;
     uint32_t bitsTemp_ = 0;
     uint32_t f64Temp_ = 0;
     uint32_t roundedTemp_ = 0;
+    uint32_t days2000Import_ = UINT32_MAX;
     bool externalSlots_ = false;
     bool resumable_ = false;
+    bool useJumpTable_ = false;
 };
 
 } // namespace xyo::ir
