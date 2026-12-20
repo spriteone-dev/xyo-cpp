@@ -129,6 +129,8 @@ lowerNumericF64Script(
             return emit(ExecOp::ConstF64, 0, 0,
                         std::bit_cast<int64_t>(number));
         }
+        if (op == "sensing_dayssince2000")
+            return emit(ExecOp::Days2000F64);
         if (node->kind == ScratchNodeKind::ReadVariable) {
             if (node->variableId.empty()) return std::nullopt;
             return emit(ExecOp::LoadNumber, 0, 0, 0,
@@ -558,9 +560,10 @@ lowerNumericF64Script(
                 const uint32_t slot = getSlot(node->variableId);
                 if (node->kind == ScratchNodeKind::ChangeVariable) {
                     // Scratch change-by casts both operands to number.
-                    const auto updated = emit(
-                        ExecOp::ChangeNumber, *value, 0, 0, slot);
-                    store(updated, slot);
+                    // ChangeNumber is itself the committed slot mutation in
+                    // the shared executable ABI; emitting a second StoreNumber
+                    // would only repeat the same encode and write.
+                    emit(ExecOp::ChangeNumber, *value, 0, 0, slot);
                 } else {
                     store(*value, slot);
                 }

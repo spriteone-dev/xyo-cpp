@@ -136,8 +136,9 @@ NumericSliceResult resumeNumericKernel(
     }
 
     if (!continuation.slots_) {
+        const std::vector<uint8_t> writable = numericWritableSlots(kernel);
         continuation.slots_ = std::make_unique<ScratchNumericSlots>(
-            target, kernel.slotIds);
+            target, kernel.slotIds, &writable);
         continuation.owner_ = &target;
         if (!continuation.slots_->valid())
             return rollback(NumericRollbackReason::InvalidBindings);

@@ -85,6 +85,7 @@ public:
         code_.block();
         code_.loop();
     }
+    void setDays2000Import(uint32_t function) { days2000Import_ = function; }
     void declarePhi(BlockId, uint32_t, const Phi&) {}
     void beginBlock(BlockId block) {
         code_.localGet(pc_);
@@ -115,6 +116,10 @@ public:
             break;
         case ExecOp::ConstF64:
             code_.f64Const(std::bit_cast<double>(uint64_t(inst.literal)));
+            break;
+        case ExecOp::Days2000F64:
+            if (days2000Import_ == UINT32_MAX) code_.unreachable();
+            else code_.call(days2000Import_);
             break;
         case ExecOp::LoadVar:
             loadSlotBits(inst.slot);
@@ -323,8 +328,14 @@ private:
         (void)slot;
     }
     void endStore(uint32_t slot) {
-        if (externalSlots_) code_.i64Store(3, slot * 8);
-        else code_.localSet(slots_[slot]);
+        if (externalSlots_) {
+            code_.i64Store(3, slot * 8);
+            code_.localGet(0);
+            code_.i64Const(1);
+            code_.i64Store(3, (program_->variableSlots + slot) * 8);
+        } else {
+            code_.localSet(slots_[slot]);
+        }
     }
     void loadNumber(uint32_t slot) {
         // A numeric guard in the host guarantees no pointer or non-number
@@ -410,6 +421,7 @@ private:
     uint32_t bitsTemp_ = 0;
     uint32_t f64Temp_ = 0;
     uint32_t roundedTemp_ = 0;
+    uint32_t days2000Import_ = UINT32_MAX;
     bool externalSlots_ = false;
     bool resumable_ = false;
 };

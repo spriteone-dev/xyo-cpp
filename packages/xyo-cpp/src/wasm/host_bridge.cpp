@@ -104,13 +104,21 @@ EM_JS(int, xyo___invoke, (int handle, int ctx), {
   }
 });
 
-EM_JS(double, xyo___invoke_numeric, (int handle, int slots, int frame), {
+EM_JS(int, xyo___invoke_numeric, (int handle, int slots, int frame), {
   try {
     var mods = Module['xyoModules'];
     var inst = mods && mods[handle];
-    if (!inst || !inst.exports || typeof inst.exports.f !== 'function') return -1;
-    var status = inst.exports.f(slots, frame);
-    return Number(status);
+    if (!inst) return -1;
+    var fns = Module['xyoNumericFns'] || (Module['xyoNumericFns'] = []);
+    var fn = fns[handle];
+    if (!fn) {
+      if (!inst.exports || typeof inst.exports.f !== 'function') return -1;
+      fn = inst.exports.f;
+      fns[handle] = fn;
+    }
+    // Numeric CFG modules export an i32 status wrapper precisely so this
+    // boundary stays a plain JS number rather than a BigInt allocation.
+    return fn(slots, frame);
   } catch (e) {
     if (Module['printErr'])
       Module['printErr']('xyo: numeric CFG invocation failed: ' + e);
@@ -122,6 +130,8 @@ EM_JS(void, xyo___release, (int handle), {
   var mods = Module['xyoModules'];
   if (mods && handle >= 0 && handle < mods.length) {
     mods[handle] = null;
+    var fns = Module['xyoNumericFns'];
+    if (fns) fns[handle] = null;
     var free = Module['xyoFreeModules'] || (Module['xyoFreeModules'] = []);
     free.push(handle);
   }
@@ -145,10 +155,10 @@ int instantiate(const void* bytes, int len, bool optimizeWithHost) {
 int invoke(int handle, int ctxPtr) { return xyo___invoke(handle, ctxPtr); }
 
 uint64_t invokeNumeric(int handle, int slotsPtr, int framePtr) {
-    const double status = xyo___invoke_numeric(handle, slotsPtr, framePtr);
-    if (status == 0.0)
+    const int status = xyo___invoke_numeric(handle, slotsPtr, framePtr);
+    if (status == 0)
         return ir::NumericExecutionAbi::status(ir::NumericRunStatus::Completed);
-    if (status == 1.0)
+    if (status == 1)
         return ir::NumericExecutionAbi::status(ir::NumericRunStatus::Yielded);
     // Traps, missing module handles, and invalid results all map to the
     // SAME portable rollback code that native LLVM emits for failed

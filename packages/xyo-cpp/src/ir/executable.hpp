@@ -20,7 +20,7 @@ enum class ExecOp : uint8_t {
     ConstI64, AddI64, SubI64, LessI64,
     LoadVar, StoreVar, ChangeVar,
     ConstF64, AddF64, SubF64, MulF64, DivF64, AbsF64, FloorF64, CeilF64, SqrtF64, RoundF64,
-    LessF64, GreaterF64, EqualF64,
+    LessF64, GreaterF64, EqualF64, Days2000F64,
     AndI1, OrI1, NotI1,
     LoadNumber, StoreNumber, ChangeNumber, EncodeNumber,
     RepeatCount
@@ -93,6 +93,7 @@ inline VerifyResult verifyExecutable(const Executable& program) {
             const bool compareF64 = inst.op == ExecOp::LessF64 ||
                 inst.op == ExecOp::GreaterF64 ||
                 inst.op == ExecOp::EqualF64;
+            const bool days2000 = inst.op == ExecOp::Days2000F64;
             const bool binaryBool = inst.op == ExecOp::AndI1 ||
                 inst.op == ExecOp::OrI1;
             const bool unaryBool = inst.op == ExecOp::NotI1;
@@ -112,7 +113,7 @@ inline VerifyResult verifyExecutable(const Executable& program) {
                 return {VerifyError::BadCFG};
             if (!memoryOp && !binaryF64 && !binaryI64 &&
                 !compareF64 && !unaryF64 && !binaryBool && !unaryBool &&
-                !constOp && !encode && !repeatCount)
+                !constOp && !encode && !repeatCount && !days2000)
                 return {VerifyError::BadOpcode, static_cast<uint32_t>(i)};
             if (memoryOp && inst.slot >= program.variableSlots)
                 return {VerifyError::BadOperand, static_cast<uint32_t>(i)};
@@ -137,7 +138,7 @@ inline VerifyResult verifyExecutable(const Executable& program) {
                  binaryBool || unaryBool)
                 ? Type::I1 : (binaryF64 || unaryF64 || inst.op == ExecOp::ConstF64 ||
                     inst.op == ExecOp::LoadNumber ||
-                    inst.op == ExecOp::ChangeNumber
+                    inst.op == ExecOp::ChangeNumber || days2000
                     ? Type::F64 : Type::I64);
             if (def.type != resultType)
                 return {VerifyError::BadType, inst.result};
@@ -148,7 +149,7 @@ inline VerifyResult verifyExecutable(const Executable& program) {
                     inst.op == ExecOp::ChangeVar ? Type::I64 :
                     unaryBool ? Type::I1 : Type::F64,
                     uint32_t(i + 1)});
-            } else if (!constOp && !loadOp) {
+            } else if (!constOp && !loadOp && !days2000) {
                 const Type operand =
                     binaryBool ? Type::I1 :
                     (binaryF64 || compareF64) ? Type::F64 : Type::I64;

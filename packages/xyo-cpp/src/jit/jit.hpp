@@ -69,6 +69,22 @@ inline bool parseJitLazyMode(const char* s, JitLazyMode* out) {
     return true;
 }
 
+// Shared resumable numeric CFG rollout. Browser WASM uses it by default:
+// it is the only structured continuation tier available there, while native
+// x86 keeps the mature coroutine scheduler as its default and retains the
+// exact explicit opt-in for experiments.
+inline bool numericCommonCfgEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("XYO_JIT_COMMON_CFG");
+#if defined(__EMSCRIPTEN__)
+        return !(env && env[0] == '0' && env[1] == '\0');
+#else
+        return env && env[0] == '1' && env[1] == '\0';
+#endif
+    }();
+    return enabled;
+}
+
 namespace detail {
 struct JitLazyState {
     JitLazyMode mode = [] {

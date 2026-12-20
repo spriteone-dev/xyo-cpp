@@ -364,8 +364,7 @@ void Thread::tryCompile(const Block* topHint) {
         const char* env = std::getenv("XYO_JIT_READY_CLONE");
         return !env || env[0] != '0';
     }();
-    const char* cfg = std::getenv("XYO_JIT_COMMON_CFG");
-    const bool numericCfg = cfg && cfg[0] == '1' && cfg[1] == '\0';
+    const bool numericCfg = numericCommonCfgEnabled();
     if (cloneReadyFast && !numericCfg &&
         top->opcode == "control_start_as_clone" &&
         !rt->blockCountEnabled) {

@@ -99,6 +99,56 @@ int main() {
     assert(!nonnumeric.valid());
     assert(!ir::invokeNumericKernel(target, {"x"},
         [](uint64_t*, size_t) { assert(false); return true; }));
+
+    // Kernel-aware slots accept operands Scratch comparison itself classifies
+    // as numeric. Read-only coercion must not change the visible variable type.
+    const Value stringZero = Value::string(SStr::create(u"0"));
+    x->value = stringZero;
+    const uint64_t stringZeroBits = stringZero.bits;
+    {
+        const std::vector<uint8_t> readonly{0};
+        ir::ScratchNumericSlots coerced(target, {"x"}, &readonly);
+        assert(coerced.valid());
+        assert(coerced.bits()[0] == Value::num(0).bits);
+        assert(coerced.commit());
+        assert(x->value.bits == stringZeroBits);
+    }
+    // A proven write may publish a number. The changed value itself proves
+    // that generated code stored the slot even though the input was a string.
+    {
+        const std::vector<uint8_t> writable{1};
+        ir::ScratchNumericSlots coerced(target, {"x"}, &writable);
+        assert(coerced.valid());
+        coerced.data()[0] = Value::num(2).bits;
+        assert(coerced.commit());
+        assert(x->value.bits == Value::num(2).bits);
+    }
+    // Without a dirty-bit store the same numeric value is a no-write, so the
+    // input string type is preserved. Generated backends set one trailing
+    // dirty word per written slot; setting it proves even a same-value write.
+    x->value = stringZero;
+    {
+        const std::vector<uint8_t> writable{1};
+        ir::ScratchNumericSlots coerced(target, {"x"}, &writable);
+        assert(coerced.valid());
+        assert(coerced.commit());
+        assert(x->value.bits == stringZeroBits);
+    }
+    {
+        const std::vector<uint8_t> writable{1};
+        ir::ScratchNumericSlots coerced(target, {"x"}, &writable);
+        assert(coerced.valid());
+        coerced.data()[coerced.size()] = 1;
+        assert(coerced.commit());
+        assert(x->value.bits == Value::num(0).bits);
+    }
+    x->value = stringZero;
+    // Nonnumeric strings still cannot be numeric comparison operands.
+    x->value = Value::string(SStr::create(u"abc"));
+    {
+        const std::vector<uint8_t> readonly{0};
+        assert(!ir::ScratchNumericSlots(target, {"x"}, &readonly).valid());
+    }
     x->value = Value::num(1);
     x->isCloud = true;
     assert(!ir::ScratchNumericSlots(target, {"x"}).valid());

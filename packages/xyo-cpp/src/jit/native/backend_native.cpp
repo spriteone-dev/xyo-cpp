@@ -372,15 +372,32 @@ public:
 
         wasm::Module module;
         module.importMemory("env", "memory", 1);
+        const uint32_t nowType = module.type(
+            {}, {wasm::ValType::F64});
+        const uint32_t nowImport = module.importFunc("env", "now", nowType);
         const uint32_t type = module.type(
             {wasm::ValType::I32, wasm::ValType::I32},
             {wasm::ValType::I64});
-        const uint32_t function = module.addFunc(type);
+        const uint32_t internal = module.addFunc(type);
+        const uint32_t publicType = module.type(
+            {wasm::ValType::I32, wasm::ValType::I32},
+            {wasm::ValType::I32});
+        const uint32_t function = module.addFunc(publicType);
         module.exportFunc("f", function);
-        auto& body = module.code(function);
+        auto& body = module.code(internal);
         ir::WasmCfgBackend compiler(body, 2);
+        compiler.setDays2000Import(nowImport);
         if (!ir::lowerExecutable(kernel->executable, compiler)) return {};
         body.end();
+        // Keep the JS boundary numeric. A direct i64 export crosses the JS
+        // API as a freshly materialized BigInt on every scheduler checkpoint;
+        // statuses are only 0/1/2, so the public wrapper truncates to i32.
+        auto& wrapper = module.code(function);
+        wrapper.localGet(0);
+        wrapper.localGet(1);
+        wrapper.call(internal);
+        wrapper.i32WrapI64();
+        wrapper.end();
         std::vector<uint8_t> bytes = module.finish();
 
         const auto selection = wasm::selectHotWasmBackend(

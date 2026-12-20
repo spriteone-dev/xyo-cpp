@@ -14,7 +14,11 @@ class Blocks;
 struct Block;
 struct CompiledScript;
 struct MegaDispatchCode;
-namespace ir { struct ScratchNumericKernel; struct ScratchCompilationUnit; }
+namespace ir {
+struct ScratchNumericKernel;
+struct ScratchCompilationUnit;
+struct NumericFeedback;
+}
 namespace wasm { struct HotCode; }
 
 // Callable shared-CFG numeric kernel. The backend owns executable code for
@@ -22,6 +26,7 @@ namespace wasm { struct HotCode; }
 struct NumericJitCode {
     std::shared_ptr<const ir::ScratchNumericKernel> kernel;
     std::function<uint64_t(uint64_t*, uint64_t*)> run;
+    std::shared_ptr<ir::NumericFeedback> feedback;
 };
 
 // Prepared native code is independent of mutable Scratch state. Its
