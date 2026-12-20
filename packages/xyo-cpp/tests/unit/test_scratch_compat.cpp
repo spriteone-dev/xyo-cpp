@@ -62,6 +62,29 @@ void test_number_string() {
     check(jsnum::toString(5e-324) == "5e-324", "denormal form");
 }
 
+void test_to_number_decimal() {
+    auto num = [](std::u16string_view text) { return jsnum::toNumber(text); };
+    check(bits(num(u".5")) == bits(0.5), "Number('.5')");
+    check(bits(num(u"5.")) == bits(5.0), "Number('5.')");
+    check(bits(num(u"5.e2")) == bits(500.0), "Number('5.e2')");
+    check(bits(num(u"1e309")) == bits(std::numeric_limits<double>::infinity()),
+          "decimal overflow is +Infinity");
+    check(bits(num(u"-1e309")) == bits(-std::numeric_limits<double>::infinity()),
+          "decimal overflow is -Infinity");
+    check(bits(num(u"1e-324")) == bits(0.0), "decimal underflow is +0");
+    check(bits(num(u"-1e-324")) == bits(-0.0), "decimal underflow is -0");
+    check(bits(num(u"2.2250738585072014e-308")) ==
+              bits(2.2250738585072014e-308),
+          "correctly rounded subnormal boundary");
+    check(bits(num(u"9007199254740993")) == bits(9007199254740992.0),
+          "correctly rounded integer above 2^53");
+    check(std::isnan(num(u"1e")), "incomplete exponent is NaN");
+    check(std::isnan(num(u"1e+")), "sign-only exponent is NaN");
+    check(std::isnan(num(u"1_000")), "numeric separator string is NaN");
+    check(std::isnan(num(u"1trailing")), "trailing junk is NaN");
+    check(std::isnan(num(u"１２")), "non-ASCII digits are NaN");
+}
+
 void test_js_round() {
     check(bits(jsnum::jsRound(-0.5)) == bits(-0.0), "round(-0.5) is -0");
     check(jsnum::jsRound(-0.5) == 0.0, "round(-0.5) compares to 0");
@@ -216,6 +239,7 @@ void test_nan_list_index() {
 int test_scratch_compat_main() {
     checks = failures = 0;
     test_number_string();
+    test_to_number_decimal();
     test_js_round();
     test_js_log();
     test_v8math();
