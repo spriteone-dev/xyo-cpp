@@ -94,13 +94,13 @@ const updatedDate = scratchBenchResults.updatedAt ? scratchBenchResults.updatedA
 
 // lint tab (xyo-lint check --detectors all)
 type LintWorkloadResult = {
-  check: { warm: { medianMs: number }; blocksPerSec: number };
-  stats: { warm: { medianMs: number }; blocksPerSec: number };
+  check: { medianMs: number; blocksPerSec: number };
+  stats: { medianMs: number; blocksPerSec: number };
 };
 const lintByName = lintResults.results as Record<string, LintWorkloadResult>;
 const lintRows = lintResults.workloads.map((w, idx) => {
   const r = lintByName[w.name];
-  const ms = r.check.warm.medianMs;
+  const ms = r.check.medianMs;
   const bps = r.check.blocksPerSec;
   return {
     name: w.name === 'real-fixtures' ? '54 real projects' : `${w.blockCount.toLocaleString()} blocks`,
