@@ -1162,9 +1162,13 @@ Value evBroadcast(const ArgValues& a, BlockUtility& u) {
                         "event_whenbroadcastreceived", &fields, nullptr);
                 }, &u);
         } else {
-            std::map<std::string, std::u16string> m{
-                {"BROADCAST_OPTION", bv->name}};
-            u.startHats("event_whenbroadcastreceived", &m, nullptr);
+            // startHats() can synchronously evaluate receiver hats. Preserve
+            // the caller utility context exactly like BlockUtility::startHats.
+            Thread* callerThread = u.thread;
+            Sequencer* callerSeq = u.sequencer;
+            u.runtime()->startBroadcast(bv->name);
+            u.thread = callerThread;
+            u.sequencer = callerSeq;
         }
     }
     return Value::undefined();
