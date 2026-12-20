@@ -693,7 +693,17 @@ bool waitWakeRegistryEnabled() {
 bool fastSchedulerLoopEnabled() {
     static const bool enabled = [] {
         const char* env = std::getenv("XYO_FAST_SCHED_LOOP");
-        return !env || env[0] != '0';
+        if (env && env[0]) return env[0] != '0';
+#if defined(__EMSCRIPTEN__)
+        // Browser WASM has no LLVM tier that can adopt the loop later. The
+        // frame-less interpreter slice is the fastest exact execution there.
+        return true;
+#else
+        // On native targets the same source loop can still be JIT-compiled and
+        // OSR-adopted. Bypassing execute() here would prevent that tier-up and
+        // can replace generated machine code with a slower interpreter slice.
+        return false;
+#endif
     }();
     return enabled;
 }
