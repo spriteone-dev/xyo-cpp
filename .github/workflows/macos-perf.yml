@@ -10,7 +10,7 @@ on:
       rounds:
         description: "Interleaved scratch-bench rounds per configuration"
         type: string
-        default: "3"
+        default: "4"
       target_cpu:
         description: "Apple Silicon baseline CPU for the tuned build"
         type: string
@@ -24,7 +24,7 @@ concurrency:
 
 env:
   SCRATCH_BENCH_REF: 4099437b264c56844ded45c612202815ea025a16
-  ROUNDS: ${{ inputs.rounds || '3' }}
+  ROUNDS: ${{ inputs.rounds || '4' }}
   BASE_REF: ${{ inputs.base_ref || '8a98142405f1855490962af30945576519bbf205' }}
   TARGET_CPU: ${{ inputs.target_cpu || 'apple-m1' }}
 
@@ -130,23 +130,26 @@ jobs:
                 bun run bench --runtime xyo-cpp --suite performance \
                 --runs 1 --timeout 300 --no-variants --out "$out")
             else
-              XYO_JIT_CODEGEN_OPT="$jit_opt" XYO_BIN="$GITHUB_WORKSPACE/$bin" \
+              env_opt="$jit_opt"
+              if [ "$env_opt" = llvm-default ]; then env_opt=default; fi
+              XYO_JIT_CODEGEN_OPT="$env_opt" XYO_BIN="$GITHUB_WORKSPACE/$bin" \
                 bun run bench --runtime xyo-cpp --suite performance \
                 --runs 1 --timeout 300 --no-variants --out "$out"
             fi
             cp "$out/performance-xyo-cpp.json" "$GITHUB_WORKSPACE/comparison/${name}-r${round}.json"
           }
           for round in $(seq 1 "$ROUNDS"); do
-            if [ $((round % 2)) -eq 1 ]; then
-              order="base head-portable head-tuned head-tuned-aggressive"
-            else
-              order="head-tuned-aggressive head-tuned head-portable base"
-            fi
+            case $(((round - 1) % 4)) in
+              0) order="base head-portable head-tuned head-tuned-aggressive" ;;
+              1) order="head-portable head-tuned head-tuned-aggressive base" ;;
+              2) order="head-tuned head-tuned-aggressive base head-portable" ;;
+              *) order="head-tuned-aggressive base head-portable head-tuned" ;;
+            esac
             for name in $order; do
               case "$name" in
                 base) bin=build/base/xyo; jit=default ;;
-                head-portable) bin=build/head-portable/xyo; jit=default ;;
-                head-tuned) bin=build/head-tuned/xyo; jit=default ;;
+                head-portable) bin=build/head-portable/xyo; jit=llvm-default ;;
+                head-tuned) bin=build/head-tuned/xyo; jit=llvm-default ;;
                 head-tuned-aggressive) bin=build/head-tuned/xyo; jit=aggressive ;;
               esac
               echo "=== round ${round}/${ROUNDS}: ${name} (${jit}) ==="
@@ -161,7 +164,7 @@ jobs:
             --dir "$GITHUB_WORKSPACE/comparison" \
             --out-md "$GITHUB_WORKSPACE/comparison/summary.md" \
             --out-json "$GITHUB_WORKSPACE/comparison/summary.json" \
-            --pairs base:head-portable,head-portable:head-tuned,head-tuned:head-tuned-aggressive
+            --pairs base:head-tuned-aggressive,base:head-portable,head-portable:head-tuned,head-tuned:head-tuned-aggressive
           cat "$GITHUB_WORKSPACE/comparison/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload benchmark results

@@ -11,11 +11,6 @@ on:
         description: "Alternated measurement rounds per binary"
         type: string
         default: "8"
-  # Temporary validation trigger while this workflow is itself under test.
-  push:
-    branches:
-      - devin/1797733212-macos-actions-perf
-
 permissions:
   contents: read
 
