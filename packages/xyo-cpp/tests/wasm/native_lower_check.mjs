@@ -253,6 +253,9 @@ async function instantiate(path) {
         return r;
       },
       mathop: (op, value) => op === 3 ? Math.sqrt(value) : NaN,
+      // The sqrt fixture never uses the exact ln/exp/pow10 lattice tables,
+      // but generated mathop modules import the resolver unconditionally.
+      mathtable: () => 0,
       lettereq: () => 0,
       asciicache: () => 0,
     },

@@ -65,6 +65,7 @@ struct Scan {
     bool usesDays2000 = false;
     bool usesMod = false;
     bool usesMathop = false;
+    bool usesMathTable = false;
     bool usesLetterEq = false;
     bool usesAsciiCache = false;
 
@@ -129,8 +130,11 @@ struct Scan {
                 usesDays2000 = true;
             else if (op->name == "xyo.mod" || op->name == "xyo.mod.f")
                 usesMod = true;
-            else if (op->name == "xyo.mathop" || op->name == "xyo.mathop.f")
+            else if (op->name == "xyo.mathop" || op->name == "xyo.mathop.f") {
                 usesMathop = true;
+                const int64_t fn = op->attrInt("op", -1);
+                if (fn == 10 || fn == 12 || fn == 13) usesMathTable = true;
+            }
             else if (op->name == "xyo.cmp.guarded")
                 usesLetterEq = true;
             else if (op->name == "xyo.letterof")
@@ -161,7 +165,8 @@ public:
         std::vector<std::string> slots, const std::set<uint32_t>& written,
         std::vector<std::string> lists,
         uint32_t procedureArgs, bool procedureReporter, bool useDaysNow,
-        bool useMod, bool useMathop, bool useLetterEq, bool useAsciiCache)
+        bool useMod, bool useMathop, bool useMathTable,
+        bool useLetterEq, bool useAsciiCache)
         : source_(source), fn_(fn), slotIds_(std::move(slots)),
           listIds_(std::move(lists)),
           procedureArgCount_(procedureArgs),
@@ -194,6 +199,9 @@ public:
             mathopHelper_ = out_.importFunc("env", "mathop",
                 out_.type({wasm::ValType::I32, wasm::ValType::F64},
                           {wasm::ValType::F64}));
+            if (useMathTable)
+                mathTableHelper_ = out_.importFunc("env", "mathtable",
+                    out_.type({wasm::ValType::I32}, {wasm::ValType::I32}));
         }
         if (useLetterEq_) {
             letterEqHelper_ = out_.importFunc("env", "lettereq",
@@ -209,6 +217,11 @@ public:
         fuelGlobal_ = out_.addGlobalI32(maxWarpIterations(), true);
         statusGlobal_ = out_.addGlobalI32(0, true);
         asciiCacheGlobal_ = out_.addGlobalI32(0, true);
+        if (useMathTable) {
+            mathLnTableGlobal_ = out_.addGlobalI32(0, true);
+            mathExpTableGlobal_ = out_.addGlobalI32(0, true);
+            mathPow10TableGlobal_ = out_.addGlobalI32(0, true);
+        }
         if (useDaysNow_) {
             clockBatchGlobal_ = out_.addGlobalI32(1, true);
             clockRemainingGlobal_ = out_.addGlobalI32(0, true);
@@ -312,9 +325,13 @@ private:
     uint32_t nowHelper_ = 0;
     uint32_t modHelper_ = 0;
     uint32_t mathopHelper_ = 0;
+    uint32_t mathTableHelper_ = 0;
     uint32_t letterEqHelper_ = 0;
     uint32_t asciiCacheHelper_ = 0;
     uint32_t asciiCacheGlobal_ = 0;
+    uint32_t mathLnTableGlobal_ = 0;
+    uint32_t mathExpTableGlobal_ = 0;
+    uint32_t mathPow10TableGlobal_ = 0;
     uint32_t clockBatchGlobal_ = 0;
     uint32_t clockRemainingGlobal_ = 0;
     uint32_t clockCachedGlobal_ = 0;
@@ -1454,6 +1471,7 @@ private:
             return;
         }
         const uint32_t input = nextLocal(wasm::ValType::F64);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
         emitNumber(op.operands[0]);
         c().localSet(input);
         // abs/floor/ceil/sqrt are exact IEEE operations shared with the x86
@@ -1464,11 +1482,81 @@ private:
             else if (fn == 1) c().f64Floor();
             else if (fn == 2) c().f64Ceil();
             else c().f64Sqrt();
+            c().localSet(result);
+        } else if (fn == 10 || fn == 12 || fn == 13) {
+            // x86 native の table fast path と同じ格子判定。table 自体は
+            // fallback と同じ runtime helper で初期化される immutable な
+            // f64 配列なので、hit 時の bit 結果は host call と一致する。
+            const double lo = fn == 10 ? 1.0 : 0.0;
+            const double hi = fn == 10 ? 8192.0 : fn == 12 ? 5.0 : 2.5;
+            const double scale = fn == 10 ? 1.0 : fn == 12 ? 10.0 : 20.0;
+            const uint32_t tableGlobal = fn == 10 ? mathLnTableGlobal_ :
+                fn == 12 ? mathExpTableGlobal_ : mathPow10TableGlobal_;
+            const uint32_t scaled = nextLocal(wasm::ValType::F64);
+            const uint32_t lattice = nextLocal(wasm::ValType::F64);
+            const uint32_t index = nextLocal(wasm::ValType::I32);
+            auto hostMath = [&] {
+                c().i32Const(static_cast<int32_t>(fn));
+                c().localGet(input);
+                c().call(mathopHelper_);
+                c().localSet(result);
+            };
+
+            c().localGet(input);
+            c().f64Const(lo);
+            c().f64Ge();
+            c().localGet(input);
+            c().f64Const(hi);
+            c().f64Le();
+            c().i32And();
+            c().if_();
+            c().localGet(input);
+            if (scale != 1.0) {
+                c().f64Const(scale);
+                c().f64Mul();
+            }
+            c().localSet(scaled);
+            c().localGet(scaled);
+            c().i32TruncF64U();
+            c().localSet(index);
+            c().localGet(index);
+            c().f64ConvertI32U();
+            if (scale != 1.0) {
+                c().f64Const(scale);
+                c().f64Div();
+            }
+            c().localSet(lattice);
+            c().localGet(input);
+            c().localGet(lattice);
+            c().f64Eq();
+            c().if_();
+            c().globalGet(tableGlobal);
+            c().i32Eqz();
+            c().if_();
+            c().i32Const(static_cast<int32_t>(fn));
+            c().call(mathTableHelper_);
+            c().globalSet(tableGlobal);
+            c().end();
+            c().globalGet(tableGlobal);
+            c().localGet(index);
+            c().i32Const(3);
+            c().i32Shl();
+            c().i32Add();
+            c().f64Load(3, 0);
+            c().localSet(result);
+            c().else_();
+            hostMath();
+            c().end();
+            c().else_();
+            hostMath();
+            c().end();
         } else {
             c().i32Const(static_cast<int32_t>(fn));
             c().localGet(input);
             c().call(mathopHelper_);
+            c().localSet(result);
         }
+        c().localGet(result);
         if (boxed) canonicalBoxedFromF64();
     }
 
@@ -5411,7 +5499,7 @@ NativeWasmLowered lowerNativeWasm(mlir::Module& source,
     Gen gen(source, *fn, scan.slotIds, scan.written, scan.listIds,
             scan.procedureArgCount, scan.procedureReporter,
             scan.usesDays2000, scan.usesMod, scan.usesMathop,
-            scan.usesLetterEq, scan.usesAsciiCache);
+            scan.usesMathTable, scan.usesLetterEq, scan.usesAsciiCache);
     return gen.run();
 }
 
