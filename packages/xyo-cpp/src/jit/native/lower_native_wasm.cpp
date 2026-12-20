@@ -503,6 +503,8 @@ private:
         copyTempsI64_.clear();
         copyTempsF64_.clear();
         copyTempsI32_.clear();
+        clockOutLocal_ = 0;
+        clockElapsedLocal_ = 0;
         nextLocalIndex_ = 1 + info.argCount;
         bitsLocal_ = nextLocal(wasm::ValType::I64);
         numLocal_ = nextLocal(wasm::ValType::F64);
