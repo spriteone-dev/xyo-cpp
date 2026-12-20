@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
 
       - name: Install build dependencies
-        run: brew install cmake llvm ninja
+        run: brew install cmake llvm ninja zstd
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -75,7 +75,8 @@ jobs:
             -DLLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config" \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm \
             -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
-            -DXYO_BINARYEN_C_API=OFF
+            -DXYO_BINARYEN_C_API=OFF -DXYO_STATIC_LLVM=ON \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$(brew --prefix zstd)/lib"
           cmake --build build/base --target xyo-cli --parallel 2
 
       - name: Build candidate (portable)
@@ -86,7 +87,8 @@ jobs:
             -DLLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config" \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm \
             -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
-            -DXYO_BINARYEN_C_API=OFF
+            -DXYO_BINARYEN_C_API=OFF -DXYO_STATIC_LLVM=ON \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$(brew --prefix zstd)/lib"
           cmake --build build/head-portable --target xyo-cli --parallel 2
 
       - name: Build candidate (tuned)
@@ -97,7 +99,8 @@ jobs:
             -DLLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config" \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm \
             -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
-            -DXYO_BINARYEN_C_API=OFF \
+            -DXYO_BINARYEN_C_API=OFF -DXYO_STATIC_LLVM=ON \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$(brew --prefix zstd)/lib" \
             -DXYO_ENABLE_LTO=ON \
             "-DXYO_TARGET_CPU=${TARGET_CPU}"
           cmake --build build/head-tuned --target xyo-cli --parallel 2
