@@ -637,9 +637,73 @@ void Lowerer::emitWhile(mlir::Op& op) {
         collectTopLevelDefs(*body, &defs, sh);
         xaSave.swap(xmmAlloc);
         computeXmmAlloc(curFn, op, phis, defs, &xmmAlloc, sh, this);
+        // ---- 常駐 f64 phi の割付 ----
+        // write-through をやめ、backedge の edge copy で新値を xmm へ
+        // 直接書く方式（edgeCopyPhis が xaResident を見て処理する）。
+        // call 前 spill/後 reload は callSym が行う。条件:
+        //  - hot path に call が無いループ（spill/reload が hot で
+        //    実行されない）
+        //  - backedge source が block arg でない（並行代入ハザード
+        //    回避）。invariant（self pass-through）はコピー自体が
+        //    skip されるため許可
+        //  - f64 型で pin されていない before arg
+        if (!xyoLoopHasHotCall(op, sh)) {
+            mlir::Op* bt = body->lastOp();
+            if (bt && bt->name == "xyo.yield") {
+                static const Xmm kResPool[4] = {Xmm::xmm15, Xmm::xmm14,
+                                                Xmm::xmm13, Xmm::xmm12};
+                size_t resIdx = 0;
+                auto resRegTaken = [&](Xmm x) {
+                    for (const auto& kv : xmmAlloc)
+                        if (kv.second == x) return true;
+                    for (const auto& kv : lsaXmm)
+                        if (kv.second == x) return true;
+                    return false;
+                };
+                for (size_t pi = 0; pi < before->args.size(); ++pi) {
+                    if (resIdx >= 4) break;
+                    const mlir::Value& a = before->args[pi];
+                    if (a.type != mlir::Type::f64()) continue;
+                    if (isPinned(a)) continue;
+                    if (invariantBefore.count(static_cast<uint32_t>(pi)))
+                        continue;
+                    if (pi >= bt->operands.size()) break;
+                    const mlir::Value& src = bt->operands[pi];
+                    if (!src.valid()) continue;
+                    if (src.isBlockArg()) continue;
+                    while (resIdx < 4 && resRegTaken(kResPool[resIdx]))
+                        ++resIdx;
+                    if (resIdx >= 4) break;
+                    const Xmm xr = kResPool[resIdx++];
+                    const Key bk = keyOf(a);
+                    xmmAlloc[bk] = xr;
+                    xaResident.insert(bk);
+                    // スロット共有する body arg も同じ xmm を読むように
+                    // する（cond→body コピーは共有時 no-op で、値は
+                    // ループ中同一）。index がずれた共有も拾う。
+                    for (size_t bi = 0; bi < body->args.size(); ++bi) {
+                        const Key yk = keyOf(body->args[bi]);
+                        if (!xmmAlloc.count(yk) &&
+                            slots.count(yk) && slots.count(bk) &&
+                            slots[yk] == slots[bk]) {
+                            xmmAlloc[yk] = xr;
+                            // reload 対象からも外す（メモリは stale に
+                            // なり得る。値は常に before arg と同一）。
+                            xaResident.insert(yk);
+                        }
+                    }
+                }
+            }
+        }
         unifyXaSlots();
         // phi 初期値（入口辺のコピー直後）を xmm へ。
         xaReloadPhis();
+        // 常駐 phi は xaReloadPhis が skip するので個別に初期ロード。
+        for (const Key& rk : xaResident) {
+            auto it = xmmAlloc.find(rk);
+            if (it == xmmAlloc.end()) continue;
+            e().movsdLoad(it->second, Reg::rbp, slotForKey(rk));
+        }
         std::vector<mlir::Value> idefs;
         collectTopLevelDefsI(*before, &idefs, sh);
         collectTopLevelDefsI(*body, &idefs, sh);
@@ -732,6 +796,10 @@ void Lowerer::emitWhile(mlir::Op& op) {
     e().jmp(condBB);
     // 出口: pin を解除（スロットへ spill）してから cond phi → op 結果。
     e().bind(exitBB);
+    // 常駐 phi のメモリは stale になり得るため、exit の edge copy が
+    // スロットを読む前に xmm から書き戻す。
+    xaSpillResident();
+    xaResident.clear();
     while (pins.size() > pinBase) unpin(pins.size() - 1);
     xmmAlloc.swap(xaSave);
     gprAlloc.swap(gaSave);

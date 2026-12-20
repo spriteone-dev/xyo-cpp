@@ -782,12 +782,31 @@ struct Lowerer {
     //    のコストはゼロ。phi は edge copy（メモリ並行代入）の直後に同様
     //    に復元する。
     std::map<Key, Xmm> xmmAlloc;
+    // ループ常駐 f64 phi（xmmAlloc にも入る）。write-through ではなく、
+    // backedge の edge copy で新値を xmm へ直接書きメモリ write を skip
+    // する。メモリは常駐中 stale になり得るため、call の前に spill して
+    // 正しさを回復し、call 後は既存の xaReloadAll で復元する。
+    std::set<Key> xaResident;
     Xmm xaRegOf(const mlir::Value& v, bool* ok) {
         if (!v.valid()) { *ok = false; return Xmm::xmm0; }
         auto it = xmmAlloc.find(keyOf(v));
         if (it == xmmAlloc.end()) { *ok = false; return Xmm::xmm0; }
         *ok = true;
         return it->second;
+    }
+    // 常駐 phi の xmm をスロットへ書き戻す（call/coro suspend の前、
+    // ループ出口）。重複 store を避けるためスロット単位で dedup する。
+    void xaSpillResident() {
+        if (xaResident.empty()) return;
+        std::set<int32_t> done;
+        for (const Key& k : xaResident) {
+            auto it = xmmAlloc.find(k);
+            if (it == xmmAlloc.end()) continue;
+            auto sit = slots.find(k);
+            if (sit == slots.end()) continue;
+            if (!done.insert(sit->second).second) continue;
+            e().movsdStore(Reg::rbp, sit->second, it->second);
+        }
     }
     // 割当てた xmm をスロットから全数復元（call / phi edge copy の後）。
     // 同じフレームスロットを共有する SSA 値（phi スロット併合や
@@ -842,9 +861,13 @@ struct Lowerer {
     void xaReloadPhis() {
         // phi（block argument）だけ復元 — edge copy で書き換わるのは
         // phi のスロットだけ。非 phi の値は edge copy では変化しない。
+        // 常駐 phi は edge copy が xmm へ直接書く（メモリは stale に
+        // なり得る）ためここでは復元しない。初期値のロードはループ
+        // 入口で個別に行う。
         XaReloadSet seen;
         for (const auto& kv : xmmAlloc) {
             if (!kv.first.blockArg) continue;
+            if (xaResident.count(kv.first)) continue;
             const int32_t s = slotForKey(kv.first);
             if (!seen.add(s, kv.second)) continue;
             e().movsdLoad(kv.second, Reg::rbp, s);
@@ -2150,6 +2173,10 @@ struct Lowerer {
     }
 
     void callSym(const void* sym) {
+        // 常駐 phi はメモリが stale になり得るので、call が xmm を破壊
+        // する前にスロットへ書き戻して正しさを回復する（復元は後段の
+        // xaReloadAll が行う）。常駐 phi が無ければ何も emit されない。
+        xaSpillResident();
         if (aotMode()) {
             const uint32_t si = aotSymForAddr(sym);
             if (si == UINT32_MAX) return;
@@ -2336,9 +2363,62 @@ struct Lowerer {
         std::vector<int32_t> dOff(n, 0);
         std::vector<char> directPin(n, 0);
         std::vector<Reg> regSrcPins;
+        // 常駐 f64 phi 宛: メモリコピーを skip し、src を xmm へ直接
+        // 書く。安全条件: (a) src が block arg でない（phi 同士の並行
+        // 代入ハザード回避）、(b) src のスロットが他のコピー先でない
+        // （メモリコピーによる上書きハザード回避）。満たさない場合は
+        // 従来どおりメモリコピーし、末尾でメモリから xmm へ復元する。
+        std::vector<size_t> xmmDirectIdx;
+        std::vector<size_t> xmmFallbackIdx;
+        auto resDst = [&](size_t i) -> Xmm {
+            if (!xaResident.count(keyOf(dstPhis[i]))) return Xmm::xmm0;
+            bool xa = false;
+            Xmm xr = xaRegOf(dstPhis[i], &xa);
+            return xa ? xr : Xmm::xmm0;
+        };
+        std::vector<char> isResDst(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            if (skipped(i) || !srcs[i].valid()) continue;
+            bool xa = false;
+            xaRegOf(dstPhis[i], &xa);
+            if (!xa || !xaResident.count(keyOf(dstPhis[i]))) continue;
+            // src と dst がスロット共有する no-op コピー（cond→body の
+            // pass-through 等）は xmm も共有済みで何もする必要がない。
+            // fallback reload すると stale なメモリを読むので除外する。
+            if (slots.count(keyOf(srcs[i])) &&
+                slots.count(keyOf(dstPhis[i])) &&
+                slots[keyOf(srcs[i])] == slots[keyOf(dstPhis[i])])
+                continue;
+            isResDst[i] = 1;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            if (skipped(i) || !srcs[i].valid() || !isResDst[i]) continue;
+            bool safe = !srcs[i].isBlockArg();
+            if (safe) {
+                // src スロットが他のコピー先と重なると、メモリコピーで
+                // 値が壊れてから読む危険がある。他のコピーが実際には
+                // xmmDirect でメモリを書かない場合も保守的に fallback
+                // へ落とす（稀なエイリアスで最適化を失うだけで正しい）。
+                const int32_t sOff = slotOf(srcs[i]);
+                for (size_t j = 0; j < n; ++j) {
+                    if (j == i || skipped(j) || !srcs[j].valid()) continue;
+                    if (slotOf(dstPhis[j]) == sOff) { safe = false; break; }
+                }
+            }
+            if (safe)
+                xmmDirectIdx.push_back(i);
+            else
+                xmmFallbackIdx.push_back(i);
+        }
+        auto skipMemCopy = [&](size_t i) {
+            for (size_t k : xmmDirectIdx)
+                if (k == i) return true;
+            return false;
+        };
         for (size_t i = 0; i < n; ++i) {
             if (skipped(i) || !srcs[i].valid()) continue;
             dOff[i] = slotOf(dstPhis[i]);
+            if (skipMemCopy(i)) continue;
             if (srcReadsFromReg(srcs[i])) {
                 // pin 元の値が dst と同じスロットを既に指すなら、slot は
                 // pin と同値で最新（pinDirect でも dst スロットへ書く）。
@@ -2363,6 +2443,7 @@ struct Lowerer {
         for (size_t i = 0; i < n; ++i) {
             if (skipped(i) || !srcs[i].valid()) continue;
             const int32_t dstOff = dOff[i];
+            if (skipMemCopy(i)) continue;
             if (srcReadsFromReg(srcs[i])) continue;
             const int32_t srcOff = slotOf(srcs[i]);
             if (isPinned(dstPhis[i])) {
@@ -2397,6 +2478,45 @@ struct Lowerer {
                 Reg pr = pinRegOf(dstPhis[i]);
                 e().movMR(pr, Reg::rbp, slotOf(dstPhis[i]));
             }
+        }
+        // 常駐 phi を読むメモリ宛コピーの退避（src のメモリは stale に
+        // なり得るため xmm から読む）。ここでは集計のみ。
+        std::vector<size_t> xmmSrcIdx;
+        for (size_t i = 0; i < n; ++i) {
+            if (skipped(i) || !srcs[i].valid()) continue;
+            if (!xaResident.count(keyOf(srcs[i]))) continue;
+            // 宛が常駐 direct なら上の ldD 経路で xmm から読まれる。
+            bool direct = false;
+            for (size_t k : xmmDirectIdx)
+                if (k == i) { direct = true; break; }
+            if (!direct) xmmSrcIdx.push_back(i);
+        }
+        // 常駐 f64 phi 宛の直接代入: src を ldD（位置抽象化済み）で読み、
+        // phi の xmm へ積む。メモリコピーは skip 済み。メモリスロット間
+        // コピーは xmm を変化させないので遅延しても src の値は同一。
+        for (size_t i : xmmDirectIdx) {
+            bool xa = false;
+            const Xmm xr = xaRegOf(dstPhis[i], &xa);
+            if (!xa) continue;
+            ldD(srcs[i], Xmm::xmm0);
+            if (xr != Xmm::xmm0) e().movsdRR(xr, Xmm::xmm0);
+        }
+        // 常駐 src を読むメモリ宛コピーを xmm から書き直す。先に通常
+        // コピーが stale メモリを写している可能性があるため必ず上書き
+        // する（xmm はコピー列で変化しない）。fallback の復元ロードが
+        // 正しいメモリを読めるよう、reload より先に行う。
+        for (size_t i : xmmSrcIdx) {
+            bool xa = false;
+            const Xmm sr = xaRegOf(srcs[i], &xa);
+            if (!xa) continue;
+            e().movsdStore(Reg::rbp, dOff[i], sr);
+        }
+        // fallback（メモリコピーが走った）分は dst スロットから復元。
+        for (size_t i : xmmFallbackIdx) {
+            bool xa = false;
+            const Xmm xr = xaRegOf(dstPhis[i], &xa);
+            if (!xa) continue;
+            e().movsdLoad(xr, Reg::rbp, slotOf(dstPhis[i]));
         }
     }
     // srcs の値を dstSlots へ並行代入。src は pin を透過して読む
@@ -2853,6 +2973,7 @@ struct Lowerer {
 // IR のみの決定論的関数。
 int pinPriority(mlir::Type t);
 bool regionHasLoop(mlir::Block* blk, int depth);
+bool xyoLoopHasHotCall(mlir::Op& loopOp, const Shared* sh = nullptr);
 void computeXmmAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
                      const std::vector<mlir::Value>& phis,
                      const std::vector<mlir::Value>& defs,
