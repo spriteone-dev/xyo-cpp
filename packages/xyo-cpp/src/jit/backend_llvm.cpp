@@ -1608,7 +1608,9 @@ static void configureExperimentalCodegen(Builder& builder, const char* engine) {
     const bool useLarge = model
         ? std::strcmp(model, "large") == 0
         : asanLargeDefault;
+#if !defined(__APPLE__)
     if (!level && !useLarge) return;
+#endif
 
     auto host = llvm::orc::JITTargetMachineBuilder::detectHost();
     if (!host) {
