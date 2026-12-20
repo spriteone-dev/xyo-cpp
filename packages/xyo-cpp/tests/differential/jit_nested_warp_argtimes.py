@@ -63,6 +63,9 @@ def run(binary: Path, source: Path, tier: str, arg_reads: bool):
         "XYO_DUMPVARS": "json",
         "XYO_PAR": "0",
         "XYO_PARFOR": "0",
+        # Keep the repeat alive for OSR instead of computing sum in closed form.
+        "XYO_MATPOW": "0",
+        "XYO_SAIKYO": "0",
     })
     result = subprocess.run(
         [str(binary.resolve()), "play", str(source.resolve())],

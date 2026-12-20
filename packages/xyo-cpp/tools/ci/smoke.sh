@@ -91,6 +91,11 @@ gui)
     # Qt6 を入れていないビルドではスタブが
     # 「built without Qt6 Quick support」と言って 1 で終わるので、それを
     # スキップとして扱う。
+    # Qt Quick's default Windows D3D backend needs a native window, which
+    # the offscreen platform does not provide on the hosted runner.
+    case "${MSYSTEM:-}" in
+        MINGW*|UCRT*|CLANG*) export QT_QUICK_BACKEND=software ;;
+    esac
     gui_log="$(mktemp)"
     set +e
     XYO_GUI_ACTIONS=quit "$bin" gui examples >"$gui_log" 2>&1

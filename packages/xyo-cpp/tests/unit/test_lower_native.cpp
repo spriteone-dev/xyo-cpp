@@ -1,6 +1,7 @@
 // xyo-cpp: LLVM 非依存 x86-64 lowering（src/jit/native/lower_native）の
 // ユニットテスト。小さいモジュールを手で組み、生成コードを実行して
 // 結果とレジスタ保存を検証する。
+#include "scoped_env.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -34,10 +35,14 @@ using xyo::native::lowerNative;
 // ラッパ。rbx/rbp/r12-r15 に判別可能な値を入れて entry を呼び、戻り値
 // として破壊の有無を返す。
 extern "C" uint64_t invokeAndCheckRegs(void (*entry)(JitCtx*), JitCtx* ctx);
+// Mach-O prefixes C symbols with '_' and does not support ELF .type.
+#ifdef __APPLE__
+#define CHECK_REGS_LABEL ".globl _invokeAndCheckRegs\n_invokeAndCheckRegs:\n"
+#else
+#define CHECK_REGS_LABEL ".globl invokeAndCheckRegs\ninvokeAndCheckRegs:\n"
+#endif
 #if defined(__x86_64__) || defined(_M_X64)
-asm(R"(
-.globl invokeAndCheckRegs
-invokeAndCheckRegs:
+asm(".text\n" CHECK_REGS_LABEL R"(
     push %rbp
     mov %rsp, %rbp
     push %rbx
@@ -50,6 +55,18 @@ invokeAndCheckRegs:
     mov $0x1122334455667703, %r13
     mov $0x1122334455667704, %r14
     mov $0x1122334455667705, %r15
+)"
+#ifdef _WIN32
+R"(
+    // Win64: entry(rcx=ctx), 32 bytes of shadow space plus alignment.
+    mov %rcx, %rax
+    mov %rdx, %rcx
+    sub $40, %rsp
+    call *%rax
+    add $40, %rsp
+)"
+#else
+R"(
     // rdi=entry rsi=ctx — SysV では entry(rdi=ctx) なので入れ替え
     mov %rsi, %rax
     mov %rdi, %rcx
@@ -57,6 +74,9 @@ invokeAndCheckRegs:
     sub $8, %rsp
     call *%rcx
     add $8, %rsp
+)"
+#endif
+R"(
     xor %rax, %rax
     mov $0x1122334455667701, %rcx
     cmp %rcx, %rbx
@@ -159,11 +179,7 @@ invokeAndCheckRegs:
 .size invokeAndCheckRegs, . - invokeAndCheckRegs
 )");
 #elif defined(__aarch64__) || defined(_M_ARM64)
-asm(R"(
-.text
-.globl invokeAndCheckRegs
-.type invokeAndCheckRegs,%function
-invokeAndCheckRegs:
+asm(".text\n.p2align 2\n" CHECK_REGS_LABEL R"(
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     stp x19, x20, [sp, #-16]!
@@ -238,6 +254,7 @@ extern "C" uint64_t invokeAndCheckRegs(void (*)(JitCtx*), JitCtx*) {
     return 0;
 }
 #endif
+#undef CHECK_REGS_LABEL
 
 struct Fixture {
     Runtime runtime;
@@ -292,20 +309,6 @@ void driveCoro(const NativeLowered& l, JitCtx& ctx) {
     CHECK(ctx.coroHandle == nullptr);
     CHECK(ctx.coroFrame == nullptr);
 }
-
-// 環境変数を退避して一時的に設定する（テスト後に戻す）。
-struct ScopedEnv {
-    std::string name, old;
-    bool had = false;
-    ScopedEnv(const char* n, const char* v) : name(n) {
-        if (const char* e = std::getenv(n)) { had = true; old = e; }
-        setenv(n, v, 1);
-    }
-    ~ScopedEnv() {
-        if (had) setenv(name.c_str(), old.c_str(), 1);
-        else unsetenv(name.c_str());
-    }
-};
 
 } // namespace
 
@@ -364,7 +367,7 @@ int test_lower_native_main() {
     // 明示的に stackless coroutine 経路を強制し、entry への初回呼出し後は
     // scheduler と同じく resume で完了まで駆動する。
     {
-        ScopedEnv coroEnv("XYO_NATIVE_CORO", "1");
+        ScopedTestEnv coroEnv("XYO_NATIVE_CORO", "1");
         mlir::Module m2;
         auto* fn2 = m2.createFunction("loop_fn", {mlir::Type::ctx()});
         mlir::Builder b2(m2);
@@ -419,7 +422,7 @@ int test_lower_native_main() {
     // the entry lazily manages spin_fn's child frame through the call-site
     // protocol (push/resume/release in JitCtx::coroFrames).
     {
-        ScopedEnv coroEnv("XYO_NATIVE_CORO", "1");
+        ScopedTestEnv coroEnv("XYO_NATIVE_CORO", "1");
         mlir::Module m3;
         // pure_fn(ctx): change x by 1; return
         auto* pure = m3.createFunction("pure_fn", {mlir::Type::ctx()});
