@@ -2111,8 +2111,8 @@ void Runtime::step() {
                 return enabled && enabled[0] == '1';
             }();
             for (Thread* t : threads) {
-                if (!t || t->isCompiled || !t->triedToCompile ||
-                    t->isKilled || !t->topBlockPtr ||
+                if (!t || t->isCompiled || t->numericSession ||
+                    !t->triedToCompile || t->isKilled || !t->topBlockPtr ||
                     (t->interpreterStarted && !osrEnabled))
                     continue;
                 const CompiledScript* ready =
