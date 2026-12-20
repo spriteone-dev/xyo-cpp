@@ -2382,13 +2382,20 @@ struct Lowerer {
             bool xa = false;
             xaRegOf(dstPhis[i], &xa);
             if (!xa || !xaResident.count(keyOf(dstPhis[i]))) continue;
-            // src と dst がスロット共有する no-op コピー（cond→body の
-            // pass-through 等）は xmm も共有済みで何もする必要がない。
-            // fallback reload すると stale なメモリを読むので除外する。
+            // src と dst がスロット共有する no-op コピーでも、backedge
+            // では phi の xmm を新値で更新する必要がある。メモリは def
+            // の write-through で正しい（エイリアス時）ので、ここでは
+            // メモリコピーを出さずに末尾で reload だけ行う。
             if (slots.count(keyOf(srcs[i])) &&
                 slots.count(keyOf(dstPhis[i])) &&
-                slots[keyOf(srcs[i])] == slots[keyOf(dstPhis[i])])
+                slots[keyOf(srcs[i])] == slots[keyOf(dstPhis[i])]) {
+                // src が block arg 自身の pass-through（cond→body）なら
+                // 値は同一で xmm も共有済み — 何もしない。def 由来の
+                // backedge なら phi xmm を新値で更新する必要がある:
+                // メモリは def の write-through で正しいので reload。
+                if (!srcs[i].isBlockArg()) xmmFallbackIdx.push_back(i);
                 continue;
+            }
             isResDst[i] = 1;
         }
         for (size_t i = 0; i < n; ++i) {

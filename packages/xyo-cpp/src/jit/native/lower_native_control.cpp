@@ -664,8 +664,12 @@ void Lowerer::emitWhile(mlir::Op& op) {
                         if (kv.second == x) return true;
                     return false;
                 };
+                const int resCap = [] {
+                    const char* v = std::getenv("XYO_NATIVE_RESCAP");
+                    return v ? std::atoi(v) : 4;
+                }();
                 for (size_t pi = 0; pi < before->args.size(); ++pi) {
-                    if (resIdx >= 4) break;
+                    if (resIdx >= static_cast<size_t>(resCap)) break;
                     const mlir::Value& a = before->args[pi];
                     if (a.type != mlir::Type::f64()) continue;
                     if (isPinned(a)) continue;
@@ -677,7 +681,7 @@ void Lowerer::emitWhile(mlir::Op& op) {
                     if (src.isBlockArg()) continue;
                     while (resIdx < 4 && resRegTaken(kResPool[resIdx]))
                         ++resIdx;
-                    if (resIdx >= 4) break;
+                    if (resIdx >= static_cast<size_t>(resCap)) break;
                     const Xmm xr = kResPool[resIdx++];
                     const Key bk = keyOf(a);
                     xmmAlloc[bk] = xr;
