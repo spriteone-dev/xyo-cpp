@@ -87,7 +87,8 @@ XYO_JIT_HELPER_ABI uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t
 XYO_JIT_HELPER_ABI uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_length(xyo::JitCtx*, xyo::Variable*);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_contains(xyo::JitCtx*, xyo::Variable*, uint64_t);
-XYO_JIT_HELPER_ABI uint64_t xyo_list_contents(xyo::JitCtx*, xyo::Variable*);#undef F0
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contents(xyo::JitCtx*, xyo::Variable*);
+#undef F0
 #undef F1
 #undef F2
 #undef F3
