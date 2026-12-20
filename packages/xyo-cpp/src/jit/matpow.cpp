@@ -321,6 +321,11 @@ struct Analyzer {
             out.c.assign(size_t(k()), i128(0));
             if (aConst && eConst) {
                 out.k = a.k * e.k;
+                // IEEE multiplication keeps a sign on zero. The integer
+                // matrix cannot represent -0, so reject a constant product
+                // that would produce it (mixed signs with a zero product).
+                if (out.k == 0 && ((a.k < 0) != (e.k < 0)))
+                    return bad("signed-zero multiply");
                 out.peak = maxPeak(a, e);
                 notePeak(out);
                 return checkAll(out) ? true : bad("coefficient overflow");
@@ -329,6 +334,12 @@ struct Analyzer {
                 return bad("nonlinear: var * var");
             const Aff& src = aConst ? e : a;
             const i128 f = aConst ? a.k : e.k;
+            // A zero affine input multiplied by a non-positive constant can
+            // become -0 in the sequential floating-point execution. Matpow's
+            // integer state cannot represent that sign, so keep such loops on
+            // the exact sequential path. Positive integer factors preserve
+            // the sign of the +0 inputs accepted by the runtime domain check.
+            if (f <= 0) return bad("signed-zero multiply");
             for (int i = 0; i < k(); ++i)
                 out.c[size_t(i)] = src.c[size_t(i)] * f;
             out.k = src.k * f;
@@ -345,6 +356,11 @@ struct Analyzer {
             if (!isConst(e) || e.k == 0)
                 return bad("non-affine divide");
             const i128 d = e.k;
+            // Likewise, +0 divided by a negative divisor is -0 in the exact
+            // sequential execution. Positive divisors are safe because the
+            // runtime rejects an initial -0 and the accepted arithmetic
+            // cannot create one.
+            if (d < 0) return bad("signed-zero divide");
             for (int i = 0; i < k(); ++i)
                 if (a.c[size_t(i)] % d != 0)
                     return bad("non-exact divide");
