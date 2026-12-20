@@ -86,6 +86,55 @@ def build_project():
     return dict(targets=[stage], monitors=[], extensions=[], meta={})
 
 
+def build_broadcast_interleave_project():
+    blocks = {}
+
+    def block(id, opcode, inputs=None, fields=None, top=False, y=0):
+        blocks[id] = dict(opcode=opcode, next=None, parent=None,
+                          inputs=inputs or {}, fields=fields or {},
+                          shadow=False, topLevel=top, x=0, y=y)
+
+    def num(value):
+        return [1, [4, str(value)]]
+
+    def var(name):
+        return [3, [12, name, name], [10, '']]
+
+    def chain(ids):
+        for current, next_id in zip(ids, ids[1:] + [None]):
+            blocks[current]['next'] = next_id
+
+    block('seti', 'data_setvariableto', {'VALUE': num(0)},
+          {'VARIABLE': ['i', 'i']})
+    block('gt', 'operator_gt', {'OPERAND1': var('i'), 'OPERAND2': num(5)})
+    block('bc', 'event_broadcast',
+          {'BROADCAST_INPUT': [1, [11, 'tick', 'tick']]})
+    block('inc', 'data_changevariableby', {'VALUE': num(1)},
+          {'VARIABLE': ['i', 'i']})
+    chain(['bc', 'inc'])
+    block('loop', 'control_repeat_until',
+          {'CONDITION': [2, 'gt'], 'SUBSTACK': [2, 'bc']})
+    block('done', 'data_addtolist', {'ITEM': [1, [10, 'done', 'done']]},
+          {'LIST': ['output', 'output']})
+    chain(['seti', 'loop', 'done'])
+    block('main', 'event_whenflagclicked', top=True)
+    blocks['main']['next'] = 'seti'
+    block('out', 'data_addtolist', {'ITEM': var('i')},
+          {'LIST': ['output', 'output']})
+    block('recv', 'event_whenbroadcastreceived', {},
+          {'BROADCAST_OPTION': ['tick', 'tick']}, True, 100)
+    blocks['recv']['next'] = 'out'
+
+    return dict(targets=[dict(
+        isStage=True, name='Stage',
+        variables={'i': ['i', 0]},
+        lists={'output': ['output', []]},
+        broadcasts={'tick': 'tick'},
+        blocks=blocks, comments={}, costumes=[], sounds=[], currentCostume=0,
+        volume=100, tempo=60, videoTransparency=50, videoState='on',
+        textToSpeechLanguage=None)], monitors=[], extensions=[], meta={})
+
+
 def build_wait_project(dependent, ready=False):
     blocks = {}
 
@@ -217,9 +266,11 @@ def run(binary, project, burst, check_basic=True, jit_off=True):
     env = dict(os.environ)
     if burst:
         env.pop('XYO_FAST_NUMERIC_LOOP_BURST', None)
+        env.pop('XYO_SOLO_LOOP_BURST', None)
         env['XYO_JIT_MEGA_REPEAT_BURST'] = '1'
     else:
         env['XYO_FAST_NUMERIC_LOOP_BURST'] = '0'
+        env['XYO_SOLO_LOOP_BURST'] = '0'
     command = [str(binary), 'run', str(project)]
     if jit_off:
         command.append('--jit=off')
@@ -277,6 +328,16 @@ def main():
         assert wait_burst == wait_baseline, (name, wait_baseline, wait_burst)
         if dependent or ready:
             assert wait_baseline[:2] == ['woke', 'done'], (name, wait_baseline)
+    interleave_project = args.out / 'fast-numeric-broadcast-interleave.sb3'
+    with zipfile.ZipFile(interleave_project, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('project.json', json.dumps(
+            build_broadcast_interleave_project(), separators=(',', ':')))
+    interleave_baseline = run(binary, interleave_project, 0, False)
+    interleave_burst = run(binary, interleave_project, 64, False)
+    assert interleave_burst == interleave_baseline, (
+        interleave_baseline, interleave_burst)
+    assert interleave_baseline == ['1', '2', '3', '4', '5', '6', 'done'], interleave_baseline
+
     print(f'fast numeric loop: {len(burst)}/{len(baseline)} exact')
 
 

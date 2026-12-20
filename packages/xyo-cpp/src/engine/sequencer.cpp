@@ -3289,6 +3289,21 @@ void Sequencer::stepThreadBound(Thread& thread, size_t minDepth,
                                 const std::string* stopAt, bool* yielded) {
     thread.pendingShortBroadcast = false;
     if (yielded) *yielded = false;
+    // A nonwarp loop ordinarily yields after every completed body so other
+    // Scratch threads can interleave. When this is the only live thread in
+    // a headless Mega run there is no script that can observe those empty
+    // scheduler turns. Coalesce a bounded number of them in-place; any
+    // spawned thread immediately makes the proof false on the next edge.
+    static const uint32_t soloLoopBurst = [] {
+        const char* env = std::getenv("XYO_SOLO_LOOP_BURST");
+        if (env && *env) {
+            const unsigned long value = std::strtoul(env, nullptr, 10);
+            return value > 256 ? 256u : static_cast<uint32_t>(value);
+        }
+        const char* mega = std::getenv("XYO_JIT_MEGA_REPEAT_BURST");
+        return mega && mega[0] == '1' ? 64u : 0u;
+    }();
+    uint32_t soloLoopTurns = 0;
     const bool countBlocks =
         minDepth == 0 && !thread.isCompiled && runtime.jit &&
         thread.topBlockPtr != nullptr;
@@ -3378,6 +3393,19 @@ void Sequencer::stepThreadBound(Thread& thread, size_t minDepth,
 
             if (stackFrame->isLoop) {
                 if (!isWarpMode || warpBudgetExhausted(thread)) {
+                    const bool soloUnobservable = soloLoopBurst > 1 &&
+                        soloLoopTurns + 1 < soloLoopBurst &&
+                        minDepth == 0 && !stopAt &&
+                        !thread.stackClick && !thread.updateMonitor &&
+                        runtime.threads.size() == 1 &&
+                        runtime.threads[0] == &thread &&
+                        runtime.waitQueue.empty() &&
+                        !runtime.blockCountEnabled &&
+                        !runtime.renderer && !runtime.observableJournal;
+                    if (soloUnobservable) {
+                        ++soloLoopTurns;
+                        continue;
+                    }
                     if (yielded) *yielded = true;
                     return;
                 }

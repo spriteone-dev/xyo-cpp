@@ -23,6 +23,7 @@ extern "C" void xyo_wasm_set_host_runtime(void*);
 #include "interpreter_osr_snapshot.hpp"
 #include "../jit/jit.hpp"
 #include "../wasm/full_aot.hpp"
+#include "../wasm/hot_jit.hpp"
 #include "../jit/nested_warp_callframe_projection.hpp"
 #include "../ir/commit_once_effects.hpp"
 #include "../ir/source_effect_dispatch.hpp"
@@ -1545,9 +1546,65 @@ static std::vector<Thread*> startBroadcastAndWaitIndexed(
         rt.sequencer ? rt.sequencer->activeThread : nullptr;
     const bool onlyActiveThread = activeThreadNow &&
         rt.threads.size() == 1 && rt.threads[0] == activeThreadNow;
+    // Browser WASM has no LLVM/Mega coroutine batch. When the sender is the
+    // only live Scratch thread, running an already-compiled non-yielding
+    // receiver inline preserves the exact visible ordering: no other script
+    // can interleave, and the sender cannot continue until every receiver
+    // finishes. This is limited to the Mega/headless contract because it
+    // intentionally coalesces scheduler-turn boundaries.
+    static const bool inlineSoloReceivers = [] {
+#if defined(__EMSCRIPTEN__)
+        const char* explicitFlag =
+            std::getenv("XYO_WASM_INLINE_BROADCAST_WAIT");
+        if (explicitFlag && *explicitFlag)
+            return explicitFlag[0] == '1';
+        const char* mega = std::getenv("XYO_JIT_MEGA_BCAST_RECEIVERS");
+        return mega && mega[0] == '1';
+#else
+        return false;
+#endif
+    }();
+    const bool tryInlineSoloReceivers = inlineSoloReceivers &&
+        onlyActiveThread && !rt.renderer && !rt.observableJournal &&
+        !rt.blockCountEnabled;
     bool spawnedNew = false;
     for (const Runtime::BroadcastReceiver& receiver : *receivers) {
         Thread* thread = nullptr;
+        if (tryInlineSoloReceivers &&
+            (!activeThreadNow || activeThreadNow->target != receiver.target ||
+             activeThreadNow->topBlock != receiver.blockId) &&
+            rt.jit && jitEnabled() && receiver.top && receiver.target &&
+            receiver.target->blocks) {
+            const CompiledScript* ready =
+                rt.jit->readyScript(receiver.top, receiver.target->blocks);
+            if (ready && ready->wasm && !ready->mayYield &&
+                !ready->wasm->fullAot &&
+                ready->wasm->hybridRegions.empty() &&
+                !ready->aotSourceRevision) {
+                // The synchronous inline activation cannot yield or nest a
+                // broadcast, so one scheduler-thread-local activation object
+                // is enough. It is never inserted into Runtime::threads;
+                // reuse avoids a malloc/free pair for every ping receiver.
+                thread_local Thread inlineThread{std::string()};
+                inlineThread.topBlock = receiver.blockId;
+                inlineThread.target = receiver.target;
+                inlineThread.blockContainer = receiver.target->blocks;
+                inlineThread.topBlockPtr = receiver.top;
+                inlineThread.triedToCompile = true;
+                inlineThread.compiled = ready;
+                inlineThread.isCompiled = true;
+                inlineThread.status = STATUS_RUNNING;
+                inlineThread.isKilled = false;
+                inlineThread.idCache_.clear();
+                const wasm::HotResult inlineResult =
+                    wasm::executeHot(*ready->wasm, inlineThread);
+                if (inlineResult == wasm::HotResult::Completed)
+                    continue;
+                // Hot WASM is transactional. A fallback leaves this receiver
+                // untouched, while earlier receivers completed in the same
+                // order they would have run as threads.
+            }
+        }
         if (meta.restartExistingThreads) {
             const bool couldExist = !onlyActiveThread ||
                 (activeThreadNow->target == receiver.target &&
