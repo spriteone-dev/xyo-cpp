@@ -1,6 +1,9 @@
 // xyo-cpp: native lowering — 比較（lt/gt/eq・cmp.f/.i/.guarded・int_exact_ok）。
 // lower_native.cpp からの機械的分割（意味論は変更しない）。
 #include "lower_native_internal.hpp"
+#if defined(__x86_64__) && !defined(_WIN32)
+#include "native_ascii.hpp"
+#endif
 
 namespace xyo::native_detail {
 
@@ -120,24 +123,36 @@ void Lowerer::emitLetterEqCompare(const CmpLetterEqFuse& f, bool invCmp,
     e().andRR(Reg::r9, Reg::r11);
     e().testRR(Reg::r9, Reg::r9);
     e().jcc(Cond::e, slow);
-    // composite（cons/append/latin1）は inline body を持たない
-    e().movMR32(Reg::r10, Reg::r9,
-                static_cast<int32_t>(offsetof(SStr, flags)));
-    e().andImm(Reg::r10, SStr::kConsFlag | SStr::kAppendFlag |
-                               SStr::kLatin1Flag);
-    e().jcc(Cond::ne, slow);
-    // (uint)i0 < len
-    e().movMR32(Reg::r10, Reg::r9,
-                static_cast<int32_t>(offsetof(SStr, len)));
+    e().movMR32(Reg::r10, Reg::r9, offsetof(SStr, len));
     e().cmpRR(Reg::r8, Reg::r10);
     e().jcc(Cond::ae, slow);
-    // char16 at sp + sizeof(SStr) + i0*2
-    e().lea(Reg::r10, Reg::r9, static_cast<int32_t>(sizeof(SStr)));
-    e().movRR(Reg::rcx, Reg::r8);
-    e().shlImm(Reg::rcx, 1);
-    e().addRR(Reg::r10, Reg::rcx);
+    e().movMR32(Reg::r11, Reg::r9, offsetof(SStr, flags));
+    e().lea(Reg::r10, Reg::r9, sizeof(SStr));
+    e().testImm(Reg::r11, SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag);
+#if defined(__x86_64__) && !defined(_WIN32)
+    // body is immutable once published. On x86 a plain aligned load has
+    // acquire semantics. Never dereference the links of an unflattened rope.
+    auto flat = e().newLabel();
+    e().jcc(Cond::e, flat);
+    e().movMR(Reg::r10, Reg::r9, offsetof(SStr, body));
+    e().testRR(Reg::r10, Reg::r10);
+    e().jcc(Cond::e, slow);
+    e().bind(flat);
+#else
+    e().jcc(Cond::ne, slow);
+#endif
+    e().shlImm(Reg::r8, 1);
+    e().addRR(Reg::r10, Reg::r8);
     e().movZX16MR(Reg::rcx, Reg::r10, 0);
-    e().cmpImm(Reg::rcx, ch);
+    const int folded = ch | 32;
+    if (folded >= 'a' && folded <= 'z') {
+        e().cmpImm(Reg::rcx, 128);
+        e().jcc(Cond::ae, slow); // e.g. Kelvin sign vs 'k'
+        e().orImm(Reg::rcx, 32);
+        e().cmpImm(Reg::rcx, folded);
+    } else {
+        e().cmpImm(Reg::rcx, ch);
+    }
     e().setcc(Cond::e, Reg::rax);
     e().movzx8to64(Reg::rax, Reg::rax);
     e().jmp(done);
@@ -324,6 +339,34 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
             emitLetterEqCompare(lfit->second, false, op.result(0));
             return true;
         }
+#if defined(__x86_64__) && !defined(_WIN32)
+        if (n == "xyo.eq" && !aotMode()) {
+            for (int side = 0; side < 2; ++side) {
+                const SStr* literal = ascii::literal(op.operands[side]);
+                if (!literal || literal->len != 1) continue;
+                const int ch = ascii::lower(literal->unitAt(0));
+                if (ch < '!' || ch > '~' || (ch >= '0' && ch <= '9')) continue;
+                // A nonnumeric character forces string comparison. Only
+                // fold the case bit for letters; e.g. '[' and '{' differ.
+                auto slow = e().newLabel(), done = e().newLabel();
+                ldI(op.operands[1 - side], Reg::rax);
+                ascii::loadUnit(e(), slow);
+                if (ch >= 'a' && ch <= 'z') e().orImm(Reg::rax, 32);
+                e().cmpImm(Reg::rax, ch);
+                e().setcc(Cond::e, Reg::rax);
+                e().movzx8to64(Reg::rax, Reg::rax);
+                e().jmp(done);
+                e().bind(slow);
+                ldI(op.operands[0], Reg::rdi);
+                ldI(op.operands[1], Reg::rsi);
+                callSym((void*)&xyo_eq);
+                e().movsxd(Reg::rax, Reg::rax);
+                e().bind(done);
+                storeResult(op.result(0));
+                return true;
+            }
+        }
+#endif
         void* sym = n == "xyo.lt" ? (void*)&xyo_lt
                   : n == "xyo.gt" ? (void*)&xyo_gt
                                   : (void*)&xyo_eq;
@@ -550,45 +593,27 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
         const bool fused = fusedShadowCmp.count(&op) != 0;
         Emitter::Label checkNum = e().newLabel();
         Emitter::Label numericDone = e().newLabel();
-        if (fused) {
-            // 影 to_num は比較専用なので elide 済み。plain bits を直接
-            // bitcast して比較する（素の double は非 NaN 前提）。
-            ldBitsConstNumeric(op.operands[0], Reg::r8);
-            ldBitsConstNumeric(op.operands[1], Reg::r9);
-            if (!g0 || !g1) {
-                e().movImm64(Reg::rcx, kNumBitsLimit);
-                if (!g0) {
-                    e().cmpRR(Reg::r8, Reg::rcx);
-                    e().jcc(Cond::ge, checkNum);
-                }
-                if (!g1) {
-                    e().cmpRR(Reg::r9, Reg::rcx);
-                    e().jcc(Cond::ge, checkNum);
-                }
+        // All boxed tags, including canonical NaN, are unordered doubles.
+        // Test both tags with the compare itself, before using the flags.
+        // A healed shadow alone cannot distinguish NaN and nonnumbers from 0.
+        auto load = [&](unsigned i, Xmm dst, bool known) {
+            const auto& bits = op.operands[i];
+            if (known && !fused) {
+                ldD(op.operands[i + 2], dst);
+            } else if ((!bits.op || bits.op->name != "xyo.const") &&
+                       !srcReadsFromReg(bits)) {
+                e().movsdLoad(dst, Reg::rbp, slotOf(bits));
+            } else {
+                ldBitsConstNumeric(bits, Reg::rax);
+                e().movqToXmm(dst, Reg::rax);
             }
-            e().movqToXmm(Xmm::xmm0, Reg::r8);
-            e().movqToXmm(Xmm::xmm1, Reg::r9);
-        } else {
-            if (!g0 || !g1) {
-                e().movImm64(Reg::rcx, kNumBitsLimit);
-                if (!g0) {
-                    ldBitsConstNumeric(op.operands[0], Reg::rax);
-                    e().cmpRR(Reg::rax, Reg::rcx);
-                    e().jcc(Cond::ge, checkNum);
-                }
-                if (!g1) {
-                    ldBitsConstNumeric(op.operands[1], Reg::rax);
-                    e().cmpRR(Reg::rax, Reg::rcx);
-                    e().jcc(Cond::ge, checkNum);
-                }
-            }
-            // fast: 影 f64 を直接比較。入力は bits との対応関係で非 NaN
-            // （slow/checkNum 側はこのロードを通らず numericDone へ戻る）。
-            ldD(op.operands[2], Xmm::xmm0);
-            ldD(op.operands[3], Xmm::xmm1);
-        }
-        e().bind(numericDone);
+        };
+        load(0, Xmm::xmm0, g0);
+        load(1, Xmm::xmm1, g1);
         e().ucomisd(Xmm::xmm0, Xmm::xmm1);
+        if (!g0 || !g1) e().jcc(Cond::p, checkNum);
+        Emitter::Label ordered = e().newLabel();
+        e().bind(ordered);
         {
             Cond cc;
             if (pred == 5) {
@@ -608,6 +633,9 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
         e().bind(checkNum);
         emitNumericComparablePair(op.operands[0], op.operands[1], slow,
                                   numericDone);
+        e().bind(numericDone);
+        e().ucomisd(Xmm::xmm0, Xmm::xmm1);
+        e().jmp(ordered);
         // slow: bits どうしを helper へ（Scratch 比較の全意味論）。
         e().bind(slow);
         void* sym = pred == 0 ? (void*)&xyo_lt

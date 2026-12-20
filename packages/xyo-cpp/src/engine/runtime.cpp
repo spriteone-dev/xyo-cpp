@@ -449,6 +449,7 @@ void resetReusedThread(Thread& t, const std::string& id) {
     t.eventWatchLocalGeneration = 0;
     t.eventWatchStageGeneration = 0;
     t.runtimeIndex = SIZE_MAX;
+    t.skipThreadMap = false;
     t.target = nullptr;
     t.blockContainer = nullptr;
     t.stackClick = false;
@@ -619,6 +620,7 @@ struct EagerShortThread {
     Thread* thread = nullptr;
 };
 thread_local std::vector<EagerShortThread> g_eagerShortThreads;
+thread_local std::vector<EagerShortThread> g_eagerCloneThreads;
 
 bool eagerShortReuseEnabled() {
     static const bool enabled = [] {
@@ -629,10 +631,14 @@ bool eagerShortReuseEnabled() {
 }
 
 void clearEagerShortThreads(const Runtime& rt) {
-    if (g_eagerShortThreads.empty()) return;
-    std::erase_if(g_eagerShortThreads, [&](const EagerShortThread& e) {
-        return e.runtime == &rt;
-    });
+    if (!g_eagerShortThreads.empty())
+        std::erase_if(g_eagerShortThreads, [&](const EagerShortThread& e) {
+            return e.runtime == &rt;
+        });
+    if (!g_eagerCloneThreads.empty())
+        std::erase_if(g_eagerCloneThreads, [&](const EagerShortThread& e) {
+            return e.runtime == &rt;
+        });
 }
 
 Thread* takeEagerShortThread(const Runtime& rt) {
@@ -646,6 +652,17 @@ Thread* takeEagerShortThread(const Runtime& rt) {
     }
     return nullptr;
 }
+Thread* takeEagerCloneThread(const Runtime& rt) {
+    if (g_eagerCloneThreads.empty()) return nullptr;
+    for (size_t i = g_eagerCloneThreads.size(); i-- > 0;) {
+        if (g_eagerCloneThreads[i].runtime != &rt) continue;
+        Thread* t = g_eagerCloneThreads[i].thread;
+        g_eagerCloneThreads[i] = g_eagerCloneThreads.back();
+        g_eagerCloneThreads.pop_back();
+        return t;
+    }
+    return nullptr;
+}
 
 // Reset a Thread that was just compacted as a fire-and-forget short
 // synchronous receiver (releaseFinished already ran, so containers are
@@ -653,8 +670,10 @@ Thread* takeEagerShortThread(const Runtime& rt) {
 // non-main-thread compiled entry can observe, without re-clearing the many
 // containers that were never touched.
 void resetEagerShortThread(Thread& t, const std::string& id, Target* target,
-                           const Block* top, const CompiledScript* code) {
+                           const Block* top, const CompiledScript* code,
+                           bool cloneThread = false) {
     t.topBlock = id;
+    t.skipThreadMap = cloneThread;
     t.status = STATUS_RUNNING;
     t.isKilled = false;
     t.target = target;
@@ -864,6 +883,84 @@ bool canFastReleaseShortWasmThread(const Thread* t) {
         !t->jitCtx && !t->fiber && !t->numericSession &&
         !t->interpreterStarted && !t->hasCompatStackFrame &&
         !t->fullAotState && !t->fullAotExecuting;
+
+}
+
+namespace {
+struct CloneHatPhaseProfile {
+    bool enabled = [] {
+        const char* v = std::getenv("XYO_CLONE_HAT_PHASE_PROFILE");
+        return v && v[0] == '1';
+    }();
+    uint64_t count = 0, acquireNs = 0, wireNs = 0, rootNs = 0, readyNs = 0;
+    ~CloneHatPhaseProfile() {
+        if (!enabled) return;
+        std::fprintf(stderr,
+            "[clone-hat-prof] count=%llu ready_ns=%llu acquire_ns=%llu "
+            "wire_ns=%llu root_ns=%llu\n",
+            (unsigned long long)count, (unsigned long long)readyNs,
+            (unsigned long long)acquireNs, (unsigned long long)wireNs,
+            (unsigned long long)rootNs);
+    }
+};
+CloneHatPhaseProfile& cloneHatProfile() { static CloneHatPhaseProfile p; return p; }
+inline uint64_t hatNs(std::chrono::steady_clock::time_point a,
+                      std::chrono::steady_clock::time_point b) {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
+}
+}
+
+// Lean spawn for a clone-start hat whose compiled script is already
+// available. Mirrors pushThread's required Thread wiring without the
+// per-clone compile decision and without indexing the throwaway clone
+// thread in threadMap.
+Thread* spawnReadyCloneHatThread(Runtime& rt, Target* clone,
+                                 const RuntimeScriptCache& script,
+                                 const CompiledScript* code) {
+    auto& prof = cloneHatProfile();
+    using Clock = std::chrono::steady_clock;
+    const auto t0 = prof.enabled ? Clock::now() : Clock::time_point{};
+    if (Thread* eager = takeEagerCloneThread(rt)) {
+        resetEagerShortThread(*eager, script.blockId, clone, script.block, code, true);
+        eager->runtimeIndex = rt.threads.size();
+        rt.threads.push_back(eager);
+        rt.invalidateSchedulerReadySet();
+        initializeThreadRoot(*eager);
+        if (prof.enabled) {
+            const auto t3 = Clock::now();
+            ++prof.count;
+            prof.acquireNs += hatNs(t0, t0);
+            prof.wireNs += 0;
+            prof.rootNs += hatNs(t0, t3);
+        }
+        return eager;
+    }
+    auto thread = acquireThreadStorage(rt.reusableThreads, script.blockId);
+    Thread* t = thread.get();
+    const auto t1 = prof.enabled ? Clock::now() : Clock::time_point{};
+    t->target = clone;
+    t->stackClick = false;
+    t->updateMonitor = false;
+    t->blockContainer = clone->blocks;
+    t->runtimeIndex = rt.threads.size();
+    rt.threads.push_back(t);
+    rt.invalidateSchedulerReadySet();
+    rt.ownedThreads.push_back(std::move(thread));
+    t->skipThreadMap = true;
+    t->triedToCompile = true;
+    t->topBlockPtr = script.block;
+    t->compiled = code;
+    t->isCompiled = true;
+    const auto t2 = prof.enabled ? Clock::now() : Clock::time_point{};
+    initializeThreadRoot(*t);
+    if (prof.enabled) {
+        const auto t3 = Clock::now();
+        ++prof.count;
+        prof.acquireNs += hatNs(t0, t1);
+        prof.wireNs += hatNs(t1, t2);
+        prof.rootNs += hatNs(t2, t3);
+    }
+    return t;
 }
 
 // Used by Sequencer::compactFinishedThreads to recycle map nodes.
@@ -910,6 +1007,19 @@ void xyo_release_joined_short_threads(Runtime& rt,
 
 void xyo_note_eager_short_thread(Runtime& rt, Thread* t) {
     if (!eagerShortReuseEnabled() || !t) return;
+    if (!t->jitCtx && !t->fiber && t->status == STATUS_DONE &&
+        t->stack.empty() && t->skipThreadMap && t->isCompiled && t->compiled) {
+        const auto* cloneCode = static_cast<const CompiledScript*>(t->compiled);
+        if (cloneCode->entry && !cloneCode->mayYield && !cloneCode->wasm &&
+            !cloneCode->coroResume && !cloneCode->aotSourceRevision &&
+            !cloneCode->nestedOsrInFlightGuard &&
+            cloneCode->procedures.empty() && rt.sequencer &&
+            rt.sequencer->stepping == &rt.threads &&
+            rt.sequencer->detachedLists.empty()) {
+            g_eagerCloneThreads.push_back(EagerShortThread{&rt, t});
+            return;
+        }
+    }
     if (t->jitCtx || t->fiber || t->isKilled ||
         t->status != STATUS_DONE || !t->stack.empty())
         return;
@@ -1000,7 +1110,9 @@ Thread* Runtime::pushThread(const std::string& id, Target* target,
     if (profileThisPush)
         phases.allocNs += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
             phaseMap - phaseStart).count();
-    if (!t->stackClick && !t->updateMonitor) {
+    t->skipThreadMap = topHint &&
+        topHint->opcode == "control_start_as_clone";
+    if (!t->stackClick && !t->updateMonitor && !t->skipThreadMap) {
         insertThreadMapEntry(*this, t->getId(), t);
     }
     const auto phaseJit = profileThisPush
@@ -1231,7 +1343,7 @@ void Runtime::updateThreadMap() {
     clearShortReceiverIndex();
     clearEagerShortThreads(*this);
     for (Thread* t : threads) {
-        if (!t->stackClick && !t->updateMonitor) {
+        if (!t->stackClick && !t->updateMonitor && !t->skipThreadMap) {
             insertThreadMapEntry(*this, t->getId(), t);
         }
     }
@@ -1244,15 +1356,48 @@ void Runtime::updateThreadMap() {
 // ordering for multiple top-level clone hats.
 void Runtime::startFreshCloneHats(Target* clone) {
     static const std::string opcode = "control_start_as_clone";
-    if (!clone || !clone->blocks || hats.find(opcode) == hats.end()) return;
-    const auto& scripts = clone->blocks->getRuntimeScripts(opcode);
+    if (!clone || !clone->blocks) return;
+    // All clones of one sprite share Blocks. Cache the cached script vector
+    // across churn until the block revision changes, avoiding two string-keyed
+    // container lookups per clone.
+    struct CloneScriptCache {
+        const Runtime* runtime = nullptr;
+        const Blocks* blocks = nullptr;
+        uint64_t revision = 0;
+        const std::vector<RuntimeScriptCache>* scripts = nullptr;
+        bool hasHat = false;
+    };
+    static thread_local CloneScriptCache cache;
+    const auto revision = clone->blocks->revision();
+    if (!(cache.runtime == this && cache.blocks == clone->blocks &&
+          cache.revision == revision)) {
+        const bool hasHat = hats.find(opcode) != hats.end();
+        const auto* scripts = &clone->blocks->getRuntimeScripts(opcode);
+        cache = CloneScriptCache{this, clone->blocks, revision, scripts, hasHat};
+    }
+    if (!cache.hasHat) return;
+    const auto& scripts = *cache.scripts;
     if (scripts.empty()) return;
     // Nearly every Scratch clone has one start-as-clone script. Avoid a
     // separate heap-allocated Thread* list for the dominant case.
     if (scripts.size() == 1) {
         const auto& script = scripts.front();
-        Thread* thread = pushThread(
-            script.blockId, clone, false, false, script.block);
+        Thread* thread = nullptr;
+        static const bool cloneReadyFast = [] {
+            const char* env = std::getenv("XYO_JIT_READY_CLONE");
+            return !env || env[0] != '0';
+        }();
+        if (cloneReadyFast && jit && jitEnabled() &&
+            !numericCommonCfgEnabled() && !blockCountEnabled) {
+            if (const CompiledScript* ready =
+                    jit->readyScript(script.block, clone->blocks);
+                ready && (!jitFiberlessEnabled() || !ready->mayYield ||
+                          ready->wasm || ready->coroResume)) {
+                thread = spawnReadyCloneHatThread(*this, clone, script, ready);
+            }
+        }
+        if (!thread)
+            thread = pushThread(script.blockId, clone, false, false, script.block);
         if (!thread->isCompiled) {
             execute(*sequencer, *thread);
             thread->goToNextBlock();

@@ -2,6 +2,9 @@
 // lower_native.cpp からの機械的分割（意味論は変更しない）。
 #include "lower_native_internal.hpp"
 #include "../../rt/runtime_helpers.hpp"
+#if defined(__x86_64__) && !defined(_WIN32)
+#include "native_ascii.hpp"
+#endif
 
 namespace xyo::native {
 
@@ -89,25 +92,16 @@ bool Lowerer::emitStringOp(mlir::Op& op) {
         return true;
     }
     if (n == "xyo.letterof") {
-        // ASCII flat-string fast path (same contract as LLVM lowering):
-        // numeric index && tagged non-empty flat Utf16 string && 1<=idx<=len
-        // && unit<0x80 -> shared ASCII cache value directly.
+        // Flat UTF-16 or Latin-1: for an in-range numeric index and ASCII
+        // result, return the shared one-character string without allocating.
         Emitter::Label slow = e().newLabel();
         Emitter::Label join = e().newLabel();
-        Emitter::Label notTag = e().newLabel();
-        const int32_t cacheSlot = allocSlot();
-
+        // Positive numeric indices are below kNan in unsigned bit order.
+        // Negative, nonnumeric and NaN indices take the helper path.
         ldI(op.operands[0], Reg::rax);
-        // isNum: (((lb>>48)&0xFFF8)!=0x7FF8) || lb==kNan
-        e().movRR(Reg::r8, Reg::rax);
-        e().shrImm(Reg::r8, 48);
-        e().andImm(Reg::r8, 0xFFF8);
-        e().cmpImm(Reg::r8, 0x7FF8);
-        e().jcc(Cond::ne, notTag);
         e().movImm64(Reg::rcx, static_cast<int64_t>(val::kNan));
         e().cmpRR(Reg::rax, Reg::rcx);
-        e().jcc(Cond::ne, slow);
-        e().bind(notTag);
+        e().jcc(Cond::ae, slow);
         // str is non-empty tagged string
         ldI(op.operands[1], Reg::r9);
         e().movRR(Reg::r10, Reg::r9);
@@ -116,38 +110,51 @@ bool Lowerer::emitStringOp(mlir::Op& op) {
         e().jcc(Cond::ne, slow);
         e().movImm64(Reg::r11, static_cast<int64_t>(val::kPtrMask));
         e().andRR(Reg::r9, Reg::r11);  // SStr*
-        // flat UTF-16 only (composite / latin1 -> helper)
-        e().movMR32(Reg::r8, Reg::r9,
-                    static_cast<int32_t>(offsetof(SStr, flags)));
-        e().andImm(Reg::r8, SStr::kConsFlag | SStr::kAppendFlag |
-                               SStr::kLatin1Flag);
+        e().testRR(Reg::r9, Reg::r9);
+        e().jcc(Cond::e, slow);
+        // Flat UTF-16 and Latin-1 both have an inline payload. Composite
+        // representations and non-ASCII results need the usual helper.
+        e().movMR32(Reg::r10, Reg::r9, static_cast<int32_t>(offsetof(SStr, flags)));
+        e().testImm(Reg::r10, SStr::kConsFlag | SStr::kAppendFlag);
         e().jcc(Cond::ne, slow);
-        // numeric index -> truncated integer, then reject NaN / out of range
         e().movqToXmm(Xmm::xmm0, Reg::rax);
-        e().ucomisd(Xmm::xmm0, Xmm::xmm0);
-        e().jcc(Cond::p, slow);
         e().cvttsd2si(Reg::r8, Xmm::xmm0);
         e().subImm(Reg::r8, 1);        // 0-based
         e().movMR32(Reg::rdx, Reg::r9,
                     static_cast<int32_t>(offsetof(SStr, len)));
         e().cmpRR(Reg::r8, Reg::rdx);
         e().jcc(Cond::ae, slow);
-        // load UTF-16 unit at SStr + sizeof(SStr) + i0*2
-        e().movRR(Reg::r10, Reg::r9);
-        e().addImm(Reg::r10, static_cast<int32_t>(sizeof(SStr)));
-        e().movRR(Reg::rcx, Reg::r8);
-        e().shlImm(Reg::rcx, 1);
-        e().addRR(Reg::r10, Reg::rcx);
-        e().movZX16MR(Reg::rcx, Reg::r10, 0);
+        auto latin = e().newLabel(), loaded = e().newLabel();
+        e().testImm(Reg::r10, SStr::kLatin1Flag);
+        e().jcc(Cond::ne, latin);
+        e().shlImm(Reg::r8, 1);
+        e().addRR(Reg::r9, Reg::r8);
+        e().movZX16MR(Reg::rcx, Reg::r9, sizeof(SStr));
+        e().jmp(loaded);
+        e().bind(latin);
+        e().addRR(Reg::r9, Reg::r8);
+        e().movMR8(Reg::rcx, Reg::r9, sizeof(SStr));
+        e().bind(loaded);
         e().cmpImm(Reg::rcx, 128);
         e().jcc(Cond::ae, slow);
-        // cache pointer (call clobbers scratch regs; index is in rcx)
-        callSym((void*)&xyo_ascii_cache);
-        e().movRM(Reg::rbp, cacheSlot, Reg::rax);
-        e().movMR(Reg::rax, Reg::rbp, cacheSlot);
-        e().shlImm(Reg::rcx, kNativePtrBytes == 4 ? 2 : 3);
-        e().addRR(Reg::rax, Reg::rcx);
-        nloadPtr(e(), Reg::rcx, Reg::rax, 0);
+#if defined(__x86_64__) && !defined(_WIN32)
+        if (!aotMode()) {
+            // Stable GC-rooted table of one-character strings. Load using
+            // the current code unit; no per-character helper or spill.
+            e().movImm64(Reg::rax, reinterpret_cast<int64_t>(xyo_ascii_cache()));
+            e().movMRIdx(Reg::rcx, Reg::rax, Reg::rcx, 0);
+        } else
+#endif
+        {
+            // rcx is caller-saved. Preserve the index, not the return value.
+            const int32_t cacheSlot = allocSlot();
+            e().movRM(Reg::rbp, cacheSlot, Reg::rcx);
+            callSym((void*)&xyo_ascii_cache);
+            e().movMR(Reg::rcx, Reg::rbp, cacheSlot);
+            e().shlImm(Reg::rcx, kNativePtrBytes == 4 ? 2 : 3);
+            e().addRR(Reg::rax, Reg::rcx);
+            nloadPtr(e(), Reg::rcx, Reg::rax, 0);
+        }
         e().movImm64(Reg::rax, static_cast<int64_t>(val::kTagStr));
         e().orRR(Reg::rcx, Reg::rax);
         e().movRR(Reg::rax, Reg::rcx);
@@ -161,6 +168,26 @@ bool Lowerer::emitStringOp(mlir::Op& op) {
         return true;
     }
     if (n == "xyo.strcontains") {
+#if defined(__x86_64__) && !defined(_WIN32)
+        if (const auto r = ascii::singleRange(op.operands[0]); r && !aotMode()) {
+            auto slow = e().newLabel(), done = e().newLabel();
+            ldI(op.operands[1], Reg::rax);
+            ascii::loadUnit(e(), slow);
+            e().subImm(Reg::rax, r->first);
+            e().cmpImm(Reg::rax, r->last - r->first);
+            e().movImm64(Reg::rax, static_cast<int64_t>(val::kFalse));
+            e().movImm64(Reg::r9, static_cast<int64_t>(val::kTrue));
+            e().cmovcc(Cond::be, Reg::rax, Reg::r9);
+            e().jmp(done);
+            e().bind(slow);
+            ldI(op.operands[0], Reg::rdi);
+            ldI(op.operands[1], Reg::rsi);
+            callSym((void*)&xyo_strcontains);
+            e().bind(done);
+            storeResult(op.result(0));
+            return true;
+        }
+#endif
         // Fast path for contains(flat_ascii_haystack, one-char_flat_needle),
         // which dominates string decoding loops. Non-ASCII, multi-char,
         // composite/latin1 or non-string operands fall back to the helper.

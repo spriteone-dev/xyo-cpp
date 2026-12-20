@@ -19,8 +19,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 #include "v8math.hpp"
+#include "../jit/math_pair.hpp"
 
 #include <bit>
+#if defined(__x86_64__) || defined(__i386__)
+#include <smmintrin.h>
+#endif
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -936,5 +940,146 @@ double sin(double x) {
   }
 }
 
+void sincos(double x, double& sine, double& cosine) {
+  double y[2], z = 0.0;
+  int32_t n, ix;
+
+  GET_HIGH_WORD(ix, x);
+  ix &= 0x7FFFFFFF;
+  if (ix <= 0x3FE921FB) {
+    sine = __kernel_sin(x, z, 0);
+    cosine = __kernel_cos(x, z);
+    return;
+  }
+  if (ix >= 0x7FF00000) {
+    sine = x - x;
+    cosine = x - x;
+    return;
+  }
+  n = __ieee754_rem_pio2(x, y);
+  switch (n & 3) {
+    case 0:
+      sine = __kernel_sin(y[0], y[1], 1);
+      cosine = __kernel_cos(y[0], y[1]);
+      break;
+    case 1:
+      sine = __kernel_cos(y[0], y[1]);
+      cosine = -__kernel_sin(y[0], y[1], 1);
+      break;
+    case 2:
+      sine = -__kernel_sin(y[0], y[1], 1);
+      cosine = -__kernel_cos(y[0], y[1]);
+      break;
+    default:
+      sine = -__kernel_cos(y[0], y[1]);
+      cosine = __kernel_sin(y[0], y[1], 1);
+      break;
+  }
+}
+
 }  // namespace v8math
 }  // namespace xyo
+
+namespace {
+inline double scratchRound(double x) {
+    const uint64_t bits = std::bit_cast<uint64_t>(x);
+    const uint64_t mag = bits & 0x7fffffffffffffffULL;
+    if (mag < 0x3fe0000000000000ULL)
+        return std::bit_cast<double>(bits & 0x8000000000000000ULL);
+    if (mag >= 0x4330000000000000ULL)
+        return x;
+    if (bits == 0xbfe0000000000000ULL)
+        return -0.0;
+    return std::floor(x + 0.5);
+}
+}  // namespace
+
+#if defined(__x86_64__) || defined(__i386__)
+// The region JIT requires SSE4.1, so its no-context helper can use roundsd
+// directly instead of the portable cvttsd2si-based floor sequence.
+__attribute__((target("sse4.1")))
+inline double scratchRoundSse41(double x) {
+    const uint64_t bits = std::bit_cast<uint64_t>(x);
+    const uint64_t mag = bits & 0x7fffffffffffffffULL;
+    if (mag < 0x3fe0000000000000ULL)
+        return std::bit_cast<double>(bits & 0x8000000000000000ULL);
+    if (mag >= 0x4330000000000000ULL)
+        return x;
+    if (bits == 0xbfe0000000000000ULL)
+        return -0.0;
+    const __m128d xv = _mm_set_sd(x);
+    const __m128d y = _mm_add_sd(xv, _mm_set_sd(0.5));
+    return _mm_cvtsd_f64(_mm_floor_sd(y, y));
+}
+namespace {
+__attribute__((target("sse4.1")))
+XyoMathPair scratchSinCosSse41(double x) {
+    if (x == 0.0) return {0.0, 1.0};
+    constexpr double kPiDeg = 3.14159265358979323846;
+    double s = 0.0, c = 0.0;
+    xyo::v8math::sincos(kPiDeg * x / 180.0, s, c);
+    return {scratchRoundSse41(s * 1e10) / 1e10,
+            scratchRoundSse41(c * 1e10) / 1e10};
+}
+}  // namespace
+#endif
+namespace {
+XyoMathPair scratchSinCos(double x) {
+    // Match xyo_math_sin's explicit +0 for both signed zeros.
+    if (x == 0.0) return {0.0, 1.0};
+    constexpr double kPiDeg = 3.14159265358979323846;
+    double s = 0.0, c = 0.0;
+    xyo::v8math::sincos(kPiDeg * x / 180.0, s, c);
+    return {scratchRound(s * 1e10) / 1e10, scratchRound(c * 1e10) / 1e10};
+}
+double scratchAtan(double x) {
+    constexpr double kPiDeg = 3.14159265358979323846;
+    return xyo::v8math::atan(x) * 180.0 / kPiDeg;
+}
+}  // namespace
+
+// JIT helpers for the Scratch math blocks that use sin/cos/atan. Keeping
+// them in this translation unit lets the compiler inline the internal calls
+// into v8math::sincos and v8math::atan while preserving the exact outputs.
+// The _nc variants omit the unused JitCtx argument (used by the region JIT,
+// which keeps a tighter call site).
+#if defined(__x86_64__) || defined(__i386__)
+namespace {
+__attribute__((target("sse4.1")))
+double scratchSinCosAtanSse41(double x, double y) {
+    const XyoMathPair p = scratchSinCosSse41(x);
+    constexpr double kPiDeg = 3.14159265358979323846;
+    const double a = xyo::v8math::atan(y) * 180.0 / kPiDeg;
+    return (p.sine + p.cosine) + a;
+}
+}  // namespace
+__attribute__((target("sse4.1")))
+extern "C" XYO_JIT_HELPER_ABI XyoMathPair xyo_math_sincos_nc(double x) {
+    return scratchSinCosSse41(x);
+}
+__attribute__((target("sse4.1")))
+extern "C" XYO_JIT_HELPER_ABI double xyo_math_sincos_atan_nc(double x,
+                                                              double y) {
+    return scratchSinCosAtanSse41(x, y);
+}
+#else
+extern "C" XYO_JIT_HELPER_ABI XyoMathPair xyo_math_sincos_nc(double x) {
+    return scratchSinCos(x);
+}
+extern "C" XYO_JIT_HELPER_ABI double xyo_math_sincos_atan_nc(double x,
+                                                              double y) {
+    const XyoMathPair p = scratchSinCos(x);
+    constexpr double kPiDeg = 3.14159265358979323846;
+    return (p.sine + p.cosine) + xyo::v8math::atan(y) * 180.0 / kPiDeg;
+}
+#endif
+extern "C" XYO_JIT_HELPER_ABI double xyo_math_atan_nc(double x) {
+    return scratchAtan(x);
+}
+extern "C" XYO_JIT_HELPER_ABI XyoMathPair xyo_math_sincos(xyo::JitCtx*,
+                                                          double x) {
+    return scratchSinCos(x);
+}
+extern "C" XYO_JIT_HELPER_ABI double xyo_math_atan(xyo::JitCtx*, double x) {
+    return scratchAtan(x);
+}

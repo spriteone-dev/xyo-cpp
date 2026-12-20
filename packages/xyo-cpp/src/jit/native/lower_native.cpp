@@ -22,6 +22,11 @@
 #include <cstdlib>
 #include "lower_native_internal.hpp"
 #include "native_coro.hpp"
+#if defined(__x86_64__) && !defined(_WIN32)
+#include "native_fixed_point.hpp"
+#include "native_numeric_nest.hpp"
+#include "native_float_region.hpp"
+#endif
 
 namespace xyo::native {
 
@@ -88,6 +93,72 @@ void Lowerer::emitOp(mlir::Op& op) {
     if (!emittingHoist && chunkSkipOps.count(&op)) return;
     if (!emittingHoist) invalidateListReadCache(op);
     const std::string& n = op.name;
+#if defined(__x86_64__) && !defined(_WIN32)
+    if (n == "xyo.int_region.try") {
+        if (coroFn || aotMode()) {
+            e().xorRR(Reg::rax, Reg::rax);
+        } else {
+            auto slot = [&](std::string suffix, bool list) {
+                return slotFor(std::string(op.attrStr("id" + suffix)),
+                               std::string(op.attrStr("name" + suffix)), list);
+            };
+            const auto vars = size_t(op.attrInt("vars")), lists = size_t(op.attrInt("lists"));
+            const bool nested = op.hasAttr("lists");
+            std::vector<uint64_t> plan{uint64_t(op.attrInt("kernel")), nested ? vars : slot("", true),
+                                       nested ? lists : vars, uint64_t(op.attrInt("raw"))};
+            for (size_t i = 0; i < vars; ++i) plan.push_back(slot(std::to_string(i), false));
+            for (size_t i = 0; i < lists; ++i) {
+                plan.push_back(slot("L" + std::to_string(i), true));
+                plan.push_back(op.attrInt("min" + std::to_string(i)));
+            }
+            e().movRR(Reg::rdi, Reg::rbx);
+            e().movImm64(Reg::rsi, reinterpret_cast<int64_t>(internConstWords(plan)));
+            e().movRR(Reg::rdx, Reg::r15);
+            callSym(op.hasAttr("binary64") ? (void*)&real::attempt :
+                    nested ? (void*)&nest::attempt : (void*)&iregion::attempt);
+            varFw.clear();
+            e().addRR(Reg::r15, Reg::rax);
+            e().testRR(Reg::rax, Reg::rax);
+            e().setcc(Cond::ne, Reg::rax);
+            e().movzx8to64(Reg::rax, Reg::rax);
+        }
+        storeResult(op.result());
+        return;
+    }
+    if (n == "xyo.fixed.enter" || n == "xyo.fixed.needed") {
+        if (coroFn || aotMode()) {
+            if (n == "xyo.fixed.needed") {
+                e().movImm64(Reg::rax, 1);
+                storeResult(op.result());
+            }
+            return;
+        }
+        e().movRR(Reg::rdi, Reg::rbx);
+        e().movRR(Reg::rsi, Reg::rbp);
+        if (n == "xyo.fixed.enter") {
+            const size_t vars = op.attrInt("vars"), lists = op.attrInt("lists");
+            const size_t tail = op.attrInt("tail");
+            std::vector<uint64_t> plan{vars, lists, tail};
+            for (size_t i = 0; i < vars + lists + tail; ++i) {
+                const auto key = std::to_string(i);
+                plan.push_back(slotFor(std::string(op.attrStr("id" + key)),
+                                       std::string(op.attrStr("name" + key)),
+                                       i >= vars && i < vars + lists));
+            }
+            e().movImm64(Reg::rdx, reinterpret_cast<int64_t>(internConstWords(plan)));
+            callSym((void*)&fixed::enter);
+        } else {
+            e().movRR(Reg::rdx, Reg::r15);
+            callSym((void*)&fixed::check);
+            e().movRR(Reg::rcx, Reg::rax);
+            e().shrImm(Reg::rcx, 1);
+            e().addRR(Reg::r15, Reg::rcx);
+            e().andImm(Reg::rax, 1);
+            storeResult(op.result());
+        }
+        return;
+    }
+#endif
     // 実験フックを組込みより先に試す（契約は internal ヘッダ参照）。
     for (OpEmitHook hook : opHooks())
         if (hook(*this, op)) return;
@@ -332,6 +403,7 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
     std::vector<mlir::Op*> argOrder;
     std::function<void(mlir::Block&, bool, int)> walk =
         [&](mlir::Block& b, bool inCallee, int depth) {
+        mlir::Op* pendingInsert = nullptr;
         for (mlir::Op* op : b.ops) {
             // list.ptr の use: list op の operand 0 以外は直結不可。
             for (size_t oi = 0; oi < op->operands.size(); ++oi) {
@@ -341,6 +413,27 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                     nonDirect.insert(v.op);
             }
             const std::string& n = op->name;
+            // Constants are hoisted before lowering. Only a pure list.ptr may
+            // separate the edits: never cross an observer, yield or region.
+            // The insert operands stay at their original use point. Consume
+            // only a literal delete index, not a future SSA register value.
+            if (pendingInsert && n == "xyo.list.delete" &&
+                op->operands.size() == 2 && op->regions.empty()) {
+                const auto a = listPtrs.find(pendingInsert->operands[0].op);
+                const auto bptr = listPtrs.find(op->operands[0].op);
+                const mlir::Op* idx = op->operands[1].op;
+                int64_t j = 0;
+                if (a != listPtrs.end() && bptr != listPtrs.end() &&
+                    a->second == bptr->second && idx && idx->name == "xyo.const" &&
+                    mlir::intLiteralBits(idx->attrInt("bits"), &j) &&
+                    j >= 1 && j <= INT32_MAX) {
+                    l.insertEraseIndex.emplace(pendingInsert, uint32_t(j - 1));
+                    l.elidedOps.insert(op);
+                }
+            }
+            if (n != "xyo.list.ptr" || !op->regions.empty())
+                pendingInsert = n == "xyo.list.insert" && op->operands.size() == 3 &&
+                                op->regions.empty() && opHooks().empty() ? op : nullptr;
             if (n == "xyo.getvar" || n == "xyo.setvar") {
                 addVar(l.slotFor(std::string(op->attrStr("id")),
                                  std::string(op->attrStr("name")), false));
@@ -502,6 +595,55 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
         }
     };
     walkNum(body);
+    // to_num(join(x, "")) (or join("", x)): only for a plain non-NaN
+    // number the string roundtrip returns the same value, with both zeros
+    // becoming +0 and NaN becoming 0. Any other tag keeps the exact
+    // join+parse path. Never elide the join if the fusion will not run.
+    static const bool noStrRoundtrip = [] {
+        const char* v = std::getenv("XYO_NATIVE_NOSTRROUNDTRIP");
+        return v && v[0] == '1';
+    }();
+    if (!noStrRoundtrip && !l.aotMode() && !l.coroFn) {
+        auto emptyString = [](const mlir::Value& v, mlir::Op*& con) {
+            if (!v.valid() || !v.op || v.op->name != "xyo.const" ||
+                !v.op->hasAttr("bits"))
+                return false;
+            const Value s{uint64_t(v.op->attrInt("bits"))};
+            if (!s.isString()) return false;
+            if (s.bits == val::kEmptyStr) { con = v.op; return true; }
+            const SStr* p = s.asStrPtr();
+            if (p && p->len == 0) { con = v.op; return true; }
+            return false;
+        };
+        std::function<void(mlir::Block&)> walkStringRoundtrip =
+            [&](mlir::Block& b) {
+                for (mlir::Op* op : b.ops) {
+                    if (op->name == "xyo.to_num" && op->operands.size() == 1 &&
+                        op->resultTypes.size() == 1 &&
+                        op->resultTypes[0] == mlir::Type::f64() &&
+                        op->operands[0].valid() && op->operands[0].op &&
+                        op->operands[0].op->name == "xyo.join" &&
+                        op->operands[0].op->operands.size() == 2) {
+                        mlir::Op* join = op->operands[0].op;
+                        mlir::Op* empty = nullptr;
+                        mlir::Value value;
+                        if (emptyString(join->operands[0], empty))
+                            value = join->operands[1];
+                        else if (emptyString(join->operands[1], empty))
+                            value = join->operands[0];
+                        if (empty && value.valid() && value.op) {
+                            if (useCount[join] == 1) l.elidedOps.insert(join);
+                            l.stringNumberRoundtrips.emplace(
+                                op, Lowerer::StringNumberRoundtrip{value, empty});
+                        }
+                    }
+                    for (auto& r : op->regions)
+                        if (r)
+                            for (auto& rb : r->blocks) walkStringRoundtrip(*rb);
+                }
+            };
+        walkStringRoundtrip(body);
+    }
     // to_num(box.f(x)) の箱化往復を消す: 単一使用の box.f を elide し、
     // emitConvOp の to_num 特化は f64 影 x を直接 heal する。
     // A/B 用: XYO_NATIVE_NOBOXNUMFUSE=1 で無効化。
@@ -731,7 +873,9 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
             const SStr* str = cv.asStrPtr();
             if (!str || str->len != 1) return false;
             *ch = static_cast<int32_t>(str->unitAt(0));
-            return true;
+            // Fused code folds ASCII letters and delegates non-ASCII
+            // inputs to the same Unicode comparator as the interpreter.
+            return *ch >= '!' && *ch <= '~';
         };
         std::function<void(mlir::Block&)> walkLetterEq =
             [&](mlir::Block& b) {
@@ -1530,9 +1674,9 @@ bool emitOneFunction(
     if (mf.op && mf.op->attrInt("ret") != 0) l.argBase = 2;
 
     // ---- 関数特性の静的判定（prologue/epilogue の trimming） ----
-    // r12-r14 は loop 内の pin/LSA/gpr 割付でしか使わない。関数内に
-    // region（loop/if 等）が無ければ push/pop を省ける。
-    // r15 は loop_yield/warp_yield の yield カウンタでしか使わない。
+    // r12-r14 は loop 内の pin/LSA/gpr 割付でしか使わない。warp 手続きで
+    // region が if のみなら push/pop は不要（coro の退避形式は変えない）。
+    // r15 は yield カウンタ。ループを置換する op もカウンタを使う。
     // isWarp は yield/stop/compat/parfor や非 warp callee への継承でしか
     // 観測されないので、それらが無い純粋な warp 手続きでは save/set/restore
     // を省く。
@@ -1540,12 +1684,35 @@ bool emitOneFunction(
     bool usesR15 = false;
     bool observesWarp = false;
     bool callsNonWarp = false;
+    // 中断や他手続きの呼出しがない warp コマンドに限定する。
+    // 末尾では旧フレームの値は死んでおり、次の引数は helper を
+    // 挟まず全て spill してから正準化するので、GC に必要な値も残る。
+    bool selfTailSafe = l.warpFn && !l.coroFn && !isEntry && !emitSlotInits &&
+                        l.argBase == 1 && mf.argTypes.size() <= 6;
+    bool callsSelf = false;
     std::vector<char> usedArg(mf.argTypes.size(), 0);
     std::function<void(mlir::Block&)> scanFlags;
     scanFlags = [&](mlir::Block& b) {
         for (mlir::Op* op : b.ops) {
             const std::string& on = op->name;
-            if (!op->regions.empty()) {
+            if (selfTailSafe) {
+                if (on == "xyo.call") {
+                    callsSelf = true;
+                    selfTailSafe = op->attrStr("callee") == mf.name &&
+                                   !op->attrInt("rec") && !op->attrInt("ret") &&
+                                   op->resultTypes.empty() &&
+                                   op->operands.size() + 1 == mf.argTypes.size();
+                } else {
+                    selfTailSafe = on == "xyo.arg" || on == "xyo.const" ||
+                        on == "xyo.getvar" || on == "xyo.setvar" ||
+                        on == "xyo.add" || on == "xyo.sub" || on == "xyo.mul" ||
+                        on == "xyo.lt" || on == "xyo.gt" || on == "xyo.eq" ||
+                        on == "xyo.if" || on == "xyo.yield" || on == "func.return";
+                }
+            }
+            // xyo.if 自体は分岐と合流コピーのみ。両腕の observer は再帰走査する。
+            if (!op->regions.empty() &&
+                (on != "xyo.if" || !l.warpFn || l.coroFn)) {
                 hasRegions = true;
                 observesWarp = true;
             }
@@ -1555,12 +1722,18 @@ bool emitOneFunction(
                 const size_t pi = static_cast<size_t>(ai) + l.argBase;
                 if (pi < usedArg.size()) usedArg[pi] = 1;
             }
-            if (on == "xyo.loop_yield" || on == "xyo.warp_yield")
+            // xyo.yield は region の値を渡す終端で、スレッドを譲らない。
+            if (on == "xyo.loop_yield" || on == "xyo.warp_yield" ||
+                on == "xyo.int_region.try" || on == "xyo.fixed.needed" ||
+                on == "xyo.fixed.enter") {
                 usesR15 = true;
-            if (on == "xyo.yield" || on == "xyo.loop_yield" ||
-                on == "xyo.warp_yield" || on == "xyo.stop" ||
+                observesWarp = true;
+            }
+            if (on == "xyo.stop" ||
                 on == "xyo.wait" || on == "xyo.wait_until" ||
                 on == "xyo.bcastwait" || on == "xyo.empty_repeat" ||
+                on == "xyo.snd.setvolume" || on == "xyo.snd.changevolume" ||
+                (on == "xyo.call" && op->attrInt("rec") != 0) ||
                 on == "xyo.compat.call" || on == "xyo.compat.get" ||
                 on == "xyo.direct" || on == "xyo.direct.get" ||
                 on == "xyo.parfor.try" || on == "xyo.matpow.try")
@@ -1621,6 +1794,11 @@ bool emitOneFunction(
         e.movMR(Reg::rax, Reg::rbx,
                 static_cast<int32_t>(offsetof(JitCtx, yieldCheckN)));
         e.movRR(Reg::r15, Reg::rax);
+    }
+
+    if (selfTailSafe && callsSelf && !hasRegions && !usesR15 && !needWarpSet) {
+        l.selfTailEntry = e.newLabel();
+        e.bind(*l.selfTailEntry);
     }
 
     // ---- 仮引数の spill: SysV 引数位置（rdi..r9, その後 rbp+16 〜）を
@@ -1980,9 +2158,8 @@ static bool opInlineSafe(const mlir::Op& op) {
 
 } // namespace
 
-// stopped を立て得ない関数の fixpoint。直接の stop 系 op を含まず、
-// かつ全ての call 宛先が noStop なら true。再帰は false のまま残る
-// （保守的に stopped 検査を残すだけで誤判定にはならない）。
+// stopped を立て得る関数から呼出し元へ逆向きに伝播する。自己再帰・
+// 相互再帰でも、stop 系 op / 未解決の呼出しに到達できなければ noStop。
 void computeNoStop(mlir::Module& m, Shared& sh) {
     struct Info {
         bool direct = false;  // 直接の stop 系 op を含む
@@ -1997,7 +2174,11 @@ void computeNoStop(mlir::Module& m, Shared& sh) {
                 n == "xyo.compat.get" || n == "xyo.direct" ||
                 n == "xyo.direct.get" || n == "xyo.wait" ||
                 n == "xyo.wait_until" || n == "xyo.bcastwait" ||
-                n == "xyo.empty_repeat")
+                n == "xyo.empty_repeat" || n == "xyo.loop_yield" ||
+                n == "xyo.warp_yield" || n == "xyo.snd.setvolume" ||
+                n == "xyo.snd.changevolume" ||
+                (n == "xyo.call" && op->attrInt("rec") != 0))
+                // 中断中の stop や coro フレーム確保失敗も伝播させる。
                 info.direct = true;
             if (n == "xyo.call")
                 info.callees.push_back(std::string(op->attrStr("callee")));
@@ -2009,29 +2190,29 @@ void computeNoStop(mlir::Module& m, Shared& sh) {
     for (auto& f : m.functions()) {
         Info info;
         if (f.body) scan(*f.body, info);
+        else info.direct = true;
         infos.emplace(f.name, std::move(info));
     }
-    // 直接 stop を含まない関数から始めて、call 宛先が全て noStop の
-    // ものを広げる。循環は初期値 false のまま残る（検査を残すだけ）。
-    for (int round = 0; round < 64; ++round) {
-        bool progress = false;
-        for (const auto& kv : infos) {
-            if (kv.second.direct) continue;
-            if (sh.noStop[kv.first]) continue;
-            bool ok = true;
-            for (const std::string& cn : kv.second.callees) {
-                auto it = sh.noStop.find(cn);
-                if (it == sh.noStop.end() || !it->second) {
-                    ok = false;
-                    break;
-                }
-            }
-            if (ok) {
-                sh.noStop[kv.first] = true;
-                progress = true;
-            }
+    std::unordered_map<std::string, std::vector<std::string>> callers;
+    std::vector<std::string> work;
+    for (const auto& [name, info] : infos) {
+        bool safe = !info.direct;
+        for (const auto& callee : info.callees) {
+            if (!infos.count(callee)) safe = false;
+            else callers[callee].push_back(name);
         }
-        if (!progress) break;
+        sh.noStop[name] = safe;
+        if (!safe) work.push_back(name);
+    }
+    while (!work.empty()) {
+        const auto it = callers.find(work.back());
+        work.pop_back();
+        if (it == callers.end()) continue;
+        for (const auto& caller : it->second) {
+            if (!sh.noStop[caller]) continue;
+            sh.noStop[caller] = false;
+            work.push_back(caller);
+        }
     }
 }
 

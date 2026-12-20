@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 
 #include "jit/native/lower_native.hpp"
@@ -529,6 +530,84 @@ int test_lower_native_main() {
                     CHECK(x && x->value.bits == Value::num(static_cast<int32_t>(d)).bits);
                     CHECK(y && y->value.bits == Value::num(d).bits);
                 }
+            }
+        }
+    }
+
+    // A raw division can produce NaN. Boxing preserves it, but each .f
+    // consumer sees +0. In particular multiplication by -2 must give -0.
+    {
+        mlir::Module mod;
+        auto* f = mod.createFunction("heal_f64", {mlir::Type::ctx(), mlir::Type::i64()});
+        mlir::Builder nb(mod);
+        nb.setBlock(f->body);
+        const auto fp = mlir::Type::f64();
+        const auto boxed = mlir::Type::value();
+        auto arg = nb.create("xyo.arg", {}, {boxed},
+                             {{"index", mlir::Attr::integer(0)}})->result(0);
+        auto q = nb.binary("xyo.div.f", nb.toNum(arg), nb.cstF64(0), fp);
+        nb.setVar("vx", "x", nb.unary("xyo.box.f", q, boxed));
+        auto product = nb.binary("xyo.mul.f", q, nb.cstF64(-2), fp);
+        auto floor = nb.unary("xyo.mathop.f", product, fp,
+                              {{"op", mlir::Attr::integer(1)}});
+        nb.setVar("vy", "y", nb.unary("xyo.box.f", floor, boxed));
+        nb.createTerminator("func.return", {});
+        CHECK(mlir::verify(mod));
+        ExecMem code;
+        auto l = lowerNative(mod, "heal_f64", code);
+        CHECK(l.ok);
+        if (l.ok) {
+            code.finalize();
+            Fixture fx;
+            auto run = reinterpret_cast<void (*)(JitCtx*, int64_t)>(l.entry);
+            const double inf = std::numeric_limits<double>::infinity();
+            for (double d : {-1.0, 1.0, -0.0, 0.0, -inf, inf}) {
+                run(&fx.ctx, static_cast<int64_t>(Value::num(d).bits));
+                auto* x = fx.thread->jitVarSlots[0];
+                auto* y = fx.thread->jitVarSlots[1];
+                const Value div = d == 0 ? Value::nan() : Value::num(d < 0 ? -inf : inf);
+                CHECK(x && x->value.bits == div.bits);
+                CHECK(y && y->value.bits == Value::num(-2 * cast::toNumber(div)).bits);
+            }
+        }
+    }
+
+    // A healed numeric shadow of a nonnumber may be 0. The comparison
+    // must still distinguish it from an actual number, on either side.
+    {
+        mlir::Module mod;
+        auto* f = mod.createFunction("guarded_cmp", {mlir::Type::ctx(), mlir::Type::i64()});
+        mlir::Builder nb(mod);
+        nb.setBlock(f->body);
+        auto arg = nb.create("xyo.arg", {}, {mlir::Type::value()},
+                             {{"index", mlir::Attr::integer(0)}})->result(0);
+        auto d = nb.toNum(arg);
+        auto zero = nb.cstNum(0);
+        auto dz = nb.cstF64(0);
+        auto eq = nb.create("xyo.cmp.guarded", {arg, zero, d, dz}, {mlir::Type::boolean()},
+                            {{"pred", mlir::Attr::integer(4)}})->result(0);
+        auto lt = nb.create("xyo.cmp.guarded", {zero, arg, dz, d}, {mlir::Type::boolean()},
+                            {{"pred", mlir::Attr::integer(0)}})->result(0);
+        nb.setVar("vx", "x", nb.unary("xyo.boolval", eq, mlir::Type::value()));
+        nb.setVar("vy", "y", nb.unary("xyo.boolval", lt, mlir::Type::value()));
+        nb.createTerminator("func.return", {});
+        CHECK(mlir::verify(mod));
+        ExecMem code;
+        auto l = lowerNative(mod, "guarded_cmp", code);
+        CHECK(l.ok);
+        if (l.ok) {
+            code.finalize();
+            Fixture fx;
+            auto run = reinterpret_cast<void (*)(JitCtx*, int64_t)>(l.entry);
+            const double inf = std::numeric_limits<double>::infinity();
+            for (Value v : {Value::num(-0.0), Value::num(-inf), Value::num(inf),
+                            Value::nan(), Value::boolean(true), Value::emptyStr(),
+                            Value::string(sstrFromAscii("00")), Value::string(sstrFromAscii("z"))}) {
+                run(&fx.ctx, static_cast<int64_t>(v.bits));
+                auto* x = fx.thread->jitVarSlots[0];
+                auto* y = fx.thread->jitVarSlots[1];
+                CHECK(x && x->value == Value::boolean(cast::compare(v, Value::num(0)) == 0));
+                CHECK(y && y->value == Value::boolean(cast::compare(Value::num(0), v) < 0));
             }
         }
     }

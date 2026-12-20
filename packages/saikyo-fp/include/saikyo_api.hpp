@@ -1,6 +1,7 @@
 #pragma once
 #include "analysis.hpp"
 #include "closed.hpp"
+#include "induction.hpp"
 #include "invariants.hpp"
 #include "piecewise.hpp"
 #include "saturation.hpp"
@@ -13,6 +14,27 @@ using analysis::Request;
 using analysis::Result;
 using analysis::Candidate;
 using saturation::Session;
+inline auto analyze_induction(recurrence::Interval start, recurrence::Interval step,
+                              recurrence::Interval bound, induction::Test test) noexcept {
+    return induction::certify(start, step, bound, test);
+}
+inline auto analyze_product_sum(recurrence::Interval start, recurrence::Interval a,
+                                recurrence::Interval b, recurrence::Interval trips) noexcept {
+    return induction::certify_product_sum(start, a, b, trips);
+}
+inline auto analyze_progression(I step, I trips, I scale, I bias, I period) noexcept {
+    return induction::certify_progression(step, trips, scale, bias, period);
+}
+inline auto analyze_quotient(recurrence::Interval n, I divisor, induction::Rounding rounding) noexcept {
+    return induction::certify_quotient(n, divisor, rounding);
+}
+inline auto analyze_divisibility(recurrence::Interval dividend, recurrence::Interval divisor) noexcept {
+    return induction::certify_divisibility(dividend, divisor);
+}
+inline auto analyze_residue(recurrence::Interval start, recurrence::Interval scale,
+                            recurrence::Interval bias, I modulus) noexcept {
+    return induction::certify_residue(start, scale, bias, modulus);
+}
 inline saturation::Guard infer_optimization_guard(const Arena& a, Request r, saturation::GuardLimits limits={}){return saturation::infer_guard(a,std::move(r),limits);}
 inline Result prove_expression(const Arena& a,const Request& r){return analysis::prove(a,r);}
 inline std::optional<Candidate> optimize_expression(Arena& a,Request r,unsigned budget=128){return analysis::optimize(a,std::move(r),budget);}

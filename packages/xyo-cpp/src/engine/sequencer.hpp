@@ -186,11 +186,25 @@ private:
     std::unique_ptr<wasm::NestedJitCache> nestedJit_;
     bool nestedWarpOnly_ = false;
     std::unique_ptr<WarpClockWatchdog> warpWatchdog_;
+    void installClockPointers(JitCtx* ctx);
+    void resumePlainFiber(Thread& thread);
+    size_t continueSchedulerPass(bool ranFirstTick, bool eventDriven,
+                                 bool isolatedWatch, bool allowParallel,
+                                 std::vector<Thread*>& doneThreads,
+                                 size_t nextIndex, size_t numActiveThreads,
+                                 bool stoppedThread);
     const AccessSet* parallelAccessFor(Thread& t) const;
+    // Normally resume parBatch_; a cached tail is checked against the live
+    // array instead, and must pass every eligibility test before execution.
+    bool tryResumeWorkerChain(ParFlush& result, size_t tailStart = SIZE_MAX);
     std::unique_ptr<WorkerPool> parPool_;
     std::vector<Thread*> parBatch_;
     std::vector<const AccessSet*> parSets_;
     std::vector<Fiber*> parFibers_;
+    // A common writer proves a serial batch for this exact sequence of
+    // immutable AccessSets. Never cache Thread/Fiber identities or readiness.
+    std::vector<const AccessSet*> commonWriterSets_;
+    uint32_t commonWriterGeneration_ = 0;
     ParallelStats parStats_;
     int depGraphSeq_ = 0;
     uint64_t eventSkippedPasses_ = 0;

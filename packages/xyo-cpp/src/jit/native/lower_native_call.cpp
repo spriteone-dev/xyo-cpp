@@ -2,6 +2,9 @@
 // lower_native.cpp からの機械的分割（意味論は変更しない）。
 #include "lower_native_internal.hpp"
 #include "native_coro.hpp"
+#if defined(__x86_64__) && !defined(_WIN32)
+#include "native_integer_calls.hpp"
+#endif
 
 namespace xyo::native {
 
@@ -76,6 +79,20 @@ void Lowerer::emitCompat(mlir::Op& op, bool asValue) {
 
 // ---------------- 手続き呼出し ----------------
 
+// 呼出し後が値なしの if 合流を経て func.return へ直行する場合だけ。
+static bool isTailCommand(const mlir::Op& call, const mlir::Block* body) {
+    const mlir::Op* op = &call;
+    while (const auto* block = op->parent) {
+        const auto& ops = block->ops;
+        if (ops.size() < 2 || ops[ops.size() - 2] != op ||
+            !ops.back()->operands.empty()) return false;
+        if (block == body) return ops.back()->name == "func.return";
+        if (ops.back()->name != "xyo.yield" || !block->parent) return false;
+        op = block->parent->owner;
+        if (!op || op->name != "xyo.if" || !op->resultTypes.empty()) return false;
+    }
+    return false;
+}
 
 void Lowerer::emitCall(mlir::Op& op) {
     const std::string calleeName(op.attrStr("callee"));
@@ -358,8 +375,45 @@ void Lowerer::emitCall(mlir::Op& op) {
 
     // ---- 通常の native 呼出し ----
     emitArgSetup();
+    // 全引数を ABI レジスタに揃えた後に分岐。入替え時も元の引数を
+    // 上書きせず、spill・数値正準化・本体を呼出しごとに実行する。
+    if (selfTailEntry && inlineStack.empty() && curFn &&
+        calleeName == curFn->name && isTailCommand(op, curFn->body)) {
+        e().jmp(*selfTailEntry);
+        return;
+    }
+#if defined(__x86_64__) && !defined(_WIN32)
+    std::optional<Emitter::Label> integerDone;
+    if (op.hasAttr("integerCall") && !coroFn && !aotMode() && !framed &&
+        !reporterCallee && !wantsValue && (nTotal == 2 || nTotal == 3)) {
+        const size_t count = op.attrInt("scalars");
+        std::vector<uint64_t> plan{uint64_t(op.attrInt("integerCall")), nTotal - 1, count};
+        for (size_t i = 0; i < count; ++i) {
+            auto suffix = std::to_string(i);
+            plan.push_back(slotFor(std::string(op.attrStr("scalarId" + suffix)),
+                                   std::string(op.attrStr("scalarName" + suffix)), false));
+        }
+        // An actual may have had side effects. Preserve its original bits
+        // across the attempt rather than evaluating it again on fallback.
+        const int32_t a = allocSlot(), b = nTotal == 3 ? allocSlot() : 0;
+        e().movRM(Reg::rbp, a, Reg::rsi);
+        if (nTotal == 3) e().movRM(Reg::rbp, b, Reg::rdx);
+        else e().xorRR(Reg::rdx, Reg::rdx);
+        e().movImm64(Reg::rcx, reinterpret_cast<int64_t>(internConstWords(plan)));
+        callSym((void*)&icall::attempt);
+        integerDone = e().newLabel();
+        e().testRR(Reg::rax, Reg::rax);
+        e().jcc(Cond::ne, *integerDone);
+        e().movRR(Reg::rdi, Reg::rbx);
+        e().movMR(Reg::rsi, Reg::rbp, a);
+        if (nTotal == 3) e().movMR(Reg::rdx, Reg::rbp, b);
+    }
+#endif
     e().callRel32(target);
     xaReloadAll();
+#if defined(__x86_64__) && !defined(_WIN32)
+    if (integerDone) e().bind(*integerDone);
+#endif
     if (!funcListHdr.empty() && callMayInvalidateListHdr(calleeName))
         reloadFuncListHdr();
     emitStackCleanup();

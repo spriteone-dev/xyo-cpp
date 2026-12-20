@@ -202,6 +202,7 @@ XYO_JIT_HELPER_ABI void xyo_list_add(JitCtx*, const char*, const char16_t*, uint
 XYO_JIT_HELPER_ABI void xyo_list_delete(JitCtx*, const char*, const char16_t*, uint64_t);
 XYO_JIT_HELPER_ABI void xyo_list_deleteall(JitCtx*, const char*, const char16_t*);
 XYO_JIT_HELPER_ABI void xyo_list_insert(JitCtx*, const char*, const char16_t*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_insert_delete(JitCtx*, Variable*, uint64_t, uint64_t, uint32_t);
 XYO_JIT_HELPER_ABI void xyo_list_replace(JitCtx*, const char*, const char16_t*, uint64_t, uint64_t);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_item(JitCtx*, const char*, const char16_t*, uint64_t);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_itemnum(JitCtx*, const char*, const char16_t*, uint64_t);
@@ -330,6 +331,10 @@ XYO_JIT_HELPER_ABI void xyo_par_slot(void* list, int64_t idx, int64_t bits);
 XYO_JIT_HELPER_ABI int xyo_par_for(JitCtx*, int64_t trip, double init, double delta,
                 void** lists, int64_t* bases, int64_t nl,
                 void (*body)(JitCtx*, int64_t, double, void**, int64_t*));
+XYO_JIT_HELPER_ABI int xyo_par_for_native(JitCtx*, int64_t trip, double init, double delta,
+                void** lists, int64_t* bases, int64_t nl,
+                void (*body)(JitCtx*, int64_t, int64_t, double, double,
+                             void**, int64_t*));
 // matpow（線形漸化式ループの行列累乗）— matpow_rt.cpp
 XYO_JIT_HELPER_ABI int xyo_matpow(void*, double n, const Value* const* vars, int64_t k,
                const int64_t* mat, int64_t dim, int64_t stmtBound,
@@ -456,6 +461,7 @@ const std::pair<const char*, void*> kRtSymbols[] = {
     {"xyo_list_reserve", (void*)&xyo_list_reserve},
     {"xyo_par_slot", (void*)&xyo_par_slot},
     {"xyo_par_for", (void*)&xyo_par_for},
+    {"xyo_par_for_native", (void*)&xyo_par_for_native},
     {"xyo_matpow", (void*)&xyo_matpow},
 #ifdef XYO_SAIKYO
     {"xyo_saikyo_eval", (void*)&xyo_saikyo_eval},
@@ -543,6 +549,7 @@ const std::pair<const char*, void*> kRtSymbols[] = {
     {"xyo_list_delete", (void*)&xyo_list_delete},
     {"xyo_list_deleteall", (void*)&xyo_list_deleteall},
     {"xyo_list_insert", (void*)&xyo_list_insert},
+    {"xyo_list_insert_delete", (void*)&xyo_list_insert_delete},
     {"xyo_list_replace", (void*)&xyo_list_replace},
     {"xyo_ir001_scalar_read_eval",
         (void*)&xyo_ir001_scalar_read_eval},

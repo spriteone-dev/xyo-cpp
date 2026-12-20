@@ -124,7 +124,7 @@ void Lowerer::emitListOp(mlir::Op& op) {
         failOp(op, "list op without ptr operand");
         return;
     }
-    auto callList = [&](void* sym, int nArgs) {
+    auto callList = [&](void* sym, int nArgs, int32_t eraseIndex = -1) {
         // nArgs は bits 引数の個数（ptr を除く）。ctx は rdi、ptr は rsi。
         // i32 索引は helper の受け取る boxed 表現へ変換が要る: helper は
         // index を toNumber して解釈するので、素の double のビット
@@ -154,6 +154,7 @@ void Lowerer::emitListOp(mlir::Op& op) {
         loadListPtr(op.operands[0], Reg::rsi);
         for (size_t i = 0; i < vals.size(); ++i)
             e().movMR(argRegs[2 + i], Reg::rbp, tmps[i]);
+        if (eraseIndex >= 0) e().movImm64(Reg::r8, eraseIndex);
         callSym(sym);
     };
 
@@ -634,7 +635,11 @@ void Lowerer::emitListOp(mlir::Op& op) {
         return;
     }
     if (n == "xyo.list.insert") {
-        callList((void*)&xyo_list_insert, 2);
+        auto it = insertEraseIndex.find(&op);
+        if (it != insertEraseIndex.end())
+            callList((void*)&xyo_list_insert_delete, 2, int32_t(it->second));
+        else
+            callList((void*)&xyo_list_insert, 2);
         return;
     }
     if (n == "xyo.list.replace" && op.operands.size() >= 3) {

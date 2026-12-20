@@ -18,6 +18,43 @@ void check(bool ok, const char* what) {
         std::printf("FAIL list limit: %s\n", what);
     }
 }
+
+// Compare all insertion/deletion positions, including a no-op on either
+// side, with two ordinary edits. The second position is post-insertion.
+void testInsertErase() {
+    const uint32_t saved = xyo_list_limit;
+    for (uint32_t len : {0u, 3u, 4u, 7u, 8u}) {
+        for (uint32_t limit : {0u, len, len + 1}) {
+            xyo_list_limit = limit;
+            for (uint32_t i = 0; i <= len + 1; ++i) {
+                for (uint32_t j = 0; j <= len + 1; ++j) {
+                    SList* ref = SList::create();
+                    SList* pair = SList::create();
+                    for (uint32_t k = 0; k < len; ++k) {
+                        const Value v = Value::numCanonical(k + 1);
+                        ref->push(v);
+                        pair->push(v);
+                    }
+                    const Value v = i == j || (i + j) % 3 == 0
+                        ? Value::emptyStr() : Value::numCanonical(-1);
+                    ref->insert0(i, v);
+                    ref->erase0(j);
+                    pair->insertErase0(i, v, j);
+                    bool same = ref->len == pair->len;
+                    for (uint32_t k = 0; same && k < ref->len; ++k)
+                        same = ref->get0(k).bits == pair->get0(k).bits;
+                    check(same, "insert/erase length and contents");
+                    check(ref->numericOnly == pair->numericOnly &&
+                          ref->cap == pair->cap &&
+                          ref->storageEpoch == pair->storageEpoch &&
+                          ref->adaptiveEdits == pair->adaptiveEdits,
+                          "insert/erase feedback, growth and layout epoch");
+                }
+            }
+        }
+    }
+    xyo_list_limit = saved;
+}
 } // namespace
 
 int test_list_limit_main() {
@@ -83,6 +120,7 @@ int test_list_limit_main() {
     const uint32_t savedMode = xyo_list_storage_mode;
     for (uint32_t mode = 0; mode < 8; ++mode) {
         xyo_list_storage_mode = mode;
+        testInsertErase();
         SList* l = SList::create();
         const bool shouldInline = mode == 1 || mode == 2;
         check(l->usesInline() == shouldInline, "storage initial layout");
@@ -196,9 +234,13 @@ int test_list_limit_main() {
         for (int i = 0; i < 28; ++i) {
             l->insert0(499, Value::numCanonical(double(i)));
             l->erase0(500);
+            clone->insertErase0(499, Value::numCanonical(double(i)), 500);
         }
         check(l->extra && l->adaptiveBackend == 5,
               "adaptive repromotes after edits");
+        check(clone->extra && clone->adaptiveBackend == 5 &&
+              clone->get0(499).asNumberUnchecked() == 27,
+              "paired edits preserve adaptive feedback and gap contents");
         const uint64_t lastEpoch = l->storageEpoch;
         l->clear();
         check(l->storageEpoch > lastEpoch,

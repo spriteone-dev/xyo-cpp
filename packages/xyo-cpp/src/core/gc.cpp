@@ -288,8 +288,12 @@ Gc::~Gc() {
             }
         }
         GC_UNPOISON(slab, kSlabBytes);
-        ::operator delete(slab, std::align_val_t{kSlabBytes});
     }
+    for (SlabArena* arena : arenas_) {
+        ::operator delete(arena->block, std::align_val_t{kSlabBytes});
+        delete arena;
+    }
+    arenas_.clear();
 }
 
 Gc::SmallSlab* Gc::acquireSlabLocked(unsigned cls, PoolKind pool) {
@@ -303,17 +307,33 @@ Gc::SmallSlab* Gc::acquireSlabLocked(unsigned cls, PoolKind pool) {
         slab->nextFreeCell = slab->freeRunEnd = 0;
         return slab;
     }
-    slab = static_cast<SmallSlab*>(::operator new(kSlabBytes, std::align_val_t{kSlabBytes}));
-    if (reinterpret_cast<uintptr_t>(slab) % kSlabBytes != 0) {
-        // slabBase() arithmetic requires the full alignment; an allocator
-        // that silently under-aligns would make every pooled cell invisible
-        // to validHeader(). Releasing this slab under a mismatched base is
-        // less harmful than corrupting the pool.
-        std::fprintf(stderr, "[gc] slab %p is not %zu-aligned; pool disabled\n",
-                     static_cast<void*>(slab), kSlabBytes);
-        ::operator delete(slab, std::align_val_t{kSlabBytes});
-        return nullptr;
+    SlabArena* arena = nullptr;
+    for (SlabArena* candidate : arenas_) {
+        if (candidate->freeSlabs) { arena = candidate; break; }
     }
+    if (!arena) {
+        // Allocate slabs in large aligned arenas: a hot allocation burst
+        // needs hundreds of 64KiB slabs, and issuing/freeing each one via
+        // mmap/munmap costs tens of milliseconds per collection.
+        void* block = ::operator new(kArenaBytes,
+                                     std::align_val_t{kSlabBytes});
+        if (reinterpret_cast<uintptr_t>(block) % kSlabBytes != 0) {
+            ::operator delete(block, std::align_val_t{kSlabBytes});
+            return nullptr;
+        }
+        arena = new SlabArena{block, nullptr, 0};
+        char* base = static_cast<char*>(block);
+        for (size_t i = 0; i < kSlabsPerArena; ++i) {
+            auto* fresh = reinterpret_cast<SmallSlab*>(base + i * kSlabBytes);
+            fresh->arena = arena;
+            fresh->availableNext = arena->freeSlabs;
+            arena->freeSlabs = fresh;
+        }
+        arenas_.push_back(arena);
+    }
+    slab = arena->freeSlabs;
+    arena->freeSlabs = slab->availableNext;
+    ++arena->used;
     slab->availableNext = nullptr;
     slab->classIndex = cls;
     slab->pool = pool;
@@ -328,6 +348,7 @@ Gc::SmallSlab* Gc::acquireSlabLocked(unsigned cls, PoolKind pool) {
             ? std::min(64u, slab->capacity - start) : 0;
         // Bits outside the complete-cell area are permanently unavailable.
         slab->allocated[word] = free == 64 ? 0 : (~uint64_t(0) << free);
+        slab->liveBits[word] = 0;
     }
     poolSlabs_.push_back(slab);
     slabBases_.insert(reinterpret_cast<uintptr_t>(slab));
@@ -420,33 +441,66 @@ GcHeader* Gc::allocSmallTls(size_t total, PoolKind pool) {
         ++slab->live;
         auto* h = reinterpret_cast<GcHeader*>(reinterpret_cast<char*>(slab) +
             kSlabDataOffset + size_t(index) * kCellBytes[cls]);
+        if (collecting_.load(std::memory_order_relaxed)) {
+            h->mark = 1;
+            if (pool == PoolKind::General && slab->pool == PoolKind::General &&
+                index < slab->capacity)
+                slab->liveBits[index / 64] |= uint64_t(1) << (index % 64);
+        }
         GC_UNPOISON(h, total);
         return h;
     }
 }
 
 void Gc::sweepSmallSlabs(size_t& live) {
-    // Called with workers joined. The bitmap is the authority, so pooled cells
-    // never enter allObjects_: sweeping a slab costs one pass over its bits.
+    // Called with workers joined. General slabs contain only flat strings
+    // (composites own external bodies and are allocated unpooled), so their
+    // allocated bitmap can be rebuilt directly from mark-phase live bits.
+    // That makes collection O(slabs + live) instead of O(allocated cells).
     for (SmallSlab* slab : poolSlabs_) {
         const size_t stride = kCellBytes[slab->classIndex];
         char* base = reinterpret_cast<char*>(slab) + kSlabDataOffset;
-        for (unsigned word = 0; word < 16; ++word) {
-            uint64_t bits = slab->allocated[word];
-            while (bits) {
-                const unsigned bit = std::countr_zero(bits);
-                bits &= bits - 1;
-                const size_t index = size_t(word) * 64 + bit;
-                if (index >= slab->capacity) break;
-                auto* h = reinterpret_cast<GcHeader*>(base + index * stride);
-                if (h->mark) {
+#if defined(XYO_GC_ASAN)
+        const bool fastSweep = false;
+#else
+        const bool fastSweep = slab->pool == PoolKind::General;
+#endif
+        if (fastSweep) {
+            uint32_t liveCells = 0;
+            for (unsigned word = 0; word < 16; ++word) {
+                uint64_t bits = slab->liveBits[word];
+                slab->liveBits[word] = 0;
+                slab->allocated[word] = bits;
+                while (bits) {
+                    const unsigned bit = std::countr_zero(bits);
+                    bits &= bits - 1;
+                    const size_t index = size_t(word) * 64 + bit;
+                    auto* h = reinterpret_cast<GcHeader*>(base + index * stride);
                     h->mark = 0;
                     live += sizeof(GcHeader) + h->size;
-                } else {
-                    destroyPayload(h);
-                    GC_POISON(h, stride);
-                    slab->allocated[word] &= ~(uint64_t(1) << bit);
-                    --slab->live;
+                    ++liveCells;
+                }
+            }
+            slab->live = liveCells;
+        } else {
+            for (unsigned word = 0; word < 16; ++word) {
+                slab->liveBits[word] = 0;
+                uint64_t bits = slab->allocated[word];
+                while (bits) {
+                    const unsigned bit = std::countr_zero(bits);
+                    bits &= bits - 1;
+                    const size_t index = size_t(word) * 64 + bit;
+                    if (index >= slab->capacity) break;
+                    auto* h = reinterpret_cast<GcHeader*>(base + index * stride);
+                    if (h->mark) {
+                        h->mark = 0;
+                        live += sizeof(GcHeader) + h->size;
+                    } else {
+                        destroyPayload(h);
+                        GC_POISON(h, stride);
+                        slab->allocated[word] &= ~(uint64_t(1) << bit);
+                        --slab->live;
+                    }
                 }
             }
         }
@@ -470,7 +524,16 @@ void Gc::rebuildSmallSlabs() {
         assert(reinterpret_cast<uintptr_t>(slab) % kSlabBytes == 0);
         if (!slab->live && emptyKept[kind][cls]) {
             GC_UNPOISON(slab, kSlabBytes);
-            ::operator delete(slab, std::align_val_t{kSlabBytes});
+            SlabArena* arena = slab->arena;
+            slab->availableNext = arena->freeSlabs;
+            arena->freeSlabs = slab;
+            if (--arena->used == 0) {
+                for (auto it = arenas_.begin(); it != arenas_.end(); ++it) {
+                    if (*it == arena) { arenas_.erase(it); break; }
+                }
+                ::operator delete(arena->block, std::align_val_t{kSlabBytes});
+                delete arena;
+            }
             continue;
         }
         if (!slab->live) emptyKept[kind][cls] = true;
@@ -512,11 +575,35 @@ bool Gc::isObject(void* p) const {
 }
 
 void Gc::markHeader(uintptr_t address) {
-    if (!validHeader(address)) return;
-    auto* h = reinterpret_cast<GcHeader*>(address);
-    if (!h->mark) {
-        h->mark = 1;
-        pending_.push_back(h);
+    if (address < sizeof(GcHeader)) return;
+    SmallSlab* slab = slabBase(address);
+    if (slabBases_.count(reinterpret_cast<uintptr_t>(slab))) {
+        const size_t offset = address - reinterpret_cast<uintptr_t>(slab);
+        if (offset < kSlabDataOffset) return;
+        const size_t stride = kCellBytes[slab->classIndex];
+        const size_t rel = offset - kSlabDataOffset;
+        if (rel % stride != 0) return;
+        const size_t index = rel / stride;
+        if (index >= slab->capacity ||
+            !(slab->allocated[index / 64] & (uint64_t(1) << (index % 64))))
+            return;
+        auto* h = reinterpret_cast<GcHeader*>(address);
+        if (!h->mark) {
+            h->mark = 1;
+            if (slab->pool == PoolKind::General)
+                slab->liveBits[index / 64] |= uint64_t(1) << (index % 64);
+            pending_.push_back(h);
+        }
+        return;
+    }
+    if ((pageSet_.count(address >> 12) ||
+         pageSet_.count((address + sizeof(GcHeader)) >> 12)) &&
+        objSet_.count(address)) {
+        auto* h = reinterpret_cast<GcHeader*>(address);
+        if (!h->mark) {
+            h->mark = 1;
+            pending_.push_back(h);
+        }
     }
 }
 
@@ -582,6 +669,42 @@ void* Gc::alloc(GcType type, uint32_t bytes) {
         }
         // Slab alignment unavailable: fall through to the malloc path below.
     }
+    return allocUnpooled(type, bytes);
+}
+
+void* Gc::allocLeafFast(uint32_t bytes) {
+    const size_t total = sizeof(GcHeader) + size_t(bytes);
+    if (!poolEnabled_ || !poolRunAlloc_ || total > kCellBytes[2])
+        return alloc(GcType::Str, bytes);
+    PoolTls& tls = g_poolTls;
+    const uint64_t gen = poolGen_.load(std::memory_order_acquire);
+    if (tls.owner != this || tls.gen != gen ||
+        tls.pendingBytes + total >= (4u << 10) ||
+        collecting_.load(std::memory_order_relaxed))
+        return alloc(GcType::Str, bytes);
+    const unsigned cls = total <= kCellBytes[0] ? 0
+                       : (total <= kCellBytes[1] ? 1 : 2);
+    auto* slab = static_cast<SmallSlab*>(tls.slab[0][cls]);
+    if (!slab) return alloc(GcType::Str, bytes);
+    const unsigned index = slab->nextFreeCell;
+    if (index >= slab->freeRunEnd) return alloc(GcType::Str, bytes);
+    slab->nextFreeCell = index + 1;
+    slab->allocated[index / 64] |= uint64_t(1) << (index % 64);
+    ++slab->live;
+    tls.pendingBytes += total;
+    auto* h = reinterpret_cast<GcHeader*>(
+        reinterpret_cast<char*>(slab) + kSlabDataOffset +
+        size_t(index) * kCellBytes[cls]);
+    h->next = nullptr;
+    h->size = bytes;
+    h->type = GcType::Str;
+    h->mark = 0;
+    GC_UNPOISON(h, total);
+    return static_cast<void*>(h + 1);
+}
+
+void* Gc::allocUnpooled(GcType type, uint32_t bytes) {
+    const size_t total = sizeof(GcHeader) + size_t(bytes);
     std::lock_guard<std::recursive_mutex> lk(allocMtx_);
     if (!deferredCollect_.load() &&
         bytesAllocated_.load(std::memory_order_relaxed) + bytes > threshold_ &&
@@ -684,10 +807,21 @@ void Gc::drainPending() {
                         // Other collectors / malloc-backed cells use the
                         // original, exact membership-checked path.
                         uintptr_t address = uintptr_t(child) - sizeof(GcHeader);
-                        if (slabBases_.count(uintptr_t(slabBase(address)))) {
+                        SmallSlab* slab = slabBase(address);
+                        if (slabBases_.count(uintptr_t(slab))) {
                             auto* header = reinterpret_cast<GcHeader*>(address);
                             if (!header->mark) {
                                 header->mark = 1;
+                                if (slab->pool == PoolKind::General) {
+                                    const size_t rel = address -
+                                        reinterpret_cast<uintptr_t>(slab) -
+                                        kSlabDataOffset;
+                                    const size_t index =
+                                        rel / kCellBytes[slab->classIndex];
+                                    if (index < slab->capacity)
+                                        slab->liveBits[index / 64] |=
+                                            uint64_t(1) << (index % 64);
+                                }
                                 pending_.push_back(header);
                             }
                             return;
@@ -773,6 +907,9 @@ void Gc::collect() {
     // This is still a stop-the-world operation. Workers must be joined before
     // collecting; the mutex only serializes allocator bookkeeping.
     collecting_.store(true, std::memory_order_relaxed);
+    const bool phaseDebug = std::getenv("XYO_GC_PHASE_DEBUG") != nullptr;
+    std::chrono::steady_clock::time_point tAfterStack, tAfterRoots,
+        tAfterMallocSweep, tAfterPoolSweep;
     // 診断（既定 off）: collect 回数・live・累計時間を stderr へ。
     // MemBalancer は回収ごとに2回だけ時計を読み、割当/回収速度を推定する。
     static const bool gcDebug = std::getenv("XYO_GC_DEBUG") != nullptr;
@@ -913,12 +1050,14 @@ void Gc::collect() {
 #endif
     }
 
+    if (phaseDebug) tAfterStack = std::chrono::steady_clock::now();
     {
         std::lock_guard<std::mutex> lk(rootMtx_);
         for (auto& rp : rootProviders_) rp.fn(*this);
     }
     // 根から辿った子を反復で消化（マーク中の再帰を無くす）
     drainPending();
+    if (phaseDebug) tAfterRoots = std::chrono::steady_clock::now();
 
     // sweep
     GcHeader** prev = &allObjects_;
@@ -952,9 +1091,11 @@ void Gc::collect() {
         h = next;
     }
     *prev = nullptr;
+    if (phaseDebug) tAfterMallocSweep = std::chrono::steady_clock::now();
     // Pooled strings are swept through their slab bitmaps (they are not in
     // allObjects_), then empty slabs are released and the generation bumps.
     sweepSmallSlabs(live);
+    if (phaseDebug) tAfterPoolSweep = std::chrono::steady_clock::now();
     rebuildSmallSlabs();
     // sweep で pageSet を生存オブジェクトから再構築（解放済みの
     // ページは malloc 再利用で偽陽性が増えるため残さない）
@@ -975,6 +1116,17 @@ void Gc::collect() {
     const auto tEnd = std::chrono::steady_clock::now();
     threshold_ = memBalancer_.finishCollection(
         liveTotal, bytesAtStart, tStart, tEnd, minThreshold_, maxThreshold_);
+    if (phaseDebug) {
+        auto ms = [](auto a, auto b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        std::fprintf(stderr,
+            "[gc phase] stack=%.2f roots=%.2f mallocSweep=%.2f poolSweep=%.2f rebuild=%.2f\n",
+            ms(tStart, tAfterStack), ms(tAfterStack, tAfterRoots),
+            ms(tAfterRoots, tAfterMallocSweep),
+            ms(tAfterMallocSweep, tAfterPoolSweep),
+            ms(tAfterPoolSweep, tEnd));
+    }
     if (gcDebug) {
         static uint64_t ncoll = 0;
         static double tsum = 0;

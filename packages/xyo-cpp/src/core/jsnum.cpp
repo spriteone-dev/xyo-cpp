@@ -449,16 +449,19 @@ double toNumberAscii(std::string_view s) {
 }
 
 double jsRound(double x) {
-    // ES Math.round: 有限なら floor(x + 0.5)。ただし
-    //   -0.5 <= x < 0     -> -0
-    //    0   <= x < 0.5   -> +0
-    //   |x| >= 2^52       -> x（端数が表現できない。x+0.5 の丸めで誤らない）
-    // とする。単純な floor(x+0.5) は 0.49999999999999994 を 1 にしてしまう。
-    if (!std::isfinite(x) || x == 0.0) return x;
-    if (x > 0.0 && x < 0.5) return 0.0;
-    if (x < 0.0 && x >= -0.5) return -0.0;
-    constexpr double kNoFraction = 4503599627370496.0;  // 2^52
-    if (x >= kNoFraction || x <= -kNoFraction) return x;
+    // ES Math.round: finite |x| < 2^52 rounds with floor(x+0.5);
+    // ±0 preserves sign, |x| >= 2^52 and non-finite pass through.
+    // Express the common range checks with integer comparisons so the
+    // sign-dependent branches (which mispredict on random trig outputs)
+    // disappear; floor is inlined by the compiler as cvttsd2si/convert.
+    const uint64_t bits = std::bit_cast<uint64_t>(x);
+    const uint64_t mag = bits & 0x7fffffffffffffffULL;
+    if (mag < 0x3fe0000000000000ULL)  // |x| < 0.5 (includes ±0)
+        return std::bit_cast<double>(bits & 0x8000000000000000ULL);
+    if (mag >= 0x4330000000000000ULL)  // NaN, Inf, |x| >= 2^52
+        return x;
+    if (bits == 0xbfe0000000000000ULL)  // -0.5 yields -0 in JS
+        return -0.0;
     return std::floor(x + 0.5);
 }
 
