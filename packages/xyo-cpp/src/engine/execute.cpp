@@ -7,6 +7,7 @@
 #include "../core/jsnum.hpp"
 #include "../model/target.hpp"
 #include "block_utility.hpp"
+#include "numeric_thread.hpp"
 #include "runtime.hpp"
 #include "sequencer.hpp"
 #include "../ir/source_effect_runtime_trace.hpp"
@@ -438,10 +439,72 @@ bool resolveFastNumericLoopBody(
     return true;
 }
 
-bool onlyOneLiveSchedulerThread(const Runtime& runtime, const Thread& active) {
-    for (const Thread* thread : runtime.threads) {
+bool fastNumericProgramUsesDays(const FastNumericProgram& program) {
+    for (const FastNumericInstruction& instruction : program.instructions)
+        if (instruction.op == FastNumericOp::Days) return true;
+    return false;
+}
+
+bool independentFastNumericWaiter(
+        Thread& waiter, const std::vector<Variable*>& writtenVariables) {
+    if (!waiter.target || !waiter.blockContainer)
+        return false;
+    const BlockCached* waitCached = nullptr;
+    if (waiter.numericSession &&
+        waiter.numericSession->continuation.hasCommittedSlice() &&
+        !waiter.numericSession->continuation.completed() &&
+        waiter.numericSession->sourceUnchanged(waiter)) {
+        const uint64_t pc = waiter.numericSession->continuation.currentPc();
+        for (const auto& boundary :
+             waiter.numericSession->kernel->executable.yieldBoundaries) {
+            if (boundary.header != pc) continue;
+            waitCached = waiter.blockContainer->getCachedExecute(
+                boundary.scratchBlockId);
+            break;
+        }
+    }
+    if (!waitCached) {
+        if (waiter.stackFrames.empty()) return false;
+        waitCached = waiter.stackFrames.back()->currentBlock;
+    }
+    if (!waitCached || waitCached->opcode != "control_wait_until")
+        return false;
+    const BlockInput* conditionInput = waitCached->inputs.find("CONDITION");
+    const Block* conditionRoot = conditionInput
+        ? fastInputBlock(*waiter.blockContainer, *conditionInput) : nullptr;
+    FastNumericProgram* condition = fastNumericConditionProgram(
+        *const_cast<BlockCached*>(waitCached), *waiter.blockContainer,
+        conditionRoot);
+    if (!condition || fastNumericProgramUsesDays(*condition))
+        return false;
+    std::vector<Variable*> conditionVariables;
+    if (!resolveFastNumericVariables(
+            *condition, *waiter.target, conditionVariables))
+        return false;
+    // The waiter may have become ready after its last scheduler turn even
+    // when the upcoming loop writes disjoint variables. Prove that it is
+    // still false now; disjointness then keeps it false for the whole burst.
+    const auto currentValue = evalFastNumericProgram(
+        *condition, *waiter.target, &conditionVariables);
+    if (!currentValue || cast::toBoolean(*currentValue))
+        return false;
+    for (Variable* written : writtenVariables)
+        for (Variable* watched : conditionVariables)
+            if (written == watched) return false;
+    return true;
+}
+
+bool numericBurstThreadsIsolated(
+        const Runtime& runtime, const Thread& active,
+        const std::vector<Variable*>& writtenVariables) {
+    for (Thread* thread : runtime.threads) {
         if (!thread || thread == &active) continue;
-        if (!thread->isKilled && thread->status != STATUS_DONE)
+        if (thread->isKilled || thread->status == STATUS_DONE) continue;
+        // A pure wait-until cannot observe this burst when its condition
+        // reads disjoint variables and has no clock input. Since the body
+        // cannot spawn threads or mutate block structure, that proof remains
+        // valid for the whole bounded group.
+        if (!independentFastNumericWaiter(*thread, writtenVariables))
             return false;
     }
     return true;
@@ -663,15 +726,13 @@ bool execute(Sequencer& sequencer, Thread& thread) {
             ? fastInputBlock(*blockContainer, *conditionInput) : nullptr;
         bool handledCondition = false;
         // A straight-line numeric body cannot spawn threads or perform I/O.
-        // When this is the only live Scratch thread, a bounded group of its
-        // loop turns is indistinguishable from the same turns spread over
-        // empty scheduler passes, except for wall-clock throughput itself.
-        // Keep the final turn on the ordinary control-flow path so the loop
-        // frame/yield machinery remains authoritative.
+        // Other live threads must either be finished or be pure wait-until
+        // threads whose currently false conditions cannot be affected by the
+        // burst's writes. Keep the final turn on the ordinary control-flow
+        // path so the loop frame/yield machinery remains authoritative.
         if (fastNumericLoopBurst > 1 &&
             (blockCached->opcode == "control_repeat_until" ||
              blockCached->opcode == "control_while") &&
-            onlyOneLiveSchedulerThread(runtime, thread) &&
             runtime.waitQueue.empty() &&
             !thread.peekStackFrame()->warpMode &&
             !runtime.renderer && !runtime.observableJournal &&
@@ -692,7 +753,9 @@ bool execute(Sequencer& sequencer, Thread& thread) {
                     resolveFastNumericLoopBody(
                         *program, *thread.target, resolved);
                 std::optional<Value> initial;
-                if (resolvedAll)
+                if (resolvedAll &&
+                    numericBurstThreadsIsolated(
+                        runtime, thread, resolved.targets))
                     initial = evalFastNumericProgram(
                         program->condition, *thread.target, &resolved.condition);
                 if (initial) {

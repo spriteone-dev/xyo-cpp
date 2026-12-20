@@ -71,6 +71,7 @@ public:
 
     bool completed() const { return completed_; }
     bool hasCommittedSlice() const { return started_; }
+    uint64_t currentPc() const { return frame_[NumericExecutionAbi::kPcWord]; }
     const std::vector<uint64_t>& frame() const { return frame_; }
     uint64_t resultBits() const { return frame_[NumericExecutionAbi::kResultWord]; }
     NumericSliceTransition lastTransition() const { return lastTransition_; }
