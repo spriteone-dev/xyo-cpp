@@ -64,6 +64,7 @@ option(XYO_NUM_TO_STR_DRAGONBOX "Use V8 Dragonbox number-to-string conversion" O
 # ASCII straight into the GC-owned UTF-16 string. May be toggled for A/B.
 option(XYO_NUM_TO_STR_DIRECT_BUFFER "Avoid intermediate std::string in Dragonbox numeric casts" ON)
 option(XYO_FULL_BUILD "Require all supported native rendering and JIT features (CI/release)" OFF)
+
 # Factorial experiment toggles for string/cons optimization. These are private
 # compile-time switches so each variant has a fixed runtime and JIT path.
 option(XYO_STRING_CONS_POOL "Separate cons allocations into dedicated GC slabs" ${_xyo_opt_in_default})
