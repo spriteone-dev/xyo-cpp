@@ -2048,6 +2048,16 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                 if (couldExist) {
                 Thread* previous = findShortReceiver(*this, target,
                                                      receiver.top);
+                if (!previous && receiver.top &&
+                    restartLookupTarget == target &&
+                    restartLookupTop == receiver.top) {
+                    Thread* candidate = restartLookupThread;
+                    if (candidate && restartLookupIndex < threads.size() &&
+                        threads[restartLookupIndex] == candidate &&
+                        candidate->target == target &&
+                        candidate->topBlockPtr == receiver.top)
+                        previous = candidate;
+                }
                 if (!previous) {
                     key.assign(target->id);
                     key.push_back('&');
@@ -2159,6 +2169,12 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                 }
                 if (!next)
                     next = pushThread(top, target, false, false, receiver.top);
+            }
+            if (receiver.top) {
+                restartLookupTarget = target;
+                restartLookupTop = receiver.top;
+                restartLookupThread = next;
+                restartLookupIndex = next->runtimeIndex;
             }
             next->reusableBroadcastReceiver =
                 next->isCompiled || next->numericSession != nullptr;

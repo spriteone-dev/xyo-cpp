@@ -242,6 +242,13 @@ public:
     std::shared_ptr<const std::vector<BroadcastReceiver>>
         lastBroadcastLookupReceivers;
     bool lastBroadcastLookupValid = false;
+    // One-entry hint for repeated fire-and-forget receiver restarts. It is
+    // validated against the live threads vector before every use; threadMap
+    // remains the fallback and authoritative lookup.
+    const Target* restartLookupTarget = nullptr;
+    const Block* restartLookupTop = nullptr;
+    Thread* restartLookupThread = nullptr;
+    size_t restartLookupIndex = 0;
     // Scratch can canonicalize an ASCII broadcast input to a non-ASCII
     // Stage variable (e.g. Kelvin sign lowercases to 'k'). Cache whether
     // this namespace is ASCII-only once per scheduler tick, not per event.
@@ -253,6 +260,10 @@ public:
         broadcastIndexDirty = true;
         lastBroadcastLookupValid = false;
         lastBroadcastLookupReceivers.reset();
+        restartLookupTarget = nullptr;
+        restartLookupTop = nullptr;
+        restartLookupThread = nullptr;
+        restartLookupIndex = 0;
         asciiBroadcastCacheStep = UINT64_MAX;
     }
     std::shared_ptr<const std::vector<BroadcastReceiver>>
