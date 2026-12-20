@@ -2785,6 +2785,10 @@ struct Promoter {
     /// 変数（stx/sty = [-1,1] 等）はそれを、それ以外は非負ボックス
     /// [0, kGuardBound] を使う。
     std::pair<int64_t, int64_t> boxGuardRange(const std::string& id) const {
+        // repeat checks the full unsigned box on every backedge, unlike
+        // while, which emits the narrower per-variable bounds. A constant
+        // entry (e.g. i = 0) does not constrain later iterations of i % m.
+        if (loop->name == "xyo.repeat") return {0, kGuardBound};
         auto er = intEntryRanges.find(id);
         if (er != intEntryRanges.end()) return er->second;
         return {0, kGuardBound};
@@ -2798,7 +2802,7 @@ struct Promoter {
             auto& h = headIv[id];
             int64_t lo = 0, hi = 0;
             if (clampToBox_ && guardEntries_) {
-                auto g = entryGuardRange(id);
+                auto g = boxGuardRange(id);
                 h.first = std::max(h.first, g.first);
                 h.second = std::min(h.second, g.second);
                 if (h.first > h.second) h.second = h.first;
@@ -3534,7 +3538,7 @@ struct Promoter {
                 // しないと本体側の union で毎ラウンド「変化した」になり
                 // 収束しない）。
                 if (clampToBox_ && guardEntries_) {
-                    auto g = entryGuardRange(id);
+                    auto g = boxGuardRange(id);
                     lo = std::max(lo, g.first);
                     hi = std::min(hi, g.second);
                     if (lo > hi) lo = hi;
