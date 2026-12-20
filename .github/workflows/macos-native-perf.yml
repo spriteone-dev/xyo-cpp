@@ -54,8 +54,10 @@ jobs:
           path: head/packages/xyo-cpp/scratch-bench
           persist-credentials: false
 
-      - name: Install build dependencies
-        run: brew install cmake ninja
+      - name: Verify preinstalled build dependencies
+        run: |
+          cmake --version
+          ninja --version
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
