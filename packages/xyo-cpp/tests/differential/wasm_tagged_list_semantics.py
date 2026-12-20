@@ -130,6 +130,20 @@ def fixture(directory: Path, kind: str) -> Path:
             S_call("grow %s", [num(1050)]),
             S_set("z", length("items")),
         ])
+    elif kind == "direct_append_rollback":
+        # Exercise spare-capacity direct appends (not just the initial host
+        # growth append) before a late exact-semantics bailout. If speculative
+        # direct writes leak, the interpreter replay appends them again and
+        # the final length doubles.
+        gen.define("grow %s", ["n"], [
+            S_repeat(arg("n"), [S_add("items", text("s"))]),
+            S_set("x", item("items", text("random"))),
+        ], warp=True)
+        gen.script([
+            S_delall("items"),
+            S_call("grow %s", [num(20)]),
+            S_set("z", length("items")),
+        ])
     elif kind == "procedure_string_args":
         gen.define("pass %s", ["value"], [
             S_set("x", arg("value")),
@@ -269,7 +283,8 @@ def main() -> int:
         "mixed_append_read", "insert_replace", "mixed_search",
         "boolean_item", "staged_order", "rollback_mixed",
         "special_indices", "contents_characters", "contents_spaced",
-        "procedure_string_args", "procedure_nested_args",
+        "direct_append_rollback", "procedure_string_args",
+        "procedure_nested_args",
         "procedure_boolean_args", "procedure_string_truth",
         "procedure_string_numeric",
         "random_index_fallback", "invalid_index",
@@ -301,11 +316,11 @@ def main() -> int:
                 "xyo-wasm-hot: run handle=" not in log):
             raise AssertionError(f"{kind}: actual Binaryen was not used")
         if kind not in ("rollback_mixed", "invalid_index",
-                        "random_index_fallback") and (
+                        "random_index_fallback", "direct_append_rollback") and (
                 "xyo-wasm-hot: committed" not in log):
             raise AssertionError(f"{kind}: no staged list changes committed")
         if kind in ("rollback_mixed", "invalid_index",
-                     "random_index_fallback") and (
+                     "random_index_fallback", "direct_append_rollback") and (
                 "wasm return=1" not in log):
             raise AssertionError(f"{kind}: late bailout was not exercised")
         print(f"PASS {kind}: LLVM/Interpreter/WASM/Binaryen exact parity")

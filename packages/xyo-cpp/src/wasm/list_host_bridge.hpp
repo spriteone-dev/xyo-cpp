@@ -59,7 +59,6 @@ struct NumericListTransaction {
     // slot buffer. It is never valid after this transaction is destroyed.
     uint64_t* directDescriptors = nullptr;
     size_t directDescriptorCount = 0;
-    uint64_t directEpoch = 0;
 
     void attachDirectDescriptors(uint64_t* descriptors, size_t count) {
         directDescriptors = descriptors;
@@ -92,8 +91,47 @@ struct NumericListTransaction {
         d[list_direct::kLengthWord] = length;
         d[list_direct::kItemsWord] =
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(items));
-        d[list_direct::kEpochWord] = ++directEpoch;
+        {
+            uint32_t capacity = 0;
+            if (s.materialized) {
+                size_t limit = kMaxItems;
+                if (xyo_list_limit)
+                    limit = std::min<size_t>(limit, xyo_list_limit);
+                capacity = static_cast<uint32_t>(
+                    std::min<size_t>(s.items.capacity(), limit));
+            }
+            d[list_direct::kCapacityWord] = capacity;
+        }
     }
+
+    // Generated append fast paths write into spare vector capacity and
+    // update only the descriptor length. Before any host operation observes
+    // a list, move those pending bits into the vector through normal
+    // push_back calls. The direct path never writes beyond capacity, so this
+    // cannot reallocate; copying the exact bits first keeps construction
+    // ordering well-defined even though the bytes occupy the same slot.
+    void syncDirectLengths() {
+        if (!directDescriptors) return;
+        for (uint32_t binding = 0;
+             binding < directDescriptorCount && binding < stages.size();
+             ++binding) {
+            Stage& s = stages[binding];
+            if (!s.materialized) continue;
+            const uint64_t* d = directDescriptors +
+                size_t(binding) * list_direct::kWordsPerBinding;
+            const uint32_t directLength =
+                static_cast<uint32_t>(d[list_direct::kLengthWord]);
+            if (size_t(directLength) > s.items.size()) s.modified = true;
+            while (s.items.size() < size_t(directLength)) {
+                Value value;
+                std::memcpy(&value,
+                            s.items.data() + s.items.size(), sizeof(value));
+                if (!value.isNumber()) s.everNonNumeric = true;
+                s.items.push_back(value);
+            }
+        }
+    }
+
     bool validList(uint32_t index) const {
         if (index >= stages.size()) return false;
         const Variable* v = stages[index].owner;
@@ -321,12 +359,18 @@ struct NumericListTransaction {
         return writeTyped(op, binding, Value::num(index), raw);
     }
     bool writeTyped(Edit op, uint32_t binding, Value index, uint64_t raw) {
+        syncDirectLengths();
         if (op == Edit::DeleteAll) {
             // Clearing is safe even for a mixed-type list: no values are
             // dereferenced or stored and a bailout leaves the owner intact.
             if (!validList(binding)) return false;
             Stage& s = stages[binding];
             s.items.clear();
+            // Append-heavy transactions almost always grow again after a
+            // clear. A small spare allocation lets generated direct append
+            // cover the common short-vector case without another host crossing;
+            // vector growth still handles larger exact list limits.
+            s.items.reserve(16);
             s.appended.clear();
             s.replacements.clear();
             s.materialized = true;
@@ -370,8 +414,20 @@ struct NumericListTransaction {
             if (s.length() >= kMaxItems) return false;
         }
         if (op == Edit::Append) {
-            if (s.materialized) s.items.push_back(value);
-            else s.appended.push_back(value);
+            if (s.materialized) {
+                s.items.push_back(value);
+            } else if (s.owner->list->len == 0 && s.appended.empty() &&
+                       s.replacements.empty()) {
+                // A first append to an empty list has no backing store worth
+                // journaling. Materialize it with small spare capacity so the
+                // next generated appends can stay inside the transactional
+                // vector instead of crossing into the host for every item.
+                s.materialized = true;
+                s.items.reserve(16);
+                s.items.push_back(value);
+            } else {
+                s.appended.push_back(value);
+            }
         } else if (op == Edit::Replace) {
             // Dense replace-heavy segments lose more time hashing every write
             // than copying the backing store once. Count repeated writes as
@@ -404,6 +460,7 @@ struct NumericListTransaction {
     // bails out, the whole resized vector is discarded with the transaction.
     bool prepareParFor(uint32_t binding, double tripValue,
                        uint64_t& itemsPtr, uint64_t& baseIndex) {
+        syncDirectLengths();
         if (!validList(binding) || !std::isfinite(tripValue) ||
             tripValue < 0 || tripValue > double(kMaxItems)) return false;
         const uint64_t trip = static_cast<uint64_t>(tripValue);
@@ -424,6 +481,7 @@ struct NumericListTransaction {
     }
 
     void commit() {
+        syncDirectLengths();
         // Reserve capacity for ALL touched lists before publishing writes.
         // A deferred-GC scope covers this commit; the journal may contain
         // strings newly created by a nested WASM host expression.
@@ -494,8 +552,9 @@ private:
 
 // scratch[0] = numeric f64 index; result = exact tagged Value.
 inline bool loadBoundTaggedListItem(void* scratch, uint32_t binding) {
-    const auto* txn = activeListBindings.transaction;
+    auto* txn = activeListBindings.transaction;
     if (!scratch || !txn) return false;
+    txn->syncDirectLengths();
     uint64_t indexBits = 0;
     std::memcpy(&indexBits, scratch, sizeof(indexBits));
     Value result;
@@ -508,8 +567,9 @@ inline bool loadBoundTaggedListItem(void* scratch, uint32_t binding) {
 // scratch[0] = tagged needle; result = f64 0/1 or 1-based index.
 inline bool queryBoundTaggedList(void* scratch, uint32_t binding,
                                  uint8_t op) {
-    const auto* txn = activeListBindings.transaction;
+    auto* txn = activeListBindings.transaction;
     if (!scratch || !txn) return false;
+    txn->syncDirectLengths();
     uint64_t bits = 0;
     std::memcpy(&bits, scratch, sizeof(bits));
     double result = 0;
@@ -527,6 +587,7 @@ inline bool queryBoundTaggedList(void* scratch, uint32_t binding,
 inline bool getBoundListContents(void* scratch, uint32_t binding) {
     auto* txn = activeListBindings.transaction;
     if (!scratch || !txn || !txn->valid(binding)) return false;
+    txn->syncDirectLengths();
     const uint32_t count = txn->stages[binding].length();
     if (xyo_list_limit && count > xyo_list_limit)
         return false; // avoid silently truncating a preexisting oversized list
@@ -543,8 +604,9 @@ inline bool getBoundListContents(void* scratch, uint32_t binding) {
 }
 
 inline bool loadBoundNumericListItem(void* scratch, uint32_t binding) {
-    const auto* txn = activeListBindings.transaction;
+    auto* txn = activeListBindings.transaction;
     if (!scratch || !txn) return false;
+    txn->syncDirectLengths();
     double index = 0;
     std::memcpy(&index, scratch, sizeof(index));
     uint64_t value = 0;
@@ -556,8 +618,9 @@ inline bool loadBoundNumericListItem(void* scratch, uint32_t binding) {
 // Scratch scratch[0] is both the numeric search key and result f64.
 inline bool queryBoundNumericList(void* scratch, uint32_t binding,
                                   uint8_t op) {
-    const auto* txn = activeListBindings.transaction;
+    auto* txn = activeListBindings.transaction;
     if (!scratch || !txn) return false;
+    txn->syncDirectLengths();
     double needle = 0, result = 0;
     std::memcpy(&needle, scratch, sizeof(needle));
     if (!txn->query(binding, needle, op, result)) return false;

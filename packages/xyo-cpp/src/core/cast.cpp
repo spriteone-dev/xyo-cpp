@@ -2,8 +2,12 @@
 #include "cast.hpp"
 #include "../ir/value_abi.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <utility>
 
 #include "rng.hpp"
 #include "slist.hpp"
@@ -195,6 +199,103 @@ namespace {
 constexpr int kSmallIntMin = -128;
 constexpr int kSmallIntMax = 1023;
 SStr* g_smallInts[kSmallIntMax - kSmallIntMin + 1] = {};
+
+// Number-to-string conversion is deterministic and strings are immutable.
+// Beyond the always-interned small integers, keep a bounded cache so hot
+// conversion loops do not format and allocate the same values on every
+// iteration. Each shard is a small open-addressed table with round-robin
+// replacement once full. A replaced string can still be referenced through
+// normal Scratch roots, while the cache itself remains bounded.
+constexpr size_t kNumberStringCacheShards = 32;
+constexpr size_t kNumberStringCacheSlots = 256;
+struct NumberStringCacheShard {
+    std::mutex mutex;
+    std::array<uint64_t, kNumberStringCacheSlots> bits{};
+    std::array<SStr*, kNumberStringCacheSlots> strings{};
+    std::array<uint8_t, kNumberStringCacheSlots> occupied{};
+    size_t nextReplacement = 0;
+};
+NumberStringCacheShard g_numberStringCache[kNumberStringCacheShards];
+
+uint64_t numberKey(double d) {
+    uint64_t key = 0;
+    std::memcpy(&key, &d, sizeof(key));
+    return key;
+}
+
+size_t numberStringCacheIndex(uint64_t key) {
+    // splitmix64 finalizer: quarter/integer doubles share long runs of low
+    // exponent bits, so hashing the raw bits directly clusters badly.
+    key += 0x9E3779B97F4A7C15ull;
+    key = (key ^ (key >> 30)) * 0xBF58476D1CE4E5B9ull;
+    key = (key ^ (key >> 27)) * 0x94D049BB133111EBull;
+    return static_cast<size_t>(key ^ (key >> 31));
+}
+
+bool numberStringCacheRoots() {
+    static const bool registered = [] {
+        Gc::get().addRootProvider(g_numberStringCache, [](Gc& g) {
+            for (auto& shard : g_numberStringCache) {
+                std::lock_guard<std::mutex> lk(shard.mutex);
+                for (size_t i = 0; i < kNumberStringCacheSlots; ++i)
+                    if (shard.occupied[i]) g.markPtr(shard.strings[i]);
+            }
+        });
+        return true;
+    }();
+    return registered;
+}
+
+std::pair<NumberStringCacheShard*, size_t> numberStringCacheLocation(
+    uint64_t key) {
+    const size_t h = numberStringCacheIndex(key);
+    const size_t shardIndex = h & (kNumberStringCacheShards - 1);
+    const size_t slot = (h / kNumberStringCacheShards) &
+                        (kNumberStringCacheSlots - 1);
+    return {&g_numberStringCache[shardIndex], slot};
+}
+
+SStr* lookupNumberStringCache(uint64_t key) {
+    if (!numberStringCacheRoots()) return nullptr;
+    const auto [shard, home] = numberStringCacheLocation(key);
+    std::lock_guard<std::mutex> lk(shard->mutex);
+    size_t slot = home;
+    for (size_t probe = 0; probe < kNumberStringCacheSlots; ++probe) {
+        if (!shard->occupied[slot]) return nullptr;
+        if (shard->bits[slot] == key) return shard->strings[slot];
+        slot = (slot + 1) & (kNumberStringCacheSlots - 1);
+    }
+    return nullptr;
+}
+
+void storeNumberStringCache(uint64_t key, SStr* s) {
+    if (!s) return;
+    const auto [shard, home] = numberStringCacheLocation(key);
+    std::lock_guard<std::mutex> lk(shard->mutex);
+    size_t slot = home;
+    size_t empty = kNumberStringCacheSlots;
+    for (size_t probe = 0; probe < kNumberStringCacheSlots; ++probe) {
+        if (!shard->occupied[slot]) {
+            empty = slot;
+            break;
+        }
+        if (shard->bits[slot] == key) {
+            shard->strings[slot] = s;
+            return;
+        }
+        slot = (slot + 1) & (kNumberStringCacheSlots - 1);
+    }
+    // Prefer insertion into an empty probe slot. Once a shard is full,
+    // round-robin replacement keeps the bounded cache adaptive instead of
+    // freezing whichever keys happened to arrive first.
+    const size_t target = empty < kNumberStringCacheSlots
+        ? empty
+        : shard->nextReplacement++ & (kNumberStringCacheSlots - 1);
+    shard->bits[target] = key;
+    shard->strings[target] = s;
+    shard->occupied[target] = 1;
+}
+
 SStr* const* smallIntTable() {
     static SStr* const* table = [] {
         Gc::get().addRootProvider(g_smallInts, [](Gc& g) {
@@ -227,6 +328,8 @@ SStr* smallIntString(double d) {
 // cache states as numberOrNaNImpl without parsing the freshly formatted text.
 static SStr* numberToString(double d) {
     if (SStr* cached = smallIntString(d)) return cached;
+    const uint64_t key = numberKey(d);
+    if (SStr* cached = lookupNumberStringCache(key)) return cached;
 #if defined(XYO_NUM_TO_STR_DIRECT_BUFFER)
     // The number is formatted once into an on-stack buffer and copied
     // directly into the GC-owned UTF-16 string. Avoid an intermediate
@@ -242,6 +345,7 @@ static SStr* numberToString(double d) {
         ? std::numeric_limits<double>::quiet_NaN()
         : (d == 0 ? 0.0 : d);
     s->publishNumCache(parsed, state);
+    storeNumberStringCache(key, s);
     return s;
 }
 
