@@ -2,6 +2,7 @@
 // The host resumes exactly one Fiber slice and changes inputs only after an
 // actual native yield. Both baseline and region must publish/reload exactly.
 #include "core/cast.hpp"
+#include "win_setenv_compat.hpp"
 #include "engine/runtime.hpp"
 #include "engine/sequencer.hpp"
 #include "engine/thread.hpp"

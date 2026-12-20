@@ -15,6 +15,7 @@
 // 観測は `stepThread`（= yield するまでの 1 パス）で行い、WORK_TIME で
 // 1 ティック内に何度も再開する `step()` のループは使わない。
 #include <atomic>
+#include "../platform/win_setenv_compat.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>

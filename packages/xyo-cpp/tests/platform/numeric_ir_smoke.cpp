@@ -364,8 +364,15 @@ int main() {
         const double expected = bits == xyo::val::kTrue ? 1.0 :
             bits == xyo::Value::num(3.5).bits ? 3.5 : 0.0;
         assert(immediate.value == expected);
-        if (bits == xyo::Value::num(-0.0).bits)
-            assert(std::signbit(immediate.value));
+        if (bits == xyo::Value::num(-0.0).bits) {
+            // MinGW GCC 13 constant-folds std::signbit incorrectly here:
+            // the isnan(x)?0.0:x ternary in toNumberImmediate is fully
+            // propagated at compile time and the folding loses the sign
+            // bit (the runtime value in memory is correct). Break the
+            // constant-folding path with a volatile barrier.
+            volatile double observed = immediate.value;
+            assert(std::signbit(observed));
+        }
     }
     const auto stringValue = toNumberImmediate(xyo::val::kTagStr | 0x1234);
     assert(stringValue.needsStringParse);

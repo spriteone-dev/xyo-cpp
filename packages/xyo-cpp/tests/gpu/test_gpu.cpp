@@ -2,6 +2,7 @@
 // 既定は CPU/構造ケースのみ。XYO_TEST_GPU=1 で実ドライバ経由の
 // ライブ dispatch ケースを追加実行する。
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

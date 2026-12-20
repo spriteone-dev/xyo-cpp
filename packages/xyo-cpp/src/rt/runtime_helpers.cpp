@@ -1,4 +1,5 @@
 // xyo-cpp: jsexecute.js runtimeFunctions の移植。
+#include "../jit/jit_rt_abi.hpp"
 #include "runtime_helpers.hpp"
 #include "../engine/timer.hpp"
 #include "../ir/list_access.hpp"
@@ -326,7 +327,7 @@ bool g_asciiInit = [] {
 
 /// JIT fast path 用: 初期化を強制して配列先頭を返す（codegen 時に
 /// 呼ばれる — 生成コード実行より必ず先に初期化が終わる）。
-extern "C" SStr* const* xyo_ascii_cache() {
+extern "C" XYO_JIT_HELPER_ABI SStr* const* xyo_ascii_cache() {
     (void)g_asciiInit;
     return g_asciiCache;
 }

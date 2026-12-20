@@ -1,5 +1,6 @@
 // Stable Variable* handles must not freeze variable values or list storage.
 #include <cstdio>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdlib>
 #include <string>
 

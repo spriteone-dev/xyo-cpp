@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "../platform/win_setenv_compat.hpp"
 #include <array>
 #include <cmath>
 #include <cstdio>

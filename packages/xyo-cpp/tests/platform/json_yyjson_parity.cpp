@@ -2,6 +2,7 @@
 // the self-contained recursive-descent parser, including duplicate-key
 // behavior and fallback for legacy malformed Unicode.
 #include "core/json.hpp"
+#include "win_setenv_compat.hpp"
 
 #include <cstdlib>
 #include <fstream>

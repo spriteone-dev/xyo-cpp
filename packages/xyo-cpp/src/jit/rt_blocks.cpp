@@ -192,7 +192,7 @@ extern "C" {
 
 // ============================================================ 文字列 ====
 
-uint64_t xyo_join(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI uint64_t xyo_join(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kStr);
     // Hot string/string path: handle empty/short strings directly and build
     // the default rope cons node without the generic host-effect dispatch
@@ -243,7 +243,7 @@ uint64_t xyo_join(uint64_t a, uint64_t b) {
 // JIT uses this for join(dynamic, text shadow). The suffix is guaranteed
 // to be a string literal by the code generator. The dynamic value remains
 // generic: other types preserve the normal Scratch coercion behavior.
-uint64_t xyo_join_suffix(uint64_t a, uint64_t suffix) {
+XYO_JIT_HELPER_ABI uint64_t xyo_join_suffix(uint64_t a, uint64_t suffix) {
     XYO_RT_PROF(kStr);
     Value lhs = toV(a);
     if (!lhs.isString()) return toB(rt::join(lhs, toV(suffix)));
@@ -256,12 +256,12 @@ uint64_t xyo_join_suffix(uint64_t a, uint64_t suffix) {
     return toB(Value::string(sstrConcatStrings(s1, s2)));
 }
 #if defined(XYO_STRING_JOIN_SPECIALIZED)
-uint64_t xyo_join_strings(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI uint64_t xyo_join_strings(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kStr);
     return toB(rt::joinStrings(toV(a), toV(b)));
 }
 #endif
-uint64_t xyo_letterof(uint64_t letter, uint64_t s) {
+XYO_JIT_HELPER_ABI uint64_t xyo_letterof(uint64_t letter, uint64_t s) {
     XYO_RT_PROF(kStr);
     uint64_t result = 0;
     if (!ir::invokeHostEffect(ir::HostEffectOp::LetterOf, letter, s, 0, result))
@@ -270,7 +270,7 @@ uint64_t xyo_letterof(uint64_t letter, uint64_t s) {
 }
 // letter of <idx> == <1 文字定数> を、1 文字文字列を作らずに比較する。
 // 位置の解釈は rt::letterOf と同一（NaN→0、範囲外は不一致）。
-int32_t xyo_letter_eq(uint64_t letter, uint64_t str, int32_t ch) {
+XYO_JIT_HELPER_ABI int32_t xyo_letter_eq(uint64_t letter, uint64_t str, int32_t ch) {
     XYO_RT_PROF(kStr);
     const Value l{letter};
     const Value s{str};
@@ -284,7 +284,7 @@ int32_t xyo_letter_eq(uint64_t letter, uint64_t str, int32_t ch) {
                : 0;
 }
 /// 整数 SSA の添字版（toNumber を挟まない）。idx は 1 始まり。
-int32_t xyo_letter_eq_i(int32_t idx, uint64_t str, int32_t ch) {
+XYO_JIT_HELPER_ABI int32_t xyo_letter_eq_i(int32_t idx, uint64_t str, int32_t ch) {
     XYO_RT_PROF(kStr);
     SStr* ss = cast::toString(Value{str});
     const int64_t i = static_cast<int64_t>(idx) - 1;
@@ -294,14 +294,14 @@ int32_t xyo_letter_eq_i(int32_t idx, uint64_t str, int32_t ch) {
                ? 1
                : 0;
 }
-uint64_t xyo_strlen(uint64_t s) {
+XYO_JIT_HELPER_ABI uint64_t xyo_strlen(uint64_t s) {
     XYO_RT_PROF(kStr);
     uint64_t result = 0;
     if (!ir::invokeHostEffect(ir::HostEffectOp::StringLength, s, 0, 0, result))
         return val::kUndefined;
     return result;
 }
-uint64_t xyo_strcontains(uint64_t a, uint64_t b) {
+XYO_JIT_HELPER_ABI uint64_t xyo_strcontains(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kStr);
     uint64_t result = 0;
     if (!ir::invokeHostEffect(ir::HostEffectOp::Contains, a, b, 0, result))
@@ -313,44 +313,44 @@ uint64_t xyo_strcontains(uint64_t a, uint64_t b) {
 
 // Single call target for optional LLVM-inlined list writes. The C++
 // SList primitives already report their own writes and do not call this.
-void xyo_ir001_list_content_write_begin() {
+XYO_JIT_HELPER_ABI void xyo_ir001_list_content_write_begin() {
     ir::beginSourceListContentWrite();
 }
-void xyo_ir001_list_content_write_end() {
+XYO_JIT_HELPER_ABI void xyo_ir001_list_content_write_end() {
     ir::endSourceListContentWrite();
 }
 
-void xyo_list_add_impl(JitCtx* c, Variable* v, uint64_t item);
-void xyo_list_add(JitCtx* c, Variable* v, uint64_t item) {
+XYO_JIT_HELPER_ABI void xyo_list_add_impl(JitCtx* c, Variable* v, uint64_t item);
+XYO_JIT_HELPER_ABI void xyo_list_add(JitCtx* c, Variable* v, uint64_t item) {
     if (std::getenv("XYO_SND_TRACE"))
         std::fprintf(stderr, "[snd] list_add th=%p var=%p bits=%llx @%.1fms",
                      (void*)(c ? c->thread : nullptr), (void*)v,
                      (unsigned long long)item, sndTraceMs());
     xyo_list_add_impl(c, v, item);
 }
-void xyo_list_add_impl(JitCtx* c, Variable* v, uint64_t item) {
+XYO_JIT_HELPER_ABI void xyo_list_add_impl(JitCtx* c, Variable* v, uint64_t item) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) {
         l->push(toV(item));
         l->monitorDirty = true;
     }
 }
-void xyo_list_delete(JitCtx* c, Variable* v, uint64_t idx) {
+XYO_JIT_HELPER_ABI void xyo_list_delete(JitCtx* c, Variable* v, uint64_t idx) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) rt::listDelete(l, toV(idx));
 }
-void xyo_list_deleteall(JitCtx* c, Variable* v) {
+XYO_JIT_HELPER_ABI void xyo_list_deleteall(JitCtx* c, Variable* v) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) {
         rt::listDeleteAll(l);
         l->monitorDirty = true;
     }
 }
-void xyo_list_insert(JitCtx* c, Variable* v, uint64_t idx, uint64_t item) {
+XYO_JIT_HELPER_ABI void xyo_list_insert(JitCtx* c, Variable* v, uint64_t idx, uint64_t item) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) rt::listInsert(l, toV(idx), toV(item));
 }
-void xyo_list_replace(JitCtx* c, Variable* v, uint64_t idx, uint64_t item) {
+XYO_JIT_HELPER_ABI void xyo_list_replace(JitCtx* c, Variable* v, uint64_t idx, uint64_t item) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) rt::listReplace(l, toV(idx), toV(item));
 }
@@ -399,7 +399,7 @@ void xyo_list_fill(JitCtx* c, Variable* v, uint64_t startIdx, uint64_t count,
 }
 // Sample before the real LLVM/helper list read, not inside the after-read
 // observer. A zero token is an in-flight/untracked mutation, never proof.
-uint64_t xyo_ir001_list_read_epoch() {
+XYO_JIT_HELPER_ABI uint64_t xyo_ir001_list_read_epoch() {
     return ir::sourceListContentEpoch();
 }
 
@@ -415,7 +415,7 @@ static uint64_t ir001NextReporterReadSequence(Thread& thread) {
 // IR-001: retain the already evaluated native scalar reporter result.
 // Do NOT call xyo_var_get/emitVarGet or look at mutable Variable::value
 // again. An old value may differ from the one currently in the variable.
-void xyo_ir001_scalar_read_eval(JitCtx* c, uint64_t reporterPc,
+XYO_JIT_HELPER_ABI void xyo_ir001_scalar_read_eval(JitCtx* c, uint64_t reporterPc,
                                 const char* variableId,
                                 uint64_t resultBits) {
     if (!c || !c->thread || !c->target || !reporterPc ||
@@ -437,7 +437,7 @@ void xyo_ir001_scalar_read_eval(JitCtx* c, uint64_t reporterPc,
 // IR-001: a purely diagnostic observer run after the ACTUAL list read.
  // It must not call listGet(), listIndex() or a Scratch reporter again:
  // random/last indices, time and list mutation could then diverge.
-void xyo_ir001_list_read_eval(
+XYO_JIT_HELPER_ABI void xyo_ir001_list_read_eval(
         JitCtx* c, uint64_t reporterPc, const char* listId,
         uint64_t indexBits, uint64_t resultBits,
         uint64_t beforeReadEpoch) {
@@ -463,36 +463,36 @@ void xyo_ir001_list_read_eval(
                         std::optional<uint64_t>{beforeReadEpoch}, sequence);
 }
 
-uint64_t xyo_list_item(JitCtx* c, Variable* v, uint64_t idx) {
+XYO_JIT_HELPER_ABI uint64_t xyo_list_item(JitCtx* c, Variable* v, uint64_t idx) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) return toB(rt::listGet(l, toV(idx)));
     return toB(Value::emptyStr());
 }
-uint64_t xyo_list_itemnum(JitCtx* c, Variable* v, uint64_t item) {
+XYO_JIT_HELPER_ABI uint64_t xyo_list_itemnum(JitCtx* c, Variable* v, uint64_t item) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v))
         return toB(V(rt::listIndexOf(l, toV(item))));
     return toB(V(0.0));
 }
-uint64_t xyo_list_length(JitCtx* c, Variable* v) {
+XYO_JIT_HELPER_ABI uint64_t xyo_list_length(JitCtx* c, Variable* v) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) return toB(V(double(l->len)));
     return toB(V(0.0));
 }
-uint64_t xyo_list_contains(JitCtx* c, Variable* v, uint64_t item) {
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contains(JitCtx* c, Variable* v, uint64_t item) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v))
         return toB(V(rt::listContains(l, toV(item))));
     return toB(V(false));
 }
-uint64_t xyo_list_contents(JitCtx* c, Variable* v) {
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contents(JitCtx* c, Variable* v) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v))
         return toB(rt::listContents(
             l, c && c->runtime && c->runtime->turboWarpListContents));
     return toB(Value::emptyStr());
 }
-void xyo_var_monitor(JitCtx* c, const char* id, int32_t visible) {
+XYO_JIT_HELPER_ABI void xyo_var_monitor(JitCtx* c, const char* id, int32_t visible) {
     XYO_RT_PROF(kVar);
     setMonitorVisible(c, id, visible != 0);
 }
@@ -501,40 +501,40 @@ void xyo_var_monitor(JitCtx* c, const char* id, int32_t visible) {
 // compat 経由を避けるため pen ブロックは直接ヘルパ化（実体は
 // blocks/pen.cpp の共有コア — セマンティクスはプリミティブと同一）
 
-void xyo_pen_up(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_pen_up(JitCtx* c) {
     XYO_RT_PROF(kPen);
     penrt::up(c->target, c->runtime);
 }
-void xyo_pen_down(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_pen_down(JitCtx* c) {
     XYO_RT_PROF(kPen);
     penrt::down(c->target, c->runtime);
 }
-void xyo_pen_clear(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_pen_clear(JitCtx* c) {
     XYO_RT_PROF(kPen);
     penrt::clear(c->runtime);
 }
-void xyo_pen_stamp(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_pen_stamp(JitCtx* c) {
     XYO_RT_PROF(kPen);
     penrt::stamp(c->target, c->runtime);
 }
-void xyo_pen_setcolor(JitCtx* c, uint64_t color) {
+XYO_JIT_HELPER_ABI void xyo_pen_setcolor(JitCtx* c, uint64_t color) {
     XYO_RT_PROF(kPen);
     penrt::setColorToColor(c->target, toV(color));
 }
 /// penSetColorToColorCore の PenState 直接版。生成コードは penState 非
 /// null を確認済みなので target 解決を省ける。色確定は往復キャッシュ。
-void xyo_pen_setcolor_ps(void* ps, uint64_t color) {
+XYO_JIT_HELPER_ABI void xyo_pen_setcolor_ps(void* ps, uint64_t color) {
     XYO_RT_PROF(kPen);
     penrt::setColorToColorState(*static_cast<PenState*>(ps), toV(color));
 }
-void xyo_pen_changeparam(JitCtx* c, uint64_t param, uint64_t v) {
+XYO_JIT_HELPER_ABI void xyo_pen_changeparam(JitCtx* c, uint64_t param, uint64_t v) {
     XYO_RT_PROF(kPen);
     SStr* s = cast::toString(toV(param));
     penrt::colorParam(c->target,
                       s ? s->view() : std::u16string_view{},
                       toV(v), true);
 }
-void xyo_pen_setparam(JitCtx* c, uint64_t param, uint64_t v) {
+XYO_JIT_HELPER_ABI void xyo_pen_setparam(JitCtx* c, uint64_t param, uint64_t v) {
     XYO_RT_PROF(kPen);
     SStr* s = cast::toString(toV(param));
     penrt::colorParam(c->target,
@@ -545,63 +545,63 @@ void xyo_pen_setparam(JitCtx* c, uint64_t param, uint64_t v) {
 /// ホイストが効いているかを検証する）。
 int64_t xyo_pen_size_calls = 0;
 
-void xyo_pen_setsize(JitCtx* c, uint64_t v) {
+XYO_JIT_HELPER_ABI void xyo_pen_setsize(JitCtx* c, uint64_t v) {
     ++xyo_pen_size_calls;
     XYO_RT_PROF(kPen);
     penrt::size(c->target, c->runtime, toV(v), false);
 }
-void xyo_pen_changesize(JitCtx* c, uint64_t v) {
+XYO_JIT_HELPER_ABI void xyo_pen_changesize(JitCtx* c, uint64_t v) {
     XYO_RT_PROF(kPen);
     penrt::size(c->target, c->runtime, toV(v), true);
 }
 /// 生成コードの inline パラメータ更新後の updatePenColor 相当
 /// （penState 非 null 前提 — 生成コード側で確認済み）
-void xyo_pen_recolor(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_pen_recolor(JitCtx* c) {
     XYO_RT_PROF(kPen);
     penrt::recolor(c->target);
 }
 /// penState==null 経路（遅延生成込みのフォールバック）
-void xyo_pen_paramnum(JitCtx* c, int32_t kind, int32_t change, double v) {
+XYO_JIT_HELPER_ABI void xyo_pen_paramnum(JitCtx* c, int32_t kind, int32_t change, double v) {
     XYO_RT_PROF(kPen);
     penrt::colorParamNum(c->target, kind, v, change != 0);
 }
 
 // ============================================================= motion ====
 
-void xyo_mot_movesteps(JitCtx* c, uint64_t steps) {
+XYO_JIT_HELPER_ABI void xyo_mot_movesteps(JitCtx* c, uint64_t steps) {
     XYO_RT_PROF(kPen);
     moveSteps(cast::toNumber(toV(steps)), c->target);
 }
-void xyo_mot_gotoxy(JitCtx* c, uint64_t x, uint64_t y) {
+XYO_JIT_HELPER_ABI void xyo_mot_gotoxy(JitCtx* c, uint64_t x, uint64_t y) {
     XYO_RT_PROF(kPen);
     c->target->setXY(cast::toNumber(toV(x)), cast::toNumber(toV(y)));
 }
 // JIT has already evaluated inputs and performed Scratch toNumber conversion.
 // Do not re-cast coordinates here: arithmetic with existing +/-Inf or NaN
 // positions may itself produce NaN, which Target::setXY must see unchanged.
-void xyo_mot_setxy_num(JitCtx* c, double x, double y) {
+XYO_JIT_HELPER_ABI void xyo_mot_setxy_num(JitCtx* c, double x, double y) {
     XYO_RT_PROF(kBlocks);
     c->target->setXY(x, y);
 }
-void xyo_mot_goto(JitCtx* c, uint64_t to) {
+XYO_JIT_HELPER_ABI void xyo_mot_goto(JitCtx* c, uint64_t to) {
     XYO_RT_PROF(kPen);
     double tx, ty;
     if (getTargetXY(toV(to), *c->runtime, tx, ty))
         c->target->setXY(tx, ty);
 }
-void xyo_mot_turnright(JitCtx* c, uint64_t deg) {
+XYO_JIT_HELPER_ABI void xyo_mot_turnright(JitCtx* c, uint64_t deg) {
     XYO_RT_PROF(kPen);
     c->target->setDirection(c->target->direction + cast::toNumber(toV(deg)));
 }
-void xyo_mot_turnleft(JitCtx* c, uint64_t deg) {
+XYO_JIT_HELPER_ABI void xyo_mot_turnleft(JitCtx* c, uint64_t deg) {
     XYO_RT_PROF(kPen);
     c->target->setDirection(c->target->direction - cast::toNumber(toV(deg)));
 }
-void xyo_mot_pointdir(JitCtx* c, uint64_t dir) {
+XYO_JIT_HELPER_ABI void xyo_mot_pointdir(JitCtx* c, uint64_t dir) {
     XYO_RT_PROF(kPen);
     c->target->setDirection(cast::toNumber(toV(dir)));
 }
-void xyo_mot_pointtowards(JitCtx* c, uint64_t towards) {
+XYO_JIT_HELPER_ABI void xyo_mot_pointtowards(JitCtx* c, uint64_t towards) {
     XYO_RT_PROF(kPen);
     Value tw = toV(towards);
     Target* t = c->target;
@@ -657,12 +657,12 @@ static void glideImpl(JitCtx* c, double secs, double endX, double endY) {
         }
     }
 }
-void xyo_mot_glidexy(JitCtx* c, uint64_t secs, uint64_t x, uint64_t y) {
+XYO_JIT_HELPER_ABI void xyo_mot_glidexy(JitCtx* c, uint64_t secs, uint64_t x, uint64_t y) {
     XYO_RT_PROF(kBlocks);
     glideImpl(c, cast::toNumber(toV(secs)), cast::toNumber(toV(x)),
               cast::toNumber(toV(y)));
 }
-void xyo_mot_glideto(JitCtx* c, uint64_t secs, uint64_t to) {
+XYO_JIT_HELPER_ABI void xyo_mot_glideto(JitCtx* c, uint64_t secs, uint64_t to) {
     XYO_RT_PROF(kBlocks);
     double tx, ty;
     if (getTargetXY(toV(to), *c->runtime, tx, ty))
@@ -670,7 +670,7 @@ void xyo_mot_glideto(JitCtx* c, uint64_t secs, uint64_t to) {
 }
 // Fiber-less glide: begin records the start/destination, step moves and
 // reports 0 = done, 1 = yield, 2 = warp busy.
-void xyo_mot_glidebegin_xy(JitCtx* c, uint64_t secs, uint64_t x, uint64_t y) {
+XYO_JIT_HELPER_ABI void xyo_mot_glidebegin_xy(JitCtx* c, uint64_t secs, uint64_t x, uint64_t y) {
     const double s = cast::toNumber(toV(secs));
     const double ex = cast::toNumber(toV(x));
     const double ey = cast::toNumber(toV(y));
@@ -696,14 +696,14 @@ void xyo_mot_glidebegin_xy(JitCtx* c, uint64_t secs, uint64_t x, uint64_t y) {
     c->glideActive = 1;
 }
 
-void xyo_mot_glidebegin_to(JitCtx* c, uint64_t secs, uint64_t to) {
+XYO_JIT_HELPER_ABI void xyo_mot_glidebegin_to(JitCtx* c, uint64_t secs, uint64_t to) {
     double tx, ty;
     if (getTargetXY(toV(to), *c->runtime, tx, ty))
         xyo_mot_glidebegin_xy(c, secs,
                               toB(V(tx)), toB(V(ty)));
 }
 
-int32_t xyo_mot_glidestep(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_mot_glidestep(JitCtx* c) {
     if (!c->glideActive) return 0;
     Target* t = c->target;
     if (c->glideFirst) {
@@ -729,87 +729,87 @@ int32_t xyo_mot_glidestep(JitCtx* c) {
     return 2;
 }
 
-void xyo_mot_edgebounce(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_mot_edgebounce(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     bounceOffEdge(c->target, c->runtime);
 }
-void xyo_mot_setrotstyle(JitCtx* c, uint64_t style) {
+XYO_JIT_HELPER_ABI void xyo_mot_setrotstyle(JitCtx* c, uint64_t style) {
     XYO_RT_PROF(kBlocks);
     c->target->setRotationStyle(SStr::toUtf8(u16(toV(style))));
 }
-void xyo_mot_changex(JitCtx* c, uint64_t dx) {
+XYO_JIT_HELPER_ABI void xyo_mot_changex(JitCtx* c, uint64_t dx) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     t->setXY(t->x + cast::toNumber(toV(dx)), t->y);
 }
-void xyo_mot_setx(JitCtx* c, uint64_t x) {
+XYO_JIT_HELPER_ABI void xyo_mot_setx(JitCtx* c, uint64_t x) {
     XYO_RT_PROF(kBlocks);
     c->target->setXY(cast::toNumber(toV(x)), c->target->y);
 }
-void xyo_mot_changey(JitCtx* c, uint64_t dy) {
+XYO_JIT_HELPER_ABI void xyo_mot_changey(JitCtx* c, uint64_t dy) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     t->setXY(t->x, t->y + cast::toNumber(toV(dy)));
 }
-void xyo_mot_sety(JitCtx* c, uint64_t y) {
+XYO_JIT_HELPER_ABI void xyo_mot_sety(JitCtx* c, uint64_t y) {
     XYO_RT_PROF(kBlocks);
     c->target->setXY(c->target->x, cast::toNumber(toV(y)));
 }
-uint64_t xyo_mot_getx(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_mot_getx(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(rt::limitPrecision(c->target->x)));
 }
-uint64_t xyo_mot_gety(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_mot_gety(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(rt::limitPrecision(c->target->y)));
 }
-uint64_t xyo_mot_getdir(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_mot_getdir(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(c->target->direction));
 }
 
 // ============================================================== looks ====
 
-void xyo_looks_say(JitCtx* c, uint64_t msg) {
+XYO_JIT_HELPER_ABI void xyo_looks_say(JitCtx* c, uint64_t msg) {
     XYO_RT_PROF(kBlocks);
     updateBubble(c->target, "say", toV(msg));
 }
-void xyo_looks_think(JitCtx* c, uint64_t msg) {
+XYO_JIT_HELPER_ABI void xyo_looks_think(JitCtx* c, uint64_t msg) {
     XYO_RT_PROF(kBlocks);
     updateBubble(c->target, "think", toV(msg));
 }
-void xyo_looks_saybegin(JitCtx* c, uint64_t msg, uint64_t secs) {
+XYO_JIT_HELPER_ABI void xyo_looks_saybegin(JitCtx* c, uint64_t msg, uint64_t secs) {
     XYO_RT_PROF(kBlocks);
     bubbleForSecsBegin(c, "say", toV(msg), cast::toNumber(toV(secs)));
 }
-void xyo_looks_thinkbegin(JitCtx* c, uint64_t msg, uint64_t secs) {
+XYO_JIT_HELPER_ABI void xyo_looks_thinkbegin(JitCtx* c, uint64_t msg, uint64_t secs) {
     XYO_RT_PROF(kBlocks);
     bubbleForSecsBegin(c, "think", toV(msg), cast::toNumber(toV(secs)));
 }
-void xyo_looks_saysecs(JitCtx* c, uint64_t msg, uint64_t secs) {
+XYO_JIT_HELPER_ABI void xyo_looks_saysecs(JitCtx* c, uint64_t msg, uint64_t secs) {
     XYO_RT_PROF(kBlocks);
     bubbleForSecs(c, "say", toV(msg), cast::toNumber(toV(secs)));
 }
-void xyo_looks_thinksecs(JitCtx* c, uint64_t msg, uint64_t secs) {
+XYO_JIT_HELPER_ABI void xyo_looks_thinksecs(JitCtx* c, uint64_t msg, uint64_t secs) {
     XYO_RT_PROF(kBlocks);
     bubbleForSecs(c, "think", toV(msg), cast::toNumber(toV(secs)));
 }
-void xyo_looks_show(JitCtx* c) { c->target->setVisible(true); }
-void xyo_looks_hide(JitCtx* c) { c->target->setVisible(false); }
-void xyo_looks_switchcostume(JitCtx* c, uint64_t costume) {
+XYO_JIT_HELPER_ABI void xyo_looks_show(JitCtx* c) { c->target->setVisible(true); }
+XYO_JIT_HELPER_ABI void xyo_looks_hide(JitCtx* c) { c->target->setVisible(false); }
+XYO_JIT_HELPER_ABI void xyo_looks_switchcostume(JitCtx* c, uint64_t costume) {
     XYO_RT_PROF(kBlocks);
     setCostumeArg(c->target, toV(costume), false);
 }
-void xyo_looks_nextcostume(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_looks_nextcostume(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     setCostumeArg(c->target, V(c->target->currentCostume + 1.0), true);
 }
-void xyo_looks_switchbackdrop(JitCtx* c, uint64_t backdrop) {
+XYO_JIT_HELPER_ABI void xyo_looks_switchbackdrop(JitCtx* c, uint64_t backdrop) {
     XYO_RT_PROF(kBlocks);
     if (Target* stage = c->runtime->getTargetForStage())
         setBackdropArg(*c->runtime, stage, toV(backdrop), false);
 }
-void xyo_looks_nextbackdrop(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_looks_nextbackdrop(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     if (Target* stage = c->runtime->getTargetForStage())
         setBackdropArg(*c->runtime, stage,
@@ -817,7 +817,7 @@ void xyo_looks_nextbackdrop(JitCtx* c) {
 }
 // Fiber-less "switch backdrop and wait": the started threads are kept on
 // the heap and polled with the same rules as waitThreads().
-void xyo_looks_backdropbegin(JitCtx* c, uint64_t backdrop) {
+XYO_JIT_HELPER_ABI void xyo_looks_backdropbegin(JitCtx* c, uint64_t backdrop) {
     XYO_RT_PROF(kBlocks);
     Target* stage = c->runtime->getTargetForStage();
     if (!stage) return;
@@ -829,7 +829,7 @@ void xyo_looks_backdropbegin(JitCtx* c, uint64_t backdrop) {
     c->joinRefs = list;
 }
 
-int32_t xyo_looks_backdropstep(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_looks_backdropstep(JitCtx* c) {
     if (!c->coroJoinRefs) return 0;
     Runtime* rt = c->runtime;
     bool waiting = false, allWaiting = true;
@@ -851,7 +851,7 @@ int32_t xyo_looks_backdropstep(JitCtx* c) {
     return 1;
 }
 
-void xyo_looks_switchbackdropwait(JitCtx* c, uint64_t backdrop) {
+XYO_JIT_HELPER_ABI void xyo_looks_switchbackdropwait(JitCtx* c, uint64_t backdrop) {
     XYO_RT_PROF(kBlocks);
     Target* stage = c->runtime->getTargetForStage();
     if (!stage) return;
@@ -859,7 +859,7 @@ void xyo_looks_switchbackdropwait(JitCtx* c, uint64_t backdrop) {
         setBackdropArg(*c->runtime, stage, toV(backdrop), false);
     waitThreads(c, started);
 }
-void xyo_looks_changeeffect(JitCtx* c, uint64_t change, uint64_t effect) {
+XYO_JIT_HELPER_ABI void xyo_looks_changeeffect(JitCtx* c, uint64_t change, uint64_t effect) {
     XYO_RT_PROF(kBlocks);
     Value ev = toV(effect);
     Target* t = c->target;
@@ -878,7 +878,7 @@ void xyo_looks_changeeffect(JitCtx* c, uint64_t change, uint64_t effect) {
     double nv = cast::toNumber(toV(change)) + t->effects[e8];
     t->setEffect(e8, clampEffect(e, nv));
 }
-void xyo_looks_seteffect(JitCtx* c, uint64_t value, uint64_t effect) {
+XYO_JIT_HELPER_ABI void xyo_looks_seteffect(JitCtx* c, uint64_t value, uint64_t effect) {
     XYO_RT_PROF(kBlocks);
     Value ev = toV(effect);
     char buf[32];
@@ -893,23 +893,23 @@ void xyo_looks_seteffect(JitCtx* c, uint64_t value, uint64_t effect) {
     c->target->setEffect(SStr::toUtf8(e),
                        clampEffect(e, cast::toNumber(toV(value))));
 }
-void xyo_looks_cleareffects(JitCtx* c) { c->target->clearEffects(); }
-void xyo_looks_changesize(JitCtx* c, uint64_t change) {
+XYO_JIT_HELPER_ABI void xyo_looks_cleareffects(JitCtx* c) { c->target->clearEffects(); }
+XYO_JIT_HELPER_ABI void xyo_looks_changesize(JitCtx* c, uint64_t change) {
     XYO_RT_PROF(kBlocks);
     c->target->setSize(c->target->size + cast::toNumber(toV(change)));
 }
-void xyo_looks_setsize(JitCtx* c, uint64_t size) {
+XYO_JIT_HELPER_ABI void xyo_looks_setsize(JitCtx* c, uint64_t size) {
     XYO_RT_PROF(kBlocks);
     c->target->setSize(cast::toNumber(toV(size)));
 }
-void xyo_looks_frontback(JitCtx* c, uint64_t fb) {
+XYO_JIT_HELPER_ABI void xyo_looks_frontback(JitCtx* c, uint64_t fb) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (t->isStage) return;
     if (u16(toV(fb)) == u"front") t->goToFront();
     else t->goToBack();
 }
-void xyo_looks_fwdbacklayers(JitCtx* c, uint64_t n, uint64_t fb) {
+XYO_JIT_HELPER_ABI void xyo_looks_fwdbacklayers(JitCtx* c, uint64_t n, uint64_t fb) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (t->isStage) return;
@@ -918,11 +918,11 @@ void xyo_looks_fwdbacklayers(JitCtx* c, uint64_t n, uint64_t fb) {
     else
         t->goBackwardLayers(cast::toNumber(toV(n)));
 }
-uint64_t xyo_looks_size(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_looks_size(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(jsnum::jsRound(c->target->size)));
 }
-uint64_t xyo_looks_costumenumname(JitCtx* c, uint64_t numname) {
+XYO_JIT_HELPER_ABI uint64_t xyo_looks_costumenumname(JitCtx* c, uint64_t numname) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (u16(toV(numname)) == u"number")
@@ -931,7 +931,7 @@ uint64_t xyo_looks_costumenumname(JitCtx* c, uint64_t numname) {
     if (cs && cs->nameBits) return cs->nameBits;
     return cs ? toB(VS(cs->name)) : toB(Value::emptyStr());
 }
-uint64_t xyo_looks_backdropnumname(JitCtx* c, uint64_t numname) {
+XYO_JIT_HELPER_ABI uint64_t xyo_looks_backdropnumname(JitCtx* c, uint64_t numname) {
     XYO_RT_PROF(kBlocks);
     Target* stage = c->runtime->getTargetForStage();
     if (!stage) return toB(V(0.0));
@@ -944,7 +944,7 @@ uint64_t xyo_looks_backdropnumname(JitCtx* c, uint64_t numname) {
 
 // ============================================================ sensing ====
 
-uint64_t xyo_sns_touchingobj(JitCtx* c, uint64_t menu) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_touchingobj(JitCtx* c, uint64_t menu) {
     XYO_RT_PROF(kBlocks);
     Value mv = toV(menu);
     if (mv.isString()) {
@@ -953,13 +953,13 @@ uint64_t xyo_sns_touchingobj(JitCtx* c, uint64_t menu) {
     }
     return toB(V(c->target->isTouchingObject(u16(mv))));
 }
-uint64_t xyo_sns_touchingcolor(JitCtx* c, uint64_t color) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_touchingcolor(JitCtx* c, uint64_t color) {
     XYO_RT_PROF(kBlocks);
     Rgb rgb = cast::toRgbColorList(toV(color));
     uint32_t p = (uint32_t(rgb.r) << 16) | (uint32_t(rgb.g) << 8) | rgb.b;
     return toB(V(c->target->isTouchingColor(p)));
 }
-uint64_t xyo_sns_coloristouching(JitCtx* c, uint64_t color2, uint64_t color) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_coloristouching(JitCtx* c, uint64_t color2, uint64_t color) {
     XYO_RT_PROF(kBlocks);
     Rgb t = cast::toRgbColorList(toV(color2));
     Rgb m = cast::toRgbColorList(toV(color));
@@ -967,7 +967,7 @@ uint64_t xyo_sns_coloristouching(JitCtx* c, uint64_t color2, uint64_t color) {
     uint32_t mp = (uint32_t(m.r) << 16) | (uint32_t(m.g) << 8) | m.b;
     return toB(V(c->target->colorIsTouchingColor(tp, mp)));
 }
-uint64_t xyo_sns_distanceto(JitCtx* c, uint64_t menu) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_distanceto(JitCtx* c, uint64_t menu) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (t->isStage) return toB(V(10000.0));
@@ -985,27 +985,27 @@ uint64_t xyo_sns_distanceto(JitCtx* c, uint64_t menu) {
     double dx = t->x - tx, dy = t->y - ty;
     return toB(V(std::sqrt(dx * dx + dy * dy)));
 }
-uint64_t xyo_sns_mousex(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_mousex(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(c->runtime->ioDevices.mouse.getScratchX()));
 }
-uint64_t xyo_sns_mousey(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_mousey(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(c->runtime->ioDevices.mouse.getScratchY()));
 }
-uint64_t xyo_sns_mousedown(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_mousedown(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(c->runtime->ioDevices.mouse.getIsDown()));
 }
-uint64_t xyo_sns_keypressed(JitCtx* c, uint64_t key) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_keypressed(JitCtx* c, uint64_t key) {
     XYO_RT_PROF(kBlocks);
     return toB(V(c->runtime->ioDevices.keyboard.getKeyIsDown(toV(key))));
 }
-void xyo_sns_setdragmode(JitCtx* c, uint64_t mode) {
+XYO_JIT_HELPER_ABI void xyo_sns_setdragmode(JitCtx* c, uint64_t mode) {
     XYO_RT_PROF(kBlocks);
     c->target->setDraggable(u16(toV(mode)) == u"draggable");
 }
-void xyo_sns_resettimer(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_sns_resettimer(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     c->runtime->ioDevices.clock.resetProjectTimer();
 }
@@ -1016,7 +1016,7 @@ static bool rtLocaltimePortable(const std::time_t* t, std::tm* out) {
     return localtime_r(t, out) != nullptr;
 #endif
 }
-uint64_t xyo_sns_current(JitCtx* c, uint64_t menu) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_current(JitCtx* c, uint64_t menu) {
     XYO_RT_PROF(kBlocks);
     std::u16string option = u16lower(toV(menu));
     std::time_t now = rt::wallTimeForCurrent(c->runtime->clockOverrideEnabled);
@@ -1031,7 +1031,7 @@ uint64_t xyo_sns_current(JitCtx* c, uint64_t menu) {
     if (option == u"second") return toB(V(double(tm.tm_sec)));
     return toB(V(0.0));
 }
-uint64_t xyo_sns_dayssince2000(JitCtx*) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_dayssince2000(JitCtx*) {
     XYO_RT_PROF(kBlocks);
     return toB(V(rt::daysSince2000()));
 }
@@ -1039,16 +1039,16 @@ uint64_t xyo_sns_dayssince2000(JitCtx*) {
 // caller retain the numeric SSA fact instead of re-testing a boxed Value.
 // Scratch's millisecond precision and epoch conversion stay in the same
 // rt::daysSince2000 function used by the interpreter.
-double xyo_sns_dayssince2000_f64(JitCtx*) {
+XYO_JIT_HELPER_ABI double xyo_sns_dayssince2000_f64(JitCtx*) {
     XYO_RT_PROF(kBlocks);
     return rt::daysSince2000();
 }
 // Shared numeric CFG ABI has no JitCtx; clock evaluation itself is
 // context-independent and uses the same interpreter millisecond clock.
-double xyo_numeric_days2000() {
+XYO_JIT_HELPER_ABI double xyo_numeric_days2000() {
     return rt::daysSince2000();
 }
-uint64_t xyo_sns_loudness(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_loudness(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     Runtime* rt = c->runtime;
     if (!rt->audioEngine) return toB(V(-1.0));
@@ -1059,12 +1059,11 @@ uint64_t xyo_sns_loudness(JitCtx* c) {
     rt->cachedLoudness = rt->audioEngine->getLoudness();
     return toB(V(rt->cachedLoudness));
 }
-uint64_t xyo_sns_loud(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_loud(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
-    uint64_t r = xyo_sns_loudness(c);
-    return toB(V(cast::toNumber(toV(r)) > 10));
+    XYO_JIT_HELPER_ABI uint64_t r = xyo_sns_loudness(c);    return toB(V(cast::toNumber(toV(r)) > 10));
 }
-uint64_t xyo_sns_answer(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_answer(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(VS(c->runtime->answer));
 }
@@ -1094,15 +1093,15 @@ static void askBegin(JitCtx* c, uint64_t question) {
     c->runtime->transitionThread(*c->thread, STATUS_PROMISE_WAIT);
 }
 
-void xyo_sns_askbegin(JitCtx* c, uint64_t question) {
+XYO_JIT_HELPER_ABI void xyo_sns_askbegin(JitCtx* c, uint64_t question) {
     askBegin(c, question);
 }
 
-void xyo_sns_askwait(JitCtx* c, uint64_t question) {
+XYO_JIT_HELPER_ABI void xyo_sns_askwait(JitCtx* c, uint64_t question) {
     askBegin(c, question);
     xyo_yield(c);
 }
-uint64_t xyo_sns_of(JitCtx* c, uint64_t obj, uint64_t prop) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_of(JitCtx* c, uint64_t obj, uint64_t prop) {
     XYO_RT_PROF(kBlocks);
     Runtime* rt = c->runtime;
     Value objArg = toV(obj);
@@ -1140,25 +1139,25 @@ uint64_t xyo_sns_of(JitCtx* c, uint64_t obj, uint64_t prop) {
     if (var) return toB(var->value);
     return toB(V(0.0));
 }
-uint64_t xyo_sns_username(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_username(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(VS(c->runtime->ioDevices.userData.getUsername()));
 }
-uint64_t xyo_sns_online(JitCtx*) {
+XYO_JIT_HELPER_ABI uint64_t xyo_sns_online(JitCtx*) {
     XYO_RT_PROF(kBlocks);
     return toB(V(true));
 }
 
 // ============================================================ control ====
 
-uint64_t xyo_ctl_getcounter(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_ctl_getcounter(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(c->runtime->controlCounter));
 }
-void xyo_ctl_incrcounter(JitCtx* c) { c->runtime->controlCounter++; }
-void xyo_ctl_clearcounter(JitCtx* c) { c->runtime->controlCounter = 0; }
+XYO_JIT_HELPER_ABI void xyo_ctl_incrcounter(JitCtx* c) { c->runtime->controlCounter++; }
+XYO_JIT_HELPER_ABI void xyo_ctl_clearcounter(JitCtx* c) { c->runtime->controlCounter = 0; }
 
-void xyo_ctl_createclone(JitCtx* c, uint64_t opt) {
+XYO_JIT_HELPER_ABI void xyo_ctl_createclone(JitCtx* c, uint64_t opt) {
     XYO_RT_PROF(kBlocks);
     std::u16string o = u16(toV(opt));
     Target* cloneTarget;
@@ -1173,7 +1172,7 @@ void xyo_ctl_createclone(JitCtx* c, uint64_t opt) {
 // Fiber-less "delete this clone": returns 1 when the thread ended, 0 when
 // the target is the original sprite (the script continues, matching the
 // legacy helper's early return).
-int32_t xyo_ctl_deleteclone_begin(JitCtx* c) {
+XYO_JIT_HELPER_ABI int32_t xyo_ctl_deleteclone_begin(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (t->isOriginal) return 0;
@@ -1184,7 +1183,7 @@ int32_t xyo_ctl_deleteclone_begin(JitCtx* c) {
     return 1;
 }
 
-void xyo_ctl_deleteclone(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_ctl_deleteclone(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (t->isOriginal) return;
@@ -1198,7 +1197,7 @@ void xyo_ctl_deleteclone(JitCtx* c) {
 
 // ============================================================== sound ====
 
-void xyo_snd_play(JitCtx* c, uint64_t menu) {
+XYO_JIT_HELPER_ABI void xyo_snd_play(JitCtx* c, uint64_t menu) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (!t->sprite || !t->sprite->soundBank) return;
@@ -1206,7 +1205,7 @@ void xyo_snd_play(JitCtx* c, uint64_t menu) {
     if (idx >= 0)
         startSoundPlayback(t, t->sprite->sounds[idx].soundId, nullptr);
 }
-int32_t xyo_snd_playbegin(JitCtx* c, uint64_t menu) {
+XYO_JIT_HELPER_ABI int32_t xyo_snd_playbegin(JitCtx* c, uint64_t menu) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (!t->sprite || !t->sprite->soundBank) return 0;
@@ -1223,7 +1222,7 @@ static bool sndTrace() {
     static const bool on = std::getenv("XYO_SND_TRACE") != nullptr;
     return on;
 }
-void xyo_snd_playwait(JitCtx* c, uint64_t menu) {
+XYO_JIT_HELPER_ABI void xyo_snd_playwait(JitCtx* c, uint64_t menu) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (!t->sprite || !t->sprite->soundBank) return;
@@ -1240,7 +1239,7 @@ void xyo_snd_playwait(JitCtx* c, uint64_t menu) {
                          (void*)c->thread, c->thread ? c->thread->status : -1, sndTraceMs());
     }
 }
-void xyo_snd_stopall(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_snd_stopall(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     for (Target* t : c->runtime->targets) {
         if (t->sprite && t->sprite->soundBank)
@@ -1305,28 +1304,28 @@ static int32_t sndVolumeBegin(JitCtx* c, uint64_t vol, bool change) {
     return 0;
 }
 
-int32_t xyo_snd_seteffect_begin(JitCtx* c, uint64_t value, uint64_t effect) {
+XYO_JIT_HELPER_ABI int32_t xyo_snd_seteffect_begin(JitCtx* c, uint64_t value, uint64_t effect) {
     return sndEffectBegin(c, value, effect, false);
 }
-int32_t xyo_snd_changeeffect_begin(JitCtx* c, uint64_t value, uint64_t effect) {
+XYO_JIT_HELPER_ABI int32_t xyo_snd_changeeffect_begin(JitCtx* c, uint64_t value, uint64_t effect) {
     return sndEffectBegin(c, value, effect, true);
 }
-int32_t xyo_snd_setvolume_begin(JitCtx* c, uint64_t vol) {
+XYO_JIT_HELPER_ABI int32_t xyo_snd_setvolume_begin(JitCtx* c, uint64_t vol) {
     return sndVolumeBegin(c, vol, false);
 }
-int32_t xyo_snd_changevolume_begin(JitCtx* c, uint64_t vol) {
+XYO_JIT_HELPER_ABI int32_t xyo_snd_changevolume_begin(JitCtx* c, uint64_t vol) {
     return sndVolumeBegin(c, vol, true);
 }
 
-void xyo_snd_seteffect(JitCtx* c, uint64_t value, uint64_t effect) {
+XYO_JIT_HELPER_ABI void xyo_snd_seteffect(JitCtx* c, uint64_t value, uint64_t effect) {
     XYO_RT_PROF(kBlocks);
     sndEffectImpl(c, value, effect, false);
 }
-void xyo_snd_changeeffect(JitCtx* c, uint64_t value, uint64_t effect) {
+XYO_JIT_HELPER_ABI void xyo_snd_changeeffect(JitCtx* c, uint64_t value, uint64_t effect) {
     XYO_RT_PROF(kBlocks);
     sndEffectImpl(c, value, effect, true);
 }
-void xyo_snd_cleareffects(JitCtx* c) {
+XYO_JIT_HELPER_ABI void xyo_snd_cleareffects(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     t->soundEffects["pitch"] = 0;
@@ -1342,75 +1341,75 @@ static void sndVolumeImpl(JitCtx* c, uint64_t vol, bool change) {
     if (rt->miscLimits) promiseNextTick(c);
     else rt->redrawRequested = true;
 }
-void xyo_snd_setvolume(JitCtx* c, uint64_t vol) {
+XYO_JIT_HELPER_ABI void xyo_snd_setvolume(JitCtx* c, uint64_t vol) {
     XYO_RT_PROF(kBlocks);
     sndVolumeImpl(c, vol, false);
 }
-void xyo_snd_changevolume(JitCtx* c, uint64_t vol) {
+XYO_JIT_HELPER_ABI void xyo_snd_changevolume(JitCtx* c, uint64_t vol) {
     XYO_RT_PROF(kBlocks);
     sndVolumeImpl(c, vol, true);
 }
-uint64_t xyo_snd_getvolume(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_snd_getvolume(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(c->target->volume));
 }
 
 // ============================================================== music ====
 
-int32_t xyo_music_playnote_begin(JitCtx* c, uint64_t note, uint64_t beats) {
+XYO_JIT_HELPER_ABI int32_t xyo_music_playnote_begin(JitCtx* c, uint64_t note, uint64_t beats) {
     XYO_RT_PROF(kBlocks);
     return musicPlayNoteBegin(*c->runtime, *c->target, c->thread,
                               cast::toNumber(toV(note)),
                               cast::toNumber(toV(beats))) ? 1 : 0;
 }
-int32_t xyo_music_playdrum_begin(JitCtx* c, uint64_t drum, uint64_t beats) {
+XYO_JIT_HELPER_ABI int32_t xyo_music_playdrum_begin(JitCtx* c, uint64_t drum, uint64_t beats) {
     XYO_RT_PROF(kBlocks);
     return musicPlayDrumBegin(*c->runtime, *c->target, c->thread,
                               cast::toNumber(toV(drum)),
                               cast::toNumber(toV(beats)), false) ? 1 : 0;
 }
-int32_t xyo_music_mididrum_begin(JitCtx* c, uint64_t drum, uint64_t beats) {
+XYO_JIT_HELPER_ABI int32_t xyo_music_mididrum_begin(JitCtx* c, uint64_t drum, uint64_t beats) {
     XYO_RT_PROF(kBlocks);
     return musicPlayDrumBegin(*c->runtime, *c->target, c->thread,
                               cast::toNumber(toV(drum)),
                               cast::toNumber(toV(beats)), true) ? 1 : 0;
 }
-int32_t xyo_music_rest_begin(JitCtx* c, uint64_t beats) {
+XYO_JIT_HELPER_ABI int32_t xyo_music_rest_begin(JitCtx* c, uint64_t beats) {
     XYO_RT_PROF(kBlocks);
     return musicRestBegin(*c->runtime, c->thread,
                           cast::toNumber(toV(beats))) ? 1 : 0;
 }
 
-void xyo_music_playnote(JitCtx* c, uint64_t note, uint64_t beats) {
+XYO_JIT_HELPER_ABI void xyo_music_playnote(JitCtx* c, uint64_t note, uint64_t beats) {
     if (xyo_music_playnote_begin(c, note, beats)) xyo_yield(c);
 }
-void xyo_music_playdrum(JitCtx* c, uint64_t drum, uint64_t beats) {
+XYO_JIT_HELPER_ABI void xyo_music_playdrum(JitCtx* c, uint64_t drum, uint64_t beats) {
     if (xyo_music_playdrum_begin(c, drum, beats)) xyo_yield(c);
 }
-void xyo_music_mididrum(JitCtx* c, uint64_t drum, uint64_t beats) {
+XYO_JIT_HELPER_ABI void xyo_music_mididrum(JitCtx* c, uint64_t drum, uint64_t beats) {
     if (xyo_music_mididrum_begin(c, drum, beats)) xyo_yield(c);
 }
-void xyo_music_rest(JitCtx* c, uint64_t beats) {
+XYO_JIT_HELPER_ABI void xyo_music_rest(JitCtx* c, uint64_t beats) {
     if (xyo_music_rest_begin(c, beats)) xyo_yield(c);
 }
 
-void xyo_music_setinstrument(JitCtx* c, uint64_t instrument) {
+XYO_JIT_HELPER_ABI void xyo_music_setinstrument(JitCtx* c, uint64_t instrument) {
     XYO_RT_PROF(kBlocks);
     musicSetInstrument(*c->target, cast::toNumber(toV(instrument)));
 }
-void xyo_music_midiinstrument(JitCtx* c, uint64_t instrument) {
+XYO_JIT_HELPER_ABI void xyo_music_midiinstrument(JitCtx* c, uint64_t instrument) {
     XYO_RT_PROF(kBlocks);
     musicMidiSetInstrument(*c->target, cast::toNumber(toV(instrument)));
 }
-void xyo_music_settempo(JitCtx* c, uint64_t tempo) {
+XYO_JIT_HELPER_ABI void xyo_music_settempo(JitCtx* c, uint64_t tempo) {
     XYO_RT_PROF(kBlocks);
     musicSetTempo(*c->runtime, cast::toNumber(toV(tempo)));
 }
-void xyo_music_changetempo(JitCtx* c, uint64_t tempo) {
+XYO_JIT_HELPER_ABI void xyo_music_changetempo(JitCtx* c, uint64_t tempo) {
     XYO_RT_PROF(kBlocks);
     musicChangeTempo(*c->runtime, cast::toNumber(toV(tempo)));
 }
-uint64_t xyo_music_gettempo(JitCtx* c) {
+XYO_JIT_HELPER_ABI uint64_t xyo_music_gettempo(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     return toB(V(musicGetTempo(*c->runtime)));
 }

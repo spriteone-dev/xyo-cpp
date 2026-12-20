@@ -545,7 +545,7 @@ Value opMathop(const ArgValues& a, BlockUtility&) {
 // ============================================================= control ====
 
 #ifdef __EMSCRIPTEN__
-extern "C" int32_t xyo_gpu_repeat(JitCtx*, const void*, double);
+extern "C" XYO_JIT_HELPER_ABI int32_t xyo_gpu_repeat(JitCtx*, const void*, double);
 #endif
 
 // SAIKYO 閉形式ループのインタプリタ経路 — カウンタ（テスト用）。

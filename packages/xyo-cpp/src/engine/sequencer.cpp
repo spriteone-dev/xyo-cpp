@@ -45,8 +45,7 @@
 #include "runtime.hpp"
 #include "warp_clock.hpp"
 
-extern "C" int32_t xyo_lt(uint64_t, uint64_t);
-
+extern "C" XYO_JIT_HELPER_ABI int32_t xyo_lt(uint64_t, uint64_t);
 namespace xyo {
 
 // Node-recycling threadMap erase (defined in runtime.cpp).

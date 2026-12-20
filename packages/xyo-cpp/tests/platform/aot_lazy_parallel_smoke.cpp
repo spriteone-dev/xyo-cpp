@@ -1,6 +1,7 @@
 // START-012: native AOT v3 must retain worker dispatch for scripts whose
 // BlockCached descriptors are materialized on the scheduler thread.
 #include <cmath>
+#include "win_setenv_compat.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <atomic>

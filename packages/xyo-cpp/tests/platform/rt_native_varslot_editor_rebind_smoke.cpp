@@ -6,6 +6,7 @@
 #undef NDEBUG
 #endif
 #include "../../src/engine/runtime.hpp"
+#include "win_setenv_compat.hpp"
 #include "../../src/engine/sequencer.hpp"
 #include "../../src/engine/thread.hpp"
 #include "../../src/engine/fiber.hpp"

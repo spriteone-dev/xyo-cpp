@@ -48,8 +48,7 @@ static bool wasmEffectTraceEnabled() {
 }
 // This helper contains no LLVM dependency and uses Scratch's exact math
 // implementation from the JIT runtime (also linked by backend_wasm).
-extern "C" double xyo_mathop(xyo::JitCtx*, int32_t, double);
-extern "C" double xyo_wasm_now() {
+extern "C" XYO_JIT_HELPER_ABI double xyo_mathop(xyo::JitCtx*, int32_t, double);extern "C" double xyo_wasm_now() {
     return xyo::rt::daysSince2000();
 }
 extern "C" double xyo_wasm_mod(double lhs, double rhs) {
@@ -58,18 +57,15 @@ extern "C" double xyo_wasm_mod(double lhs, double rhs) {
 extern "C" double xyo_wasm_mathop(int32_t op, double value) {
     return xyo_mathop(nullptr, op, value);
 }
-extern "C" int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);
-extern "C" int32_t xyo_wasm_letter_eq(uint64_t letter, uint64_t str,
+extern "C" XYO_JIT_HELPER_ABI int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);extern "C" int32_t xyo_wasm_letter_eq(uint64_t letter, uint64_t str,
                                       int32_t ch) {
     return xyo_letter_eq(letter, str, ch);
 }
-extern "C" xyo::SStr* const* xyo_ascii_cache();
-extern "C" uint32_t xyo_wasm_ascii_cache() {
+extern "C" XYO_JIT_HELPER_ABI xyo::SStr* const* xyo_ascii_cache();extern "C" uint32_t xyo_wasm_ascii_cache() {
     return static_cast<uint32_t>(
         reinterpret_cast<uintptr_t>(xyo_ascii_cache()));
 }
-extern "C" int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg);
-extern "C" int xyo_matpow(void*, double n, const xyo::Value* const* vars,
+extern "C" XYO_JIT_HELPER_ABI int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg);extern "C" int xyo_matpow(void*, double n, const xyo::Value* const* vars,
                           int64_t k, const int64_t* mat, int64_t dim,
                           int64_t stmtBound, double* out,
                           const int32_t* postSrc, const uint8_t* writ,
@@ -100,8 +96,7 @@ extern "C" int xyo_wasm_h(int id, int a, int b) {
             static_cast<uintptr_t>(static_cast<uint32_t>(a)));
         double value = 0;
         std::memcpy(&value, base, sizeof(value));
-        const double result = xyo_mathop(nullptr, b, value);
-        std::memcpy(base, &result, sizeof(result));
+        XYO_JIT_HELPER_ABI const double result = xyo_mathop(nullptr, b, value);        std::memcpy(base, &result, sizeof(result));
         return 0;
     }
     case 5: {

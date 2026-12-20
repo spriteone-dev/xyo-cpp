@@ -2,6 +2,7 @@
 // shader と同じ lane/writeback レイアウトを使い、straight-line numeric
 // program の最終ライタ規則と xyo_gpu_repeat 経由の変数書き戻しを検査する。
 #include <bit>
+#include "../platform/win_setenv_compat.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

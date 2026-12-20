@@ -4,6 +4,7 @@
 #undef NDEBUG
 #endif
 #include "../../src/engine/runtime.hpp"
+#include "win_setenv_compat.hpp"
 #include "../../src/ir/commit_once_effects.hpp"
 #include "../../src/core/gc.hpp"
 #include "../../src/core/sstr.hpp"

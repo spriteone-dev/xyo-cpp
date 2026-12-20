@@ -2,6 +2,7 @@
 // ユニットテスト。小さいモジュールを手で組み、生成コードを実行して
 // 結果とレジスタ保存を検証する。
 #include <cstdint>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

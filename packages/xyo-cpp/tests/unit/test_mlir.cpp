@@ -5,6 +5,7 @@
 //  3. 実 sb3 を interpreter と MLIR 経路で走らせ、最終状態が一致すること
 //  4. サブセット外のスクリプトが既存 codegen へフォールバックすること
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <string>

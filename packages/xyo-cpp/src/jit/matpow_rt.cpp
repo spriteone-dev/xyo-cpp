@@ -17,6 +17,7 @@
 // 行列累乗自体も xyo_i128 で行う（bound 証明済みなので f64 評価と同じ
 // 結果になるが、証明と同じ表現で評価する方が素直）。
 // 戻り値: 0 = 逐次フォールバック、1 = out[] に結果、2 = 0 反復（書き込み無し）。
+#include "jit_rt_abi.hpp"
 #include <cmath>
 #include "xyo_mir/int128_compat.hpp"
 #include <cstdint>
@@ -72,7 +73,7 @@ extern "C" {
 ///   out[i]  : 結果（ret==1 のときだけ有効）。数値結果は有限の整数 f64、
 ///     型保持が必要な初期文字列コピーは元の Value bits を倍精度領域の
 ///     object representation として入れる（呼出し側は bitcast で書き戻す）。
-int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
+XYO_JIT_HELPER_ABI int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
                int64_t k, const int64_t* mat, int64_t dim,
                int64_t stmtBound, double* out, const int32_t* postSrc,
                const uint8_t* writ, int32_t flags, int32_t condKind,

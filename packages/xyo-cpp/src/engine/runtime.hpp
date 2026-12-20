@@ -195,9 +195,12 @@ public:
     /// hosts populate this after validating and sealing their side modules.
     struct ExternalScript {
         ScriptFn entry = nullptr;
-        void (*coroResume)(void*) = nullptr;
-        bool (*coroDone)(void*) = nullptr;
-        void (*coroDestroy)(void*) = nullptr;
+        typedef void (*CoroResumeFn)(void*) XYO_JIT_HELPER_ABI;
+        typedef bool (*CoroDoneFn)(void*) XYO_JIT_HELPER_ABI;
+        typedef void (*CoroDestroyFn)(void*) XYO_JIT_HELPER_ABI;
+        CoroResumeFn coroResume = nullptr;
+        CoroDoneFn coroDone = nullptr;
+        CoroDestroyFn coroDestroy = nullptr;
     };
     std::unordered_map<std::string, ExternalScript> externalScripts;
 

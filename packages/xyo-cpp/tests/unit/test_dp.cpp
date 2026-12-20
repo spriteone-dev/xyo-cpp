@@ -5,6 +5,7 @@
 //   - MLIR（既定の Mega 経路）で fib（2 か所再帰）が正しく動く
 //     = 変換後もコンパイルでき、if の then で return した後続文が消えない
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdlib>
 #include <cstdio>
 #include <string>

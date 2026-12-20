@@ -8,7 +8,7 @@ namespace xyo::native {
 // ---------------- 並列 append ループ（parfor） ----------------
 
 
-extern "C" int puts(const char*);
+extern "C" XYO_JIT_HELPER_ABI int xyo_native_puts(const char*);
 
 void Lowerer::emitParForTry(mlir::Op& op) {
     auto pit = sh->parforIndex.find(&op);
@@ -86,7 +86,7 @@ void Lowerer::emitParForTry(mlir::Op& op) {
     // ---- ゲート: isWarp != 0 ----
     if (pfDbg) {
         emitCStrPtr(Reg::rdi, "pf: enter");
-        callSym((void*)&puts);
+        callSym((void*)&xyo_native_puts);
     }
     Emitter::Label failIsWarp = pfDbg ? e().newLabel() : failBB;
     Emitter::Label failRange = pfDbg ? e().newLabel() : failBB;
@@ -228,11 +228,11 @@ void Lowerer::emitParForTry(mlir::Op& op) {
         e().testRR(Reg::rax, Reg::rax);
         e().jcc(Cond::ne, callOk);
         emitCStrPtr(Reg::rdi, "pf: ret 0");
-        callSym((void*)&puts);
+        callSym((void*)&xyo_native_puts);
         e().jmp(failBB);
         e().bind(callOk);
         emitCStrPtr(Reg::rdi, "pf: ret 1");
-        callSym((void*)&puts);
+        callSym((void*)&xyo_native_puts);
     } else {
         e().testRR(Reg::rax, Reg::rax);
         e().jcc(Cond::e, failBB);
@@ -268,7 +268,7 @@ void Lowerer::emitParForTry(mlir::Op& op) {
         auto dbgPuts = [&](Emitter::Label lbl, const char* tag) {
             e().bind(lbl);
             emitCStrPtr(Reg::rdi, tag);
-            callSym((void*)&puts);
+            callSym((void*)&xyo_native_puts);
             e().jmp(failBB);
         };
         dbgPuts(failIsWarp, "pf-gate: isWarp=0");
