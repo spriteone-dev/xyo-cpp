@@ -67,6 +67,9 @@ xyo_fiber_switch:
 // 初回 resume 時の入口。r15 に Fiber* が初期化済み。
 // Win64 の第1引数は rcx。rsp%16==8（call 直後相当）で到着する。
 xyo_fiber_trampoline:
+    // The initial stack reserves only the return address. Keep the Win64
+    // callee's four home slots inside the allocated stack on first entry.
+    subq $32, %rsp
     movq %r15, %rcx
     movq %rsp, %rbp
     jmp xyo_fiber_main         // tail call; 戻らない

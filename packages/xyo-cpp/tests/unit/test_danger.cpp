@@ -14,6 +14,7 @@
 // danger 側は +inf なので同じ設定でも最後まで走る。
 // 観測は `stepThread`（= yield するまでの 1 パス）で行い、WORK_TIME で
 // 1 ティック内に何度も再開する `step()` のループは使わない。
+#include "scoped_env.hpp"
 #include <atomic>
 #include "../platform/win_setenv_compat.hpp"
 #include <chrono>
@@ -65,34 +66,6 @@ void check(bool ok, const char* name) {
         ++failures;
         std::printf("FAIL danger: %s\n", name);
     }
-}
-
-// Restore the caller's GPU setting instead of changing later GPU suites.
-struct GpuEnvGuard {
-    std::string previous;
-    bool existed;
-    GpuEnvGuard() : existed(std::getenv("XYO_GPU") != nullptr) {
-        if (existed) previous = std::getenv("XYO_GPU");
-        put("0");
-    }
-    static void put(const char* value) {
-#ifdef _WIN32
-        _putenv_s("XYO_GPU", value ? value : "");
-#else
-        if (value) setenv("XYO_GPU", value, 1);
-        else unsetenv("XYO_GPU");
-#endif
-    }
-    ~GpuEnvGuard() { put(existed ? previous.c_str() : nullptr); }
-};
-
-void putEnv(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value ? value : "");
-#else
-    if (value) setenv(name, value, 1);
-    else unsetenv(name);
-#endif
 }
 
 constexpr int kIterations = 20000;
@@ -704,42 +677,14 @@ void testSampledWarpClock() {
 }
 
 int test_danger_main() {
-    GpuEnvGuard gpuDisabled;
+    ScopedTestEnv gpuDisabled("XYO_GPU", "0");
     // この節は「warp ループが時間予算で yield する」ことと、その前後で
     // 昇格変数が実メモリへ spill/reload されることを検証する。線形漸化式
     // ループの行列累乗（MEXP-001）が有効だと `change v by 1` のループが
     // O(log n) のヘルパ呼出しへ置換され、poll 自体が消えて予算で譲らない
     // （意味論は同じだが、ここで見たい機構が動かない）。この節だけ無効化する。
-    struct MatPowOff {
-        bool had = false;
-        std::string prev;
-        MatPowOff() {
-            if (const char* v = std::getenv("XYO_MATPOW")) {
-                had = true;
-                prev = v;
-            }
-            putEnv("XYO_MATPOW", "0");
-        }
-        ~MatPowOff() {
-            putEnv("XYO_MATPOW", had ? prev.c_str() : nullptr);
-        }
-    } matPowOff;
-    // SAIKYO 閉形式（interpreter/JIT 両経路）も同じ置換を行うため同時に
-    // 無効化する — matpow と違い interpreter の ctlRepeat でも効く。
-    struct SaikyoOff {
-        bool had = false;
-        std::string prev;
-        SaikyoOff() {
-            if (const char* v = std::getenv("XYO_SAIKYO")) {
-                had = true;
-                prev = v;
-            }
-            putEnv("XYO_SAIKYO", "0");
-        }
-        ~SaikyoOff() {
-            putEnv("XYO_SAIKYO", had ? prev.c_str() : nullptr);
-        }
-    } saikyoOff;
+    ScopedTestEnv matPowOff("XYO_MATPOW", "0");
+    ScopedTestEnv saikyoOff("XYO_SAIKYO", "0");
     testSampledWarpClock();
     testTransientRepeatEdges();
     const JitMode modes[] = {JitMode::Off, JitMode::Eager};

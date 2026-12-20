@@ -1,6 +1,7 @@
 // xyo-cpp: GPU 並列 VM の AVX2 CPU executor テスト。
 // shader と同じ lane/writeback レイアウトを使い、straight-line numeric
 // program の最終ライタ規則と xyo_gpu_repeat 経由の変数書き戻しを検査する。
+#include "scoped_env.hpp"
 #include <bit>
 #include "../platform/win_setenv_compat.hpp"
 #include <cmath>
@@ -444,12 +445,8 @@ int testRuntimeWriteback() {
     CHECK(got == 1);
     CHECK(var->value.asNumberUnchecked() == 17.0);
 
-    const bool hadEnv = std::getenv("XYO_GPU_AVX") != nullptr;
-    const std::string oldEnv = hadEnv ? std::getenv("XYO_GPU_AVX") : "";
-    setenv("XYO_GPU_AVX", "0", 1);
+    ScopedTestEnv noAvx("XYO_GPU_AVX", "0");
     CHECK(!gpu::cpuSimdProgramSupported(p));
-    if (hadEnv) setenv("XYO_GPU_AVX", oldEnv.c_str(), 1);
-    else unsetenv("XYO_GPU_AVX");
     return g_fail;
 }
 

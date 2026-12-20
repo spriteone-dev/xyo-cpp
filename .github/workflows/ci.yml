@@ -39,18 +39,40 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install dependencies
+      - name: Install dependencies (Apple Silicon)
+        if: matrix.arch == 'arm64'
         run: brew install llvm ninja sdl2 pkgconf qt
 
+      # Homebrew no longer builds Intel bottles. Compiling LLVM and Qt from
+      # source exhausts the job timeout before the project even configures.
+      - name: Install prebuilt dependencies (Intel)
+        if: matrix.arch == 'x86_64'
+        id: intel
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: xyo
+          init-shell: none
+          create-args: -c conda-forge llvmdev=20 qt6-main=6.11 sdl2 ninja pkg-config
+
       - name: Configure
+        env:
+          INTEL_PREFIX: ${{ steps.intel.outputs.environment-path }}
         run: |
-          LLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config"
-          # Qt6 is keg-only on Homebrew; point CMake at its config package
-          # directly. Qt must stay dynamically linked for LGPL compliance.
+          if [[ -n "$INTEL_PREFIX" ]]; then
+            prefix="$INTEL_PREFIX"
+            llvm="$prefix"
+            qt="$prefix"
+            export PATH="$prefix/bin:$PATH"
+            export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
+          else
+            prefix="$(brew --prefix)"
+            llvm="$(brew --prefix llvm)"
+            qt="$(brew --prefix qt)"
+          fi
           cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_LLVM_MODE=llvm-config -DLLVM_CONFIG="$LLVM_CONFIG" \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix)" \
-            -DQt6_DIR="$(brew --prefix qt)/lib/cmake/Qt6" \
+            -DXYO_LLVM_MODE=llvm-config -DLLVM_CONFIG="$llvm/bin/llvm-config" \
+            -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_BUILD_RPATH="$prefix/lib" \
+            -DQt6_DIR="$qt/lib/cmake/Qt6" \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON \
             -DXYO_RSVG=OFF -DXYO_FULL_BUILD=ON \
@@ -59,11 +81,9 @@ jobs:
       - name: Build (limit parallelism on M1 runner)
         run: |
           cmake --build build-macos --parallel 2
-          # Qt は LGPL のため動的リンク必須。macOS の framework 名は
-          # Qt6Core ではなく QtCore.framework なので、Linux の libQt6Core と
-          # 同じ文字列を要求すると link 成功後に必ず失敗する。
-          otool -L build-macos/xyo | grep -E "/QtCore\.framework/" \
-            || { echo "QtCore framework にリンクされていません"; exit 1; }
+          # Qt は動的リンク必須。Homebrew は framework、conda-forge は dylib。
+          otool -L build-macos/xyo | grep -E '/(QtCore\.framework/|libQt6Core(\.[0-9]+)*\.dylib )' \
+            || { echo "QtCore に動的リンクされていません"; exit 1; }
 
       - name: Unit and interpreter/JIT parity
         run: |
@@ -459,16 +479,21 @@ jobs:
       # されることを JIT ログで確認する（interp フォールバックで
       # 黙って通る事故を防ぐ）。
       - name: Smoke (run / jit-log)
+        env:
+          # XYO_JIT_VERBOSE logs the attempt; the native backend logs success separately.
+          XYO_NATIVE_VERBOSE: '1'
         run: |
+          set -o pipefail
           bash tools/ci/smoke.sh run build-win-native/xyo.exe --jit-log
           XYO_JIT_VERBOSE=1 build-win-native/xyo.exe run \
             examples/play_demo.sb3 --frames 10 2>&1 | tee smoke-native-log.txt
-          grep -q "compiled" smoke-native-log.txt \
+          grep -Fq '[native] compiled ' smoke-native-log.txt \
             || { echo "native JIT がスクリプトをコンパイルしていません"; exit 1; }
 
       - name: Unit tests
-        run: XYO_MLIR=0 ctest --test-dir build-win-native --output-on-failure \
-               -R 'unit|fiber-smoke|scratch-ir' -j"$(nproc)"
+        run: |
+          XYO_MLIR=0 ctest --test-dir build-win-native --output-on-failure --no-tests=error \
+            -R 'unit|fiber-smoke|scratch-ir' -j"$(nproc)"
 
       - name: Upload native backend artifact (Windows)
         uses: actions/upload-artifact@v5

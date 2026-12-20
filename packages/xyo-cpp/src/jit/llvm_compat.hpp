@@ -1,6 +1,6 @@
 // xyo-cpp: LLVM のバージョン差を吸収する小さな互換ヘルパ。
 //
-// LLVM 19 で `TargetRegistry::lookupTarget` / `Target::createTargetMachine` /
+// LLVM 21 で `TargetRegistry::lookupTarget` / `Target::createTargetMachine` /
 // `Module::setTargetTriple` が StringRef から `const Triple&` を取る形へ変わり、
 // `orc::ThreadSafeContext::withContextDo` が追加された。18 系（Ubuntu の
 // llvm-18-dev は静的アーカイブを同梱するため静的リンクに使える）でも
@@ -25,8 +25,8 @@
 namespace xyo::llvmc {
 
 /// lookupTarget / createTargetMachine / setTargetTriple へ渡す三つ組引数。
-/// LLVM 19までは文字列。LLVM 20以降は Triple を受け取る。
-#if LLVM_VERSION_MAJOR >= 20
+/// LLVM 20までは文字列。LLVM 21以降は Triple を受け取る。
+#if LLVM_VERSION_MAJOR >= 21
 using TripleArg = const llvm::Triple&;
 inline const llvm::Triple& tripleArg(const llvm::Triple& t) { return t; }
 #else
@@ -35,10 +35,10 @@ inline llvm::StringRef tripleArg(const llvm::Triple& t) { return t.str(); }
 #endif
 
 /// ThreadSafeContext のロックを取って LLVMContext を渡す。
-/// LLVM 20+ は withContextDo、19 以下は getLock()+getContext() を使う。
+/// LLVM 21+ は withContextDo、20 以下は getLock()+getContext() を使う。
 template <typename Fn>
 inline void withContext(llvm::orc::ThreadSafeContext& tsc, Fn&& fn) {
-#if LLVM_VERSION_MAJOR >= 20
+#if LLVM_VERSION_MAJOR >= 21
     tsc.withContextDo([&](llvm::LLVMContext* lc) { fn(lc); });
 #else
     auto lock = tsc.getLock();

@@ -3392,7 +3392,10 @@ void Sequencer::stepThreadBound(Thread& thread, size_t minDepth,
 
             if (stackFrame->isLoop) {
                 if (!isWarpMode || warpBudgetExhausted(thread)) {
-                    const bool soloUnobservable = soloLoopBurst > 1 &&
+                    // Direct stepThread callers can observe each yield. Only
+                    // batch non-warp turns inside the scheduler's own pass.
+                    const bool soloUnobservable = !isWarpMode && stepping &&
+                        soloLoopBurst > 1 &&
                         soloLoopTurns + 1 < soloLoopBurst &&
                         minDepth == 0 && !stopAt &&
                         !thread.stackClick && !thread.updateMonitor &&
