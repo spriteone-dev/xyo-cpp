@@ -727,7 +727,10 @@ public:
 };
 
 } // namespace
-std::unique_ptr<JitBackend> createJitBackend() {
+std::unique_ptr<JitBackend> createJitBackend(int, int* effectiveKind) {
+    // Wasm バックエンドはネイティブオブジェクトを受け付けないため、
+    // 種別によらず主バックエンドを返す。
+    if (effectiveKind) *effectiveKind = 0;
     return std::make_unique<WasmJitBackend>();
 }
 } // namespace xyo

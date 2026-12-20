@@ -3020,3 +3020,30 @@ if(XYO_JIT AND TARGET xyo-cli AND Python3_Interpreter_FOUND AND
     LABELS "jit;sanitizer;asan;lsan;cpu;teardown"
     ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:exitcode=83;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
 endif()
+
+# HotSpot の既定コンパイルは native バックエンドになったため、LLVM 固有の
+# 観測（async publish、OSR トリガ、SSA スケジューラ、lazy tier、AOT lazy
+# parallel、helper 属性等）を検証するテストは LLVM を明示固定する。
+if(XYO_JIT AND XYO_JIT_BACKEND STREQUAL "llvm" AND NOT EMSCRIPTEN)
+  foreach(_xyo_llvm_pinned_test
+      xyo-gui-async-jit-warmup
+      xyo-gui-async-jit-prefetch
+      xyo-jit-lazy-parfor-callback
+      xyo-jit-async-compile
+      xyo-jit-osr
+      xyo-jit-ssa-scheduler
+      xyo-jit-foreach-ssa
+      xyo-jit-large-code-model-lazy
+      xyo-ir001-hotspot-interpreter-interleaving
+      xyo-plamo-clone-stress
+      xyo-aot-lazy-parallel-smoke
+      xyo-aot-lazy-parallel-serial-smoke
+      xyo-aot-lazy-parallel-trim-smoke
+      xyo-jit-llvm-helper-attributes)
+    if(TEST ${_xyo_llvm_pinned_test})
+      set_property(TEST ${_xyo_llvm_pinned_test} APPEND PROPERTY
+        ENVIRONMENT "XYO_JIT_BACKEND=llvm")
+    endif()
+  endforeach()
+  unset(_xyo_llvm_pinned_test)
+endif()

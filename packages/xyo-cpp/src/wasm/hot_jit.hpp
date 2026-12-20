@@ -81,6 +81,14 @@ struct HotCode {
     HotCode& operator=(const HotCode&) = delete;
 };
 
+// Tiny scripts whose whole program is one atomic invocation can reuse the
+// scheduler's short synchronous lifecycle. Anything with a continuation,
+// activation record or procedure-entry ABI stays on the generic Thread path.
+inline bool isSingleSegmentHotCode(const HotCode& hot) {
+    return !hot.fullAot && hot.loops.empty() && hot.hybridRegions.empty() &&
+        hot.procedureArgCount == 0 && hot.recursionFrameWords == 0;
+}
+
 // Each invocation commits only on successful completion of its current
 // WASM segment. Yielded runs one non-warp loop iteration; Fallback restores
 // the interpreter at the exact loop/suffix continuation.

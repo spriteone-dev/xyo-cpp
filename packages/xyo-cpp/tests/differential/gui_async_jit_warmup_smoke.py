@@ -45,6 +45,7 @@ def run(binary: Path, sb3: Path, tier: str, warmup: int):
         "SDL_AUDIODRIVER": "dummy",
         "XYO_EXIT_ON_DONE": "1",
         "XYO_JIT_MODE": tier,
+        "XYO_JIT_BACKEND": "llvm",
         "XYO_JIT_ASYNC": "1",
         "XYO_JIT_ASYNC_WARMUP_MS": str(warmup),
         "XYO_JIT_ASYNC_WARMUP_LOG": "1",

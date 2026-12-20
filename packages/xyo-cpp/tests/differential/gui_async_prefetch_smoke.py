@@ -68,6 +68,7 @@ def execute(binary: Path, source: Path, jit: str, mode: str):
         SDL_VIDEODRIVER="offscreen",
         SDL_AUDIODRIVER="dummy",
         XYO_JIT_MODE=jit,
+        XYO_JIT_BACKEND="llvm",
         XYO_JIT_ASYNC="1",
         XYO_JIT_ASYNC_PREFETCH=mode,
         XYO_JIT_ASYNC_PREFETCH_LOG="1",

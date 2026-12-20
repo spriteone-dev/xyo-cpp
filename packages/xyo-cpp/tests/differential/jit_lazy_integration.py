@@ -18,6 +18,8 @@ def run_case(binary: Path, project: Path, jit: str, lazy: str,
              expected_tier: str, expected_value: str) -> None:
     env = os.environ.copy()
     env.update({
+        # tier マーカーは LLVM バックエンドの lazy materialization が出す。
+        "XYO_JIT_BACKEND": "llvm",
         "XYO_JIT_TIMING": "1",
         "XYO_HOT_INVOCATIONS": "1",
         "XYO_SEED": "1",

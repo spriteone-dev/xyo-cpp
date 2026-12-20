@@ -47,6 +47,7 @@ def run(binary: Path, project: Path, mode: str) -> tuple[dict, str]:
     env['XYO_MLIR'] = '0'
     env.update({
         "XYO_JIT_MODE": mode,
+        "XYO_JIT_BACKEND": "llvm",
         "XYO_JIT_LAZY_MODE": "on",
         "XYO_JIT_LAZY_CALLBACK_TRACE": "1",
         "XYO_JIT_TIMING": "1",

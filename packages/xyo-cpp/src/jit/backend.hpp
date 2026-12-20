@@ -87,5 +87,9 @@ public:
     virtual void* lookupSymbol(const std::string& name) = 0;
 };
 
-std::unique_ptr<JitBackend> createJitBackend();
+/// kind: -1 = 自動選択（環境変数と実行モードに従う）、0 = 主バックエンド
+/// （LLVM / Wasm / Null）、1 = native。effectiveKind が非 null なら
+/// 実際に選ばれた種別（0 = 主、1 = native）を返す。
+std::unique_ptr<JitBackend> createJitBackend(int kind = -1,
+                                             int* effectiveKind = nullptr);
 } // namespace xyo
