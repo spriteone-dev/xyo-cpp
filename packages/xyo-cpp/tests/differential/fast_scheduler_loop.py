@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench" / "algos"))
-from gen_algo_bench import (Gen, S_change, S_set, S_call, S_repeat, num, text, var, ge, lt, join,
+from gen_algo_bench import (Gen, S_change, S_set, S_call, S_repeat, num, text, var, ge, gt, lt, join,
                             make_project, write_sb3)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -70,10 +70,10 @@ def chain_blocks(gen, ids):
     return ids[0] if ids else None
 
 
-def receiver(gen, body, x=260, y=0):
+def receiver(gen, body, x=260, y=0, broadcast="go", broadcast_id="b1"):
     block = gen.script(body, x=x, y=y)
     gen.blocks[block]["opcode"] = "event_whenbroadcastreceived"
-    gen.blocks[block]["fields"]["BROADCAST_OPTION"] = ["go", "b1"]
+    gen.blocks[block]["fields"]["BROADCAST_OPTION"] = [broadcast, broadcast_id]
 
 
 def loop_block(gen, parent, opcode, condition, body_ids):
@@ -157,6 +157,17 @@ def procedure_fixture(gen):
     receiver(gen, [S_change("x", num(1))])
 
 
+def branch_tail_fixture(gen):
+    # The loop is the last block inside a true single-arm if. Exiting it must
+    # unwind the branch frame and reach the statement after the if.
+    gen.script([
+        ("if", gt(var("x"), num(-1)), [
+            ("until", ge(var("x"), num(4)), [S_change("x", num(1))]),
+        ]),
+        S_set("done", num(1)),
+    ])
+
+
 def fixture(directory, kind):
     variables = {
         "fire_order": ["x", "done", "order"],
@@ -178,10 +189,13 @@ def fixture(directory, kind):
         slow_receiver_fixture(gen)
     elif kind == "procedure":
         procedure_fixture(gen)
+    elif kind == "branch_tail":
+        branch_tail_fixture(gen)
     else:
         raise ValueError(kind)
     project = make_project(list(gen.vars.keys()), list(gen.lists.keys()), gen)
     project["targets"][0]["broadcasts"]["b1"] = "go"
+    project["targets"][0]["broadcasts"]["b2"] = "other"
     file = directory / f"{kind}.sb3"
     write_sb3(str(file), project)
     return file
@@ -203,8 +217,9 @@ def main():
         "procedure": '{"done": "1", "x": "4"}',
         "wait_suffix": '{"c": "4", "done": "4", "x": "4"}',
         "slow_receiver": '{"done": "1", "x": "4", "y": "8"}',
+        "branch_tail": '{"done": "1", "x": "4"}',
     }
-    should_compile = {"until", "while", "numeric", "fire_order", "procedure", "wait_suffix", "slow_receiver"}
+    should_compile = {"until", "while", "numeric", "fire_order", "procedure", "wait_suffix", "slow_receiver", "branch_tail"}
     with tempfile.TemporaryDirectory(prefix="fast-bcast-loop-", dir=args.out) as tmp:
         for kind, want in expected.items():
             project = fixture(Path(tmp), kind)
