@@ -365,6 +365,11 @@ struct BlockCached {
     // variable writes and therefore uses much stricter scheduler isolation.
     mutable std::atomic<uint8_t> fastNumericLoopState{0};
     mutable std::shared_ptr<void> fastNumericLoopProgram;
+    // Type-erased numeric CONDITION plus a body of scalar writes and static
+    // broadcasts. The scheduler fast path preserves the same yield boundaries
+    // and receiver ordering without rebuilding frames. 0/1/2 = unknown/no/yes.
+    mutable std::atomic<uint8_t> fastSchedulerLoopState{0};
+    mutable std::shared_ptr<void> fastSchedulerLoopProgram;
     // 空本体 repeat の判定キャッシュ（-1 = 未判定）。インタプリタの warp
     // repeat で観測可能な効果が無い反復を丸ごと飛ばすためだけに使う。
     mutable std::atomic<int8_t> emptyRepeatBody{-1};
