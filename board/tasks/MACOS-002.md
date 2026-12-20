@@ -23,6 +23,7 @@ macOS 実行性能を改善する。LLVM backend は対象外。
 
 - `.github/workflows/macos-native-perf.yml`
 - `packages/xyo-cpp/src/jit/native/lower_native_control.cpp`
+- `packages/xyo-cpp/src/jit/native/lower_native_list_hoist.hpp`
 - `packages/saikyo-fp/include/engine.hpp`
 - `packages/xyo-cpp/CMakeLists.txt`
 - `docs/notes/jit/native-phi-residency-investigation-2026-12-20.md`

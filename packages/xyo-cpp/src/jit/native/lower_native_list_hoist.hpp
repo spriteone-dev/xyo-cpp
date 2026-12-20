@@ -8,11 +8,9 @@
 #include <cstddef>
 #include <vector>
 
+#include "../../mlir/ir.hpp"
+
 namespace xyo {
-namespace mlir {
-struct Block;
-struct Op;
-}
 namespace native {
 struct Lowerer;
 
