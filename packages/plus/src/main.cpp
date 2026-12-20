@@ -5,6 +5,7 @@
 //   xyo play <project.sb3> [--scale N] [--turbo]   SDL2 ウィンドウで実行
 //   xyo dump <project.sb3>          ブロック一覧をダンプ
 //   xyo analyze <project.sb3>       実行せず構造を解析（並列性・warp候補・ループ内アンチパターン）
+//   xyo lint <project.sb3|dir> [check|stats|metrics|list]  Scratch プロジェクトを静的検査
 //   xyo minify <in.sb3> [-o out.sb3] sb3 を小さくする（zip 圧縮 + ID 短縮）
 //   xyo rewrite <in.sb3> [-o out.sb3] 最適化しやすい形へ書き換える（warp 化・一時変数）
 //   xyo optimize <in.sb3> [-o out.sb3] 最強の静的オプティマイザ（手続きインライン・定数畳み込み・ループ展開・minify）
@@ -25,6 +26,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -34,6 +36,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -43,6 +47,8 @@
 
 #include "gui.hpp"
 #include "wasm_command.hpp"
+
+#include "xyo_lint/linter.hpp"
 
 #include "core/cast.hpp"
 #include "core/slist.hpp"
@@ -174,6 +180,18 @@ static int usage() {
         "      実行せずに構造を解析（並列性・直列化キー・warp化候補・ループ内アンチパターン）\n"
         "      --dot: workerSafe スクリプトの衝突グラフを Graphviz DOT で出力\n"
         "      --top: 衝突キーの表示件数（既定 20）/ --scripts: スクリプト表の件数（0=全部）\n"
+        "  xyo lint [options] <path...>              Check projects (same as 'check')\n"
+        "  xyo lint check [options] <path...>        Find bugs, smells, and perfumes\n"
+        "  xyo lint stats [options] <path...>        Extract project metrics\n"
+        "  xyo lint metrics [options] <path...>      Alias for 'stats'\n"
+        "  xyo lint list [group]                     List available finders or metrics\n"
+        "      入力は .sb3 または .json。ディレクトリは再帰的に探索する。\n"
+        "      -d, --detectors <list>    実行する finder (all/default/bugs/smells/perfumes/名前)\n"
+        "      -m, --metrics <list>      抽出する metric (all/名前)\n"
+        "      -f, --format <format>     出力形式: console (既定), json, csv\n"
+        "      -o, --output <file>       出力先 (既定: stdout)\n"
+        "          --ignore-loose-blocks 未接続ブロックを無視して検査\n"
+        "      list のグループ: all (既定), bugs, smells, perfumes, metrics\n"
         "  xyo minify <in.sb3> [-o out.sb3] [--aggressive]"
         " [--strip-comments]\n"
         "  xyo rewrite <in.sb3> [-o out.sb3] [--no-warp] [--no-inline-temps]\n"
@@ -829,6 +847,545 @@ static int cmdAnalyze(int argc, char** argv) {
         std::fprintf(stderr, "analyze: dependency graph -> %s\n", dotPath.c_str());
     }
     return 0;
+}
+
+// --- xyo lint: Scratch プロジェクトの静的検査（xyo-lint 統合）------------
+namespace {
+
+enum class LintCommand {
+    Check,
+    Stats,
+    List
+};
+
+enum class LintOutputFormat {
+    Console,
+    Json,
+    Csv
+};
+
+struct LintCliOptions {
+    LintCommand command = LintCommand::Check;
+    std::string detectors = "all";
+    std::string metrics = "all";
+    LintOutputFormat format = LintOutputFormat::Console;
+    std::string output;
+    bool ignoreLooseBlocks = false;
+};
+
+void lintPrintError(const std::string& message) {
+    std::cerr << "xyo lint: " << message << "\n";
+}
+
+void lintPrintUsageHint() {
+    std::cerr << "Try 'xyo lint --help' for more information.\n";
+}
+
+const char* lintHelpText() {
+    return
+        "xyo lint 0.1.0 - Scratch project linter\n"
+        "\n"
+        "Usage:\n"
+        "  xyo lint [options] <path...>              Check projects (same as 'check')\n"
+        "  xyo lint check [options] <path...>        Find bugs, smells, and perfumes\n"
+        "  xyo lint stats [options] <path...>        Extract project metrics\n"
+        "  xyo lint metrics [options] <path...>      Alias for 'stats'\n"
+        "  xyo lint list [group]                     List available finders or metrics\n"
+        "  xyo lint -h | --help                      Show this help\n"
+        "  xyo lint -v | --version                   Show version\n"
+        "\n"
+        "Input paths:\n"
+        "  Accepts .sb3 or .json projects. Directories are searched recursively\n"
+        "  for .sb3 and .json files.\n"
+        "\n"
+        "List groups:\n"
+        "  all (default), bugs, smells, perfumes, metrics\n"
+        "\n"
+        "Options:\n"
+        "  -d, --detectors <list>    Finders to run (default: all)\n"
+        "                            all, default, bugs, smells, perfumes, or a\n"
+        "                            comma-separated list of finder names\n"
+        "  -m, --metrics <list>      Metrics to extract (default: all)\n"
+        "                            all or a comma-separated list of metric names\n"
+        "  -f, --format <format>     Output format: console (default), json, csv\n"
+        "  -o, --output <file>       Write output to <file> (default: stdout)\n"
+        "      --ignore-loose-blocks Ignore loose blocks when checking\n"
+        "  -h, --help                Show this help\n"
+        "  -v, --version             Show version\n";
+}
+
+std::vector<std::string> lintSplitList(const std::string& value) {
+    std::vector<std::string> tokens;
+    std::string current;
+    auto flush = [&]() {
+        if (!current.empty()) {
+            tokens.push_back(current);
+            current.clear();
+        }
+    };
+    for (unsigned char ch : value) {
+        if (ch == ',') {
+            flush();
+        } else if (!std::isspace(ch)) {
+            current.push_back(static_cast<char>(ch));
+        }
+    }
+    flush();
+    return tokens;
+}
+
+bool lintValidateDetectors(const std::string& detectors, std::string& error) {
+    const auto known = xyo::lint::listFinders("all");
+    const std::set<std::string> knownSet(known.begin(), known.end());
+    for (const auto& token : lintSplitList(detectors)) {
+        if (token == "all" || token == "default" || token == "bugs" ||
+            token == "smells" || token == "perfumes") {
+            continue;
+        }
+        if (knownSet.count(token) == 0) {
+            error = "unknown detector '" + token + "'";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool lintValidateMetrics(const std::string& metrics, std::string& error) {
+    const auto known = xyo::lint::listMetrics();
+    const std::set<std::string> knownSet(known.begin(), known.end());
+    for (const auto& token : lintSplitList(metrics)) {
+        if (token == "all") continue;
+        if (knownSet.count(token) == 0) {
+            error = "unknown metric '" + token + "'";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool lintParseOutputFormat(const std::string& value, LintOutputFormat& format) {
+    if (value == "console") {
+        format = LintOutputFormat::Console;
+        return true;
+    }
+    if (value == "json") {
+        format = LintOutputFormat::Json;
+        return true;
+    }
+    if (value == "csv") {
+        format = LintOutputFormat::Csv;
+        return true;
+    }
+    return false;
+}
+
+bool lintHasProjectExtension(const std::filesystem::path& path) {
+    std::string ext = path.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return ext == ".sb3" || ext == ".json";
+}
+
+std::string lintPathKey(const std::filesystem::path& path) {
+    std::error_code ec;
+    std::filesystem::path canonical =
+        std::filesystem::weakly_canonical(path, ec);
+    if (!ec) return canonical.generic_string();
+    return path.lexically_normal().generic_string();
+}
+
+void lintCollectFiles(const std::vector<std::string>& inputs,
+                      std::vector<std::string>& files,
+                      bool& hadError) {
+    namespace fs = std::filesystem;
+    std::set<std::string> seen;
+    auto addFile = [&](const fs::path& path) {
+        std::string key = lintPathKey(path);
+        if (seen.insert(key).second) {
+            files.push_back(path.generic_string());
+        }
+    };
+
+    for (const auto& input : inputs) {
+        fs::path path(input);
+        std::error_code ec;
+        fs::file_status status = fs::status(path, ec);
+        if (ec) {
+            lintPrintError("cannot access '" + input + "': " + ec.message());
+            hadError = true;
+            continue;
+        }
+        if (!fs::exists(status)) {
+            lintPrintError("path not found: " + input);
+            hadError = true;
+            continue;
+        }
+        if (fs::is_regular_file(status)) {
+            addFile(path);
+            continue;
+        }
+        if (fs::is_directory(status)) {
+            ec.clear();
+            fs::recursive_directory_iterator it(
+                path, fs::directory_options::skip_permission_denied, ec);
+            fs::recursive_directory_iterator end;
+            if (ec) {
+                lintPrintError("cannot read directory '" + input +
+                               "': " + ec.message());
+                hadError = true;
+                continue;
+            }
+            std::vector<fs::path> discovered;
+            while (!ec && it != end) {
+                std::error_code entryEc;
+                const fs::directory_entry& entry = *it;
+                if (entry.is_regular_file(entryEc) && !entryEc &&
+                    lintHasProjectExtension(entry.path())) {
+                    discovered.push_back(entry.path());
+                }
+                it.increment(ec);
+            }
+            if (ec) {
+                lintPrintError("error reading directory '" + input +
+                               "': " + ec.message());
+                hadError = true;
+            }
+            std::sort(discovered.begin(), discovered.end(),
+                      [](const fs::path& a, const fs::path& b) {
+                          return a.generic_string() < b.generic_string();
+                      });
+            for (const auto& entryPath : discovered) addFile(entryPath);
+            continue;
+        }
+        lintPrintError("unsupported input path: " + input);
+        hadError = true;
+    }
+}
+
+std::string lintBuildListing(const std::string& group) {
+    std::ostringstream out;
+    if (group == "all") {
+        auto appendSection = [&out](const std::string& title,
+                                    const std::vector<std::string>& names) {
+            out << title << " (" << names.size() << "):\n";
+            for (const auto& name : names) out << "  " << name << "\n";
+        };
+        appendSection("Bugs", xyo::lint::listFinders("bugs"));
+        appendSection("Smells", xyo::lint::listFinders("smells"));
+        appendSection("Perfumes", xyo::lint::listFinders("perfumes"));
+        appendSection("Metrics", xyo::lint::listMetrics());
+        return out.str();
+    }
+    if (group == "metrics") {
+        for (const auto& name : xyo::lint::listMetrics()) out << name << "\n";
+        return out.str();
+    }
+    for (const auto& name : xyo::lint::listFinders(group)) out << name << "\n";
+    return out.str();
+}
+
+std::string lintIndentJsonChunk(const std::string& chunk) {
+    size_t end = chunk.size();
+    while (end > 0 && (chunk[end - 1] == '\n' || chunk[end - 1] == '\r')) {
+        --end;
+    }
+    std::string out;
+    size_t pos = 0;
+    while (pos < end) {
+        size_t nl = chunk.find('\n', pos);
+        if (nl == std::string::npos || nl > end) nl = end;
+        out += "  ";
+        out.append(chunk, pos, nl - pos);
+        if (nl < end) out += "\n";
+        pos = (nl < end) ? nl + 1 : end;
+    }
+    return out;
+}
+
+std::string lintCombineChunks(const std::vector<std::string>& chunks,
+                              LintOutputFormat format) {
+    if (chunks.empty()) return {};
+    if (chunks.size() == 1) return chunks[0];
+    if (format == LintOutputFormat::Console) {
+        std::string out;
+        for (size_t i = 0; i < chunks.size(); ++i) {
+            if (i > 0) out += "\n";
+            out += chunks[i];
+            if (!out.empty() && out.back() != '\n') out += '\n';
+        }
+        return out;
+    }
+    if (format == LintOutputFormat::Csv) {
+        std::string out = chunks[0];
+        for (size_t i = 1; i < chunks.size(); ++i) {
+            size_t nl = chunks[i].find('\n');
+            if (nl != std::string::npos) {
+                out += chunks[i].substr(nl + 1);
+            } else {
+                out += chunks[i];
+            }
+        }
+        return out;
+    }
+    std::string out = "[\n";
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        out += lintIndentJsonChunk(chunks[i]);
+        if (i + 1 < chunks.size()) out += ",";
+        out += "\n";
+    }
+    out += "]\n";
+    return out;
+}
+
+bool lintWriteOutput(const std::string& outputPath, const std::string& content) {
+    if (outputPath.empty() || outputPath == "-") {
+        std::cout.write(content.data(),
+                        static_cast<std::streamsize>(content.size()));
+        if (!std::cout) {
+            lintPrintError("failed to write to stdout");
+            return false;
+        }
+        return true;
+    }
+    std::ofstream out(outputPath, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        lintPrintError("cannot open output file '" + outputPath +
+                       "' for writing");
+        return false;
+    }
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    if (!out) {
+        lintPrintError("failed to write output file '" + outputPath + "'");
+        return false;
+    }
+    out.close();
+    if (out.fail()) {
+        lintPrintError("failed to close output file '" + outputPath + "'");
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+static int cmdLint(int argc, char** argv) {
+    std::vector<std::string> args;
+    args.reserve(argc > 2 ? static_cast<size_t>(argc - 2) : 0);
+    for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+
+    LintCliOptions options;
+    std::vector<std::string> positionals;
+    bool commandSeen = false;
+    bool endOfOptions = false;
+    std::string cliError;
+
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (!endOfOptions && arg == "--") {
+            endOfOptions = true;
+            continue;
+        }
+        if (!endOfOptions && arg.size() > 1 && arg[0] == '-') {
+            if (arg == "-h" || arg == "--help") {
+                std::cout << lintHelpText();
+                return 0;
+            }
+            if (arg == "-v" || arg == "--version") {
+                std::cout << "xyo lint 0.1.0\n";
+                return 0;
+            }
+            if (arg == "--ignore-loose-blocks") {
+                options.ignoreLooseBlocks = true;
+                continue;
+            }
+            auto takeValue = [&](const std::string& shortOpt,
+                                 const std::string& longOpt,
+                                 std::string& value,
+                                 bool& matched) -> bool {
+                matched = false;
+                if (arg == shortOpt || arg == longOpt) {
+                    matched = true;
+                    if (i + 1 >= args.size()) {
+                        cliError = "option '" + arg + "' requires a value";
+                        return false;
+                    }
+                    value = args[++i];
+                    return true;
+                }
+                const std::string longPrefix = longOpt + "=";
+                if (arg.rfind(longPrefix, 0) == 0) {
+                    matched = true;
+                    value = arg.substr(longPrefix.size());
+                    return true;
+                }
+                if (arg.size() > shortOpt.size() &&
+                    arg.rfind(shortOpt, 0) == 0) {
+                    matched = true;
+                    value = arg.substr(shortOpt.size());
+                    return true;
+                }
+                return true;
+            };
+            bool matched = false;
+            if (!takeValue("-d", "--detectors", options.detectors, matched)) {
+                lintPrintError(cliError);
+                lintPrintUsageHint();
+                return 1;
+            }
+            if (matched) continue;
+            if (!takeValue("-m", "--metrics", options.metrics, matched)) {
+                lintPrintError(cliError);
+                lintPrintUsageHint();
+                return 1;
+            }
+            if (matched) continue;
+            std::string formatValue;
+            if (!takeValue("-f", "--format", formatValue, matched)) {
+                lintPrintError(cliError);
+                lintPrintUsageHint();
+                return 1;
+            }
+            if (matched) {
+                if (!lintParseOutputFormat(formatValue, options.format)) {
+                    lintPrintError("unknown format '" + formatValue +
+                                   "' (expected console, json, or csv)");
+                    return 1;
+                }
+                continue;
+            }
+            if (!takeValue("-o", "--output", options.output, matched)) {
+                lintPrintError(cliError);
+                lintPrintUsageHint();
+                return 1;
+            }
+            if (matched) continue;
+            lintPrintError("unknown option: " + arg);
+            lintPrintUsageHint();
+            return 1;
+        }
+        if (!commandSeen) {
+            commandSeen = true;
+            if (arg == "check") {
+                options.command = LintCommand::Check;
+                continue;
+            }
+            if (arg == "stats" || arg == "metrics") {
+                options.command = LintCommand::Stats;
+                continue;
+            }
+            if (arg == "list") {
+                options.command = LintCommand::List;
+                continue;
+            }
+            options.command = LintCommand::Check;
+        }
+        positionals.push_back(arg);
+    }
+
+    if (options.command == LintCommand::List) {
+        if (positionals.size() > 1) {
+            lintPrintError("list accepts at most one group argument");
+            lintPrintUsageHint();
+            return 1;
+        }
+        const std::string group = positionals.empty() ? "all" : positionals[0];
+        if (group != "all" && group != "bugs" && group != "smells" &&
+            group != "perfumes" && group != "metrics") {
+            lintPrintError("unknown list group '" + group +
+                           "' (expected bugs, smells, perfumes, metrics, or all)");
+            return 1;
+        }
+        if (!lintWriteOutput(options.output, lintBuildListing(group))) {
+            return 1;
+        }
+        return 0;
+    }
+
+    if (positionals.empty()) {
+        lintPrintError("missing input path(s)");
+        lintPrintUsageHint();
+        return 1;
+    }
+
+    if (options.command == LintCommand::Check) {
+        if (!lintValidateDetectors(options.detectors, cliError)) {
+            lintPrintError(cliError);
+            return 1;
+        }
+    } else {
+        if (!lintValidateMetrics(options.metrics, cliError)) {
+            lintPrintError(cliError);
+            return 1;
+        }
+    }
+
+    std::vector<std::string> files;
+    bool hadError = false;
+    lintCollectFiles(positionals, files, hadError);
+    if (files.empty()) {
+        if (!hadError) {
+            std::cerr << "xyo lint: no .sb3 or .json files found\n";
+        }
+        return hadError ? 1 : 0;
+    }
+
+    std::vector<std::string> chunks;
+    chunks.reserve(files.size());
+    for (const auto& file : files) {
+        xyo::lint::Program program;
+        std::string loadError;
+        if (!xyo::lint::loadProgramFromFile(file, program, &loadError)) {
+            lintPrintError(file + ": " +
+                           (loadError.empty()
+                                ? std::string("failed to load project")
+                                : loadError));
+            hadError = true;
+            continue;
+        }
+        if (options.command == LintCommand::Check) {
+            xyo::lint::LintOptions lintOptions;
+            lintOptions.detectors = options.detectors;
+            lintOptions.ignoreLooseBlocks = options.ignoreLooseBlocks;
+            xyo::lint::LintResult result =
+                xyo::lint::lintProgram(program, lintOptions);
+            switch (options.format) {
+            case LintOutputFormat::Console:
+                chunks.push_back(xyo::lint::formatIssuesConsole(program, result));
+                break;
+            case LintOutputFormat::Json:
+                chunks.push_back(xyo::lint::formatIssuesJson(program, result));
+                break;
+            case LintOutputFormat::Csv:
+                chunks.push_back(xyo::lint::formatIssuesCsv(program, result));
+                break;
+            }
+        } else {
+            xyo::lint::MetricOptions metricOptions;
+            metricOptions.metrics = options.metrics;
+            auto results = xyo::lint::extractMetrics(program, metricOptions);
+            switch (options.format) {
+            case LintOutputFormat::Console:
+                chunks.push_back(
+                    xyo::lint::formatMetricsConsole(program, results));
+                break;
+            case LintOutputFormat::Json:
+                chunks.push_back(
+                    xyo::lint::formatMetricsJson(program, results));
+                break;
+            case LintOutputFormat::Csv:
+                chunks.push_back(
+                    xyo::lint::formatMetricsCsv(program, results));
+                break;
+            }
+        }
+    }
+
+    if (!chunks.empty()) {
+        std::string combined = lintCombineChunks(chunks, options.format);
+        if (!lintWriteOutput(options.output, combined)) return 1;
+    }
+    return hadError ? 1 : 0;
 }
 
 // --- xyo minify: sb3 のサイズ削減 ---------------------------------------
@@ -2055,6 +2612,7 @@ int main(int argc, char** argv) {
     if (argc < 2) return guiMain(nullptr);
     if (argc < 3) {
         if (std::strcmp(argv[1], "gui") == 0) return guiMain(nullptr);
+        if (std::strcmp(argv[1], "lint") == 0) return cmdLint(argc, argv);
         return usage();
     }
     const char* cmd = argv[1];
@@ -2180,6 +2738,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(cmd, "gui") == 0) return guiMain(argv[2]);
     if (std::strcmp(cmd, "dump") == 0) return cmdDump(argv[2]);
     if (std::strcmp(cmd, "analyze") == 0) return cmdAnalyze(argc, argv);
+    if (std::strcmp(cmd, "lint") == 0) return cmdLint(argc, argv);
     if (std::strcmp(cmd, "minify") == 0) return cmdMinify(argc, argv);
     if (std::strcmp(cmd, "rewrite") == 0) return cmdRewrite(argc, argv);
     if (std::strcmp(cmd, "optimize") == 0) return cmdOptimize(argc, argv);

@@ -22,6 +22,14 @@ if(NOT TARGET xyo)
   add_subdirectory("${XYO_CPP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/xyo-cpp")
 endif()
 
+# Integrate xyo-lint (packages/linter) into xyo so `xyo lint` is available.
+if(NOT TARGET xyo::lint)
+  set(XYO_LINT_BUILD_CLI OFF CACHE BOOL "Build standalone xyo-lint CLI binary" FORCE)
+  set(XYO_LINT_BUILD_TESTS OFF CACHE BOOL "Build xyo-lint unit test suite" FORCE)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../linter" "${CMAKE_CURRENT_BINARY_DIR}/xyo-lint")
+endif()
+target_link_libraries(xyo PUBLIC xyo::lint)
+
 option(XYO_QT "Enable the Qt Quick launcher when a dynamically-linked Qt6 is found" ON)
 option(XYO_LINK_JEMALLOC "Link xyo CLI with jemalloc for faster SB3 startup (Linux)" OFF)
 if(XYO_LINK_JEMALLOC)
