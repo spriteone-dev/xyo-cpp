@@ -94,22 +94,25 @@ EM_JS(int, xyo___instantiate, (const void* ptr, int len, int optimize, int entry
         (entryKind === 1 || entryKind === 2) &&
         typeof wasmTable !== 'undefined' &&
         wasmTable && typeof wasmTable.grow === 'function') {
-      var freeTable = Module['xyoFreeTableIndexes'] ||
-        (Module['xyoFreeTableIndexes'] = []);
-      if (freeTable.length) {
-        tableIndex = freeTable.pop();
-      } else {
-        wasmTable.grow(1);
-        tableIndex = wasmTable.length - 1;
+      var directEntry = entryKind === 2 ? inst.exports.fn : inst.exports.f;
+      if (typeof directEntry === 'function') {
+        var freeTable = Module['xyoFreeTableIndexes'] ||
+          (Module['xyoFreeTableIndexes'] = []);
+        if (freeTable.length) {
+          tableIndex = freeTable.pop();
+        } else {
+          wasmTable.grow(1);
+          tableIndex = wasmTable.length - 1;
+        }
+        wasmTable.set(tableIndex, directEntry);
+        var tableIndexes = Module['xyoTableIndexes'] ||
+          (Module['xyoTableIndexes'] = []);
+        tableIndexes[handle] = tableIndex;
+        var register = Module[entryKind === 2
+          ? '_xyo_wasm_register_numeric_table'
+          : '_xyo_wasm_register_hot_table'];
+        if (typeof register === 'function') register(handle, tableIndex);
       }
-      wasmTable.set(tableIndex, inst.exports.f);
-      var tableIndexes = Module['xyoTableIndexes'] ||
-        (Module['xyoTableIndexes'] = []);
-      tableIndexes[handle] = tableIndex;
-      var register = Module[entryKind === 2
-        ? '_xyo_wasm_register_numeric_table'
-        : '_xyo_wasm_register_hot_table'];
-      if (typeof register === 'function') register(handle, tableIndex);
     }
     return handle;
   } catch (e) {
@@ -203,6 +206,11 @@ void registerTableIndex(std::vector<int>& indexes, int handle, int tableIndex) {
 }
 }
 
+int numericTableIndex(int handle) {
+    if (handle < 0 || size_t(handle) >= numericTableIndexes.size()) return -1;
+    return numericTableIndexes[size_t(handle)];
+}
+
 extern "C" void xyo_wasm_register_numeric_table(int handle, int tableIndex) {
     registerTableIndex(numericTableIndexes, handle, tableIndex);
 }
@@ -250,20 +258,17 @@ uint64_t invokeNumeric(int handle, int slotsPtr, int framePtr) {
         return !(env && env[0] == '0' && env[1] == '\0');
     }();
     int status = -1;
-    bool usedDirect = false;
     if (directEnabled && handle >= 0 &&
         size_t(handle) < numericTableIndexes.size()) {
         const int tableIndex = numericTableIndexes[size_t(handle)];
         if (tableIndex >= 0) {
-            using NumericExport = int (*)(int, int);
+            using NumericExport = uint64_t (*)(int, int);
             const auto fn = reinterpret_cast<NumericExport>(
                 static_cast<uintptr_t>(tableIndex));
-            status = fn(slotsPtr, framePtr);
-            usedDirect = true;
+            return fn(slotsPtr, framePtr);
         }
     }
-    if (!usedDirect)
-        status = xyo___invoke_numeric(handle, slotsPtr, framePtr);
+    status = xyo___invoke_numeric(handle, slotsPtr, framePtr);
     if (status == 0)
         return ir::NumericExecutionAbi::status(ir::NumericRunStatus::Completed);
     if (status == 1)
@@ -286,6 +291,7 @@ bool hasHostOptimizer() { return false; }
 int instantiate(const void*, int, bool, InstantiateEntryKind) { return -1; }
 int invoke(int, int) { return -1; }
 uint64_t invokeNumeric(int, int, int) { return UINT64_MAX; }
+int numericTableIndex(int) { return -1; }
 
 void release(int) {}
 

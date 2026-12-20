@@ -41,6 +41,10 @@ extern "C" void xyo_wasm_set_host_target(void* target) {
 static xyo::Target* wasmTarget() {
     return static_cast<xyo::Target*>(g_hostTarget);
 }
+static bool wasmEffectTraceEnabled() {
+    static const bool enabled = std::getenv("XYO_WASM_EFFECT_TRACE") != nullptr;
+    return enabled;
+}
 // This helper contains no LLVM dependency and uses Scratch's exact math
 // implementation from the JIT runtime (also linked by backend_wasm).
 extern "C" double xyo_mathop(xyo::JitCtx*, int32_t, double);
@@ -182,7 +186,7 @@ extern "C" int xyo_wasm_h(int id, int a, int b) {
             static_cast<uintptr_t>(static_cast<uint32_t>(a)));
         xyo::Target* target = wasmTarget();
         if (!scratch || !target) return -1;
-        if (std::getenv("XYO_WASM_EFFECT_TRACE"))
+        if (wasmEffectTraceEnabled())
             std::fprintf(stderr, "[wasm-effect] effect mode=%d\n", b);
         double value = 0;
         std::memcpy(&value, scratch, sizeof(value));
@@ -288,7 +292,7 @@ extern "C" int xyo_wasm_h(int id, int a, int b) {
             bits = xyo::Value::string(runtime->usernameRoot).bits;
         }
         std::memcpy(scratch, &bits, sizeof(bits));
-        if (std::getenv("XYO_WASM_EFFECT_TRACE"))
+        if (wasmEffectTraceEnabled())
             std::fprintf(stderr, "[wasm-effect] username\n");
         return 0;
     }

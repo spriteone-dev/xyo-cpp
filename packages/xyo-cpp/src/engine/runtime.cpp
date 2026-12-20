@@ -23,6 +23,7 @@ extern "C" void xyo_wasm_set_host_runtime(void*);
 #include "interpreter_osr_snapshot.hpp"
 #include "../jit/jit.hpp"
 #include "../wasm/full_aot.hpp"
+#include "../wasm/hot_jit.hpp"
 #include "../jit/nested_warp_callframe_projection.hpp"
 #include "../ir/commit_once_effects.hpp"
 #include "../ir/source_effect_dispatch.hpp"
@@ -48,6 +49,13 @@ bool blockCountEnabledFromEnv() {
     const char* v = std::getenv("XYO_BLOCK_COUNT");
     return v && *v && std::strcmp(v, "0") != 0;
 }
+
+namespace {
+bool hatTraceEnabled() {
+    static const bool enabled = std::getenv("XYO_HAT_TRACE") != nullptr;
+    return enabled;
+}
+} // namespace
 
 Runtime::Runtime()
     : sequencer(std::make_unique<Sequencer>(*this)),
@@ -1025,7 +1033,15 @@ Thread* Runtime::restartThread(Thread* thread, const Block* topHint) {
     if (translationService) translationService->cancelThread(thread);
     static const bool reuseRestartStorage = [] {
         const char* env = std::getenv("XYO_RESTART_THREAD_REUSE");
+#if defined(__EMSCRIPTEN__)
+        // Thread/vector allocation and destruction cross an especially
+        // expensive allocator path in browser WASM. Reuse is sound for the
+        // same retention closure as ordinary thread startup, and broadcast
+        // scheduler workloads benefit much more than on native x86.
+        return !env || env[0] != '0';
+#else
         return env && env[0] == '1';
+#endif
     }();
     // The replaced Thread itself is NOT recycled here: a waiting sender or
     // the current scheduler pass can still hold its address. Borrow only
@@ -1278,7 +1294,7 @@ std::vector<Thread*> Runtime::startHats(
             }, optTarget);
     }
 
-    if (std::getenv("XYO_HAT_TRACE"))
+    if (hatTraceEnabled())
         std::fprintf(stderr, "[hat] start %s -> %zu thread(s)\n",
                      requestedHatOpcode.c_str(), newThreads.size());
     // Scratch 2 互換: 新スレッドのハット即時評価
@@ -1530,9 +1546,65 @@ static std::vector<Thread*> startBroadcastAndWaitIndexed(
         rt.sequencer ? rt.sequencer->activeThread : nullptr;
     const bool onlyActiveThread = activeThreadNow &&
         rt.threads.size() == 1 && rt.threads[0] == activeThreadNow;
+    // Browser WASM has no LLVM/Mega coroutine batch. When the sender is the
+    // only live Scratch thread, running an already-compiled non-yielding
+    // receiver inline preserves the exact visible ordering: no other script
+    // can interleave, and the sender cannot continue until every receiver
+    // finishes. This is limited to the Mega/headless contract because it
+    // intentionally coalesces scheduler-turn boundaries.
+    static const bool inlineSoloReceivers = [] {
+#if defined(__EMSCRIPTEN__)
+        const char* explicitFlag =
+            std::getenv("XYO_WASM_INLINE_BROADCAST_WAIT");
+        if (explicitFlag && *explicitFlag)
+            return explicitFlag[0] == '1';
+        const char* mega = std::getenv("XYO_JIT_MEGA_BCAST_RECEIVERS");
+        return mega && mega[0] == '1';
+#else
+        return false;
+#endif
+    }();
+    const bool tryInlineSoloReceivers = inlineSoloReceivers &&
+        onlyActiveThread && !rt.renderer && !rt.observableJournal &&
+        !rt.blockCountEnabled;
     bool spawnedNew = false;
     for (const Runtime::BroadcastReceiver& receiver : *receivers) {
         Thread* thread = nullptr;
+        if (tryInlineSoloReceivers &&
+            (!activeThreadNow || activeThreadNow->target != receiver.target ||
+             activeThreadNow->topBlock != receiver.blockId) &&
+            rt.jit && jitEnabled() && receiver.top && receiver.target &&
+            receiver.target->blocks) {
+            const CompiledScript* ready =
+                rt.jit->readyScript(receiver.top, receiver.target->blocks);
+            if (ready && ready->wasm && !ready->mayYield &&
+                !ready->wasm->fullAot &&
+                ready->wasm->hybridRegions.empty() &&
+                !ready->aotSourceRevision) {
+                // The synchronous inline activation cannot yield or nest a
+                // broadcast, so one scheduler-thread-local activation object
+                // is enough. It is never inserted into Runtime::threads;
+                // reuse avoids a malloc/free pair for every ping receiver.
+                thread_local Thread inlineThread{std::string()};
+                inlineThread.topBlock = receiver.blockId;
+                inlineThread.target = receiver.target;
+                inlineThread.blockContainer = receiver.target->blocks;
+                inlineThread.topBlockPtr = receiver.top;
+                inlineThread.triedToCompile = true;
+                inlineThread.compiled = ready;
+                inlineThread.isCompiled = true;
+                inlineThread.status = STATUS_RUNNING;
+                inlineThread.isKilled = false;
+                inlineThread.idCache_.clear();
+                const wasm::HotResult inlineResult =
+                    wasm::executeHot(*ready->wasm, inlineThread);
+                if (inlineResult == wasm::HotResult::Completed)
+                    continue;
+                // Hot WASM is transactional. A fallback leaves this receiver
+                // untouched, while earlier receivers completed in the same
+                // order they would have run as threads.
+            }
+        }
         if (meta.restartExistingThreads) {
             const bool couldExist = !onlyActiveThread ||
                 (activeThreadNow->target == receiver.target &&
@@ -2085,6 +2157,11 @@ void Runtime::step() {
     xyo_wasm_set_host_runtime(this);
 #endif
     static const bool tracePhases = std::getenv("XYO_STEP_PHASES") != nullptr;
+    static const bool nestedOsrTrace = [] {
+        const char* trace = std::getenv("XYO_JIT_OSR_NESTED_TRACE");
+        return trace && trace[0] == '1';
+    }();
+    static const bool osrTiming = std::getenv("XYO_JIT_OSR_TIMING") != nullptr;
     using ProfileClock = std::chrono::steady_clock;
     const auto phaseStart = tracePhases ? ProfileClock::now()
                                         : ProfileClock::time_point{};
@@ -2099,8 +2176,8 @@ void Runtime::step() {
                 return enabled && enabled[0] == '1';
             }();
             for (Thread* t : threads) {
-                if (!t || t->isCompiled || !t->triedToCompile ||
-                    t->isKilled || !t->topBlockPtr ||
+                if (!t || t->isCompiled || t->numericSession ||
+                    !t->triedToCompile || t->isKilled || !t->topBlockPtr ||
                     (t->interpreterStarted && !osrEnabled))
                     continue;
                 const CompiledScript* ready =
@@ -2250,9 +2327,7 @@ void Runtime::step() {
                     }
                     argumentsValid = argumentsValid &&
                         verifiedCalls == nestedCalls.size();
-                    if (const char* trace =
-                            std::getenv("XYO_JIT_OSR_NESTED_TRACE");
-                        trace && trace[0] == '1')
+                    if (nestedOsrTrace)
                         std::fprintf(stderr,
                             "[jit-osr-nested] checkpoint top=%s "
                             "frames=%zu snapshot=%d lexical=%d argvalid=%d "
@@ -2359,8 +2434,7 @@ void Runtime::step() {
                         t->osrActive = true;
                         t->compiled = ready;
                         t->isCompiled = true;
-                        if (sourceProof &&
-                            std::getenv("XYO_JIT_OSR_NESTED_TRACE"))
+                        if (sourceProof && nestedOsrTrace)
                             std::fprintf(stderr,
                                 "[jit-osr-source-proof] calls=%zu "
                                 "parent-loops=%zu branches=%zu leaf-pc=%llu "
@@ -2372,7 +2446,7 @@ void Runtime::step() {
                                     sourceProof->innerLoop.sourcePc),
                                 static_cast<unsigned long long>(
                                     sourceProof->sourceRevision));
-                        if (std::getenv("XYO_JIT_OSR_TIMING"))
+                        if (osrTiming)
                             std::fprintf(stderr,
                                 "[jit-osr-nested] promoted loop=%s "
                                 "remaining=%.0f depth=%zu\n",
@@ -2438,7 +2512,7 @@ void Runtime::step() {
                 t->stack.clear();
                 t->stackFrames.clear();
                 t->pushStack(t->topBlock);
-                if (std::getenv("XYO_JIT_OSR_TIMING"))
+                if (osrTiming)
                     std::fprintf(stderr,
                         "[jit-osr] promoted loop=%s remaining=%.0f\n",
                         ready->osrLoopId.c_str(), remaining);
@@ -2466,11 +2540,11 @@ void Runtime::step() {
     }
 
     // エッジ起動ハットを毎フレーム評価
-    if (std::getenv("XYO_HAT_TRACE"))
+    if (hatTraceEnabled())
         std::fprintf(stderr, "[hat] step hats=%zu\n", hats.size());
     for (auto& [hatType, meta] : hats) {
         if (meta.edgeActivated) {
-            if (std::getenv("XYO_HAT_TRACE"))
+            if (hatTraceEnabled())
                 std::fprintf(stderr, "[hat] poll %s\n", hatType.c_str());
             startHats(hatType, nullptr, nullptr);
         }
@@ -2571,7 +2645,7 @@ void Runtime::updateCurrentMSecs() {
     // Headless execution keeps its historical 1ms minimum to allow
     // deterministic forward progress in tight, unthrottled test loops.
     const double now = std::floor(Timer::stdNow());
-    const char* overrideClock = std::getenv("XYO_REAL_TIME_CLOCK");
+    static const char* overrideClock = std::getenv("XYO_REAL_TIME_CLOCK");
     const bool realClock = overrideClock
         ? overrideClock[0] == '1'
         : (renderer != nullptr && audioEngine != nullptr);

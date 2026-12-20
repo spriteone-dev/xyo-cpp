@@ -403,6 +403,7 @@ public:
             {wasm::ValType::I32});
         const uint32_t function = module.addFunc(publicType);
         module.exportFunc("f", function);
+        module.exportFunc("fn", internal);
         auto& body = module.code(internal);
         ir::WasmCfgBackend compiler(body, 2);
         compiler.setDays2000Import(nowImport);
@@ -437,6 +438,9 @@ public:
         });
         auto result = std::make_shared<NumericJitCode>();
         result->kernel = std::move(kernel);
+        if (const int tableIndex = wasm::numericTableIndex(handle); tableIndex >= 0)
+            result->directGeneratedRun = reinterpret_cast<NumericJitCode::DirectGeneratedRun>(
+                static_cast<uintptr_t>(tableIndex));
         result->run = [lifetime](uint64_t* slots, uint64_t* frame) {
             return wasm::invokeNumeric(*lifetime,
                 static_cast<int>(reinterpret_cast<uintptr_t>(slots)),

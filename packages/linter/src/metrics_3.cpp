@@ -1023,8 +1023,6 @@ struct LBNodeList {
     size_t size() const;
     const LBNode& back() const;
     const std::vector<LBNode>& items() const;
-    auto begin() const { return items().begin(); }
-    auto end() const { return items().end(); }
 };
 
 struct LBNode {
@@ -1084,7 +1082,7 @@ Hash128 lbHash(const LBNode& n) {
     hashMixU64(h, n.value.size());
     hashMixBytes(h, n.value.data(), n.value.size());
     hashMixU64(h, n.children.size());
-    for (const auto& c : n.children) {
+    for (const auto& c : n.children.items()) {
         Hash128 ch = lbHash(c);
         hashMixU64(h, ch.lo);
         hashMixU64(h, ch.hi);
@@ -1107,7 +1105,7 @@ std::string lbKey(const LBNode& n) {
 
 void lbEmit(const LBNode& n, std::unordered_map<Hash128, long long, Hash128Hasher>& counts) {
     if (n.emitSelf) counts[lbHash(n)]++;
-    for (const auto& c : n.walk) lbEmit(c, counts);
+    for (const auto& c : n.walk.items()) lbEmit(c, counts);
 }
 
 std::string doubleBitsKey(double d) {

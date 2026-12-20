@@ -749,7 +749,7 @@ bool JitEngine::tryAttachNumeric(Thread& thread, const Block* top) {
     // points into backend-owned executable code (same contract as normal JIT).
     const bool attached = ir::attachNumericThread(
         thread, cached->second->kernel, cached->second->run, false,
-        cached->second->feedback);
+        cached->second->feedback, cached->second->directGeneratedRun);
     if (!attached && JitCompileTelemetry::enabled())
         impl_->telemetry.noteRefusal(JitRefusalReason::NumericAttachFailure);
     return attached;
@@ -1053,11 +1053,14 @@ void JitEngine::installMegaBroadcastReceivers(
         const char* flag = std::getenv("XYO_JIT_MEGA_SINGLE_RECEIVER");
         return flag && flag[0] == '1' && flag[1] == '\0';
     }();
+    static const bool profEnabled = std::getenv("XYO_PROF") != nullptr;
+    static const bool callframeEnabled =
+        std::getenv("XYO_JIT_CALLFRAME") != nullptr;
     if (!enabled || started.empty() ||
         (started.size() == 1 && !singleReceiver) || !ok() ||
         jitMode() != JitMode::Eager || runtime.renderer ||
-        runtime.blockCountEnabled || std::getenv("XYO_PROF") ||
-        std::getenv("XYO_JIT_CALLFRAME")) return;
+        runtime.blockCountEnabled || profEnabled ||
+        callframeEnabled) return;
     if (started.size() == 1) {
         // A single synchronous recipient already uses a very short native
         // entry (no Fiber). Replacing it with an LLVM switch(pc) introduces

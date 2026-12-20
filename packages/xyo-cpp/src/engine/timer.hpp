@@ -25,10 +25,17 @@ public:
     /// Clock::resume 用（JS は startTime += dt）
     void setStartTime(double t) { startTime_ = t; }
 
+#if defined(__EMSCRIPTEN__)
+    // Emscripten's steady_clock goes through a JS shim before reaching
+    // performance.now(). The implementation in runtime_helpers.cpp calls
+    // performance.now() directly; both are the same monotonic ms clock.
+    static double stdNow();
+#else
     static double stdNow() {
         return std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
     }
+#endif
 
 private:
     NowFn nowFn_;

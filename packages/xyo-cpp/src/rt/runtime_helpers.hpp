@@ -74,6 +74,12 @@ inline std::atomic<uint64_t> g_daysGateCycles{0}; // 0 = 未校正
 // キャッシュした days を返すので、値は最大 ~50µs 古い有効な ms 値
 // （ms 量子化後は境界またぎの 1ms ずれのみ）。TSC 周波数は初回に
 // 5ms busy-wait で校正する。
+#if defined(__EMSCRIPTEN__)
+// Defined once in runtime_helpers.cpp through a direct Date.now() EM_JS
+// bridge. wasm32 is not the x86 TSC path, and an out-of-line wasm call is
+// still much cheaper than Emscripten's clock_gettime indirection.
+double daysSince2000();
+#else
 inline double daysSince2000() {
     // Scratch と同じ UTC 起点・ms 精度（scratch-vm の local/DST 補正は
     // 代数的に打ち消し合い Date.now()-Date.UTC(2000,0,1) に帰着する）。
@@ -130,6 +136,7 @@ inline double daysSince2000() {
     return (nowMs - 946684800000.0) / (24 * 60 * 60 * 1000);
 #endif
 }
+#endif
 std::time_t wallTimeForCurrent(bool deterministic);
 
 } // namespace xyo::rt

@@ -52,6 +52,11 @@ namespace {
 // the interpreter rather than requiring millions of separate JS/WASM calls.
 constexpr double kMaxWasmRepeat = 1000000.0;
 
+bool wasmJitVerbose() {
+    static const bool verbose = std::getenv("XYO_JIT_VERBOSE") != nullptr;
+    return verbose;
+}
+
 bool invokeSegment(const HotCode& code, int handle, Thread& thread,
                    double* captured = nullptr, bool roundedCount = true,
                    int overrideSlot = -1, double overrideValue = 0,
@@ -96,7 +101,7 @@ bool invokeSegment(const HotCode& code, int handle, Thread& thread,
         // dynamic values remain in the interpreter until their ABI is
         // explicitly supported. The final writeback still requires numbers.
         if (!var || var->type != Variable::kScalarType || var->isCloud) {
-            if (std::getenv("XYO_JIT_VERBOSE"))
+            if (wasmJitVerbose())
                 std::fprintf(stderr,
                     "xyo-wasm-hot: nonnumeric variable bailout id=%s\n",
                     code.slotIds[i].c_str());
@@ -179,7 +184,7 @@ bool invokeSegment(const HotCode& code, int handle, Thread& thread,
     xyo_wasm_set_host_target(nullptr);
     xyo_wasm_set_host_runtime(previousRuntime);
 #endif
-    if (std::getenv("XYO_JIT_VERBOSE"))
+    if (wasmJitVerbose())
         std::fprintf(stderr, "xyo-wasm-hot: wasm return=%d\n", status);
     if (status != 0)
         return abortSpeculation(ir::GuardReason::NumericValue);
@@ -221,7 +226,7 @@ bool invokeSegment(const HotCode& code, int handle, Thread& thread,
         var->observeValueType(var->value);
     }
     checkpoint.discard();
-    if (std::getenv("XYO_JIT_VERBOSE"))
+    if (wasmJitVerbose())
         std::fprintf(stderr, "xyo-wasm-hot: committed\n");
     return true;
 }
@@ -265,7 +270,7 @@ void restoreInterpreterContinuation(const HotCode& code, Thread& thread) {
         }
     }
     thread.interpreterStarted = true;
-    if (std::getenv("XYO_JIT_VERBOSE"))
+    if (wasmJitVerbose())
         std::fprintf(stderr,
             "xyo-wasm-hot: resume interp %s remaining=%.0f loop=%u\n",
             inBody ? "repeat" : "suffix", thread.wasmLoopRemaining,
@@ -396,7 +401,7 @@ HotResult executeHot(const HotCode& code, Thread& thread) {
     (void)code; (void)thread;
     return HotResult::Fallback;
 #else
-    if (std::getenv("XYO_JIT_VERBOSE"))
+    if (wasmJitVerbose())
         std::fprintf(stderr,
             "xyo-wasm-hot: run handle=%d slots=%zu phase=%u loop=%u\n",
             code.handle, code.slotIds.size(),

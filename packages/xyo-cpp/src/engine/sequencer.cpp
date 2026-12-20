@@ -92,6 +92,27 @@ uint64_t megaElapsedNs(MegaClock::time_point started) {
     return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
         MegaClock::now() - started).count();
 }
+
+bool profEnvEnabled() {
+    static const bool enabled = std::getenv("XYO_PROF") != nullptr;
+    return enabled;
+}
+bool topProfEnvEnabled() {
+    static const bool enabled = std::getenv("XYO_TOPPROF") != nullptr;
+    return enabled;
+}
+bool topTraceEnvEnabled() {
+    static const bool enabled = std::getenv("XYO_TOPTRACE") != nullptr;
+    return enabled;
+}
+bool readyIndexEnvEnabled() {
+    static const bool enabled = std::getenv("XYO_SCHED_READY_INDEX") != nullptr;
+    return enabled;
+}
+bool megaBcastTraceEnabled() {
+    static const bool enabled = std::getenv("XYO_JIT_MEGA_BCAST_TRACE") != nullptr;
+    return enabled;
+}
 struct MegaStepProfile {
     MegaJoinProfile& stats;
     MegaClock::time_point start;
@@ -697,7 +718,10 @@ Sequencer::ParFlush Sequencer::dispatchReadyThread(
         // This is diagnostic only and never changes the scheduler decision.
         const bool notifiedAtResume = auditWaitNotifications && wasEventWait &&
             runtime.waitNotificationPending(*activeThread);
+        auto* const numericSessionBefore = activeThread->numericSession.get();
         stepThread(*activeThread);
+        const bool numericYieldedPurely = numericSessionBefore &&
+            activeThread->numericSession.get() == numericSessionBefore;
         if (auditWaitNotifications && wasEventWait) {
             const WaitResumeState before{true, oldWaitSite, oldWaitExit};
             const WaitResumeState after{
@@ -719,11 +743,12 @@ Sequencer::ParFlush Sequencer::dispatchReadyThread(
         // Self-rebroadcast can replace the active thread in the
         // list while its current block continues to completion.
         // Its next scheduling turn is now unreachable.
-        // A normally completed thread (already DONE, stack cleared and no
-        // live JIT context) only needs the ordinary end-of-pass compaction;
-        // retiring it again here duplicated clears/status writes for every
-        // short broadcast receiver.
-        if (!runtime.isActiveThread(activeThread) &&
+        // A still-attached numeric continuation cannot have executed a
+        // broadcast, clone, stop or interpreter fallback in this turn, so
+        // the post-step identity scan cannot observe a new removal. A
+        // normally completed thread only needs the ordinary end-of-pass
+        // compaction; retiring it again duplicated clears/status writes.
+        if (!numericYieldedPurely && !runtime.isActiveThread(activeThread) &&
             (activeThread->status != STATUS_DONE ||
              activeThread->jitCtx || activeThread->fiber ||
              !activeThread->stack.empty()))
@@ -1956,7 +1981,9 @@ void Sequencer::stepThread(Thread& thread) {
         if (!thread.asyncJitWarmupDeadlineMs) {
             thread.asyncJitWarmupDeadlineMs =
                 runtime.currentMSecs + asyncWarmupMs;
-            if (std::getenv("XYO_JIT_ASYNC_WARMUP_LOG"))
+            static const bool asyncWarmupLog =
+                std::getenv("XYO_JIT_ASYNC_WARMUP_LOG") != nullptr;
+            if (asyncWarmupLog)
                 std::fprintf(stderr,
                     "[jit-warmup] deferred script=%s budget=%.0fms\n",
                     thread.topBlock.c_str(), asyncWarmupMs);
@@ -3262,6 +3289,21 @@ void Sequencer::stepThreadBound(Thread& thread, size_t minDepth,
                                 const std::string* stopAt, bool* yielded) {
     thread.pendingShortBroadcast = false;
     if (yielded) *yielded = false;
+    // A nonwarp loop ordinarily yields after every completed body so other
+    // Scratch threads can interleave. When this is the only live thread in
+    // a headless Mega run there is no script that can observe those empty
+    // scheduler turns. Coalesce a bounded number of them in-place; any
+    // spawned thread immediately makes the proof false on the next edge.
+    static const uint32_t soloLoopBurst = [] {
+        const char* env = std::getenv("XYO_SOLO_LOOP_BURST");
+        if (env && *env) {
+            const unsigned long value = std::strtoul(env, nullptr, 10);
+            return value > 256 ? 256u : static_cast<uint32_t>(value);
+        }
+        const char* mega = std::getenv("XYO_JIT_MEGA_REPEAT_BURST");
+        return mega && mega[0] == '1' ? 64u : 0u;
+    }();
+    uint32_t soloLoopTurns = 0;
     const bool countBlocks =
         minDepth == 0 && !thread.isCompiled && runtime.jit &&
         thread.topBlockPtr != nullptr;
@@ -3351,6 +3393,19 @@ void Sequencer::stepThreadBound(Thread& thread, size_t minDepth,
 
             if (stackFrame->isLoop) {
                 if (!isWarpMode || warpBudgetExhausted(thread)) {
+                    const bool soloUnobservable = soloLoopBurst > 1 &&
+                        soloLoopTurns + 1 < soloLoopBurst &&
+                        minDepth == 0 && !stopAt &&
+                        !thread.stackClick && !thread.updateMonitor &&
+                        runtime.threads.size() == 1 &&
+                        runtime.threads[0] == &thread &&
+                        runtime.waitQueue.empty() &&
+                        !runtime.blockCountEnabled &&
+                        !runtime.renderer && !runtime.observableJournal;
+                    if (soloUnobservable) {
+                        ++soloLoopTurns;
+                        continue;
+                    }
                     if (yielded) *yielded = true;
                     return;
                 }
@@ -3420,19 +3475,20 @@ void Sequencer::numericStepThread(Thread& thread) {
         thread.warpTimer.start();
     }
     auto run = [&](uint64_t* slots, uint64_t* frame) -> uint64_t {
-        return session->run(slots, frame);
+        return session->invokeGenerated(slots, frame);
     };
     const bool sourceChanged = !session->sourceUnchanged(thread);
     if (sourceChanged)
         session->continuation.rejectUnrunSlice(
             ir::NumericRollbackReason::SourceChanged);
+    static const bool verbose = std::getenv("XYO_JIT_VERBOSE") != nullptr;
     const auto result = sourceChanged
         ? ir::NumericSliceResult::Failed : ir::driveNumericKernel(
         *thread.target, *session->kernel, session->continuation,
         session->warp, run,
-        [&] { return warpBudgetExhausted(thread); });
+        [&] { return warpBudgetExhausted(thread); }, true);
     if (result == ir::NumericSliceResult::Completed) {
-        if (std::getenv("XYO_JIT_VERBOSE"))
+        if (verbose)
             std::fprintf(stderr, "xyo-common-cfg: completed script=%s result=%.17g\n",
                 thread.topBlock.c_str(),
                 Value{session->continuation.resultBits()}.asNumberUnchecked());
@@ -3449,7 +3505,7 @@ void Sequencer::numericStepThread(Thread& thread) {
     // No speculative writes from the failing slice were committed.
     // Restore the Scratch interpreter's repeat counter when earlier
     // iterations have already committed to the real Target.
-    if (std::getenv("XYO_JIT_VERBOSE"))
+    if (verbose)
         std::fprintf(stderr,
             "xyo-common-cfg: deopt script=%s committed=%d source_changed=%d"
             " reason=%s slices=%llu rollbacks=%llu\n",
@@ -4097,7 +4153,7 @@ void Sequencer::jitStepThread(Thread& thread) {
                     ++megaProfile.launches;
                     megaProfile.launchNs += megaElapsedNs(startTime);
                 }
-                if (std::getenv("XYO_JIT_MEGA_BCAST_TRACE"))
+                if (megaBcastTraceEnabled())
                     std::fprintf(stderr,
                         "[mega-bcast] start %s refs=%zu pc=%u status=%d\n",
                         thread.topBlock.c_str(), thread.megaJoinRefs.size(),
@@ -4132,7 +4188,7 @@ void Sequencer::jitStepThread(Thread& thread) {
                     thread.status = allWaiting
                         ? STATUS_YIELD_TICK
                         : (normalizeMegaYield ? STATUS_RUNNING : STATUS_YIELD);
-                    if (std::getenv("XYO_JIT_MEGA_BCAST_TRACE"))
+                    if (megaBcastTraceEnabled())
                         std::fprintf(stderr,
                             "[mega-bcast] wait %s status=%d refs=%zu\n",
                             thread.topBlock.c_str(), thread.status,
@@ -4180,7 +4236,7 @@ void Sequencer::jitStepThread(Thread& thread) {
                         return;
                     }
                 }
-                if (std::getenv("XYO_JIT_MEGA_BCAST_TRACE"))
+                if (megaBcastTraceEnabled())
                     std::fprintf(stderr,
                         "[mega-bcast] resume %s pc=%u remaining=%llu status=%d\n",
                         thread.topBlock.c_str(), thread.megaPc,

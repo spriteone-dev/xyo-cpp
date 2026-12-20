@@ -12,7 +12,7 @@
 - 未実行の短い ordinary receiver に `Thread::pendingShortBroadcast` を付ける。実行／retire／payload 解放時に失効する。同じ root ID・RUNNING・未materialize・Fiber/JitCtx無しのまま再 broadcast された場合だけ、既に pristine な状態の破棄・再初期化を省略する。受信イベントをその場で実行することはない。
 - `XYO_LIGHT_BROADCAST_RESTART=0`: この省略を無効化し、in-place 再起動の root フレームを従来どおり即時確保する。既存 `XYO_LAZY_ROOT_FRAME=0` は新経路でも尊重する。
 - Thread ストレージ取得を `acquireThreadStorage` に共通化。identity を置換する再起動も、到達可能性解析を通ったプールから取得できるようにする。古い Thread 自体をその場でプールへ返すことはない。新しい論理実行は destructor + construct_at によって完全に再構築する。
-- `XYO_RESTART_THREAD_REUSE=1`: identity 置換再起動のプール利用を実験的に有効化する。**既定 OFF**。最初の性能比較では採用を支持する改善が無かったため、通常は従来の make_unique のまま。`XYO_THREAD_REUSE=0` は両方の起動経路でプール使用を禁止する。
+- `XYO_RESTART_THREAD_REUSE=1`: identity 置換再起動のプール利用を有効化する。最初の native 性能比較では採用を支持する改善が無かったため native は従来どおり opt-inだが、browser WASM は allocator/vector 破棄コストが大きく、scratch-bench broadcast scheduler で大きく効くため既定 ON（`XYO_RESTART_THREAD_REUSE=0` で無効化）。`XYO_THREAD_REUSE=0` は両方の起動経路でプール使用を禁止する。
 - `tests/unit/test_scheduler.cpp`: 連続 pre-drain broadcast、inline 実行しないこと、root の遅延生成と materialize、join-exposed identity の置換、回収済みストレージの再起動利用、旧参照の GC 後の生存を検証。
 - `tests/bench/algos/bench_scheduler_flags.py`: 同一バイナリの ON/OFF を交互測定するハーネス。既存の scheduler 分離関数を使用し、カーネル本体は変更しない。30fps / HotSpot、実行順・各値・SHA256・ペア幾何平均を保存する。
 
@@ -48,7 +48,7 @@ Eager は既存のコンパイル判定で shortSync 用プロフィール走査
 
 カーネル本体を変えず、HotSpot / 30fps / CPU8 / 各8回交互比較。[最終生データ](../../../build-sched-light/paired-pending/results.json)。**カテゴリ全体の改善は未確認**。fanout は8ペア中4勝、fanwait は3勝。変更と関係しないlooptick/waituntilにも大きな変動があり、集計値の上昇をこの変更の効果として主張しない。
 
-前段の root 遅延化＋広い再起動プールだけの比較も、8項目のペア幾何平均0.99883倍で改善が無かった。[初期比較](../../../build-sched-light/paired/results.json)。このため `XYO_RESTART_THREAD_REUSE` は既定OFF。未実行状態を利用する狭い軽量経路のみ既定ONにする。
+前段の root 遅延化＋広い再起動プールだけの比較も、8項目のペア幾何平均0.99883倍で改善が無かった。[初期比較](../../../build-sched-light/paired/results.json)。このため native の `XYO_RESTART_THREAD_REUSE` は opt-inのまま。browser WASM では同じ retention closure を使う再起動プールが broadcast workload で有意なため既定ONにする。未実行状態を利用する狭い軽量経路も既定ONにする。
 
 ## 最終検証
 
