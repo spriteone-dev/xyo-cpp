@@ -161,6 +161,37 @@ void Thread::releaseFinished() {
     nativeVarStageGenerationAddress = nullptr;
 }
 
+void Thread::releaseFinishedShortWasm() {
+    pendingShortBroadcast = false;
+    if (ir001SourceTraceEnabled())
+        ir::NativeSourceEffectTimelineRegistry::get().erase(this);
+    nestedWasmEligible = false;
+    wasmLoopPhase = 0;
+    wasmLoopIndex = 0;
+    wasmLoopRemaining = 0.0;
+    wasmRegionIndex = 0;
+    stack.clear();
+    stackFrames.clear();
+    trashFrames.clear();
+    framePool.clear();
+    blockGlowInFrame.clear();
+    justReported = Value::undefined();
+    // Generated single-segment WASM does not use the compatibility frame,
+    // but clear its GC-owning containers defensively; scalar provenance is
+    // reset by the eager/reused-thread initializer before the next activation.
+    compatibilityStackFrame.vals.clear();
+    compatibilityStackFrame.startedThreads.clear();
+    compatibilityStackFrame.returnValue = Value::undefined();
+    compatibilityStackFrame.hasStartedThreads = false;
+    compatibilityStackFrame.fastLoopState.reset();
+    hasCompatStackFrame = false;
+    jitVarCache.clear();
+    jitVarSlots.clear();
+    wasmSlotBits.clear();
+    wasmSlotStack.clear();
+    fullAotLiterals.clear();
+}
+
 void Thread::pushStack(const std::string& blockId) {
     pendingShortBroadcast = false;
     // A tiny native script can begin with only its root block ID. If it

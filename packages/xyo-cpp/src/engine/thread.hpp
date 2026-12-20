@@ -539,6 +539,11 @@ public:
     /// スケジューラが速くなってスレッド生成が増え、32 秒の実行で 100 万
     /// スレッド × 数 KB = RSS 3GB になっていた。
     void releaseFinished();
+    // Reduced teardown for a completed straight-line single-segment WASM
+    // activation. The caller proves that no interpreter, coroutine, numeric
+    // continuation, loop resume or full-AOT state was entered; this clears
+    // only GC-owning or activation-local state such an execution can touch.
+    void releaseFinishedShortWasm();
 
     void pushStack(const std::string& blockId);
     void reuseStackForNextBlock(const std::string& blockId);

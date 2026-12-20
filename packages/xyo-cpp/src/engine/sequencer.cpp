@@ -54,6 +54,7 @@ bool xyo_threadmap_erase_thread(Runtime& rt, Thread* t);
 bool xyo_short_receiver_erase_thread(Runtime& rt, Thread* t);
 // Offer a compacted fire-and-forget short receiver for eager Thread reuse.
 void xyo_note_eager_short_thread(Runtime& rt, Thread* t);
+bool canFastReleaseShortWasmThread(const Thread* t);
 
 namespace {
 // Opt-in total timings for the switch(pc) sender. Each clock read
@@ -1457,7 +1458,10 @@ void Sequencer::compactFinishedThreads(std::vector<Thread*>& doneThreads) {
             const auto afterMap = sample ?
                 std::chrono::steady_clock::now() :
                 std::chrono::steady_clock::time_point{};
-            t->releaseFinished();
+            if (canFastReleaseShortWasmThread(t))
+                t->releaseFinishedShortWasm();
+            else
+                t->releaseFinished();
             xyo_note_eager_short_thread(runtime, t);
             const auto afterRelease = sample ?
                 std::chrono::steady_clock::now() :

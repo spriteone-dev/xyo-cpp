@@ -48,6 +48,10 @@
 
 namespace xyo {
 
+// Defined beside the short broadcast receiver index in runtime.cpp.
+void xyo_release_joined_short_threads(Runtime& rt,
+                                      const std::vector<Thread*>& threads);
+
 // ================================================================
 // 共有ブロック意味論 — インタプリタと JIT ランタイムヘルパの双方が使用。
 // （core.hpp 宣言。anon 内の toStr と同等の u16 化だけここに用意）
@@ -1206,6 +1210,11 @@ Value evBroadcastAndWait(const ArgValues& a, BlockUtility& u) {
         if (waiting) {
             if (allWaiting) u.yieldTick();
             else u.yield();
+        } else {
+            // The sender has now observed completion. Receiver identities in
+            // this vector will not be polled again, so proven short WASM
+            // receivers may return their storage to the eager reuse list.
+            xyo_release_joined_short_threads(*rt, sf.startedThreads);
         }
     }
     return Value::undefined();

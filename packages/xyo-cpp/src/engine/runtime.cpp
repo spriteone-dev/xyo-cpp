@@ -847,6 +847,25 @@ Thread* spawnCompiledBroadcastReceiver(
 
 } // namespace
 
+// True only after a straight-line single-segment WASM activation completed
+// without entering any interpreter/continuation machinery. The reduced
+// teardown is valid for both end-of-pass compaction and dormant receiver
+// restart because such an activation is atomic and cannot be partially
+// suspended inside generated code.
+bool canFastReleaseShortWasmThread(const Thread* t) {
+    static const bool fastShortRelease = [] {
+        const char* env = std::getenv("XYO_WASM_SHORT_RELEASE");
+        return !env || env[0] != '0';
+    }();
+    if (!fastShortRelease || !t || !t->isCompiled || !t->compiled)
+        return false;
+    const auto* code = static_cast<const CompiledScript*>(t->compiled);
+    return code->wasm && reusableShortBroadcastCode(code) &&
+        !t->jitCtx && !t->fiber && !t->numericSession &&
+        !t->interpreterStarted && !t->hasCompatStackFrame &&
+        !t->fullAotState && !t->fullAotExecuting;
+}
+
 // Used by Sequencer::compactFinishedThreads to recycle map nodes.
 bool xyo_threadmap_erase_thread(Runtime& rt, Thread* t) {
     return eraseThreadMapEntry(rt, t->getId(), t);
@@ -868,7 +887,12 @@ bool xyo_short_receiver_erase_thread(Runtime& rt, Thread* t) {
 // runtime.threads, and no detached scheduler pass may still reference them.
 void xyo_release_joined_short_threads(Runtime& rt,
                                       const std::vector<Thread*>& threads) {
-    if (!eagerShortReuseEnabled() || threads.empty()) return;
+    static const bool joinedReleaseEnabled = [] {
+        const char* env = std::getenv("XYO_JOINED_SHORT_RELEASE");
+        return !env || env[0] != '0';
+    }();
+    if (!joinedReleaseEnabled || !eagerShortReuseEnabled() || threads.empty())
+        return;
     if (!rt.sequencer || rt.sequencer->stepping != &rt.threads ||
         !rt.sequencer->detachedLists.empty())
         return;
@@ -1910,8 +1934,18 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                         // retain the full retirement/reset path below.
                         if (!stillPending) {
                             sequencer->retireThread(*previous);
-                            previous->releaseFinished();
-                            previous->compatibilityStackFrame = ExecContext{};
+                            if (canFastReleaseShortWasmThread(previous)) {
+                                // A straight-line WASM activation never uses
+                                // the compatibility ExecContext. It therefore
+                                // remains in the same reset state in which the
+                                // activation started; replacing the whole
+                                // object here would only destroy reusable
+                                // capacity.
+                                previous->releaseFinishedShortWasm();
+                            } else {
+                                previous->releaseFinished();
+                                previous->compatibilityStackFrame = ExecContext{};
+                            }
                             transitionThread(*previous, STATUS_RUNNING);
                             previous->isKilled = false;
                             previous->requestScriptGlowInFrame = false;
