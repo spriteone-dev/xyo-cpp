@@ -120,6 +120,9 @@ static bool loopHasHotCall(mlir::Op& loopOp, const Shared* sh = nullptr) {
                 if (blockHasHotCall(*b, sh, 0)) return true;
     return false;
 }
+bool xyoLoopHasHotCall(mlir::Op& loopOp, const Shared* sh) {
+    return loopHasHotCall(loopOp, sh);
+}
 
 // ループ op（xyo.repeat/while/forever）の xmm 割付を計算する。
 // defs は「ループ内トップレベルで定義される SSA 値」、phis は block
