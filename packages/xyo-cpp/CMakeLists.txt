@@ -433,7 +433,7 @@ if(XYO_SAIKYO AND EXISTS "${XYO_SAIKYO_FP_DIR}/include/saikyo_api.hpp")
       add_library(saikyo_bridge STATIC src/jit/saikyo_bridge.cpp)
       # ライブラリ名の衝突回避のため xyo_ 接頭辞付きで実装する。
       set_target_properties(saikyo_bridge PROPERTIES OUTPUT_NAME xyo_saikyo_bridge)
-      target_include_directories(saikyo_bridge PRIVATE src)
+      target_include_directories(saikyo_bridge PRIVATE src third_party/fast_float)
       target_compile_features(saikyo_bridge PRIVATE cxx_std_20)
       # SAIKYO の健全性契約と同じ浮動小数点設定（上流 CMakeLists 準拠）。
       target_compile_options(saikyo_bridge PRIVATE -fexceptions -ffp-contract=off)

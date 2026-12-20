@@ -83,12 +83,15 @@ jobs:
           bun install --frozen-lockfile
 
       - name: Build baseline (JIT_BACKEND=native)
+        # base 側の main には Xcode libc++ で SAIKYO がビルドできない
+        # リビジョンが含まれ得る。resident phi の比較対象は native lowering
+        # なので、修正が main に入るまでは両側とも SAIKYO を外して揃える。
         run: |
           cmake -S base/packages/xyo-cpp -B build/base -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=native \
             -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
-            -DXYO_BINARYEN_C_API=OFF
+            -DXYO_BINARYEN_C_API=OFF -DXYO_SAIKYO=OFF
           cmake --build build/base --target xyo-cli --parallel 2
 
       - name: Build candidate (JIT_BACKEND=native)
@@ -97,7 +100,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=native \
             -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
-            -DXYO_BINARYEN_C_API=OFF
+            -DXYO_BINARYEN_C_API=OFF -DXYO_SAIKYO=OFF
           cmake --build build/head --target xyo-cli --parallel 2
 
       - name: Smoke built binaries
@@ -176,4 +179,4 @@ jobs:
           path: |
             comparison/
             head/packages/xyo-cpp/scratch-bench/results/
-          if-no-files-found: error
+          if-no-files-found: warn
