@@ -29,11 +29,19 @@ struct FiberRegs {
 struct FiberRegs {
     uint64_t rbx, rbp, r12, r13, r14, r15, rsp, rip;
 };
-#elif defined(__aarch64__)
+#elif (defined(__aarch64__) || defined(_M_ARM64))
 struct FiberRegs {
     uint64_t x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30;
     uint64_t sp;
     uint64_t d8, d9, d10, d11, d12, d13, d14, d15;
+};
+#elif defined(__arm__) || defined(_M_ARM)
+// AArch32 AAPCS hard-float: d8-d15 are callee-saved; r4-r11, sp, lr.
+// Layout must match fiber_armv7.S.
+struct FiberRegs {
+    uint64_t d8, d9, d10, d11, d12, d13, d14, d15;
+    uint32_t r4, r5, r6, r7, r8, r9, r10, r11;
+    uint32_t sp, lr;
 };
 #elif defined(XYO_WII)
 // Interpreter-only Wii build: the native fiber/JIT path is unavailable.

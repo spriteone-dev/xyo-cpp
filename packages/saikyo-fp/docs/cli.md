@@ -50,11 +50,18 @@ saikyo-fp version
 --lhs-file FILE --rhs-file FILE       flow::Program（.sai）を指定
 --expr EXPR                           optimize 用の単一式
 --program-file FILE                   loop 用のプログラムファイル
+--source TEXT                          loop 用のプログラムソースを直接指定
 ```
 
-- 式は `engine.hpp` の式文法（変数 `x`,`y`,`z`,`w`、整数定数、`+ - * ^`）で解釈する。
+- 式は `engine.hpp` の式文法（変数 `x`,`y`,`z`,`w`、整数定数、10 進小数定数、`+ - * ^`）で解釈する。
+  整数リテラルは厳密さが要求され、2^53 を超えるか binary64 で正確に表せない整数はエラー。
+  `0.5` や `1.5e3` のような小数・指数リテラルは C++ の浮動小数点リテラルと同様に
+  1 回だけ最近傍 binary64 へ丸められる（`0.1` は 0.1 ちょうどではない）。
+  `--int` など整数解析エンジンでは非整数定数はエラーになる。
 - 式は先頭が `-` や `--` になり得るため、位置引数ではなく `--lhs`/`--rhs`/`--expr` を使う。
 - ファイルは UTF-8 として読み、`flow::parse` に渡す。読み込み・構文エラーは終了コード 2。
+- `loop analyze` / `loop partition` は `--source` でインラインの `flow::Program` ソースを受け取れる。
+  位置引数が `{`・`;`・`return`・改行を含む場合はファイルではなくソースとして扱う。
 - 空文字列、未知の変数、重複したドメイン指定はエラー。
 
 ### 3.2 入力ドメイン
@@ -156,6 +163,15 @@ saikyo-fp expr prove --lhs EXPR --rhs EXPR (--grid ... | --int ... | --full-fp)
 - `--full-fp`:
   - `fp::prove(a, p, q, finite, budget, sample, math)`。
   - 既定 `--budget 50000000`。`--sat-only` は `sample=false, math=false`。
+  - SAT の前段ではまず、IEEE bitwise で厳密な書き換え（2 冪倍の畳み込み、
+    `-1` 倍の符号反転の整理、定数畳み込み、`x-0` / `x*1` / `x+x` など）を行い、
+    両辺が同じ DAG になった場合は SAT を省略する。実数代数の結合・分配律など、
+    binary64 で成立しない書き換えは使わない。定数同士の畳み込みは小数定数を含め
+    任意の有限 binary64 で行い、結果が有限のときだけ採用する。
+  - 書き換えで決着しない場合は、±0、±1、±2、±3、subnormal、最大有限値、±inf、
+    NaN を含む edge class の直積と固定シードの乱択を SAT より先に試す。反例が見つかれば
+    SAT を構築せず `DISPROVED` を返す。
+  - 統計 `rewrites` は厳密書き換え回数、`samples` は SAT 前に評価した入力数。
 - `--budget`/`--max-regions` は `--grid` 用、`--passes`/`--sat-budget` は
   `--int` 用、`--budget`/`--finite`/`--sat-only` は `--full-fp` 用。方式に
   対応しないオプションを渡すとエラーにする。
@@ -234,9 +250,9 @@ saikyo-fp program classify --lhs-file A.sai --rhs-file B.sai --grid ...
 ### 4.7 `loop analyze`
 
 ```text
-saikyo-fp loop analyze FILE
+saikyo-fp loop analyze FILE|SOURCE
     --method auto|closed|recurrence|polynomial|piecewise
-    [--grid ...] [--int ...]
+    [--source TEXT] [--grid ...] [--int ...]
     [--budget N] [--intervals N] [--phases N]
     [--discover-degree N] [--eval x=...,y=...,z=...,w=...]
 ```
@@ -272,8 +288,8 @@ saikyo-fp loop analyze FILE
 ### 4.8 `loop partition`
 
 ```text
-saikyo-fp loop partition FILE --int ...
-    [--boxes N] [--intervals N] [--phases N]
+saikyo-fp loop partition FILE|SOURCE --int ...
+    [--source TEXT] [--boxes N] [--intervals N] [--phases N]
 ```
 
 - `piecewise::partition(program, inputs, PartitionLimits)`。
@@ -296,8 +312,9 @@ checks: 3
 
 - `status` は大文字（`PROVED` / `DISPROVED` / `UNKNOWN` / `IMPROVED` /
   `NO_IMPROVEMENT` / `SAFE` / `BAD` / `COMPLETE` / `INCOMPLETE`）。
-- `witness` は `x=0x... y=0x...` の 64-bit ビット列。`lhs`/`rhs` の評価ビットも
-  分かる場合は併記する。
+- `witness` は `x=<数値>(0x...) y=<数値>(0x...)` の形式。数値は binary64 の
+  最短ラウンドトリップ 10 進表記（`-0` / `inf` / `nan` を含む）、括弧内は
+  64-bit ビット列の 16 桁 hex。`lhs`/`rhs` の評価結果も分かる場合は併記する。
 - 出力行の順序は固定。`--time` を付けた場合だけ最後に `elapsed_ms: <double>` を追加する。
 
 ### 5.2 JSON
@@ -330,7 +347,8 @@ checks: 3
 
 - トップレベルは `schema`, `command`, `status`, `method`, `reason`, `domain`, `stats`,
   `witness`, `result` を基本とし、`--time` 時のみ `time_ms` を追加する。
-- `witness` の入力は `"0x..."` の 16 桁小文字 hex 文字列。
+- `witness` の各入力は `{"value": "<最短ラウンドトリップ 10 進表記>", "bits":
+  "0x..."}` のオブジェクト。`bits` は 16 桁小文字 hex 文字列。
 - 128-bit 係数など JSON の数値精度を超え得る値は 10 進文字列で出力する。
 - `status` はコマンドの主結果（`proved` / `disproved` / `unknown` / `improved` /
   `no_improvement` / `safe` / `bad` / `complete` / `incomplete` / `error`）。

@@ -277,6 +277,14 @@ public:
                        std::unordered_map<std::string,
                                           std::pair<int64_t, int64_t>>>
         loopIntRanges;
+    /// 入れ子ループ op の位置で外側の昇格 repeat が運んでいる値。
+    /// {bits, i32 iv}（無い側は invalid）。内側ループの入口を SSA から
+    /// 直接 materialize する（外側で既に i32 になっている値を to_int
+    /// し直さない）ために使う。字句スコープは祖先 repeat に限る。
+    std::unordered_map<const Op*,
+                       std::unordered_map<std::string,
+                                          std::pair<Value, Value>>>
+        loopNestedVals;
     /// 昇格ループが運ぶ block 引数 (Block*, argIndex) → 変数 id。
     /// spill/reload が書く setvar の被演算子が「同じ変数の運搬値」かを
     /// 判定し、値を変えない spill を「実書き込み」から除外するために使う。
@@ -401,6 +409,18 @@ struct EvalHooks {
 void setEvalHooks(const EvalHooks& hooks);
 /// 現在の評価フック表を返す（既定は純粋実装で埋まっている）。
 const EvalHooks& getEvalHooks();
+
+/// バックエンド機能フラグ: `xyo.warp_yield` の kinds='p'（bits+i32 の
+/// 対運搬）を lowering できるか。native バックエンドだけが true にする
+/// （LLVM lowering は 'p' を持たない）。xfail-safe のため既定は false。
+inline bool& pairKindsCapability() {
+    static bool enabled = false;
+    return enabled;
+}
+inline void setPairKindsSupported(bool enabled) {
+    pairKindsCapability() = enabled;
+}
+inline bool pairKindsSupported() { return pairKindsCapability(); }
 
 // ============================================================== passes ====
 

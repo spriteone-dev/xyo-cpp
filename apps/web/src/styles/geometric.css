@@ -1,5 +1,8 @@
 /* Monochrome, typography-first. Geometry establishes shared layout axes.
    Placement decisions are documented in site/DESIGN.md. */
+@view-transition {
+  navigation: auto;
+}
 :root {
   --sl-font: 'Geist', 'Noto Sans JP', sans-serif;
   --sl-font-mono: 'Geist Mono', monospace;
@@ -32,7 +35,14 @@
   --geo-accent: #ededed;
   --geo-on-accent: #0a0a0a;
 }
+:root[data-has-sidebar]:not([data-theme='light']) {
+  --sl-color-bg: #15151b;
+  --sl-color-bg-nav: #15151b;
+  --sl-color-bg-sidebar: #111116;
+  --vp-sidebar-active: #ad99ff;
+}
 :root[data-theme='light'] {
+  --vp-sidebar-active: #6d4aff;
   --sl-color-white: #171717;
   --sl-color-gray-1: #333;
   --sl-color-gray-2: #666;
@@ -47,7 +57,7 @@
   --sl-color-accent-high: #000;
   --sl-color-bg: #fff;
   --sl-color-bg-nav: #fff;
-  --sl-color-bg-sidebar: #fff;
+  --sl-color-bg-sidebar: #f6f6f7;
   --sl-color-text-accent: #171717;
   --sl-color-text-invert: #fff;
   --sl-color-hairline: #eaeaea;
@@ -95,8 +105,21 @@ site-search dialog {
   border: 1px solid var(--geo-line);
   border-radius: 12px;
 }
+/* VitePress-style sidebar */
+.sidebar-pane {
+  border-inline-end: 1px solid var(--geo-line);
+  scrollbar-width: thin;
+  scrollbar-color: var(--geo-line) transparent;
+}
+.sidebar-pane::-webkit-scrollbar {
+  width: 6px;
+}
+.sidebar-pane::-webkit-scrollbar-thumb {
+  background: var(--geo-line);
+  border-radius: 999px;
+}
 .sidebar-content {
-  padding-top: 2rem;
+  padding: 1.5rem 1.25rem 2.5rem;
 }
 @media (min-width: 72rem) {
   .right-sidebar-container {
@@ -120,31 +143,84 @@ site-search dialog {
   padding-top: 2rem;
 }
 .sidebar-content .top-level > li + li {
-  margin-top: 1.5rem;
+  margin-top: 0.125rem;
 }
-.sidebar-content .top-level > li > details > summary .large {
-  font-size: 0.8125rem;
-  font-weight: 600;
+.sidebar-content .top-level > li:has(> details) + li,
+.sidebar-content .top-level > li + li:has(> details) {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--geo-line);
+}
+.sidebar-content summary {
+  padding: 0.35rem 0;
+  color: var(--sl-color-white);
+}
+.sidebar-content summary .large {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--sl-color-white);
+  letter-spacing: -0.01em;
+}
+.sidebar-content summary .caret {
+  color: var(--sl-color-gray-3);
+}
+.sidebar-content .top-level > li > details:has(a[href^='/plus/']) > summary {
+  pointer-events: none;
+  cursor: default;
+  user-select: none;
+}
+.sidebar-content .top-level > li > details:has(a[href^='/plus/']) > summary .caret {
+  display: none;
+}
+.sidebar-content .top-level > li > details > ul {
+  margin-top: 0.25rem;
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+.sidebar-content .top-level > li > details > ul > li {
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+.sidebar-content .top-level ul ul > li {
+  margin-inline-start: 0.125rem;
+  padding-inline-start: 0.9rem;
+  border-inline-start: 1px solid var(--geo-line);
 }
 .sidebar-content a {
-  border-radius: 5px;
-  padding-block: 0.5rem;
+  border-radius: 0;
+  padding: 0.3rem 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--sl-color-gray-2);
+  background: transparent;
+  transition: color 0.15s ease;
 }
-.sidebar-content a[aria-current='page'] {
+.sidebar-content a:hover,
+.sidebar-content a:focus-visible {
   color: var(--sl-color-white);
-  background: var(--geo-surface);
+  background: transparent;
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover {
+  color: var(--vp-sidebar-active, #ad99ff);
+  background: transparent;
   font-weight: 600;
-  box-shadow: inset 2px 0 var(--geo-accent);
+  box-shadow: none;
 }
-.sidebar-content a:hover {
-  color: var(--sl-color-white);
-  background: var(--geo-surface);
+.sl-container {
+  margin-inline: var(--sl-content-margin-inline, auto);
 }
 .content-panel {
   border-color: var(--geo-line);
   padding-block: 2.5rem;
 }
-.content-panel + .content-panel {
+.content-panel + .sl-container {
+  margin-inline: var(--sl-content-margin-inline, auto);
+}
+.content-panel {
   border-top: 0;
   padding-top: 0;
 }
@@ -235,7 +311,10 @@ html:not([data-has-sidebar]):has(.doc-home) {
 body:has(.doc-home) .content-panel:has(#_top) {
   display: none;
 }
-body:has(.doc-home) .content-panel {
+body:has(.doc-home) .sl-container {
+  margin-inline: var(--sl-content-margin-inline, auto);
+}
+.content-panel {
   padding-block: 0;
   border: 0;
 }

@@ -58,17 +58,24 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
             if (matchModFloorDiv(op, &m)) {
                 fused = true;
                 Emitter::Label generic = e().newLabel();
-                // 0 < x < 2^52 だけを融合する。正の有限 double のビット
-                // 表現は単調なので、(bits-1) の符号なし比較で
-                // 0/負/NaN/タグ/Inf/2^52 以上を一括で弾ける。
+                // Accept finite doubles with 0 < |x| < 2^52 (including
+                // negatives: the emulator's address arithmetic is mostly
+                // negative). Tags, NaN, Inf, ±0 and huge values fall back.
                 ldBitsConst(m.x, Reg::rax);
                 e().movRR(Reg::rdx, Reg::rax);
-                e().subImm(Reg::rdx, 1);
+                e().movImm64(Reg::rcx,
+                             static_cast<int64_t>(0x7fffffffffffffffull));
+                e().andRR(Reg::rdx, Reg::rcx);
+                e().testRR(Reg::rdx, Reg::rdx);
+                e().jcc(Cond::z, generic);
                 e().movImm64(Reg::rcx,
                              static_cast<int64_t>(0x4330000000000000ull));
                 e().cmpRR(Reg::rdx, Reg::rcx);
                 e().jcc(Cond::ae, generic);
                 e().movqToXmm(Xmm::xmm0, Reg::rax);
+                // floor(x) first: truncation would differ for negative
+                // non-integers (x=-0.5, K=2 => floor=-1, trunc=0).
+                e().roundsd(Xmm::xmm0, Xmm::xmm0, 1);
                 e().cvttsd2si(Reg::rax, Xmm::xmm0);
                 if (m.shift > 0) e().sarImm(Reg::rax, m.shift);
                 if (m.mask <= 0x7fffffffULL) {
@@ -82,6 +89,17 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
                 }
                 e().cvtsi2sd(Xmm::xmm0, Reg::rax);
                 e().movqFromXmm(Reg::rax, Xmm::xmm0);
+                // Scratch mod returns -0 when a negative dividend is an
+                // exact multiple of the (power-of-two) divisor.
+                Emitter::Label nonZeroResult = e().newLabel();
+                e().testRR(Reg::rax, Reg::rax);
+                e().jcc(Cond::nz, nonZeroResult);
+                ldBitsConst(m.x, Reg::rdx);
+                e().testRR(Reg::rdx, Reg::rdx);
+                e().jcc(Cond::ns, nonZeroResult);
+                e().movImm64(Reg::rax,
+                             static_cast<int64_t>(0x8000000000000000ull));
+                e().bind(nonZeroResult);
                 storeResult(op.result(0));
                 e().jmp(fusedDone);
                 e().bind(generic);
@@ -350,10 +368,73 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
                                   isPow2Const(ad);
                 constFast = smallInt || pow2;
             }
-            loadF64Healed(op.operands[0], Xmm::xmm0);
+            // 非 NaN の値 × 有限非零定数は NaN を作らない（0×Inf が
+            // 起き得ない）ので、その形は toNumber heal を省く。
+            auto nonNanMulConst = [&](const mlir::Value& v) {
+                if (!v.valid() || !v.op ||
+                    (v.op->name != "xyo.mul.f" &&
+                     v.op->name != "xyo.mul") ||
+                    v.op->operands.size() != 2)
+                    return false;
+                double c = 0.0;
+                if (constNum(v.op->operands[1], &c) &&
+                    std::isfinite(c) && c != 0.0)
+                    return f64IsNonNan(v.op->operands[0]);
+                if (constNum(v.op->operands[0], &c) &&
+                    std::isfinite(c) && c != 0.0)
+                    return f64IsNonNan(v.op->operands[1]);
+                return false;
+            };
+            if (f64IsNonNan(op.operands[0]) ||
+                nonNanMulConst(op.operands[0])) {
+                ldD(op.operands[0], Xmm::xmm0);
+            } else {
+                loadF64Healed(op.operands[0], Xmm::xmm0);
+            }
             if (constFast) {
-                emitModConstF64(dc, helperBB,
-                                f64IsIntegerValued(op.operands[0]));
+                const bool posIntNonPow2 =
+                    dc >= 1.0 && dc <= 2147483647.0 &&
+                    std::floor(dc) == dc &&
+                    (static_cast<int64_t>(dc) &
+                     (static_cast<int64_t>(dc) - 1)) != 0;
+                if (posIntNonPow2) {
+                    // 正の int32 整数 n の定数 mod。magic M=ceil(2^32/d)
+                    // で q=(n*M)>>32 を求め、r=n-q*d が負なら +d。
+                    // n<2^31 では誤差 <0.5 なので補正は高々 1 回。
+                    // 入力が負/非整数/範囲外なら従来の汎用経路へ。
+                    const uint64_t dm = static_cast<uint64_t>(dc);
+                    const uint64_t M = ((uint64_t{1} << 32) + dm - 1) / dm;
+                    Emitter::Label slowMod = e().newLabel();
+                    Emitter::Label remOk = e().newLabel();
+                    e().movqFromXmm(Reg::rax, Xmm::xmm0);
+                    e().testRR(Reg::rax, Reg::rax);
+                    e().jcc(Cond::s, slowMod);  // 負・-0・負 NaN
+                    e().cvttsd2si32(Reg::rax, Xmm::xmm0);
+                    e().cvtsi2sd32(Xmm::xmm1, Reg::rax);
+                    e().ucomisd(Xmm::xmm1, Xmm::xmm0);
+                    e().jcc(Cond::p, slowMod);  // NaN
+                    e().jcc(Cond::ne, slowMod); // 非整数 or int32 範囲外
+                    e().movRR(Reg::r10, Reg::rax);
+                    e().movImm32signext(Reg::rcx,
+                                        static_cast<int32_t>(M));
+                    e().imulRR(Reg::rax, Reg::rcx);
+                    e().shrImm(Reg::rax, 32);
+                    e().movImm32signext(Reg::rcx,
+                                        static_cast<int32_t>(dm));
+                    e().imulRR(Reg::rax, Reg::rcx);
+                    e().subRR(Reg::r10, Reg::rax);
+                    e().jcc(Cond::ns, remOk);
+                    e().addRR(Reg::r10, Reg::rcx);
+                    e().bind(remOk);
+                    e().cvtsi2sd32(Xmm::xmm0, Reg::r10);
+                    e().jmp(done);
+                    e().bind(slowMod);
+                    emitModConstF64(dc, helperBB,
+                                    f64IsIntegerValued(op.operands[0]));
+                } else {
+                    emitModConstF64(dc, helperBB,
+                                    f64IsIntegerValued(op.operands[0]));
+                }
             } else {
                 loadF64Healed(op.operands[1], Xmm::xmm1);
                 emitModIntRuntime(helperBB);
@@ -510,6 +591,8 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
         const bool tableFast = !aotMode() &&
             ((fn == 10 && logTableOn) || (fn == 12 && expTableOn) ||
              (fn == 13 && pow10TableOn));
+        // xyo_math_*(ctx, double): Win64 では double が 2 番目の位置引数
+        // なので xmm1 に入れる（SysV の xmm0 は shim が素通しする）。
         if (tableFast) {
             // rt.cpp の helper と同じ格子判定をインライン化し、hit 時は
             // helper call 自体を省く。table は runtime 初期化時に fallback
@@ -556,10 +639,12 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
             e().jmp(haveResult);
             e().bind(fallback);
             e().movRR(Reg::rdi, Reg::rbx);
+            if (kWin64) e().movsdRR(Xmm::xmm1, Xmm::xmm0);
             callSym(kSyms[fn]);
             e().bind(haveResult);
         } else {
             e().movRR(Reg::rdi, Reg::rbx);
+            if (kWin64) e().movsdRR(Xmm::xmm1, Xmm::xmm0);
             callSym(kSyms[fn]);
         }
         if (n == "xyo.mathop") {
@@ -601,20 +686,102 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
         return true;
     }
     if (n == "xyo.div.i" || n == "xyo.mod.i") {
-        // subk == -2 の mod.i は promoter の区間証明で非負が保証され、
-        // LLVM 側も URem で lowering する。除数が正の 2 冪定数なら
-        // 符号なし剰余は bit mask で正確に計算できる（p0 の乱数生成
-        // 65536/256 mod の idiv を消す）。
-        if (n == "xyo.mod.i" && op.attrInt("subk", -1) == -2 &&
-            op.operands.size() >= 2 && op.operands[1].valid() &&
-            op.operands[1].op && op.operands[1].op->name == "xyo.const.i") {
+        // 定数除数 fast path: ホットループの mod.i が毎回 idiv を
+        // 発行していた（life の内側ループで 2 本）。正の定数なら:
+        //  - 1: mod は 0、div は恒等。
+        //  - 2 冪: floor mod は二の補数の下位ビット（負数でも床剰余）を
+        //    そのまま & で得る。
+        //  - subk>=0: promoter が非負かつ x < (subk+1)*d を証明済みなので
+        //    sub+cmov を subk 回（除算器なし）。
+        //  - それ以外: 64bit 被除数は i32（|x|<=2^31）、除数 d<2^32 なら
+        //    M=ceil(2^64/d) の mulhi が floor(|x|/d) に厳密一致する
+        //    （誤差 < 2^-33、小数部の粒度 >= 2^-31）。負数は abs の剰余
+        //    r>0 を d-r へ直す。
+        const int64_t subkM = op.attrInt("subk", -1);
+        // A/B 用: XYO_NATIVE_NOMODFAST=1 で定数除数の fast path を
+        // 無効化し、従来の idiv 経路へ戻す。
+        static const bool noModFast = [] {
+            const char* e = std::getenv("XYO_NATIVE_NOMODFAST");
+            return e && e[0] == '1';
+        }();
+        if (!noModFast && op.operands.size() >= 2 &&
+            op.operands[1].valid() && op.operands[1].op &&
+            op.operands[1].op->name == "xyo.const.i") {
             const int64_t cv = op.operands[1].op->attrInt("v");
-            if (cv > 0 && cv <= 0x80000000LL &&
-                (cv & (cv - 1)) == 0) {
-                loadIntNorm(op.operands[0], Reg::rax);
-                e().andImm(Reg::rax, static_cast<int32_t>(cv - 1));
-                storeResult(op.result(0));
-                return true;
+            if (cv > 0 && cv <= 0x80000000LL) {
+                if (n == "xyo.div.i" && cv == 1) {
+                    loadIntNorm(op.operands[0], Reg::rax);
+                    storeResult(op.result(0));
+                    return true;
+                }
+                if (n == "xyo.mod.i") {
+                    if (cv == 1) {
+                        e().movImm(Reg::rax, 0);
+                        storeResult(op.result(0));
+                        return true;
+                    }
+                    if ((cv & (cv - 1)) == 0) {
+                        loadIntNorm(op.operands[0], Reg::rax);
+                        e().andImm(Reg::rax, static_cast<int32_t>(cv - 1));
+                        storeResult(op.result(0));
+                        return true;
+                    }
+                    if (subkM >= 0 && subkM <= 8) {
+                        loadIntNorm(op.operands[0], Reg::rax);
+                        for (int64_t k = 0; k < subkM; ++k) {
+                            e().movRR(Reg::r10, Reg::rax);
+                            e().subImm(Reg::r10,
+                                       static_cast<int32_t>(cv));
+                            e().cmpImm(Reg::rax,
+                                       static_cast<int32_t>(cv));
+                            e().cmovcc(Cond::ge, Reg::rax, Reg::r10);
+                        }
+                        storeResult(op.result(0));
+                        return true;
+                    }
+                    const uint64_t dm = static_cast<uint64_t>(cv);
+                    const uint64_t M = (uint64_t(-1) / dm) + 1u;
+                    loadIntNorm(op.operands[0], Reg::rax);
+                    if (subkM == -2) {
+                        // 非負 x の unsigned 剰余（高々 31bit）。
+                        e().movRR(Reg::r10, Reg::rax);
+                        e().movImm64(Reg::rcx, static_cast<int64_t>(M));
+                        e().mulReg(Reg::rcx);   // rdx = floor(x/d)
+                        e().movImm32signext(Reg::rcx,
+                                            static_cast<int32_t>(dm));
+                        e().imulRR(Reg::rdx, Reg::rcx);
+                        e().subRR(Reg::r10, Reg::rdx);
+                        e().movRR(Reg::rax, Reg::r10);
+                        storeResult(op.result(0));
+                        return true;
+                    }
+                    // 符号付き floor mod（subk==-1 など）。
+                    // a = |x|, rpos = a - floor(a/d)*d in [0,d)。
+                    e().movRR(Reg::r11, Reg::rax);
+                    e().sarImm(Reg::r11, 63);   // x<0 ? -1 : 0
+                    e().xorRR(Reg::rax, Reg::r11);
+                    e().subRR(Reg::rax, Reg::r11);
+                    e().movRR(Reg::r10, Reg::rax);  // a
+                    e().movImm64(Reg::rcx, static_cast<int64_t>(M));
+                    e().mulReg(Reg::rcx);       // rdx = floor(a/d)
+                    e().movImm32signext(Reg::rcx,
+                                        static_cast<int32_t>(dm));
+                    e().imulRR(Reg::rdx, Reg::rcx);
+                    e().subRR(Reg::r10, Reg::rdx);  // rpos
+                    e().movRR(Reg::rax, Reg::r10);
+                    Emitter::Label done = e().newLabel();
+                    e().testRR(Reg::r11, Reg::r11);
+                    e().jcc(Cond::z, done);     // x>=0: rpos が答
+                    e().testRR(Reg::rax, Reg::rax);
+                    e().jcc(Cond::z, done);     // 負で割り切れる → 0
+                    e().movImm32signext(Reg::rcx,
+                                        static_cast<int32_t>(dm));
+                    e().subRR(Reg::rcx, Reg::rax);
+                    e().movRR(Reg::rax, Reg::rcx);
+                    e().bind(done);
+                    storeResult(op.result(0));
+                    return true;
+                }
             }
         }
         loadIntNorm(op.operands[0], Reg::rax);

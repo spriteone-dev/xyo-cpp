@@ -2,7 +2,13 @@
 // lower_native.cpp からの機械的分割（意味論は変更しない）。
 #include <cstdlib>
 #include "lower_native_internal.hpp"
+#include "lower_native_list_hoist.hpp"
 #include "native_coro.hpp"
+#include "../layq.hpp"
+#include "../../engine/event_wait_dependency.hpp"
+
+extern "C" void xyo_wait_event_yield(xyo::JitCtx*, uint64_t);
+extern "C" void xyo_wait_event_done(xyo::JitCtx*);
 
 namespace xyo::native {
 
@@ -65,8 +71,8 @@ void emitWarpDueCheckNative(Lowerer& l, Emitter::Label handBB,
     }
     Emitter::Label sampled = e.newLabel();
     Emitter::Label fallback = e.newLabel();
-    e.movMR(Reg::rax, Reg::rbx,
-            static_cast<int32_t>(offsetof(JitCtx, sampledWarpClockUs)));
+    nloadPtr(e, Reg::rax, Reg::rbx,
+             static_cast<int32_t>(offsetof(JitCtx, sampledWarpClockUs)));
     e.testRR(Reg::rax, Reg::rax);
     e.jcc(Cond::ne, sampled);
     // fallback: watchdog 未配線のときだけ opaque ヘルパへ。
@@ -81,8 +87,8 @@ void emitWarpDueCheckNative(Lowerer& l, Emitter::Label handBB,
     // 前提 — LLVM 版と同じ）。clock > deadline（符号付き）なら期限切れ。
     e.bind(sampled);
     e.movMR(Reg::rcx, Reg::rax, 0);
-    e.movMR(Reg::rdx, Reg::rbx,
-            static_cast<int32_t>(offsetof(JitCtx, sampledWarpDeadlineUs)));
+    nloadPtr(e, Reg::rdx, Reg::rbx,
+             static_cast<int32_t>(offsetof(JitCtx, sampledWarpDeadlineUs)));
     e.movMR(Reg::rdx, Reg::rdx, 0);
     e.cmpRR(Reg::rcx, Reg::rdx);
     e.jcc(Cond::g, handBB);
@@ -153,7 +159,7 @@ void Lowerer::emitCoroSuspend(Emitter::Label resume) {
     e().repMovsq();
     // 呼出し元（親の call サイトまたは scheduler）へ、どの handle が
     // suspend したかを伝える。rax は repMovsq で壊れない。
-    e().movRM(Reg::rbx,
+    nstorePtr(e(), Reg::rbx,
               static_cast<int32_t>(offsetof(JitCtx, nativeCoroSuspended)),
               Reg::rax);
     // 再開後は caller-saved の GPR/XMM が未定義（slot と callee-saved は
@@ -207,6 +213,7 @@ void Lowerer::emitLoopYield(mlir::Op& op) {
         callSym((void*)&xyo_yield);
     }
     if (!funcListHdr.empty()) reloadFuncListHdr();
+    recomputeListHoistOps(*this);
     e().bind(done);
 }
 
@@ -245,7 +252,8 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
     std::vector<char> kind(namePairs.size(), 'b');
     bool kindsOk = kinds.size() == namePairs.size();
     for (size_t i = 0; kindsOk && i < namePairs.size(); ++i) {
-        if (kinds[i] != 'i' && kinds[i] != 'd' && kinds[i] != 'b')
+        if (kinds[i] != 'i' && kinds[i] != 'd' && kinds[i] != 'b' &&
+            kinds[i] != 'p')
             kindsOk = false;
         else
             kind[i] = kinds[i];
@@ -266,7 +274,7 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
     for (size_t i = 0; i < namePairs.size(); ++i) {
         varSlotIdx[i] =
             slotFor(namePairs[i].first, namePairs[i].second, false);
-        const size_t need = kind[i] == 'b' ? 2 : 1;
+        const size_t need = (kind[i] == 'b' || kind[i] == 'p') ? 2 : 1;
         if (oi + need > op.operands.size()) arityBad = true;
         oi += need;
     }
@@ -349,7 +357,7 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
     oi = 0;
     for (size_t i = 0; i < namePairs.size(); ++i) {
         if (!writeMask[i]) {
-            oi += kind[i] == 'b' ? 2 : 1;
+            oi += (kind[i] == 'b' || kind[i] == 'p') ? 2 : 1;
             continue;
         }
         loadVarPtr(varSlotIdx[i], Reg::r8);
@@ -378,6 +386,7 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
         callSym((void*)&xyo_yield);
     }
     if (!funcListHdr.empty()) reloadFuncListHdr();
+    recomputeListHoistOps(*this);
     // reload → 結果スロットへ。call をまたぐ値はすべてスロット経由。
     size_t ri = 0;
     for (size_t i = 0; i < namePairs.size(); ++i) {
@@ -407,6 +416,30 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
                 e().cvttsd2si(Reg::rax, Xmm::xmm0);
             }
             stI(out, Reg::rax);
+            continue;
+        }
+        if (kind[i] == 'p') {
+            // (bits, i32) 対: 実メモリの bits をそのまま結果へ返し、i32 影は
+            // 再読込した値から作り直す（yield 中に他スクリプトが変えた値に
+            // 追従する）。結果順は passes と同じ bits → iv。
+            const mlir::Value& outBits = op.result(ri++);
+            const mlir::Value& outIv = op.result(ri++);
+            e().movImm64(Reg::rcx, kNumBitsLimit);
+            e().cmpRR(Reg::rax, Reg::rcx);
+            Emitter::Label slow = e().newLabel();
+            Emitter::Label conv = e().newLabel();
+            e().jcc(Cond::ge, slow);
+            e().movqToXmm(Xmm::xmm0, Reg::rax);
+            e().jmp(conv);
+            e().bind(slow);
+            e().movMR(Reg::rdi, Reg::rbp, bitsTmp);
+            callSym((void*)&xyo_to_num);
+            e().bind(conv);
+            e().cvttsd2si32(Reg::rax, Xmm::xmm0);
+            e().movsxd(Reg::rax, Reg::rax);
+            stI(outIv, Reg::rax);
+            e().movMR(Reg::rax, Reg::rbp, bitsTmp);
+            stI(outBits, Reg::rax);
             continue;
         }
         // 'd' / 'b' は to_num で reload する。
@@ -452,8 +485,9 @@ void Lowerer::emitStop(mlir::Op& op) {
         return;
     }
     if (kind == "clone") {
-        mayYield = true;
-        voluntaryYield = true;
+        // delete this clone stops the script (helper marks the thread DONE)
+        // or is a no-op for the original sprite; it never suspends. Keeping
+        // mayYield here forced a Fiber acquisition for every clone thread.
         e().movRR(Reg::rdi, Reg::rbx);
         callSym((void*)&xyo_ctl_deleteclone_begin);
         if (!funcListHdr.empty()) reloadFuncListHdr();
@@ -485,7 +519,13 @@ void Lowerer::emitWaitUntil(mlir::Op& op) {
         return;
     }
     // begin は無く、条件を評価して false の間 yield し続けるだけ
-    // （LLVM lowering の非 event 経路と同じ形）。
+    // （LLVM lowering の非 event 経路と同じ形）。純粋な wait-until 条件
+    // （source が単一 scalar 依存と証明済み）は LLVM と同じ event 待機
+    // 経路を使う: watcher を arm して依存値が不変なら scheduler は
+    // 再開をスキップできる。AOT はブロックポインタ site が無効なので
+    // 従来のポーリングに残す。
+    const bool eventPath = !aotMode() && op.attrInt("event") != 0 &&
+        isolatedEventWaitDependencyEnabled();
     Emitter::Label head = e().newLabel();
     Emitter::Label done = e().newLabel();
     e().bind(head);
@@ -494,6 +534,41 @@ void Lowerer::emitWaitUntil(mlir::Op& op) {
     loadBool(term->operands[0]);
     e().testRR(Reg::rax, Reg::rax);
     e().jcc(Cond::ne, done);
+    if (eventPath) {
+        if (coroFn) {
+            // 待機中は非 warp なら常に譲る。warp で予算内ならこの場で
+            // 再評価する。xyo_wait_event_yield は arm と依存登録だけを
+            // 行い、coro には fiber が無いので xyo_yield は no-op。
+            e().movRR(Reg::rdi, Reg::rbx);
+            callSym((void*)&xyo_wait_should_yield);
+            e().movsxd(Reg::rax, Reg::rax);
+            e().testRR(Reg::rax, Reg::rax);
+            Emitter::Label skip = e().newLabel();
+            e().jcc(Cond::e, skip);
+            e().movRR(Reg::rdi, Reg::rbx);
+            e().movImm64(Reg::rsi,
+                         static_cast<int64_t>(op.attrInt("site")));
+            callSym((void*)&xyo_wait_event_yield);
+            if (!funcListHdr.empty()) reloadFuncListHdr();
+            Emitter::Label resume = e().newLabel();
+            emitCoroSuspend(resume);
+            e().bind(resume);
+            xaReloadAll();
+            e().bind(skip);
+        } else {
+            e().movRR(Reg::rdi, Reg::rbx);
+            e().movImm64(Reg::rsi,
+                         static_cast<int64_t>(op.attrInt("site")));
+            callSym((void*)&xyo_wait_event_yield);
+            if (!funcListHdr.empty()) reloadFuncListHdr();
+        }
+        e().jmp(head);
+        e().bind(done);
+        e().movRR(Reg::rdi, Reg::rbx);
+        callSym((void*)&xyo_wait_event_done);
+        if (!funcListHdr.empty()) reloadFuncListHdr();
+        return;
+    }
     // xyo_wait_should_yield が非 0 のときだけ実際に譲る。
     e().movRR(Reg::rdi, Reg::rbx);
     callSym((void*)&xyo_wait_should_yield);
@@ -565,6 +640,9 @@ bool Lowerer::emitWaitOp(mlir::Op& op) {
         voluntaryYield = true;
         loadF64Healed(op.operands[0], Xmm::xmm0);
         e().movRR(Reg::rdi, Reg::rbx);
+        // xyo_wait_begin(ctx, double): Win64 では double は 2 番目の位置
+        // 引数なので xmm1 に入れる。
+        if (kWin64) e().movsdRR(Xmm::xmm1, Xmm::xmm0);
         callSym((void*)&xyo_wait_begin);
         if (!funcListHdr.empty()) reloadFuncListHdr();
         Emitter::Label head = e().newLabel();
@@ -607,11 +685,34 @@ bool Lowerer::emitEmptyRepeatOp(mlir::Op& op) {
             failOp(op, "empty_repeat needs count");
             return true;
         }
+        // 昇格ループ内の空 repeat（pass が整数定数回数を trips 属性へ
+        // 焼き込み済み）: yield しない純カウンタ加算にする。stop/stuck の
+        // 検査はエンクロージングループの loop_yield（warp_yield）が 64
+        // 反復ごとに担う。
+        if (const mlir::Attr* ta = op.attr("trips")) {
+            if (ta->isInt()) {
+                const int64_t trips = ta->i;
+                if (trips > 0) {
+                    e().movMR(Reg::rax, Reg::rbx,
+                              static_cast<int32_t>(
+                                  offsetof(JitCtx, yieldCheckN)));
+                    e().movImm64(Reg::rcx, trips);
+                    e().addRR(Reg::rax, Reg::rcx);
+                    e().movRM(Reg::rbx,
+                              static_cast<int32_t>(
+                                  offsetof(JitCtx, yieldCheckN)),
+                              Reg::rax);
+                }
+                return true;
+            }
+        }
         if (coroFn) {
             mayYield = true;
             ldI(op.operands[0], Reg::rdi);
             callSym((void*)&xyo_to_num);       // xmm0 = count as double
             e().movRR(Reg::rdi, Reg::rbx);
+            // xyo_empty_repeat_begin(ctx, double): Win64 では xmm1。
+            if (kWin64) e().movsdRR(Xmm::xmm1, Xmm::xmm0);
             callSym((void*)&xyo_empty_repeat_begin);
             if (!funcListHdr.empty()) reloadFuncListHdr();
             Emitter::Label head = e().newLabel();
@@ -634,9 +735,56 @@ bool Lowerer::emitEmptyRepeatOp(mlir::Op& op) {
             return true;
         }
         mayYield = true;
-        ldI(op.operands[0], Reg::rdi);
-        callSym((void*)&xyo_to_num);
+        // count を xmm0 へ。定数（数値リテラルは文字列 Value のことが
+        // 多い）はコンパイル時に to_num を畳む。
+        double cd = 0.0;
+        const bool isConst = constNum(op.operands[0], &cd);
+        if (isConst) {
+            loadDConst(Xmm::xmm0, cd);
+        } else {
+            ldI(op.operands[0], Reg::rdi);
+            callSym((void*)&xyo_to_num);
+        }
+        // Adaptive モードの高速路: 残量子に収まる回数ならチャンク境界
+        // （stop-epoch / isStuck 検査）を跨がない = 検査は元々走らない。
+        // helper 呼び出しと状態往復を省き、yieldCheckN を進めるだけ。
+        if (layqMode() == LayqMode::Adaptive) {
+            const uint64_t cap = emptyRepeatQuantumCap();
+            Emitter::Label slow = e().newLabel();
+            Emitter::Label done = e().newLabel();
+            // eax = trunc(count)（範囲外/NaN/負は 0x80000000）
+            e().cvttsd2si32(Reg::rax, Xmm::xmm0);
+            // 整数値でなければ helper へ（helper は jsRound で丸める。例:
+            // 2.7→3, -5→0。ここで truncation すると逐次とずれる）。
+            e().cvtsi2sd(Xmm::xmm1, Reg::rax);
+            e().ucomisd(Xmm::xmm0, Xmm::xmm1);
+            e().jcc(Cond::ne, slow);
+            e().jcc(Cond::p, slow);             // unordered (NaN)
+            e().movMR(Reg::rcx, Reg::rbx,
+                      static_cast<int32_t>(offsetof(JitCtx, yieldCheckN)));
+            e().movRR(Reg::rdx, Reg::rcx);
+            e().andImm(Reg::rdx, static_cast<int32_t>(cap - 1));
+            e().movImm64(Reg::r8, static_cast<int64_t>(cap));
+            e().subRR(Reg::r8, Reg::rdx);       // r8 = untilCheck
+            e().cmpRR(Reg::rax, Reg::r8);
+            e().jcc(Cond::ae, slow);            // count >= untilCheck → helper
+            e().addRR(Reg::rcx, Reg::rax);
+            e().movRM(Reg::rbx,
+                      static_cast<int32_t>(offsetof(JitCtx, yieldCheckN)),
+                      Reg::rcx);
+            e().jmp(done);
+            e().bind(slow);
+            e().movRR(Reg::rdi, Reg::rbx);
+            // xyo_empty_repeat_warp(ctx, double): Win64 では xmm1。
+            if (kWin64) e().movsdRR(Xmm::xmm1, Xmm::xmm0);
+            callSym((void*)&xyo_empty_repeat_warp);
+            e().bind(done);
+            if (!funcListHdr.empty()) reloadFuncListHdr();
+            return true;
+        }
         e().movRR(Reg::rdi, Reg::rbx);
+        // xyo_empty_repeat_warp(ctx, double): Win64 では xmm1。
+        if (kWin64) e().movsdRR(Xmm::xmm1, Xmm::xmm0);
         callSym((void*)&xyo_empty_repeat_warp);
         if (!funcListHdr.empty()) reloadFuncListHdr();
         return true;

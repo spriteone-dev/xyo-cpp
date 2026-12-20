@@ -231,4 +231,20 @@ inline bool layqStatsEnabled() {
     return enabled;
 }
 
+/// 空本体 repeat 専用の量子上限（既定 4M、XYO_EMPTY_Q で上書き）。
+/// 空ループは 1 反復の仕事がゼロなので hint に従う必要が薄く、大きな
+/// 量子で chunk 数を減らすのが得。native lowering の inline fast path
+/// と xyo_empty_repeat_step の両方がこの値を使う。
+inline uint64_t emptyRepeatQuantumCap() {
+    static const uint64_t cap = [] {
+        const char* v = std::getenv("XYO_EMPTY_Q");
+        if (v && v[0]) {
+            const unsigned long long q = std::strtoull(v, nullptr, 10);
+            if (q >= 64 && (q & (q - 1)) == 0) return uint64_t(q);
+        }
+        return uint64_t(1) << 22; // 4M
+    }();
+    return cap;
+}
+
 } // namespace xyo

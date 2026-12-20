@@ -5,7 +5,7 @@
 using namespace saikyo;
 namespace A=saikyo::analysis;
 static void require(bool v,const char* s){if(!v)throw std::runtime_error(s);}
-static U native(const Arena& a,Id root,const Input& in){std::vector<double> values(root+1);for(Id i=0;i<=root;++i){auto n=a.nodes[i];if(n.op==Op::var)values[i]=std::bit_cast<double>(in[n.a]);else if(n.op==Op::constant)values[i]=double(n.c);else{double x=values[n.a],y=values[n.b];values[i]=n.op==Op::add?x+y:n.op==Op::sub?x-y:x*y;}}return std::bit_cast<U>(values[root]);}
+static U native(const Arena& a,Id root,const Input& in){std::vector<double> values(root+1);for(Id i=0;i<=root;++i){auto n=a.nodes[i];if(n.op==Op::var)values[i]=std::bit_cast<double>(in[n.a]);else if(n.op==Op::constant)values[i]=std::bit_cast<double>(n.bits);else{double x=values[n.a],y=values[n.b];values[i]=n.op==Op::add?x+y:n.op==Op::sub?x-y:x*y;}}return std::bit_cast<U>(values[root]);}
 static Input point(int64_t x,int64_t y=0,int64_t z=0,int64_t w=0){return {ieee::from_int(x),ieee::from_int(y),ieee::from_int(z),ieee::from_int(w)};}
 int main(){
     // CRT and signed interval reduction.

@@ -17,6 +17,7 @@
 // append 先リストの読み取りが 1 つでもあれば諦める（逐次ループへ）。
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -44,6 +45,35 @@ struct ParForPlan {
 /// 不可なら nullopt と理由（why 非 null のとき）。
 std::optional<ParForPlan> analyzeParFor(Blocks& blocks, const Block* loop,
                                         std::string* why);
+
+/// 連続 index への定数 fill ループ:
+///   repeat <n>
+///     change <counter> by <step>
+///     replace item <counter> of <list> with <const>
+/// を検出する plan。counter は change→replace の順で、index は counter
+/// 変数そのもの、値は数値定数。検出できれば list[counter範囲]=const を
+/// 一括 fill へ置き換えられる。
+struct ListFillPlan {
+    const Block* loop = nullptr;
+    /// 反復カウンタ（VARIABLE フィールド）。fill 後に start+count*step を書き戻す。
+    const BlockField* counterField = nullptr;
+    /// 書き込み先リスト（LIST フィールド）。
+    const BlockField* listField = nullptr;
+    /// change の定数ステップ（整数。符号で昇順/降順を区別）。
+    double step = 1.0;
+    /// change が replace より先に来るか（先なら初回 index=start+step、
+    /// 後なら start）。
+    bool changeBeforeReplace = true;
+    /// ループ反復回数（control_repeat の TIMES が数値定数のときのみ）。
+    double count = 0.0;
+    /// fill する値（数値定数の f64 bits）。
+    uint64_t valueBits = 0;
+};
+
+/// `loop` が list-fill 化できる `control_repeat` なら plan を返す。
+/// 不可なら nullopt と理由（why 非 null のとき）。
+std::optional<ListFillPlan> analyzeListFill(Blocks& blocks, const Block* loop,
+                                            std::string* why);
 
 }  // namespace jit
 }  // namespace xyo

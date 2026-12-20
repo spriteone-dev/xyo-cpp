@@ -5,6 +5,7 @@
 // 登録すれば fold 結果と実行結果を一致させられる。未登録時は純粋既定
 // 実装（数値・真偽値・空文字列のみ正確、ヒープ文字列は番兵で保守的）。
 #include "xyo_mir/dialect_ir.hpp"
+#include "xyo_mir/int128_compat.hpp"
 #include "xyo_mir/value_bits.hpp"
 
 #include <algorithm>
@@ -462,6 +463,9 @@ struct LoopCandidate {
     // ガード版: entry は定数でなく、入口ガード（int_exact_ok）が
     // 整数性を保証する。区間の起点はガード範囲。
     bool intGuarded = false;
+    // 入口を外側の昇格ループ（repeat）が運ぶ i32 SSA 値から直接もらう。
+    // 入れ子ループの読み取り専用変数や、外側で初期化されるカウンタ用。
+    bool intOuter = false;
     // このループ本体が変数へ書き込むか。getvar だけの読取専用変数も
     // 値を運搬するが、実メモリへの書き戻し/spill は絶対に行わない
     // （yield で他スクリプトが更新した値を古い運搬値で潰さない）。
@@ -482,6 +486,14 @@ bool promotableLeaf(const std::string& n) {
         "xyo.or",      "xyo.band",      "xyo.bor",     "xyo.bnot",
         "xyo.cmp.f",   "xyo.select",    "xyo.to_str",
         "xyo.strlen",  "xyo.loop_yield", "xyo.condition",
+        // 時計 reporter は変数を書かない純粋な葉（until/while の
+        // 経過時間条件で使われる）。許可しないと条件ブロックごと
+        // scanBlock に拒否され、ループ内の変数昇格が一切起きない。
+        "xyo.days2000", "xyo.days2000.f64",
+        // 空本体 repeat（回数は scanBlock が整数定数と検証し、rewriteBlock
+        // が trips 属性を焼き込む → lowering は yield しない純カウンタ
+        // 加算へ落とす）は葉として許可する。
+        "xyo.empty_repeat",
         // リスト操作は変数を書かない（実メモリの shadow を汚さない）ので
         // 昇格ループ内に置いてよい。sensing_of や compat は書く可能性が
         // あるため引き続き不許可。
@@ -724,6 +736,8 @@ struct Cloner {
     }
 };
 
+bool constNumValue(const Value& v, double* out);
+
 /// 本体（と入れ子の xyo.if）を走査して昇格可否と変数一覧を作る。
 bool scanBlock(Block& b, Scan* s, int depth) {
     if (depth > 8) return false;
@@ -748,6 +762,17 @@ bool scanBlock(Block& b, Scan* s, int depth) {
             return false;
         }
         if (op->name == "xyo.yield") continue;
+        if (op->name == "xyo.empty_repeat") {
+            // 回数がコンパイル時整数定数なら yield しない純カウンタ加算に
+            // 落とせるので昇格ループの葉として許可する。動的な回数は
+            // helper が途中で yield し得るため不許可（従来どおり）。
+            double d = 0.0;
+            if (op->operands.size() != 1 ||
+                !constNumValue(op->operands[0], &d) || !(d >= 0.0) ||
+                d > 1099511627776.0 || std::floor(d) != d)
+                return false;
+            continue;
+        }
         if (!promotableLeaf(op->name)) return false;
         if (op->name == "xyo.getvar" || op->name == "xyo.setvar") {
             LoopCandidate c;
@@ -832,6 +857,18 @@ struct Promoter {
         auto it = kinds_.find(id);
         return it == kinds_.end() ? 'b' : it->second;
     }
+    static bool pairEnabled() {
+        // native バックエンドだけが kinds='p'（bits+i32 対）を lowering する。
+        // xyo-mir はバックエンド非依存ライブラリなので、ホストが
+        // setPairKindsSupported(true) を呼ぶ（frontend_analysis.cpp）。
+        // LLVM バックエンドでは従来の 'i' のみ（非 numericVars は f64 運搬）。
+        if (!dialect::pairKindsSupported()) return false;
+        static const bool on = [] {
+            const char* e = std::getenv("XYO_MLIR_NOOUTERP");
+            return !(e && e[0] == '1');
+        }();
+        return on;
+    }
     static bool dOnlyEnabled() {
         // f64 影は演算結果が NaN になった時点で Scratch キャスト仕様の
         // 0 へ heal するが、変数スロットには canonical NaN を残す必要が
@@ -844,11 +881,183 @@ struct Promoter {
         }();
         return on;
     }
+    // kinds='i' へ降格したが入口 bits は生メモリ値のまま保持する変数
+    // （非 numericVars の p から降格。0-trip の型を commit で守る）。
+    std::unordered_set<std::string> rawInit_;
+    // while/until の直接昇格 int ループで p→i 降格した書込み変数の
+    // 0-trip / 初回書込み前の生 bits を復元する ran フラグ。
+    bool needsRan_ = false;
+    Value ranCond_{}, ranBody_{}, ranOne_{};
+    // repeat 直接ループで「全書き込みが数値・bits 未読」の p 変数を i へ
+    // 降格する（Target 1: dead value-shadow elimination）。
+    bool allowWrittenDemote_ = false;
+    bool pExprReadsVar(const Value& v, const std::string& id,
+                       const std::unordered_set<const Op*>& inside,
+                       int depth = 0) const {
+        if (!v.op || depth > 12) return false;
+        if (!inside.count(v.op)) return false;
+        if (v.op->name == "xyo.getvar")
+            return std::string(v.op->attrStr("id")) == id;
+        for (const Value& u : v.op->operands)
+            if (pExprReadsVar(u, id, inside, depth + 1)) return true;
+        return false;
+    }
+    bool pBitsReadSafe(const std::string& id, std::vector<Op*>& loopOps,
+                       const std::unordered_set<const Op*>& inside) {
+        for (Op* op : loopOps) {
+            const std::string& n = op->name;
+            if (n == "xyo.getvar") continue;
+            for (size_t i = 0; i < op->operands.size(); ++i) {
+                // 直接の被演算子が getvar の場合だけをその消費 op で判定
+                // する（祖先の cond/if/and は子 op 側で検査済み）。
+                const Value& ov = op->operands[i];
+                if (!(ov.op && ov.op->name == "xyo.getvar" &&
+                      std::string(ov.op->attrStr("id")) == id))
+                    continue;
+                bool ok = false;
+                if (n == "xyo.condition" || n == "xyo.yield" ||
+                    n == "xyo.warp_yield" || n == "xyo.loop_yield") {
+                    ok = true;
+                } else if (n == "xyo.setvar") {
+                    std::string tid(op->attrStr("id"));
+                    if (tid == id) {
+                        ok = true;
+                    } else {
+                        auto it = cands.find(tid);
+                        ok = it != cands.end() && it->second.isInt &&
+                             !op->operands.empty() &&
+                             intOkOf(op->operands[0]).ok;
+                    }
+                } else if (n == "xyo.add" || n == "xyo.sub" ||
+                           n == "xyo.mul" || n == "xyo.div" ||
+                           n == "xyo.mod") {
+                    ok = !op->resultTypes.empty() &&
+                         intOkOf(op->result(0)).ok &&
+                         intOkOf(op->operands[i]).ok;
+                } else if (n == "xyo.lt" || n == "xyo.gt" ||
+                           n == "xyo.eq") {
+                    ok = op->operands.size() == 2 &&
+                         intOkOf(op->operands[0]).ok &&
+                         intOkOf(op->operands[1]).ok;
+                } else if ((n == "xyo.list.item" ||
+                            n == "xyo.list.item.i") && i == 1) {
+                    ok = intOkOf(op->operands[1]).ok;
+                } else if ((n == "xyo.list.replace" ||
+                            n == "xyo.list.replace.i") &&
+                           (i == 1 || i == 2)) {
+                    ok = intOkOf(op->operands[i]).ok;
+                }
+                if (!ok) {
+                    if (std::getenv("XYO_MLIR_INTDBG"))
+                        std::fprintf(stderr,
+                                     "[mlir-int] pRead reject %s op=%s i=%zu\n",
+                                     id.c_str(), n.c_str(), i);
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    bool pAllWritesNumeric(
+        const std::string& id, std::vector<Op*>& loopOps,
+        const std::unordered_map<std::string,
+                                 std::pair<int64_t, int64_t>>& iv) {
+        bool ok = true;
+        for (Op* op : loopOps) {
+            if (op->name != "xyo.setvar" || op->operands.empty()) continue;
+            if (std::string(op->attrStr("id")) != id) continue;
+            if (!intOkOf(op->operands[0]).ok ||
+                !exactIntOperand(op->operands[0], iv))
+                ok = false;
+        }
+        return ok;
+    }
+    static bool pDemoteEnabled() {
+        static const bool on = [] {
+            const char* e = std::getenv("XYO_MLIR_NOPDEMOTE");
+            return !(e && e[0] == '1');
+        }();
+        return on;
+    }
+    static bool promoteWEnabled() {
+        static const bool on = [] {
+            const char* e = std::getenv("XYO_MLIR_NOPROMOTEW");
+            return !(e && e[0] == '1');
+        }();
+        return on;
+    }
     void planKinds(bool allowD) {
         kinds_.clear();
+        rawInit_.clear();
+        const bool demoteOn = pDemoteEnabled();
+        std::vector<Op*> loopOps;
+        std::unordered_set<const Op*> inside;
+        for (auto& r : loop->regions) {
+            if (!r) continue;
+            std::function<void(Block&)> walk = [&](Block& blb) {
+                for (Op* o : blb.ops) {
+                    loopOps.push_back(o);
+                    inside.insert(o);
+                    for (auto& rr : o->regions)
+                        if (rr)
+                            for (auto& cb : rr->blocks) walk(*cb);
+                }
+            };
+            for (auto& cb : r->blocks) walk(*cb);
+        }
+        std::unordered_map<std::string, std::pair<int64_t, int64_t>> iv;
+        for (auto& [id, c] : cands)
+            if (c.isInt) iv[id] = {c.intLo, c.intHi};
+        auto bodyTopWrite = [&](const std::string& id) {
+            // 最初の scheduler yield / loop_yield より前に、無条件の
+            // トップレベル代入があること（yield 中に旧型が観測されない）。
+            for (Op* o : body.ops) {
+                if (o->name == "xyo.loop_yield" ||
+                    o->name == "xyo.warp_yield")
+                    return false;
+                if (o->name == "xyo.setvar" &&
+                    std::string(o->attrStr("id")) == id)
+                    return true;
+            }
+            return false;
+        };
         for (const std::string& id : order) {
             if (intLoop && cands[id].isInt) {
-                kinds_[id] = 'i';
+                if (pairKinds_ && !m.numericVars.count(id)) {
+                    const bool readSafe =
+                        demoteOn && pBitsReadSafe(id, loopOps, inside);
+                    if (!cands[id].written) {
+                        if (readSafe) {
+                            kinds_[id] = 'i';
+                            continue;
+                        }
+                    } else if (allowWrittenDemote_ && demoteOn &&
+                               (loop->name == "xyo.repeat" ||
+                                (loop->name == "xyo.while" &&
+                                 promoteWEnabled())) &&
+                               nestedOps_.empty() && bodyTopWrite(id) &&
+                               readSafe &&
+                               pAllWritesNumeric(id, loopOps, iv)) {
+                        kinds_[id] = 'i';
+                        rawInit_.insert(id);
+                        continue;
+                    } else if (std::getenv("XYO_MLIR_INTDBG")) {
+                        std::fprintf(stderr,
+                                     "[mlir-int] pKeep %s loop=%s demote=%d "
+                                     "wr=%d wren=%d nested=%zu top=%d "
+                                     "read=%d writes=%d\n",
+                                     id.c_str(), loop->name.c_str(),
+                                     int(allowWrittenDemote_),
+                                     int(cands[id].written),
+                                     int(promoteWEnabled()),
+                                     nestedOps_.size(),
+                                     int(bodyTopWrite(id)), int(readSafe),
+                                     int(pAllWritesNumeric(id, loopOps, iv)));
+                    }
+                    kinds_[id] = 'p';
+                } else {
+                    kinds_[id] = 'i';
+                }
             } else if (allowD && warpLoop && dOnlyEnabled() &&
                        m.numericVars.count(id)) {
                 kinds_[id] = 'd';
@@ -857,12 +1066,31 @@ struct Promoter {
             }
         }
     }
+    // 非数値 storage 型（正準整数文字列など）の変数も i32 影で回すとき
+    // true。値の型を保つため運搬は 'p'（bits + i32 iv の対）になる。
+    // 入口ガード／box 版は実行時に数値型を検査するので 'i' のままでよい。
+    bool pairKinds_ = false;
     // 整数プロモーション: 全昇格変数が i64 で回る（all-or-nothing）。
     // entry は定数・本体は整数閉・区間は i32・書き込みは全てループ内か
     // 整数リテラルであることが静的に証明できたときだけ true。
     bool intLoop = false;
     // preheader 走査で集めた定数（entry 候補 + 本体が読む不変量）。
     std::unordered_map<std::string, int64_t> intConsts;
+    // その定数が -0.0 ビットだった変数（int_exact_ok は -0.0 を弾くので
+    // 入口ガードを省く判定から除外する）。
+    std::unordered_set<std::string> intConstNegZero;
+    // preheader の分岐（if の両枝）が定数範囲を証明した変数の入口区間。
+    // scanIntConstsFrom が backward 走査で集める（例: if rdx<0 {stx=0}
+    // else {stx=1} → [0,1]）。単一点は intConsts 側にも入る。
+    std::unordered_map<std::string, std::pair<int64_t, int64_t>>
+        intEntryRanges;
+    static bool preHeaderRangeEnabled() {
+        static const bool on = [] {
+            const char* e = std::getenv("XYO_MLIR_NOPREHEADERRANGE");
+            return !(e && e[0] == '1');
+        }();
+        return on;
+    }
     // 最終区間で「i32 で閉じた」と証明できた op（書き換え時の判定用）。
     // 書き換えで op 名が .i に変わっても同じポインタで引ける。
     std::unordered_set<Op*> intProvenOps;
@@ -931,6 +1159,10 @@ struct Promoter {
     /// tryPromote で祖先ループを辿って埋める（字句スコープ）。
     std::unordered_map<std::string, std::pair<int64_t, int64_t>>
         outerRanges_;
+    /// 外側の昇格ループが入れ子ループ op の位置で運んでいる現在値。
+    /// second は i32 の値（'i'/'p' 変数のみ）、first は bits（'p' の
+    /// 型保持用）。intOuter の入口にそのまま使う。
+    std::unordered_map<std::string, std::pair<Value, Value>> outerVals_;
     /// このループ本体（if 領域・入れ子ループを含む）で書き込まれる変数
     /// id の集合。outerRanges_ を適用してよいのは「書かれない」変数だけ
     /// なので、getvar がこれを見て除外する。cands は読み取りも含むため
@@ -1103,6 +1335,29 @@ struct Promoter {
         if (intDebug())
             std::fprintf(stderr, "[mlir-int] iOf miss: %s\n",
                          v.op ? v.op->name.c_str() : "(blockarg)");
+        // 証明は整数を通したが SSA 復元に失敗した（書換え順で元の op 形が
+        // 失われた等）。ここで空を返すと呼出し側が空 Value を operand に
+        // 流し込み、verifier がスクリプト全体を interpreter fallback へ
+        // 落として致命的に遅くなる。昇格対象は証明済み整数なので、
+        // f64/Value 表現から to_int で復元しても数学的に同じ値になる
+        // （i32 範囲の整数は to_int で正確）。それすら作れないときだけ
+        // 空を返す。
+        {
+            Value dv = dOf(v, b, out);
+            if (dv) {
+                Op* t = make("xyo.to_int", {dv}, {Type::i32()});
+                push(b, out, t);
+                return t->result(0);
+            }
+            Value bv = bitsOf(v, b, out);
+            if (bv) {
+                Op* tn = make("xyo.to_num", {bv}, {Type::f64()});
+                push(b, out, tn);
+                Op* t = make("xyo.to_int", {tn->result(0)}, {Type::i32()});
+                push(b, out, t);
+                return t->result(0);
+            }
+        }
         return Value{};
     }
 
@@ -1126,7 +1381,12 @@ struct Promoter {
             auto it = getvarOf.find(v.op);
             if (it != getvarOf.end()) {
                 LoopCandidate& c = cands[it->second];
-                if (c.isInt) return intBitsOf(c.iv, b, out);
+                if (c.isInt) {
+                    if (kindOf(it->second) == 'p' &&
+                        (c.bits.op || c.bits.isBlockArg()))
+                        return c.bits;
+                    return intBitsOf(c.iv, b, out);
+                }
                 if (c.bits) return c.bits;
                 // d-only 運搬: 必要になった時点で box.f を作る。
                 if (c.d) {
@@ -1162,6 +1422,13 @@ struct Promoter {
             // box.f(f) の数値影は f 自身（to_num を挟まない）。
             if (v.op->name == "xyo.box.f" && !v.op->operands.empty())
                 return v.op->operands[0];
+            // days2000 の f64 影は専用 op で直接得る（boxed 値→to_num の
+            // tag 検査/スロット往復を経ない。生成した boxed 側は DCE で消える）。
+            if (v.op->name == "xyo.days2000") {
+                Op* c = make("xyo.days2000.f64", {}, {Type::f64()});
+                push(b, out, c);
+                return c->result(0);
+            }
             auto it = getvarOf.find(v.op);
             if (it != getvarOf.end()) {
                 LoopCandidate& c = cands[it->second];
@@ -1262,14 +1529,137 @@ struct Promoter {
         return r;
     }
 
+    /// preheader の SSA 値が整数定数範囲に収まるか（if の両枝 yield と
+    /// select を再帰的に辿る）。外側ループの昇格で preheader の if が
+    /// 値 select 形へ書き換わっても stx/sty の 0/1 範囲を回復する。
+    bool preValueIntRange(const Value& v,
+                          std::pair<int64_t, int64_t>* out,
+                          int depth = 0) const {
+        if (!v.op || depth > 6) return false;
+        int64_t c = 0;
+        if (intConstValue(v, &c)) {
+            *out = {c, c};
+            return true;
+        }
+        const std::string& n = v.op->name;
+        if (n == "xyo.if") {
+            if (v.op->regions.size() != 2) return false;
+            Region* r0 = v.op->region(0);
+            Region* r1 = v.op->region(1);
+            if (!r0 || !r1 || r0->blocks.size() != 1 ||
+                r1->blocks.size() != 1 || !r0->entry() || !r1->entry())
+                return false;
+            auto yieldRange = [&](Block* b,
+                                  std::pair<int64_t, int64_t>* r) -> bool {
+                Op* y = b->lastOp();
+                if (!y || y->name != "xyo.yield" ||
+                    v.index >= y->operands.size())
+                    return false;
+                return preValueIntRange(y->operands[v.index], r,
+                                        depth + 1);
+            };
+            std::pair<int64_t, int64_t> a, b;
+            if (!yieldRange(r0->entry(), &a) ||
+                !yieldRange(r1->entry(), &b))
+                return false;
+            *out = {std::min(a.first, b.first),
+                    std::max(a.second, b.second)};
+            return true;
+        }
+        if (n == "xyo.select" && v.op->operands.size() == 3) {
+            std::pair<int64_t, int64_t> a, b;
+            if (!preValueIntRange(v.op->operands[1], &a, depth + 1) ||
+                !preValueIntRange(v.op->operands[2], &b, depth + 1))
+                return false;
+            *out = {std::min(a.first, b.first),
+                    std::max(a.second, b.second)};
+            return true;
+        }
+        return false;
+    }
+
+    /// preheader の 1 枝を前進走査し、代入された変数の証明範囲を集める。
+    /// setvar の右辺が整数定数なら concrete、それ以外は unknown。
+    /// 入れ子 if は両枝の合流（両枝 concrete のみ範囲化）を行う。
+    /// 副作用・未知 op・複数ブロック region は false（呼び出し側は打ち切り）。
+    struct PreBranchRanges {
+        std::unordered_map<std::string, std::pair<int64_t, int64_t>> concrete;
+        std::unordered_set<std::string> unknown;
+    };
+    bool preBranchRanges(Block& blk, PreBranchRanges& info,
+                         int depth = 0) const {
+        if (depth > 6) return false;
+        for (Op* op : blk.ops) {
+            const std::string& n = op->name;
+            if (n == "xyo.setvar") {
+                if (op->operands.empty()) continue;
+                std::string id(op->attrStr("id"));
+                info.concrete.erase(id);
+                info.unknown.erase(id);
+                int64_t c = 0;
+                if (intConstValue(op->operands[0], &c))
+                    info.concrete[id] = {c, c};
+                else
+                    info.unknown.insert(id);
+                continue;
+            }
+            if (n == "xyo.if") {
+                if (op->regions.size() != 2) return false;
+                Region* r0 = op->region(0);
+                Region* r1 = op->region(1);
+                if (!r0 || !r1 || r0->blocks.size() != 1 ||
+                    r1->blocks.size() != 1 || !r0->entry() || !r1->entry())
+                    return false;
+                PreBranchRanges t, e;
+                if (!preBranchRanges(*r0->entry(), t, depth + 1) ||
+                    !preBranchRanges(*r1->entry(), e, depth + 1))
+                    return false;
+                std::unordered_set<std::string> keys;
+                for (const auto& kv : t.concrete) keys.insert(kv.first);
+                for (const auto& kv : t.unknown) keys.insert(kv);
+                for (const auto& kv : e.concrete) keys.insert(kv.first);
+                for (const auto& kv : e.unknown) keys.insert(kv);
+                for (const std::string& id : keys) {
+                    info.concrete.erase(id);
+                    info.unknown.erase(id);
+                    auto tc = t.concrete.find(id);
+                    auto ec = e.concrete.find(id);
+                    if (tc != t.concrete.end() && ec != e.concrete.end()) {
+                        info.concrete[id] = {
+                            std::min(tc->second.first, ec->second.first),
+                            std::max(tc->second.second, ec->second.second)};
+                    } else {
+                        info.unknown.insert(id);
+                    }
+                }
+                continue;
+            }
+            // 変数を書かない op のみ許可する（yield は構造的終端で
+            // スケジューラへの実際の譲りではない。loop_yield は不許可）。
+            if (dialect::isPure(n) || n == "xyo.getvar" || n == "xyo.yield")
+                continue;
+            if (n.size() > 9 && n.compare(0, 9, "xyo.list.") == 0 &&
+                op->regions.empty())
+                continue;
+            return false;
+        }
+        return true;
+    }
+
     /// preheader（parent の fromIndex より前）を逆走し、定数代入を集める。
     /// 最も近い同一 var への setvar が整数リテラルなら entry。
-    /// region・呼び出し・compat・停止・待機などに当たったら打ち切り。
+    /// 直前の if が両枝で定数を代入する場合は範囲（両枝で異なるなら
+    /// intEntryRanges）として拾う。region・呼び出し・compat・停止・待機
+    /// などに当たったら打ち切り。
     /// 本体内の getvar はループ運搬値、preheader の getvar はこの写像で
     /// 定数化できる（位置に依存するため呼び出し側で使い分ける）。
-    void scanIntConstsFrom(size_t fromIndex,
-                           std::unordered_map<std::string, int64_t>& out) const {
+    void scanIntConstsFrom(
+        size_t fromIndex, std::unordered_map<std::string, int64_t>& out,
+        std::unordered_set<std::string>* negZero = nullptr,
+        std::unordered_map<std::string, std::pair<int64_t, int64_t>>*
+            outRanges = nullptr) const {
         out.clear();
+        if (outRanges) outRanges->clear();
         if (intDebug()) {
             std::fprintf(stderr, "[mlir-int] scan from=%zu size=%zu\n",
                          fromIndex, parent.ops.size());
@@ -1292,7 +1682,87 @@ struct Promoter {
                 if (killed.count(id)) continue;
                 killed.insert(id);
                 int64_t c = 0;
-                if (intConstValue(op->operands[0], &c)) out[id] = c;
+                if (intConstValue(op->operands[0], &c)) {
+                    out[id] = c;
+                    if (outRanges) (*outRanges)[id] = {c, c};
+                    if (negZero) {
+                        bool nz = false;
+                        const Value& cv = op->operands[0];
+                        if (cv.op && cv.op->name == "xyo.const") {
+                            uint64_t b = 0;
+                            if (constBits(cv.op, &b) &&
+                                b < static_cast<uint64_t>(val::kNan)) {
+                                double d = 0.0;
+                                std::memcpy(&d, &b, sizeof(d));
+                                if (d == 0.0 && std::signbit(d)) nz = true;
+                            }
+                        } else if (cv.op &&
+                                   cv.op->name == "xyo.const.f64") {
+                            const Attr* a = cv.op->attr("d");
+                            if (a && a->isDouble() && a->d == 0.0 &&
+                                std::signbit(a->d))
+                                nz = true;
+                        }
+                        if (nz) negZero->insert(id);
+                        else negZero->erase(id);
+                    }
+                } else if (preHeaderRangeEnabled()) {
+                    std::pair<int64_t, int64_t> rg;
+                    if (preValueIntRange(op->operands[0], &rg)) {
+                        if (outRanges) (*outRanges)[id] = rg;
+                        if (rg.first == rg.second) {
+                            out[id] = rg.first;
+                            if (negZero && rg.first <= 0 && 0 <= rg.second)
+                                negZero->insert(id);
+                        } else {
+                            out.erase(id);
+                        }
+                    }
+                }
+                continue;
+            }
+            if (preHeaderRangeEnabled() && n == "xyo.if") {
+                if (op->regions.size() != 2) return;
+                Region* r0 = op->region(0);
+                Region* r1 = op->region(1);
+                if (!r0 || !r1 || r0->blocks.size() != 1 ||
+                    r1->blocks.size() != 1 || !r0->entry() || !r1->entry())
+                    return;
+                PreBranchRanges t, e;
+                if (!preBranchRanges(*r0->entry(), t, 0) ||
+                    !preBranchRanges(*r1->entry(), e, 0))
+                    return;
+                std::unordered_set<std::string> keys;
+                for (const auto& kv : t.concrete) keys.insert(kv.first);
+                for (const auto& kv : t.unknown) keys.insert(kv);
+                for (const auto& kv : e.concrete) keys.insert(kv.first);
+                for (const auto& kv : e.unknown) keys.insert(kv);
+                for (const std::string& id : keys) {
+                    if (killed.count(id)) continue;
+                    killed.insert(id);
+                    auto tc = t.concrete.find(id);
+                    auto ec = e.concrete.find(id);
+                    if (tc == t.concrete.end() || ec == e.concrete.end()) {
+                        out.erase(id);
+                        if (outRanges) outRanges->erase(id);
+                        continue;
+                    }
+                    const int64_t lo =
+                        std::min(tc->second.first, ec->second.first);
+                    const int64_t hi =
+                        std::max(tc->second.second, ec->second.second);
+                    if (outRanges) (*outRanges)[id] = {lo, hi};
+                    if (lo == hi) {
+                        out[id] = lo;
+                        // 分岐定数の -0.0 判定は値の明示を持たないため
+                        // 0 を含む範囲は保守的に negZero 扱いにする
+                        // （実行時ガードが付くだけで意味は不変）。
+                        if (negZero && lo <= 0 && 0 <= hi)
+                            negZero->insert(id);
+                    } else {
+                        out.erase(id);
+                    }
+                }
                 continue;
             }
             if (dialect::isPure(n) || n == "xyo.getvar") continue;
@@ -1306,7 +1776,12 @@ struct Promoter {
         }
     }
 
-    void scanIntConsts() { scanIntConstsFrom(loopIndex, intConsts); }
+    void scanIntConsts() {
+        intConstNegZero.clear();
+        intEntryRanges.clear();
+        scanIntConstsFrom(loopIndex, intConsts, &intConstNegZero,
+                          &intEntryRanges);
+    }
 
     /// 入れ子 if の内側で昇格候補へ書き込むか（区間合流が要るため
     /// 整数プロモーションの対象外にする）。
@@ -1405,6 +1880,10 @@ struct Promoter {
         const Block* b = op ? op->parent : nullptr;
         while (b) {
             if (b == &body) return true;
+            // while の cond 領域もこのループの一部（値は loop-carried の
+            // iv から来る）。条件式の区間評価（condBound）で getvar を
+            // 外側定数扱いにしない。
+            if (b->parent && b->parent->owner == loop) return true;
             if (!b->parent) return false;
             Op* owner = b->parent->owner;
             b = owner ? owner->parent : nullptr;
@@ -1493,7 +1972,18 @@ struct Promoter {
                 if (it != iv.end())
                     return intRange(it->second.first, it->second.second,
                                     true);
-                auto cit = intConsts.find(id);
+                // preheader 定数は「ループ内で書かれない変数」にだけ
+                // 適用できる。書き換えられる変数（mandel の k_x/k_y 等）を
+                // 入口の値で固定すると、反復ごとに値が変わるのに定数として
+                // 評価し、整数性を誤証明して i32 輸送で値を壊す
+                // （found: mandel 型 while の acc 倍増）。
+                static const bool noFix = [] {
+                    const char* e = std::getenv("XYO_MLIR_LOOPWRITECONST");
+                    return e && e[0] == '1';
+                }();
+                auto cit = (!noFix && loopWrites_.count(id))
+                               ? intConsts.end()
+                               : intConsts.find(id);
                 if (cit != intConsts.end())
                     return intRange(cit->second, cit->second, false);
                 // 祖先ループが i32 昇格したループ不変変数: このループで
@@ -1563,16 +2053,16 @@ struct Promoter {
                 if ((aHasZero && b.lo < 0) || (bHasZero && a.lo < 0))
                     return intUnknown(a.tainted || b.tainted);
             }
-            __int128 lo, hi;
+            xyo_i128 lo, hi;
             if (base == "xyo.add") {
-                lo = (__int128)a.lo + b.lo;
-                hi = (__int128)a.hi + b.hi;
+                lo = (xyo_i128)a.lo + b.lo;
+                hi = (xyo_i128)a.hi + b.hi;
             } else if (base == "xyo.sub") {
-                lo = (__int128)a.lo - b.hi;
-                hi = (__int128)a.hi - b.lo;
+                lo = (xyo_i128)a.lo - b.hi;
+                hi = (xyo_i128)a.hi - b.lo;
             } else {
-                __int128 p[4] = {(__int128)a.lo * b.lo, (__int128)a.lo * b.hi,
-                                (__int128)a.hi * b.lo, (__int128)a.hi * b.hi};
+                xyo_i128 p[4] = {(xyo_i128)a.lo * b.lo, (xyo_i128)a.lo * b.hi,
+                                (xyo_i128)a.hi * b.lo, (xyo_i128)a.hi * b.hi};
                 lo = hi = p[0];
                 for (int k = 1; k < 4; ++k) {
                     if (p[k] < lo) lo = p[k];
@@ -1686,14 +2176,31 @@ struct Promoter {
             if (op->operands.size() != 2)
                 return intUnknown(false);
             IntVal a = evalIntValue(op->operands[0], iv, memo);
+            if (!a.ok) return intUnknown(a.tainted);
             int64_t m = 0;
-            if (!a.ok || !intConstValue(op->operands[1], &m) || m <= 0 ||
-                m > INT32_MAX)
-                return intUnknown(a.tainted);
-            // 正の除数: 非負なら [0, min(hi,m-1)]、負を含めば [-(m-1), m-1]。
-            if (a.lo >= 0)
-                return intRange(0, std::min(a.hi, m - 1), a.tainted);
-            return intRange(-(m - 1), m - 1, a.tainted);
+            if (intConstValue(op->operands[1], &m)) {
+                if (m <= 0 || m > INT32_MAX)
+                    return intUnknown(a.tainted);
+                // 正の除数: 非負なら [0, min(hi,m-1)]、負を含めば [0, m-1]。
+                if (a.lo >= 0)
+                    return intRange(0, std::min(a.hi, m - 1), a.tainted);
+                return intRange(-(m - 1), m - 1, a.tainted);
+            }
+            // ネイティブ lowering は正除数なら変数除数も srem+補正で i32
+            // のまま計算できる（LLVM の mod.i は定数除数限定なので、
+            // native backend 実行時だけ有効にする — xyo-mir 自体は
+            // XYO_JIT_BACKEND_NATIVE 付きでビルドされないため実行時フック）。
+            if (dialect::pairKindsSupported()) {
+                IntVal d = evalIntValue(op->operands[1], iv, memo);
+                if (!d.ok || d.lo <= 0 || d.hi > INT32_MAX)
+                    return intUnknown(a.tainted || d.tainted);
+                if (a.lo >= 0)
+                    return intRange(0, std::min(a.hi, d.hi - 1),
+                                    a.tainted || d.tainted);
+                return intRange(-(d.hi - 1), d.hi - 1,
+                                a.tainted || d.tainted);
+            }
+            return intUnknown(a.tainted);
         }
         if (n == "xyo.list.item" || n == "xyo.list.item.i") {
             // exact range のあるリストの読みは整数。範囲外は空文字列→
@@ -1869,13 +2376,50 @@ struct Promoter {
     /// 比較だけ）。until の条件は否定されているので bnot の個数で極性を
     /// 決める。条件が真である間しか body は走らないため、body 内の演算は
     /// この範囲を前提にしてよい。
-    bool condBound(const std::string& id, int64_t* lo, int64_t* hi) const {
+    bool condBound(
+        const std::string& id,
+        const std::unordered_map<std::string,
+                                 std::pair<int64_t, int64_t>>& iv,
+        int64_t* lo, int64_t* hi) {
         if (loop->name != "xyo.while" || !loop->region(0)) return false;
         Block* cond = loop->region(0)->entry();
         if (!cond) return false;
         Op* term = cond->lastOp();
         if (!term || term->name != "xyo.condition" || term->operands.empty())
             return false;
+        auto floorSqrt = [](int64_t v) -> int64_t {
+            if (v <= 0) return 0;
+            int64_t r = static_cast<int64_t>(std::sqrt((double)v));
+            while ((r + 1) * (r + 1) <= v) ++r;
+            while (r * r > v) --r;
+            return r;
+        };
+        auto ceilSqrt = [&](int64_t v) -> int64_t {
+            int64_t r = floorSqrt(v);
+            if (r * r < v) ++r;
+            return r;
+        };
+        // 変数 x の二乗（x*x）を返す。box/to_num 程度の変換は透過する。
+        auto squareVar = [](const Value& x) -> std::string {
+            Op* o = x.op;
+            if (!o || (o->name != "xyo.mul" && o->name != "xyo.mul.f") ||
+                o->operands.size() != 2)
+                return {};
+            auto varOf = [](const Value& v) -> std::string {
+                Op* q = v.op;
+                while (q && !q->operands.empty() &&
+                       (q->name == "xyo.box.f" || q->name == "xyo.to_num" ||
+                        q->name == "xyo.from_int" ||
+                        q->name == "xyo.to_int"))
+                    q = q->operands[0].op;
+                if (q && q->name == "xyo.getvar")
+                    return std::string(q->attrStr("id"));
+                return {};
+            };
+            std::string a = varOf(o->operands[0]);
+            if (!a.empty() && a == varOf(o->operands[1])) return a;
+            return {};
+        };
         // and/or の木を極性付きで降りる（条件が真のとき）。
         //   not(x)      : 極性反転
         //   and(a,b) 真 : 両方真   / 偽 : 不明
@@ -1906,6 +2450,86 @@ struct Promoter {
                 return x.op && x.op->name == "xyo.getvar" &&
                        std::string(x.op->attrStr("id")) == id;
             };
+            if (!isSelf(a) && !isSelf(b)) {
+                // 二乗比較 x*x <= expr / >= expr（expr の区間は現在の iv で
+                // 評価できる）。例: `until k_j*k_j > k_i || ...` の否定は
+                // k_j*k_j <= k_i であり、k_i の区間（外側ループ由来）から
+                // k_j の上界が得られる。これが無いと k_j の区間が発散して
+                // 内側ループが box 経路（毎回の入口ガード）へ落ちる。
+                const std::string sa = squareVar(a);
+                const std::string sb = squareVar(b);
+                std::string sid;
+                bool sqLeft = true;
+                Value other;
+                if (sa == id) {
+                    sid = sa;
+                    other = b;
+                    sqLeft = true;
+                } else if (sb == id) {
+                    sid = sb;
+                    other = a;
+                    sqLeft = false;
+                } else {
+                    return false;
+                }
+                std::string op = cmp;
+                if (!sqLeft)
+                    op = (cmp == "xyo.gt") ? "xyo.lt" : "xyo.gt";
+                std::unordered_map<Op*, IntVal> memo;
+                IntVal rv = evalIntValue(other, iv, memo);
+                if (!rv.ok) return false;
+                auto it = iv.find(id);
+                if (it == iv.end()) return false;
+                const int64_t curLo = it->second.first;
+                const int64_t curHi = it->second.second;
+                bool wantLe = false, wantGe = false;
+                int64_t bound = 0;
+                if (op == "xyo.gt") {
+                    if (wantTrue) {  // sq > other >= rv.lo
+                        wantGe = true;
+                        bound = rv.lo + 1;
+                    } else {  // sq <= other <= rv.hi
+                        wantLe = true;
+                        bound = rv.hi;
+                    }
+                } else {  // lt
+                    if (wantTrue) {  // sq < other <= rv.hi
+                        wantLe = true;
+                        bound = rv.hi - 1;
+                    } else {  // sq >= other >= rv.lo
+                        wantGe = true;
+                        bound = rv.lo;
+                    }
+                }
+                if (wantLe) {
+                    if (bound < 0) return false;
+                    int64_t s = floorSqrt(bound);
+                    if (s > 2147483647) s = 2147483647;
+                    if (curLo >= 0) {
+                        if (*hi > s) *hi = s;
+                    } else if (curHi <= 0) {
+                        if (*lo < -s) *lo = -s;
+                    } else {
+                        if (*hi > s) *hi = s;
+                        if (*lo < -s) *lo = -s;
+                    }
+                    return true;
+                }
+                if (wantGe) {
+                    if (bound <= 0) return false;
+                    int64_t s = ceilSqrt(bound);
+                    if (s > 2147483647) return false;
+                    if (curLo >= 0) {
+                        if (*lo < s) *lo = s;
+                    } else if (curHi <= 0) {
+                        if (*hi > -s) *hi = -s;
+                    } else {
+                        return false;
+                    }
+                    return true;
+                }
+                return false;
+            }
             if (!isSelf(a)) {
                 if (!isSelf(b)) return false;
                 std::swap(a, b);
@@ -1953,7 +2577,7 @@ struct Promoter {
         bool sawWrite = false;
         bool ok = true;
         int64_t cmin = INT64_MAX, cmax = INT64_MIN;
-        __int128 pos = 0, neg = 0;
+        xyo_i128 pos = 0, neg = 0;
         std::unordered_map<Op*, IntVal> memo;
         std::function<void(Block&, int)> walk = [&](Block& blk, int depth) {
             if (!ok || depth > 8) return;
@@ -2049,7 +2673,7 @@ struct Promoter {
         walk(body, 0);
         if (!ok || !sawWrite) return false;
         // i32 算術に乗せるため飽和させる。
-        auto clamp128 = [](__int128 x) -> int64_t {
+        auto clamp128 = [](xyo_i128 x) -> int64_t {
             if (x > (1LL << 40)) return (1LL << 40);
             if (x < -(1LL << 40)) return -(1LL << 40);
             return (int64_t)x;
@@ -2070,12 +2694,16 @@ struct Promoter {
         DeltaSums ds;
         if (!repeatDeltaSumsOf(id, iv, &ds)) return false;
         const int64_t cmin = ds.cmin, cmax = ds.cmax;
-        const __int128 pos = ds.pos, neg = ds.neg;
+        const xyo_i128 pos = ds.pos, neg = ds.neg;
         const LoopCandidate& lc = cands.at(id);
         int64_t baseLo = lc.intEntry;
         int64_t baseHi = lc.intEntry;
-        if (lc.intGuarded && guardEntries_) {
-            const auto& gr = guardEntries_->at(id);
+        if (lc.intOuter && outerRanges_.count(id)) {
+            const auto& gr = outerRanges_.at(id);
+            baseLo = gr.first;
+            baseHi = gr.second;
+        } else if (lc.intGuarded && guardEntries_) {
+            const auto gr = entryGuardRange(id);
             baseLo = gr.first;
             baseHi = gr.second;
         }
@@ -2083,8 +2711,8 @@ struct Promoter {
             baseLo = std::min(baseLo, cmin);
             baseHi = std::max(baseHi, cmax);
         }
-        __int128 l = (__int128)baseLo + (__int128)trips * neg;
-        __int128 h = (__int128)baseHi + (__int128)trips * pos;
+        xyo_i128 l = (xyo_i128)baseLo + (xyo_i128)trips * neg;
+        xyo_i128 h = (xyo_i128)baseHi + (xyo_i128)trips * pos;
         if (l < INT32_MIN || h > INT32_MAX || l > h) return false;
         *lo = (int64_t)l;
         *hi = (int64_t)h;
@@ -2095,10 +2723,19 @@ struct Promoter {
     bool headBoundOf(const std::string& id, int64_t trips,
                      const std::unordered_map<std::string,
                                               std::pair<int64_t, int64_t>>& iv,
+                     const std::unordered_map<std::string,
+                                              std::pair<int64_t, int64_t>>&
+                         condIv,
                      int64_t* lo, int64_t* hi) {
         int64_t l = INT64_MIN, h = INT64_MAX;
         bool have = false;
-        if (loop->name == "xyo.while" && condBound(id, &l, &h)) have = true;
+        // ループ条件は head の値に対して評価されるので、条件由来の範囲は
+        // head 状態の区間（condIv）で評価する。本体末尾の iv を渡すと
+        // 「本体が他の変数を小さくした」ケースで head の範囲を誤って
+        // 締めてしまう（条件は head 時点の値）。repeat の DeltaSums は
+        // 本体の書き込みを見るので従来どおり iv を使う。
+        if (loop->name == "xyo.while" && condBound(id, condIv, &l, &h))
+            have = true;
         if (trips >= 0) {
             int64_t tl = 0, th = 0;
             if (repeatBoundOf(id, trips, iv, &tl, &th)) {
@@ -2129,6 +2766,29 @@ struct Promoter {
     }
 
     /// head 区間を反復回数・条件で締める（音な上界なので交差してよい）。
+    /// box ループで代表区間内に留まると証明できた変数（毎反復 inrange
+    /// 検査を省ける）。analyzeIntLoop の clampToBox 版が埋める。
+    std::unordered_set<std::string> boxStable_;
+    /// 入口ガード変数の有効区間。preheader が証明した範囲があれば
+    /// それを優先する（ガードの実行時受理域より狭くても、分岐定数など
+    /// の静的証明なので健全）。
+    std::pair<int64_t, int64_t> entryGuardRange(const std::string& id) const {
+        auto er = intEntryRanges.find(id);
+        if (er != intEntryRanges.end()) return er->second;
+        if (guardEntries_) {
+            auto g = guardEntries_->find(id);
+            if (g != guardEntries_->end()) return g->second;
+        }
+        return {INT32_MIN, INT32_MAX};
+    }
+    /// box ループで実行時に強制する範囲。preheader が範囲を証明した
+    /// 変数（stx/sty = [-1,1] 等）はそれを、それ以外は非負ボックス
+    /// [0, kGuardBound] を使う。
+    std::pair<int64_t, int64_t> boxGuardRange(const std::string& id) const {
+        auto er = intEntryRanges.find(id);
+        if (er != intEntryRanges.end()) return er->second;
+        return {0, kGuardBound};
+    }
     void clampHeadIntervals(
             std::unordered_map<std::string, std::pair<int64_t, int64_t>>&
                 headIv,
@@ -2138,14 +2798,13 @@ struct Promoter {
             auto& h = headIv[id];
             int64_t lo = 0, hi = 0;
             if (clampToBox_ && guardEntries_) {
-                auto g = guardEntries_->find(id);
-                if (g != guardEntries_->end()) {
-                    h.first = std::max(h.first, g->second.first);
-                    h.second = std::min(h.second, g->second.second);
-                    if (h.first > h.second) h.second = h.first;
-                }
+                auto g = entryGuardRange(id);
+                h.first = std::max(h.first, g.first);
+                h.second = std::min(h.second, g.second);
+                if (h.first > h.second) h.second = h.first;
             }
-            if (!headBoundOf(id, trips, headIv, &lo, &hi)) continue;
+            if (!headBoundOf(id, trips, headIv, headIv, &lo, &hi))
+                continue;
             int64_t nl = std::max(h.first, lo);
             int64_t nh = std::min(h.second, hi);
             // 音な上界どうしの交差は空にならない（entry を含む）が、
@@ -2214,6 +2873,7 @@ struct Promoter {
     /// 「このループで変更されない」ことを確認してから決める。
     void collectOuterRanges() {
         outerRanges_.clear();
+        outerVals_.clear();
         // このループが書き込む変数 = 全 region（cond・body・if・入れ子
         // ループ全て）の setvar。外側範囲を適用してよいのは「書かれない」
         // 変数だけなので、ここで全書き込みを保守的に集める。
@@ -2248,12 +2908,23 @@ struct Promoter {
             collectAllSetvars(anc, aw, &m.blockArgVar);
             for (const std::string& vid : aw) blocked.insert(vid);
         }
+        // 直近の外側 repeat がこの入れ子ループ op の位置で運んでいる現在値。
+        // 区間は loopIntRanges（祖先すべて）から引き、値は直近の親が
+        // 記録したもの（外側の値もそこから伝播済み）。
+        auto nit = m.loopNestedVals.find(loop);
+        if (nit != m.loopNestedVals.end()) {
+            for (const auto& [vid, pr] : nit->second) {
+                if (loopWrites_.count(vid)) continue;
+                outerVals_.emplace(vid, pr);
+            }
+        }
     }
 
     bool analyzeIntLoop(const std::map<std::string,
                          std::pair<int64_t, int64_t>>* guardEntries = nullptr,
                          bool clampToBox = false,
-                         bool relaxClean = false) {
+                         bool relaxClean = false,
+                         bool allowPair = false) {
         guardEntries_ = guardEntries;
         clampToBox_ = clampToBox;
         relaxClean_ = relaxClean;
@@ -2264,7 +2935,8 @@ struct Promoter {
         modSubK.clear();
         evenVars_.clear();
         divRanges_.clear();
-        for (auto& [id, c] : cands) c.intGuarded = false;
+        boxStable_.clear();
+        for (auto& [id, c] : cands) { c.intGuarded = false; c.intOuter = false; }
         if (m.intEligibleVars.empty()) {
             intTrace("no eligible vars (%s)", std::string());
             return false;
@@ -2281,8 +2953,19 @@ struct Promoter {
             // ループ外に非数値書き込みがある変数こそ救う設計なので、
             // プロジェクト全体の numericVars は要求しない。
             if (!m.intEligibleVars.count(id)) continue;
-            if (!relaxClean && !m.numericVars.count(id)) continue;
+            // 値が常に整数と証明済み（intEligible）なら、storage 型が
+            // 数値と証明できなくても入口／本体の値は i32 で回せる。
+            // 型を保つため非 numericVars は 'p'（bits+i32）で運ぶ。
+            if (!relaxClean && !m.numericVars.count(id) &&
+                !(allowPair && m.intEligibleVars.count(id)))
+                continue;
             active.insert(id);
+        }
+        if (intDebug()) {
+            std::string as;
+            for (const auto& id : active) { as += id; as += " "; }
+            std::fprintf(stderr, "[mlir-int] active(%zu)=[%s] loop=%s\n",
+                         active.size(), as.c_str(), loop->name.c_str());
         }
         if (active.empty()) {
             intTrace("no eligible cands (%s)", std::string());
@@ -2329,6 +3012,15 @@ struct Promoter {
                     c.intGuarded = true;
                     continue;
                 }
+                // 外側の昇格ループがこの位置で運ぶ i32 SSA 値とその区間を
+                // 入口に使う（read-only の外側カウンタ・入れ子添字）。
+                auto ov = outerVals_.find(id);
+                auto org = outerRanges_.find(id);
+                if (allowPair && ov != outerVals_.end() && ov->second.second &&
+                    org != outerRanges_.end()) {
+                    c.intOuter = true;
+                    continue;
+                }
                 active.erase(id);
                 continue;
             }
@@ -2352,8 +3044,10 @@ struct Promoter {
         std::unordered_map<std::string, std::pair<int64_t, int64_t>> headIv;
         for (const std::string& id : active) {
             const LoopCandidate& lc = cands[id];
-            if (lc.intGuarded && guardEntries) {
-                headIv[id] = guardEntries->at(id);
+            if (lc.intOuter && outerRanges_.count(id)) {
+                headIv[id] = outerRanges_.at(id);
+            } else if (lc.intGuarded && guardEntries) {
+                headIv[id] = entryGuardRange(id);
             } else {
                 headIv[id] = {cands[id].intEntry, cands[id].intEntry};
             }
@@ -2494,8 +3188,8 @@ struct Promoter {
                         }
                         const bool isSub =
                             xn == "xyo.sub" || xn == "xyo.sub.i";
-                        __int128 nc = isSub ? (__int128)c + k
-                                            : (__int128)c - k;
+                        xyo_i128 nc = isSub ? (xyo_i128)c + k
+                                            : (xyo_i128)c - k;
                         if (nc < INT32_MIN || nc > INT32_MAX) return false;
                         return assumeConstBound(*base, pred, (int64_t)nc,
                                                 condTrue, m, depth + 1);
@@ -2737,8 +3431,28 @@ struct Promoter {
                         // from_int（num）にするので、整数として読める文字列
                         // （item of list が s:"0" を返す等）を書き込むと
                         // 表現が変わり interp とずれる（found: truthRun）。
+                        // kinds='p' は生 bits を運搬するので、整数値と
+                        // 証明できた値なら storage type を保てる（正準形
+                        // 整数文字列リテラル等）。'p' が使えない構成では
+                        // 従来どおり数値 Value 確定の RHS だけを許す。
+                        bool typeOk = exactIntOperand(op->operands[0], iv);
+                        if (!typeOk && allowPair && pairEnabled() &&
+                            !m.numericVars.count(id)) {
+                            static const bool noRelax = [] {
+                                const char* e = std::getenv(
+                                    "XYO_MLIR_NOPAIRRELAX");
+                                return e && e[0] == '1';
+                            }();
+                            if (!noRelax) typeOk = true;
+                        }
                         if (!r.ok || r.lo < INT32_MIN || r.hi > INT32_MAX ||
-                            !exactIntOperand(op->operands[0], iv)) {
+                            !typeOk) {
+                            if (intDebug())
+                                std::fprintf(stderr,
+                                    "[mlir-int] drop %s ok=%d range=[%lld,%lld] type=%d exact=%d\n",
+                                    id.c_str(), (int)r.ok, (long long)r.lo,
+                                    (long long)r.hi, (int)typeOk,
+                                    (int)exactIntOperand(op->operands[0], iv));
                             active.erase(id);
                             iv.erase(id);
                             changed = true;
@@ -2808,7 +3522,7 @@ struct Promoter {
                 // 上界を先に交差させる（これをしないと、締めた区間へ
                 // 戻すたびに「変化した」と判定されて収束しない）。
                 int64_t bl = 0, bh = 0;
-                if (headBoundOf(id, trips, iv, &bl, &bh)) {
+                if (headBoundOf(id, trips, iv, headIv, &bl, &bh)) {
                     lo = std::max(lo, bl);
                     hi = std::min(hi, bh);
                     if (lo > hi) {
@@ -2820,12 +3534,10 @@ struct Promoter {
                 // しないと本体側の union で毎ラウンド「変化した」になり
                 // 収束しない）。
                 if (clampToBox_ && guardEntries_) {
-                    auto g = guardEntries_->find(id);
-                    if (g != guardEntries_->end()) {
-                        lo = std::max(lo, g->second.first);
-                        hi = std::min(hi, g->second.second);
-                        if (lo > hi) lo = hi;
-                    }
+                    auto g = entryGuardRange(id);
+                    lo = std::max(lo, g.first);
+                    hi = std::min(hi, g.second);
+                    if (lo > hi) lo = hi;
                 }
                 if (hi > head.second) {
                     if (++growth[id] >= 3) {
@@ -3003,11 +3715,167 @@ struct Promoter {
             int own = insideNonLiteral[id];
             if (c.intGuarded) own += sameFuncOutside[id];
             if (n != own) {
-                intTrace("count mismatch: %s", id);
-                active.erase(id);
+                // 非整数書き込みの数がループ内訳と一致しなくても、同じ
+                // 実行ルート（単一スポーン）の逐次書き込みならループと
+                // 交錯しない。同じ緑旗ルート配下の別カーネルが共有グローバル
+                // 変数（k_i/k_j/k_n 等）へ小数や文字列を代入しても、その
+                // カーネルはこのループの前後に逐次実行されるだけで、
+                // ループ実行中の値はループ自身の入口定数/ガードと本体の
+                // 整数式が保証する。交錯し得るのは別ルート（別ハット）や
+                // 多重起動し得るハットの書き込みだけなので、box 版と同じ
+                // 基準でそこだけ拒否する。
+                auto wr = m.intNonLiteralWriteRoots.find(id);
+                const bool onlyOwnRoot =
+                    wr == m.intNonLiteralWriteRoots.end() ||
+                    wr->second.empty() ||
+                    (wr->second.size() == 1 &&
+                     wr->second.count(m.scriptRootId) != 0);
+                if (!onlyOwnRoot || !m.singleSpawn) {
+                    intTrace("count mismatch: %s", id);
+                    active.erase(id);
+                }
             }
         }
         if (active.empty()) return false;
+        // 読み取り専用の整数候補は、実際に整数化される式から参照される
+        // ものだけを残す。浮動小数式（例: raycast の sdx += ddx）にしか
+        // 使わない変数まで int にすると、入口ガードが非整数値で落ちて
+        // int ループ全体が実行されず box/guard の意味がなくなる。
+        {
+            static const bool noPrune = [] {
+                const char* e = std::getenv("XYO_MLIR_NONEEDPRUNE");
+                return e && e[0] == '1';
+            }();
+            if (!noPrune) {
+                std::vector<Op*> loopOps;
+                std::unordered_set<const Op*> insideOps;
+                std::function<void(Block&)> collectOps = [&](Block& blk) {
+                    for (Op* o : blk.ops) {
+                        loopOps.push_back(o);
+                        insideOps.insert(o);
+                        for (auto& r : o->regions)
+                            if (r)
+                                for (auto& cb : r->blocks) collectOps(*cb);
+                    }
+                };
+                for (auto& r : loop->regions)
+                    if (r)
+                        for (auto& cb : r->blocks) collectOps(*cb);
+                auto collectReads =
+                    [&](const Value& v,
+                        std::unordered_set<std::string>& out, int depth,
+                        const auto& self) -> void {
+                    if (depth > 12) return;
+                    Op* o = v.op;
+                    if (!o || !insideOps.count(o)) return;
+                    if (o->name == "xyo.getvar") {
+                        out.insert(std::string(o->attrStr("id")));
+                        return;
+                    }
+                    for (const Value& u : o->operands)
+                        self(u, out, depth + 1, self);
+                };
+                // preheader で整数範囲を証明できた読み取り専用変数だけを
+                // 「硬い」依存とみなす。入口ガードで整数と仮定するしかない
+                // 非証明の読み取り専用変数（raycast の ddx=1/rdx 等）に
+                // 依存する書き込み変数（sdx += ddx）は、実行時ガードが
+                // 非整数で落ちるので整数昇格の根本にしない。
+                std::unordered_set<std::string> hardReadOnly;
+                for (const std::string& id : active) {
+                    if (cands[id].written) continue;
+                    if (intConsts.count(id) || intEntryRanges.count(id) ||
+                        cands[id].intOuter)
+                        hardReadOnly.insert(id);
+                }
+                std::unordered_map<std::string,
+                                   std::unordered_set<std::string>>
+                    writesReads;
+                for (Op* o : loopOps) {
+                    if (o->name != "xyo.getvar" && o->name != "xyo.setvar")
+                        continue;
+                    if (o->name != "xyo.setvar" || o->operands.empty())
+                        continue;
+                    std::string id(o->attrStr("id"));
+                    if (!active.count(id) || !cands[id].written) continue;
+                    auto& rd = writesReads[id];
+                    collectReads(o->operands[0], rd, 0, collectReads);
+                }
+                std::unordered_set<std::string> hardWritten;
+                for (const std::string& id : active)
+                    if (cands[id].written) hardWritten.insert(id);
+                for (bool changed = true; changed;) {
+                    changed = false;
+                    for (auto it = hardWritten.begin();
+                         it != hardWritten.end();) {
+                        bool bad = false;
+                        auto wit = writesReads.find(*it);
+                        if (wit != writesReads.end()) {
+                            for (const std::string& r : wit->second) {
+                                if (!active.count(r)) continue;
+                                if (cands[r].written) {
+                                    if (!hardWritten.count(r)) {
+                                        bad = true;
+                                        break;
+                                    }
+                                } else if (!hardReadOnly.count(r)) {
+                                    bad = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (bad) {
+                            it = hardWritten.erase(it);
+                            changed = true;
+                        } else {
+                            ++it;
+                        }
+                    }
+                }
+                std::unordered_set<std::string> needed;
+                if (hardWritten.empty()) {
+                    // 判定できる書き込み整数変数が無いループは従来どおり
+                    // 全候補を残す（退行回避）。
+                    for (const std::string& id : active) needed.insert(id);
+                } else {
+                    needed = hardWritten;
+                    bool changed = true;
+                    while (changed) {
+                        changed = false;
+                        for (Op* o : loopOps) {
+                            if (o->name == "xyo.getvar") continue;
+                            std::unordered_set<std::string> reads;
+                            for (const Value& u : o->operands)
+                                collectReads(u, reads, 0, collectReads);
+                            bool usesNeeded = false;
+                            for (const std::string& r : reads)
+                                if (needed.count(r)) {
+                                    usesNeeded = true;
+                                    break;
+                                }
+                            if (!usesNeeded) continue;
+                            for (const std::string& r : reads)
+                                if (active.count(r) &&
+                                    (hardWritten.count(r) ||
+                                     hardReadOnly.count(r)) &&
+                                    needed.insert(r).second)
+                                    changed = true;
+                        }
+                    }
+                }
+                for (auto it = active.begin(); it != active.end();) {
+                    if (!needed.count(*it)) {
+                        if (intDebug())
+                            std::fprintf(stderr,
+                                         "[mlir-int] prune soft %s\n",
+                                         it->c_str());
+                        it = active.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                if (active.empty()) return false;
+            }
+        }
         // 最終区間で各 mod の被除数の区間を確定する。
         // 本体内の書き込み順に辿る Gauss-Seidel 評価（中間値込み）。
         // subk: -1 srem+補正、-2 urem、0 以上なら sub+select をその回数。
@@ -3052,9 +3920,9 @@ struct Promoter {
                 }
                 // [0, hi] が [(k)*m, (k+1)*m) に収まる最小の k（最大3）。
                 int k = -2;
-                __int128 bound = (__int128)mm;
+                xyo_i128 bound = (xyo_i128)mm;
                 for (int t = 0; t <= 3; ++t, bound += mm) {
-                    if ((__int128)ra.hi < bound) {
+                    if ((xyo_i128)ra.hi < bound) {
                         k = t;
                         break;
                     }
@@ -3069,6 +3937,49 @@ struct Promoter {
             c.isInt = true;
             c.intLo = headIv[id].first;
             c.intHi = headIv[id].second;
+        }
+        // box 版: 各変数の全書き込みが代表区間 [guard range] に収まるなら
+        // 反復内 inrange 検査を省略できる（入口検査で区間内、不変）。
+        if (clampToBox_ && guardEntries_) {
+            std::vector<Op*> wops;
+            std::unordered_set<const Op*> winside;
+            for (auto& r : loop->regions) {
+                if (!r) continue;
+                std::function<void(Block&)> walk = [&](Block& blb) {
+                    for (Op* o : blb.ops) {
+                        wops.push_back(o);
+                        winside.insert(o);
+                        for (auto& rr : o->regions)
+                            if (rr)
+                                for (auto& cb : rr->blocks) walk(*cb);
+                    }
+                };
+                for (auto& cb : r->blocks) walk(*cb);
+            }
+            std::unordered_map<std::string, std::pair<int64_t, int64_t>> iv;
+            for (const std::string& id : active)
+                iv[id] = {headIv[id].first, headIv[id].second};
+            for (const std::string& id : active) {
+                const LoopCandidate& c = cands[id];
+                if (!c.written) {
+                    boxStable_.insert(id);
+                    continue;
+                }
+                const auto rg = entryGuardRange(id);
+                bool stable = true;
+                for (Op* o : wops) {
+                    if (o->name != "xyo.setvar" || o->operands.empty())
+                        continue;
+                    if (std::string(o->attrStr("id")) != id) continue;
+                    std::unordered_map<Op*, IntVal> memo;
+                    IntVal r = evalIntValue(o->operands[0], iv, memo);
+                    if (!r.ok || r.lo < rg.first || r.hi > rg.second) {
+                        stable = false;
+                        break;
+                    }
+                }
+                if (stable) boxStable_.insert(id);
+            }
         }
         // 入れ子ループが外側変数を i32 として読めるよう、確定した区間を
         // このループ op へ記録する（字句スコープでのみ参照される）。
@@ -3186,6 +4097,9 @@ struct Promoter {
                     // 整数ループ: SSA 値を運ぶだけで実メモリに触れない。
                     // iOf が空を返したら空のまま伝播させ、verifier が
                     // 落として既存 JIT へフォールバックする（黙った誤りなし）。
+                    Value nb;
+                    if (kindOf(c.id) == 'p')
+                        nb = bitsOf(op->operands[0], b, out);
                     Value ivv = iOf(op->operands[0], b, out);
                     if (!ivv && intDebug()) {
                         Op* src = op->operands[0].op;
@@ -3195,6 +4109,7 @@ struct Promoter {
                             src ? src->name.c_str() : "(null)");
                     }
                     c.iv = ivv;
+                    if (kindOf(c.id) == 'p') c.bits = nb;
                     continue;
                 }
                 Value x = op->operands[0];
@@ -3209,6 +4124,19 @@ struct Promoter {
                 Value newD = dOf(x, b, out);
                 c.bits = newBits;
                 c.d = newD;
+                continue;
+            }
+            if (n == "xyo.empty_repeat") {
+                // 空 repeat（scanBlock で整数定数と検証済み）。回数を trips
+                // 属性に焼き込み、lowering は yield しない純カウンタ加算
+                // （yieldCheckN += trips）へ落とす。チャンク境界の
+                // stop/stuck 検査はエンクロージングループの loop_yield が
+                // 64 反復ごとに担うため、意味論は保たれる。
+                double d = 0.0;
+                if (op->operands.size() == 1 &&
+                    constNumValue(op->operands[0], &d) && d >= 0.0)
+                    op->attrs["trips"] = Attr::integer(static_cast<int64_t>(d));
+                push(b, out, op);
                 continue;
             }
             if (n == "xyo.loop_yield") {
@@ -3235,6 +4163,12 @@ struct Promoter {
                             operands.push_back(c.iv);
                             results.push_back(Type::i32());
                             kinds += 'i';
+                        } else if (kd == 'p') {
+                            operands.push_back(c.bits);
+                            operands.push_back(c.iv);
+                            results.push_back(Type::value());
+                            results.push_back(Type::i32());
+                            kinds += 'p';
                         } else if (kd == 'd') {
                             operands.push_back(c.d);
                             results.push_back(Type::f64());
@@ -3259,6 +4193,9 @@ struct Promoter {
                         LoopCandidate& c = cands[order[i]];
                         if (kindOf(c.id) == 'i') {
                             c.iv = wy->result(roff++);
+                        } else if (kindOf(c.id) == 'p') {
+                            c.bits = wy->result(roff++);
+                            c.iv = wy->result(roff++);
                         } else if (kindOf(c.id) == 'd') {
                             c.d = wy->result(roff++);
                             c.bits = {};
@@ -3276,7 +4213,8 @@ struct Promoter {
                     LoopCandidate& c = cands[id];
                     if (!c.written) continue;  // 読取専用: 古い値で潰さない
                     Value sv = c.bits;
-                    if (intLoop && c.isInt) sv = intBitsOf(c.iv, b, out);
+                    if (intLoop && c.isInt && kindOf(c.id) != 'p')
+                        sv = intBitsOf(c.iv, b, out);
                     Op* st = make("xyo.setvar", {sv}, {},
                                   {{"id", Attr::str(c.id)},
                                    {"name", Attr::str(c.name)}});
@@ -3294,6 +4232,7 @@ struct Promoter {
                                      {Type::i32()});
                         push(b, out, t);
                         c.iv = t->result(0);
+                        if (kindOf(c.id) == 'p') c.bits = g->result(0);
                         continue;
                     }
                     Op* t = make("xyo.to_num", {g->result(0)}, {Type::f64()});
@@ -3304,6 +4243,17 @@ struct Promoter {
                 continue;
             }
             if (!nestedOps_.empty() && isNestedOp(op)) {
+                // 入れ子ループ op の位置で運んでいる現在値を記録する。
+                // 内側ループの昇格はこの値（と loopIntRanges）を入口に使える。
+                // while は本体途中の値が head 区間を超え得るので記録しない。
+                if (loop->name == "xyo.repeat") {
+                    auto& dst = m.loopNestedVals[op];
+                    for (const std::string& id : order) {
+                        LoopCandidate& c = cands[id];
+                        dst[id] = {c.bits,
+                                   (intLoop && c.isInt) ? c.iv : Value{}};
+                    }
+                }
                 // 昇格前の入れ子ループ: 昇格値を実メモリへ spill してから
                 // 入り、抜けたら読み直す。入れ子の中の中断点では、メモリが
                 // 「入る直前の値（または入れ子自身が書いた値）」になって
@@ -3330,7 +4280,8 @@ struct Promoter {
                     LoopCandidate& c = cands[id];
                     if (!c.written) continue;  // 読取専用: 古い値で潰さない
                     Value sv = c.bits;
-                    if (intLoop && c.isInt) sv = intBitsOf(c.iv, b, out);
+                    if (intLoop && c.isInt && kindOf(c.id) != 'p')
+                        sv = intBitsOf(c.iv, b, out);
                     Op* st = make("xyo.setvar", {sv}, {},
                                   {{"id", Attr::str(c.id)},
                                    {"name", Attr::str(c.name)}});
@@ -3348,6 +4299,7 @@ struct Promoter {
                                      {Type::i32()});
                         push(b, out, t);
                         c.iv = t->result(0);
+                        if (kindOf(c.id) == 'p') c.bits = g->result(0);
                         continue;
                     }
                     Op* t = make("xyo.to_num", {g->result(0)}, {Type::f64()});
@@ -3364,6 +4316,11 @@ struct Promoter {
                         op->operands.push_back(cands[id].iv);
                         continue;
                     }
+                    if (kindOf(id) == 'p') {
+                        op->operands.push_back(cands[id].bits);
+                        op->operands.push_back(cands[id].iv);
+                        continue;
+                    }
                     if (kindOf(id) == 'd') {
                         op->operands.push_back(cands[id].d);
                         continue;
@@ -3371,6 +4328,7 @@ struct Promoter {
                     op->operands.push_back(cands[id].bits);
                     op->operands.push_back(cands[id].d);
                 }
+                if (needsRan_) op->operands.push_back(ranCond_);
                 push(b, out, op);
                 continue;
             }
@@ -3383,6 +4341,11 @@ struct Promoter {
                         op->operands.push_back(cands[id].iv);
                         continue;
                     }
+                    if (kindOf(id) == 'p') {
+                        op->operands.push_back(cands[id].bits);
+                        op->operands.push_back(cands[id].iv);
+                        continue;
+                    }
                     if (kindOf(id) == 'd') {
                         op->operands.push_back(cands[id].d);
                         continue;
@@ -3390,6 +4353,8 @@ struct Promoter {
                     op->operands.push_back(cands[id].bits);
                     op->operands.push_back(cands[id].d);
                 }
+                if (needsRan_ && !ifAssigned_)
+                    op->operands.push_back(ranOne_);
                 push(b, out, op);
                 continue;
             }
@@ -3486,6 +4451,9 @@ struct Promoter {
                                 std::string(o->attrStr("id")));
                             if (it2 == cands.end() || !it2->second.isInt)
                                 return false;
+                            // 'p' は bits も条件分岐で更新する必要があり、
+                            // i32 だけの select では表現できない。
+                            if (kindOf(it2->first) == 'p') return false;
                         }
                     }
                     return true;
@@ -3607,6 +4575,11 @@ struct Promoter {
                         op->resultTypes.push_back(Type::i32());
                         continue;
                     }
+                    if (kindOf(id) == 'p') {
+                        op->resultTypes.push_back(Type::value());
+                        op->resultTypes.push_back(Type::i32());
+                        continue;
+                    }
                     if (kindOf(id) == 'd') {
                         op->resultTypes.push_back(Type::f64());
                         continue;
@@ -3619,6 +4592,11 @@ struct Promoter {
                 for (const std::string& id : order) {
                     if (!assigned.count(id)) continue;
                     if (kindOf(id) == 'i') {
+                        cands[id].iv = op->result(roff2++);
+                        continue;
+                    }
+                    if (kindOf(id) == 'p') {
+                        cands[id].bits = op->result(roff2++);
                         cands[id].iv = op->result(roff2++);
                         continue;
                     }
@@ -3688,7 +4666,13 @@ struct Promoter {
                     !op->resultTypes.empty() && intOkOf(op->result(0)).ok &&
                     (n != "xyo.mod" || [&] {
                         int64_t mm = 0;
-                        return intConstValue(op->operands[1], &mm) && mm > 0;
+                        if (intConstValue(op->operands[1], &mm) && mm > 0)
+                            return true;
+                        // native lowering は変数除数も正なら i32 の
+                        // srem+補正で扱える（除数 > 0 を区間で証明）。
+                        if (!dialect::pairKindsSupported()) return false;
+                        IntVal dv = intOkOf(op->operands[1]);
+                        return dv.ok && dv.lo > 0;
                     }()) &&
                     (n != "xyo.div" || [&] {
                         int64_t dd = 0;
@@ -3728,10 +4712,14 @@ struct Promoter {
                 // 計算できる。box.f を数えないと、影の連鎖
                 // （mul.f → box.f → mod）で mod 以降が Value 演算のまま
                 // 残り、毎反復 xyo_mod 呼び出しになっていた。
+                // xyo.days2000 も常に素の有限 double を返すので同じ扱い
+                // （until の経過時間条件が Value 演算のままにならない）。
                 bool promoted = false;
                 for (const Value& v : op->operands) {
                     if (v.op && (getvarOf.count(v.op) ||
-                                 v.op->name == "xyo.box.f"))
+                                 v.op->name == "xyo.box.f" ||
+                                 v.op->name == "xyo.days2000" ||
+                                 v.op->name == "xyo.days2000.f64"))
                         promoted = true;
                     else if (curType(v) == Type::i32() ||
                              curType(v) == Type::i64())
@@ -3903,10 +4891,53 @@ struct Promoter {
         // while 系ループも warp 手続き内なら静的 warp（フロントが印を付ける）。
         // 印が無い/非 warp は従来どおり毎反復 spill する。
         warpLoop = loop->attrInt("warp") != 0;
-        intLoop = analyzeIntLoop();
+        auto countWrittenInt = [&]() {
+            size_t n = 0;
+            for (const auto& [id, c] : cands)
+                if (c.isInt && c.written) ++n;
+            return n;
+        };
+        auto countEligibleWritten = [&]() {
+            size_t n = 0;
+            for (const auto& [id, c] : cands)
+                if (c.written && m.intEligibleVars.count(id)) ++n;
+            return n;
+        };
+        auto resetIsInt = [&]() {
+            for (auto& [id, c] : cands) {
+                c.isInt = false;
+                c.intGuarded = false;
+                c.intOuter = false;
+            }
+        };
+        intLoop = analyzeIntLoop(nullptr, false, false, pairEnabled());
+        pairKinds_ = intLoop && pairEnabled();
         // entry 非定数で落ちた場合は入口ガード版を試す。
         bool useGuard = false;
-        if (!intLoop && guardEnabled() && nestedOps_.empty()) {
+        const size_t directWritten = intLoop ? countWrittenInt() : 0;
+        const bool directOk = intLoop;
+        // 直接版が定数入口の一部だけを昇格して成功しても、非定数入口の
+        // 整数変数（例: raycast の DDA カウンタ）が取り残されるなら、
+        // 入口ガード／box 版の方が多くの書き込み変数を i32 化できる。
+        // 昇格できる書き込み変数が strictly 増えるときだけ乗り換える。
+        static const bool boxStrong = [] {
+            const char* e = std::getenv("XYO_MLIR_BOXSTRONG");
+            return e && e[0] == '1';
+        }();
+        const bool wantStronger =
+            !directOk ||
+            (guardEnabled() &&
+             directWritten < countEligibleWritten() &&
+             (boxStrong || directWritten == 0));
+        if (wantStronger && guardEnabled() && nestedOps_.empty()) {
+            const std::map<std::string, LoopCandidate> savedCands = cands;
+            const bool savedPairKinds = pairKinds_;
+            const bool savedGuardNonNeg = guardNonNeg_;
+            size_t bestWritten = directWritten;
+            bool haveBetterGuard = false;
+            bool guardNegNonneg = false;
+            std::map<std::string, LoopCandidate> bestGuardCands;
+            // (a) 入口ガード版（非負なし／あり）
             scanIntConsts();
             std::map<std::string, std::pair<int64_t, int64_t>> guardMap;
             for (auto& [id, c] : cands) {
@@ -3914,49 +4945,107 @@ struct Promoter {
                 if (intConsts.count(id)) continue;
                 guardMap[id] = {-kGuardBound, kGuardBound};
             }
-            if (!guardMap.empty()) {
+            auto tryGuard = [&](bool nonneg) {
+                if (guardMap.empty()) return;
+                for (auto& [id, b] : guardMap) {
+                    if (nonneg)
+                        b = {0, kGuardBound};
+                    else
+                        b = {-kGuardBound, kGuardBound};
+                }
+                cands = savedCands;
+                resetIsInt();
+                guardNonNeg_ = nonneg;
                 intLoop = analyzeIntLoop(&guardMap);
                 guardEntries_ = nullptr;
-                useGuard = intLoop;
-            }
-            // 下側発散で落ちるループ向けに非負ボックス [0, 2^20] で
-            // 再試行する（カウンタ・添字・蓄積の典型形）。
-            std::map<std::string, std::pair<int64_t, int64_t>> boxMap;
-            if (!intLoop && !guardMap.empty()) {
-                for (auto& [id, box] : guardMap) box = {0, kGuardBound};
-                intLoop = analyzeIntLoop(&guardMap);
-                guardEntries_ = nullptr;
-                guardNonNeg_ = intLoop;
-                useGuard = intLoop;
-            }
-            // ループ条件でボックスを強制する版（途中脱出）。collatz の
-            // 3n+1 のように区間が発散する本体は、条件側で 0..2^30 を
-            // 強制すれば i32 で閉じる。範囲外は直後の float ループが
-            // 引き継ぐので意味論は不変。
-            // 定数 entry の変数も対象にする（repeat 版と同様。bubblesort
-            // の j のように「入口は定数だが条件上界が静的に読めない」
-            // カウンタが head 区間で発散して落ちるのを防ぐ — 条件折込の
-            // v <= 2^30 が出口を保証する）。
-            if (!intLoop && boxEnabled() &&
-                loop->name == "xyo.while" && nestedOps_.empty()) {
+                if (intLoop) {
+                    const size_t w = countWrittenInt();
+                    if (w > bestWritten) {
+                        bestWritten = w;
+                        haveBetterGuard = true;
+                        guardNegNonneg = nonneg;
+                        bestGuardCands = cands;
+                    }
+                }
+            };
+            tryGuard(false);
+            tryGuard(true);
+            guardNonNeg_ = savedGuardNonNeg;
+            // (b) box while（途中脱出つき）。書き込み変数をより多く
+            // i32 化できるなら優先する（実行時 inrange で float 継続）。
+            bool chooseBox = false;
+            if (boxEnabled() && loop->name == "xyo.while" &&
+                !haveBetterGuard) {
+                std::map<std::string, std::pair<int64_t, int64_t>> boxMap;
                 for (auto& [id, c] : cands) {
                     if (!m.intEligibleVars.count(id)) continue;
                     boxMap[id] = {0, kGuardBound};
                 }
-                if (analyzeIntLoop(&boxMap, /*clampToBox=*/true,
-                                   /*relaxClean=*/true)) {
+                if (!boxMap.empty()) {
+                    cands = savedCands;
+                    resetIsInt();
+                    if (analyzeIntLoop(&boxMap, /*clampToBox=*/true,
+                                       /*relaxClean=*/true, pairEnabled())) {
+                        const size_t w = countWrittenInt();
+                        if (!directOk || w > directWritten) {
+                            chooseBox = true;
+                        }
+                    }
                     guardEntries_ = nullptr;
-                    planKinds(/*allowD=*/false);
-                    if (runBoxWhile()) return;
-                    intLoop = false;
                 }
+            }
+            if (chooseBox) {
+                pairKinds_ = pairEnabled();
+                intLoop = true;
+                planKinds(/*allowD=*/false);
+                if (runBoxWhile()) return;
+                // box を断念したら従来の選択へ戻す。
+                chooseBox = false;
+                cands = savedCands;
+                resetIsInt();
+                guardNonNeg_ = savedGuardNonNeg;
+                haveBetterGuard = false;
+                pairKinds_ = savedPairKinds;
+                intLoop = false;
+            }
+            if (haveBetterGuard) {
+                // 選択したガード版を再解析して証明集合を揃える。
+                for (auto& [id, b] : guardMap) {
+                    if (guardNegNonneg)
+                        b = {0, kGuardBound};
+                    else
+                        b = {-kGuardBound, kGuardBound};
+                }
+                guardNonNeg_ = guardNegNonneg;
+                cands = bestGuardCands;
+                resetIsInt();
+                intLoop = analyzeIntLoop(&guardMap);
                 guardEntries_ = nullptr;
+                pairKinds_ = false;
+                useGuard = intLoop;
+            } else {
+                // 直接版へ戻す（証明集合を再構築）。
+                cands = savedCands;
+                resetIsInt();
+                guardNonNeg_ = savedGuardNonNeg;
+                pairKinds_ = savedPairKinds;
+                intLoop = false;
+                if (directOk) {
+                    intLoop = analyzeIntLoop(nullptr, false, false,
+                                             pairEnabled());
+                    pairKinds_ = intLoop && pairEnabled();
+                }
             }
         }
+        allowWrittenDemote_ = intLoop && !useGuard;
         planKinds(/*allowD=*/true);
+        needsRan_ = intLoop && !useGuard && loop->name == "xyo.while" &&
+                    !rawInit_.empty();
         if (useGuard) {
             // ガード版は変数単位の int/float 運搬だけ使う（d-only は
             // 対象外）。失敗時は従来の float 昇格へ。
+            needsRan_ = false;
+            allowWrittenDemote_ = false;
             planKinds(/*allowD=*/false);
             if (runGuardedWhile()) return;
             intLoop = false;
@@ -3971,20 +5060,88 @@ struct Promoter {
         for (const std::string& id : order) {
             LoopCandidate& c = cands[id];
             if (intLoop && c.isInt) {
-                Op* k = m.create("xyo.const.i", {}, {Type::i32()},
-                                 {{"v", Attr::integer(c.intEntry)}});
-                k->parent = &parent;
-                parent.ops.insert(parent.ops.begin() +
-                                      static_cast<ptrdiff_t>(loopIndex), k);
-                ++loopIndex;
-                Op* fx = m.create("xyo.from_int", {k->result(0)},
+                const bool kindP = kindOf(c.id) == 'p';
+                if (kindP || rawInit_.count(c.id)) {
+                    Value entryBits;
+                    if (kindP && c.intOuter && outerVals_.count(id) &&
+                        outerVals_.at(id).first) {
+                        entryBits = outerVals_.at(id).first;
+                    } else {
+                        Op* g = m.create("xyo.getvar", {}, {Type::value()},
+                                         {{"id", Attr::str(c.id)},
+                                          {"name", Attr::str(c.name)}});
+                        g->parent = &parent;
+                        parent.ops.insert(parent.ops.begin() +
+                                              static_cast<ptrdiff_t>(loopIndex),
+                                          g);
+                        ++loopIndex;
+                        entryBits = g->result(0);
+                    }
+                    Value entryIv;
+                    if (c.intOuter && outerVals_.count(id) &&
+                        outerVals_.at(id).second) {
+                        entryIv = outerVals_.at(id).second;
+                    } else {
+                        Op* k = m.create("xyo.const.i", {}, {Type::i32()},
+                                         {{"v", Attr::integer(c.intEntry)}});
+                        k->parent = &parent;
+                        parent.ops.insert(parent.ops.begin() +
+                                              static_cast<ptrdiff_t>(loopIndex),
+                                          k);
+                        ++loopIndex;
+                        entryIv = k->result(0);
+                    }
+                    c.initBits = entryBits;
+                    Value cb{};
+                    if (kindP) {
+                        loop->operands.push_back(entryBits);
+                        loop->resultTypes.push_back(Type::value());
+                        cb.block = cond;
+                        cb.argIndex = static_cast<uint32_t>(cond->args.size());
+                        cb.type = Type::value();
+                        cond->args.push_back(cb);
+                        Value bb{};
+                        bb.block = body;
+                        bb.argIndex = static_cast<uint32_t>(body->args.size());
+                        bb.type = Type::value();
+                        body->args.push_back(bb);
+                    }
+                    loop->operands.push_back(entryIv);
+                    loop->resultTypes.push_back(Type::i32());
+                    Value ci{};
+                    ci.block = cond;
+                    ci.argIndex = static_cast<uint32_t>(cond->args.size());
+                    ci.type = Type::i32();
+                    cond->args.push_back(ci);
+                    Value bi{};
+                    bi.block = body;
+                    bi.argIndex = static_cast<uint32_t>(body->args.size());
+                    bi.type = Type::i32();
+                    body->args.push_back(bi);
+                    if (kindP) c.bits = cb;
+                    c.iv = ci;
+                    continue;
+                }
+                Value entryIv;
+                if (c.intOuter && outerVals_.count(id)) {
+                    entryIv = outerVals_.at(id).second;
+                } else {
+                    Op* k = m.create("xyo.const.i", {}, {Type::i32()},
+                                     {{"v", Attr::integer(c.intEntry)}});
+                    k->parent = &parent;
+                    parent.ops.insert(parent.ops.begin() +
+                                          static_cast<ptrdiff_t>(loopIndex), k);
+                    ++loopIndex;
+                    entryIv = k->result(0);
+                }
+                Op* fx = m.create("xyo.from_int", {entryIv},
                                    {Type::value()});
                 fx->parent = &parent;
                 parent.ops.insert(parent.ops.begin() +
                                       static_cast<ptrdiff_t>(loopIndex), fx);
                 ++loopIndex;
                 c.initBits = fx->result(0);
-                loop->operands.push_back(k->result(0));
+                loop->operands.push_back(entryIv);
                 loop->resultTypes.push_back(Type::i32());
                 Value cb{};
                 cb.block = cond;
@@ -4060,6 +5217,28 @@ struct Promoter {
             c.bits = cb;
             c.d = cdArg;
         }
+        if (needsRan_) {
+            Op* rk = m.create("xyo.const.i", {}, {Type::i32()},
+                              {{"v", Attr::integer(0)}});
+            rk->parent = &parent;
+            parent.ops.insert(parent.ops.begin() +
+                                  static_cast<ptrdiff_t>(loopIndex), rk);
+            ++loopIndex;
+            loop->operands.push_back(rk->result(0));
+            loop->resultTypes.push_back(Type::i32());
+            Value rc{};
+            rc.block = cond;
+            rc.argIndex = static_cast<uint32_t>(cond->args.size());
+            rc.type = Type::i32();
+            cond->args.push_back(rc);
+            ranCond_ = rc;
+            Value rb{};
+            rb.block = body;
+            rb.argIndex = static_cast<uint32_t>(body->args.size());
+            rb.type = Type::i32();
+            body->args.push_back(rb);
+            ranBody_ = rb;
+        }
         // cond 領域 → body へ forward
         condTerm = true;
         rewriteBlock(*cond);
@@ -4072,6 +5251,11 @@ struct Promoter {
                 c.iv = body->args[aoff++];
                 continue;
             }
+            if (kindOf(c.id) == 'p') {
+                c.bits = body->args[aoff++];
+                c.iv = body->args[aoff++];
+                continue;
+            }
             if (kindOf(c.id) == 'd') {
                 c.d = body->args[aoff++];
                 c.bits = {};
@@ -4080,23 +5264,71 @@ struct Promoter {
             c.bits = body->args[aoff++];
             c.d = body->args[aoff++];
         }
+        if (needsRan_) {
+            ranBody_ = body->args[aoff++];
+            Op* one = m.create("xyo.const.i", {}, {Type::i32()},
+                               {{"v", Attr::integer(1)}});
+            one->parent = body;
+            body->ops.insert(body->ops.begin(), one);
+            ranOne_ = one->result(0);
+        }
         noteArgRanges();
         rewriteBlock(*body);
         // 脱出時の書き戻し（while の結果 = cond 側の phi）。
         // 整数ループは from_int で Value に戻す。
         {
             std::vector<Op*> wb;
+            size_t ranResIdx = 0;
+            if (needsRan_) {
+                for (const std::string& id : order) {
+                    const char k = kindOf(id);
+                    ranResIdx += (k == 'p' || k == 'b') ? 2 : 1;
+                }
+            }
             size_t roff = 0;
             for (size_t i = 0; i < order.size(); ++i) {
                 LoopCandidate& c = cands[order[i]];
                 Value wv;
                 if (intLoop && c.isInt) {
+                    if (kindOf(c.id) == 'p') {
+                        if (c.written) {
+                            wv = loop->result(roff);
+                            Op* st = m.create("xyo.setvar", {wv}, {},
+                                              {{"id", Attr::str(c.id)},
+                                               {"name", Attr::str(c.name)}});
+                            st->parent = &parent;
+                            wb.push_back(st);
+                        }
+                        roff += 2;
+                        continue;
+                    }
                     if (c.written) {
                         Op* fx = m.create("xyo.from_int", {loop->result(roff)},
                                            {Type::value()});
                         fx->parent = &parent;
                         wb.push_back(fx);
                         wv = fx->result(0);
+                        if (needsRan_ && rawInit_.count(c.id)) {
+                            // ran==0（0 反復）なら入口の生 bits を残す。
+                            Op* rz = m.create("xyo.const.i", {}, {Type::i32()},
+                                              {{"v", Attr::integer(0)}});
+                            rz->parent = &parent;
+                            wb.push_back(rz);
+                            Op* nz = m.create(
+                                "xyo.cmp.i",
+                                {rz->result(0), loop->result(ranResIdx)},
+                                {Type::boolean()},
+                                {{"pred", Attr::integer(0)}});
+                            nz->parent = &parent;
+                            wb.push_back(nz);
+                            Op* sel = m.create(
+                                "xyo.select",
+                                {nz->result(0), fx->result(0), c.initBits},
+                                {Type::value()});
+                            sel->parent = &parent;
+                            wb.push_back(sel);
+                            wv = sel->result(0);
+                        }
                     }
                     ++roff;
                     if (!c.written) continue;
@@ -4269,6 +5501,22 @@ struct Promoter {
             ++loopIndex;
             dv[id] = d->result(0);
             if (!c.isInt) continue;
+            if (!c.intGuarded && !intConstNegZero.count(id) &&
+                c.intEntry <= kGuardBound &&
+                c.intEntry >= (guardNonNeg_ ? 0 : -kGuardBound)) {
+                // 入口値が preheader の定数と証明済みで、int_exact_ok の
+                // 受理域（±2^30、nonneg なら非負）に収まるので実行時の
+                // 整数検査・変換は不要（定数 i32 をそのまま運搬）。
+                Op* k = make("xyo.const.i", {}, {Type::i32()},
+                             {{"v", Attr::integer(c.intEntry)}});
+                k->parent = &parent;
+                parent.ops.insert(parent.ops.begin() +
+                                      static_cast<ptrdiff_t>(loopIndex),
+                                  k);
+                ++loopIndex;
+                tv[id] = k->result(0);
+                continue;
+            }
             AttrMap ga;
             if (guardNonNeg_) ga["nonneg"] = Attr::integer(1);
             Op* ok = make("xyo.int_exact_ok", {g->result(0)},
@@ -4288,7 +5536,20 @@ struct Promoter {
             tv[id] = t->result(0);
         }
         // (2) guard 結合（2 項 and の連鎖）。
-        Value guardVal = oks[0];
+        Value guardVal;
+        if (oks.empty()) {
+            // 全 int 変数が定数入口なら検査は不要（常に真）。
+            Op* cbool = make("xyo.const", {}, {Type::boolean()},
+                             {{"bits", Attr::integer(1)}});
+            cbool->parent = &parent;
+            parent.ops.insert(parent.ops.begin() +
+                                  static_cast<ptrdiff_t>(loopIndex),
+                              cbool);
+            ++loopIndex;
+            guardVal = cbool->result(0);
+        } else {
+            guardVal = oks[0];
+        }
         for (size_t i = 1; i < oks.size(); ++i) {
             Op* a = make("xyo.and", {guardVal, oks[i]}, {Type::boolean()});
             a->parent = &parent;
@@ -4443,7 +5704,8 @@ struct Promoter {
             loop->operands.empty() ? Value{} : loop->operands[0];
         for (auto& [id, c] : cands) order.push_back(id);
         // 整数プロモーションの可否判定（all-or-nothing）。
-        intLoop = analyzeIntLoop();
+        intLoop = analyzeIntLoop(nullptr, false, false, pairEnabled());
+        pairKinds_ = intLoop && pairEnabled();
         // entry 非定数で落ちた場合は入口ガード版を試す（変数単位
         // 整数化＋入口検査）。成功すれば複製ループを出す。
         bool useGuard = false;
@@ -4523,6 +5785,7 @@ struct Promoter {
                 }
             }
         }
+        allowWrittenDemote_ = intLoop && !useGuard && !useBoxRepeat;
         planKinds(/*allowD=*/true);
         if (!nestedOps_.empty()) {
             // 入れ子ループの spill は bits を使う。d-only 運搬（bits を
@@ -4546,20 +5809,82 @@ struct Promoter {
         for (const std::string& id : order) {
             LoopCandidate& c = cands[id];
             if (intLoop && c.isInt) {
-                Op* k = m.create("xyo.const.i", {}, {Type::i32()},
-                                 {{"v", Attr::integer(c.intEntry)}});
-                k->parent = &parent;
-                parent.ops.insert(parent.ops.begin() +
-                                      static_cast<ptrdiff_t>(loopIndex), k);
-                ++loopIndex;
-                Op* fx = m.create("xyo.from_int", {k->result(0)},
+                const bool kindP = kindOf(c.id) == 'p';
+                if (kindP || rawInit_.count(c.id)) {
+                    Value entryBits;
+                    if (c.intOuter && outerVals_.count(id) &&
+                        outerVals_.at(id).first) {
+                        entryBits = outerVals_.at(id).first;
+                    } else {
+                        // 実メモリの現在値（文字列のままかもしれない）を
+                        // ビット影の初期値にする。値は intEntry と等しい。
+                        Op* g = m.create("xyo.getvar", {}, {Type::value()},
+                                         {{"id", Attr::str(c.id)},
+                                          {"name", Attr::str(c.name)}});
+                        g->parent = &parent;
+                        parent.ops.insert(parent.ops.begin() +
+                                              static_cast<ptrdiff_t>(loopIndex),
+                                          g);
+                        ++loopIndex;
+                        entryBits = g->result(0);
+                    }
+                    Value entryIv;
+                    if (c.intOuter && outerVals_.count(id) &&
+                        outerVals_.at(id).second) {
+                        entryIv = outerVals_.at(id).second;
+                    } else {
+                        Op* k = m.create("xyo.const.i", {}, {Type::i32()},
+                                         {{"v", Attr::integer(c.intEntry)}});
+                        k->parent = &parent;
+                        parent.ops.insert(parent.ops.begin() +
+                                              static_cast<ptrdiff_t>(loopIndex),
+                                          k);
+                        ++loopIndex;
+                        entryIv = k->result(0);
+                    }
+                    c.initBits = entryBits;
+                    if (kindP) {
+                        loop->operands.push_back(entryBits);
+                        loop->resultTypes.push_back(Type::value());
+                    }
+                    loop->operands.push_back(entryIv);
+                    loop->resultTypes.push_back(Type::i32());
+                    if (kindP) {
+                        Value ab;
+                        ab.block = &body;
+                        ab.argIndex = static_cast<uint32_t>(body.args.size());
+                        ab.type = Type::value();
+                        body.args.push_back(ab);
+                        c.bits = ab;
+                    }
+                    Value ai;
+                    ai.block = &body;
+                    ai.argIndex = static_cast<uint32_t>(body.args.size());
+                    ai.type = Type::i32();
+                    body.args.push_back(ai);
+                    c.iv = ai;
+                    continue;
+                }
+                Value entryIv;
+                if (c.intOuter && outerVals_.count(id)) {
+                    entryIv = outerVals_.at(id).second;
+                } else {
+                    Op* k = m.create("xyo.const.i", {}, {Type::i32()},
+                                     {{"v", Attr::integer(c.intEntry)}});
+                    k->parent = &parent;
+                    parent.ops.insert(parent.ops.begin() +
+                                          static_cast<ptrdiff_t>(loopIndex), k);
+                    ++loopIndex;
+                    entryIv = k->result(0);
+                }
+                Op* fx = m.create("xyo.from_int", {entryIv},
                                    {Type::value()});
                 fx->parent = &parent;
                 parent.ops.insert(parent.ops.begin() +
                                       static_cast<ptrdiff_t>(loopIndex), fx);
                 ++loopIndex;
                 c.initBits = fx->result(0);
-                loop->operands.push_back(k->result(0));
+                loop->operands.push_back(entryIv);
                 loop->resultTypes.push_back(Type::i32());
                 Value ai;
                 ai.block = &body;
@@ -4676,6 +6001,35 @@ struct Promoter {
             LoopCandidate& c = cands[id];
             c.initBits = gv.at(id);
             if (c.isInt) {
+                if (kindOf(id) == 'p') {
+                    loop->operands.push_back(gv.at(id));
+                    loop->resultTypes.push_back(Type::value());
+                    loop->operands.push_back(tv.at(id));
+                    loop->resultTypes.push_back(Type::i32());
+                    Value cb;
+                    cb.block = cond;
+                    cb.argIndex = static_cast<uint32_t>(cond->args.size());
+                    cb.type = Type::value();
+                    cond->args.push_back(cb);
+                    Value ci;
+                    ci.block = cond;
+                    ci.argIndex = static_cast<uint32_t>(cond->args.size());
+                    ci.type = Type::i32();
+                    cond->args.push_back(ci);
+                    Value bb;
+                    bb.block = &body;
+                    bb.argIndex = static_cast<uint32_t>(body.args.size());
+                    bb.type = Type::value();
+                    body.args.push_back(bb);
+                    Value bi;
+                    bi.block = &body;
+                    bi.argIndex = static_cast<uint32_t>(body.args.size());
+                    bi.type = Type::i32();
+                    body.args.push_back(bi);
+                    c.bits = cb;
+                    c.iv = ci;
+                    continue;
+                }
                 loop->operands.push_back(tv.at(id));
                 loop->resultTypes.push_back(Type::i32());
                 Value ci;
@@ -4730,6 +6084,12 @@ struct Promoter {
                 c.iv = body.args[aoff++];
                 continue;
             }
+            if (kindOf(c.id) == 'p') {
+                c.bits = body.args[aoff];
+                c.iv = body.args[aoff + 1];
+                aoff += 2;
+                continue;
+            }
             if (kindOf(c.id) == 'd') {
                 c.d = body.args[aoff++];
                 c.bits = {};
@@ -4775,6 +6135,22 @@ struct Promoter {
             ++loopIndex;
             dv[id] = d->result(0);
             if (!c.isInt) continue;
+            if (!c.intGuarded && !intConstNegZero.count(id) &&
+                c.intEntry <= kGuardBound &&
+                c.intEntry >= (guardNonNeg_ ? 0 : -kGuardBound)) {
+                // 入口値が preheader の定数と証明済みで、int_exact_ok の
+                // 受理域（±2^30、nonneg なら非負）に収まるので実行時の
+                // 整数検査・変換は不要（定数 i32 をそのまま運搬）。
+                Op* k = make("xyo.const.i", {}, {Type::i32()},
+                             {{"v", Attr::integer(c.intEntry)}});
+                k->parent = &parent;
+                parent.ops.insert(parent.ops.begin() +
+                                      static_cast<ptrdiff_t>(loopIndex),
+                                  k);
+                ++loopIndex;
+                tv[id] = k->result(0);
+                continue;
+            }
             AttrMap ga;
             if (guardNonNeg_) ga["nonneg"] = Attr::integer(1);
             Op* ok = make("xyo.int_exact_ok", {g->result(0)},
@@ -4794,7 +6170,20 @@ struct Promoter {
             tv[id] = t->result(0);
         }
         // (2) guard 結合。
-        Value guardVal = oks[0];
+        Value guardVal;
+        if (oks.empty()) {
+            // 全 int 変数が定数入口なら検査は不要（常に真）。
+            Op* cbool = make("xyo.const", {}, {Type::boolean()},
+                             {{"bits", Attr::integer(1)}});
+            cbool->parent = &parent;
+            parent.ops.insert(parent.ops.begin() +
+                                  static_cast<ptrdiff_t>(loopIndex),
+                              cbool);
+            ++loopIndex;
+            guardVal = cbool->result(0);
+        } else {
+            guardVal = oks[0];
+        }
         for (size_t i = 1; i < oks.size(); ++i) {
             Op* a = make("xyo.and", {guardVal, oks[i]}, {Type::boolean()});
             a->parent = &parent;
@@ -4964,13 +6353,30 @@ struct Promoter {
             ++loopIndex;
             dv[id] = d->result(0);
             if (!c.isInt) continue;
-            Op* ok = make("xyo.int_exact_ok", {g->result(0)},
-                          {Type::boolean()}, {{"nonneg", Attr::integer(1)}});
-            ok->parent = &parent;
-            parent.ops.insert(parent.ops.begin() +
-                                  static_cast<ptrdiff_t>(loopIndex), ok);
-            ++loopIndex;
-            oks.push_back(ok->result(0));
+            if (!c.intGuarded && !intConstNegZero.count(id) &&
+                c.intEntry >= 0 && c.intEntry <= kGuardBound) {
+                Op* k = make("xyo.const.i", {}, {Type::i32()},
+                             {{"v", Attr::integer(c.intEntry)}});
+                k->parent = &parent;
+                parent.ops.insert(parent.ops.begin() +
+                                      static_cast<ptrdiff_t>(loopIndex), k);
+                ++loopIndex;
+                tv[id] = k->result(0);
+                continue;
+            }
+            // preheader が整数範囲を静的に証明した変数は入口の
+            // int_exact_ok を省ける（証明が実行時値の整数性を含む）。
+            if (!intEntryRanges.count(id)) {
+                const bool nonneg = boxGuardRange(id).first >= 0;
+                Op* ok = make("xyo.int_exact_ok", {g->result(0)},
+                              {Type::boolean()},
+                              {{"nonneg", Attr::integer(nonneg ? 1 : 0)}});
+                ok->parent = &parent;
+                parent.ops.insert(parent.ops.begin() +
+                                      static_cast<ptrdiff_t>(loopIndex), ok);
+                ++loopIndex;
+                oks.push_back(ok->result(0));
+            }
             Op* t = make("xyo.to_int", {g->result(0)}, {Type::i32()});
             t->parent = &parent;
             parent.ops.insert(parent.ops.begin() +
@@ -4978,7 +6384,20 @@ struct Promoter {
             ++loopIndex;
             tv[id] = t->result(0);
         }
-        Value guardVal = oks[0];
+        Value guardVal;
+        if (oks.empty()) {
+            // 全 int 変数が定数入口なら検査は不要（常に真）。
+            Op* cbool = make("xyo.const", {}, {Type::boolean()},
+                             {{"bits", Attr::integer(1)}});
+            cbool->parent = &parent;
+            parent.ops.insert(parent.ops.begin() +
+                                  static_cast<ptrdiff_t>(loopIndex),
+                              cbool);
+            ++loopIndex;
+            guardVal = cbool->result(0);
+        } else {
+            guardVal = oks[0];
+        }
         for (size_t i = 1; i < oks.size(); ++i) {
             Op* a = make("xyo.and", {guardVal, oks[i]}, {Type::boolean()});
             a->parent = &parent;
@@ -5009,6 +6428,7 @@ struct Promoter {
         pi.warpLoop = warpLoop;
         pi.intLoop = true;
         pi.boxLoop_ = true;
+        pi.pairKinds_ = pairKinds_;
         // while の複製パスは (bits,f64) ペア前提の writeback なので
         // f64 運搬は使わない（kinds は pt/pe が決める）。
         pi.planKinds(false);
@@ -5036,22 +6456,61 @@ struct Promoter {
                 return false;
             }
             Value cond = term->operands[0];
-            Op* hid = pi.make("xyo.const.i", {}, {Type::i32()},
-                              {{"v", Attr::integer(kGuardBound)}});
-            hid->parent = intCond;
-            std::vector<Op*> chk{hid};
-            for (const std::string& id : order) {
-                if (!pi.cands[id].isInt) continue;
-                Value iv = pi.cands[id].iv;
-                Op* le = pi.make("xyo.cmp.i", {iv, hid->result(0)},
-                                 {Type::boolean()}, {{"pred", Attr::integer(6)}});
-                le->parent = intCond;
-                chk.push_back(le);
-                Op* nc = pi.make("xyo.and", {cond, le->result(0)},
+            std::vector<Op*> chk;
+            auto addCheck = [&](Value iv, int64_t lo, int64_t hi) {
+                // 範囲 [lo,hi] を満たさなければ int ループを抜ける。
+                if (lo >= 0) {
+                    Op* hic = pi.make("xyo.const.i", {}, {Type::i32()},
+                                      {{"v", Attr::integer(hi)}});
+                    hic->parent = intCond;
+                    chk.push_back(hic);
+                    Op* le = pi.make("xyo.cmp.i", {iv, hic->result(0)},
+                                     {Type::boolean()},
+                                     {{"pred", Attr::integer(6)}});
+                    le->parent = intCond;
+                    chk.push_back(le);
+                    Op* nc = pi.make("xyo.and", {cond, le->result(0)},
+                                     {Type::boolean()});
+                    nc->parent = intCond;
+                    chk.push_back(nc);
+                    cond = nc->result(0);
+                    return;
+                }
+                Op* loc = pi.make("xyo.const.i", {}, {Type::i32()},
+                                  {{"v", Attr::integer(lo)}});
+                loc->parent = intCond;
+                chk.push_back(loc);
+                Op* ge = pi.make("xyo.cmp.i", {iv, loc->result(0)},
+                                 {Type::boolean()},
+                                 {{"pred", Attr::integer(3)}});
+                ge->parent = intCond;
+                chk.push_back(ge);
+                Op* nc = pi.make("xyo.and", {cond, ge->result(0)},
                                  {Type::boolean()});
                 nc->parent = intCond;
                 chk.push_back(nc);
                 cond = nc->result(0);
+                Op* hic = pi.make("xyo.const.i", {}, {Type::i32()},
+                                  {{"v", Attr::integer(hi)}});
+                hic->parent = intCond;
+                chk.push_back(hic);
+                Op* le = pi.make("xyo.cmp.i", {iv, hic->result(0)},
+                                 {Type::boolean()},
+                                 {{"pred", Attr::integer(2)}});
+                le->parent = intCond;
+                chk.push_back(le);
+                Op* nc2 = pi.make("xyo.and", {cond, le->result(0)},
+                                  {Type::boolean()});
+                nc2->parent = intCond;
+                chk.push_back(nc2);
+                cond = nc2->result(0);
+            };
+            for (const std::string& id : order) {
+                if (!pi.cands[id].isInt || !pi.cands[id].written) continue;
+                if (boxStable_.count(id)) continue;
+                Value iv = pi.cands[id].iv;
+                auto rg = boxGuardRange(id);
+                addCheck(iv, rg.first, rg.second);
             }
             // cond を差し替える前に、term より前に chk を挿す。
             auto pos = std::find(intCond->ops.begin(), intCond->ops.end(), term);
@@ -5065,7 +6524,12 @@ struct Promoter {
             for (const std::string& id : order) {
                 LoopCandidate& c = pi.cands[id];
                 Value wv;
-                if (c.isInt) {
+                if (c.isInt && pi.kindOf(id) == 'p') {
+                    // 'p' は (bits, iv) の対で返る。書戻しは生 bits を
+                    // そのまま使う（storage type を保つ）。
+                    if (c.written) wv = intLoop->result(roff);
+                    roff += 2;
+                } else if (c.isInt) {
                     if (c.written) {
                         Op* fx = pi.make("xyo.from_int", {intLoop->result(roff)},
                                          {Type::value()});
@@ -5272,6 +6736,18 @@ struct Promoter {
             ++loopIndex;
             dv[id] = d->result(0);
             if (!c.isInt) continue;
+            if (!c.intGuarded && !intConstNegZero.count(id) &&
+                c.intEntry >= 0 && c.intEntry <= kGuardBound) {
+                Op* k = make("xyo.const.i", {}, {Type::i32()},
+                             {{"v", Attr::integer(c.intEntry)}});
+                k->parent = &parent;
+                parent.ops.insert(parent.ops.begin() +
+                                      static_cast<ptrdiff_t>(loopIndex),
+                                  k);
+                ++loopIndex;
+                tv[id] = k->result(0);
+                continue;
+            }
             Op* ok = make("xyo.int_exact_ok", {g->result(0)},
                           {Type::boolean()},
                           {{"nonneg", Attr::integer(1)}});
@@ -5319,7 +6795,20 @@ struct Promoter {
                           tripOk);
         ++loopIndex;
         oks.push_back(tripOk->result(0));
-        Value guardVal = oks[0];
+        Value guardVal;
+        if (oks.empty()) {
+            // 全 int 変数が定数入口なら検査は不要（常に真）。
+            Op* cbool = make("xyo.const", {}, {Type::boolean()},
+                             {{"bits", Attr::integer(1)}});
+            cbool->parent = &parent;
+            parent.ops.insert(parent.ops.begin() +
+                                  static_cast<ptrdiff_t>(loopIndex),
+                              cbool);
+            ++loopIndex;
+            guardVal = cbool->result(0);
+        } else {
+            guardVal = oks[0];
+        }
         for (size_t i = 1; i < oks.size(); ++i) {
             Op* a = make("xyo.and", {guardVal, oks[i]}, {Type::boolean()});
             a->parent = &parent;
@@ -6009,13 +7498,19 @@ struct Promoter {
                     // 読取専用で運搬した変数は実メモリへ書き戻さない
                     // （他スクリプトが更新した値を古い運搬値で潰さない）。
                     // 結果列の消費だけは全変数分そろえて進める。
-                    if (directInt && intLoop && c.isInt) ++roff;
+                    if ((directInt && intLoop && c.isInt &&
+                         kindOf(c.id) != 'p'))
+                        ++roff;
+                    else if (kindOf(c.id) == 'p') roff += 2;
                     else if (kindOf(c.id) == 'd') ++roff;
                     else roff += 2;
                     continue;
                 }
                 Value resBits;
-                if (directInt && intLoop && c.isInt) {
+                if (directInt && intLoop && c.isInt && kindOf(c.id) == 'p') {
+                    resBits = resOp->result(roff);
+                    roff += 2;
+                } else if (directInt && intLoop && c.isInt) {
                     Op* fx = m.create("xyo.from_int", {resOp->result(roff)},
                                        {Type::value()});
                     fx->parent = &parent;

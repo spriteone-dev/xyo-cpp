@@ -80,6 +80,9 @@ bool isPure(std::string_view name) {
         "xyo.mod.i",    "xyo.div.i",     "xyo.cmp.i",     "xyo.from_int",
         "xyo.to_int",
         "xyo.int_exact_ok",
+        // 時計読みは副作用なし（未使用なら DCE 可）。時間で変わるため
+        // CSE 対象（cseEligible）には入れない。
+        "xyo.days2000", "xyo.days2000.f64",
     };
     return kPure.count(name) != 0;
 }

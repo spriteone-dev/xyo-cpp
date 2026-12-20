@@ -20,7 +20,7 @@ struct Fact {Range raw,out;unsigned shift=0;bool valid=false,fixed=false;std::op
 struct Analysis {std::vector<Fact> f;std::vector<Range> atoms;unsigned congruences=0,rounded_nodes=0;};
 inline Analysis analyze(const Arena& a,Id p,Id q,const Box& box){Analysis r;r.f.resize(std::max(p,q)+1);for(auto g:box)r.atoms.push_back({0,I((g.hi-g.lo)/g.step)});
     std::vector<bool> used(r.f.size());auto mark=[&](auto&& self,Id id)->void{if(used[id])return;used[id]=true;if(!a.leaf(id)){self(self,a.nodes[id].a);self(self,a.nodes[id].b);}};mark(mark,p);mark(mark,q);
-    for(Id i=0;i<r.f.size();++i){if(!used[i])continue;auto n=a.nodes[i];auto& z=r.f[i];if(n.op==Op::var){auto g=box[n.a];z.raw=z.out={I(g.lo),I(g.hi)};z.poly=constant(g.lo);if(g.lo!=g.hi)(*z.poly)[{n.a}]=g.step;z.valid=z.fixed=true;z.error=0;continue;}if(n.op==Op::constant){if(n.c<0)continue;z.raw=z.out={n.c,n.c};z.poly=constant(n.c);z.valid=z.fixed=true;z.error=0;continue;}
+    for(Id i=0;i<r.f.size();++i){if(!used[i])continue;auto n=a.nodes[i];auto& z=r.f[i];if(n.op==Op::var){auto g=box[n.a];z.raw=z.out={I(g.lo),I(g.hi)};z.poly=constant(g.lo);if(g.lo!=g.hi)(*z.poly)[{n.a}]=g.step;z.valid=z.fixed=true;z.error=0;continue;}if(n.op==Op::constant){auto iv=ieee::integer_value(n.bits);if(!iv||*iv<0||I(*iv)>cap||ieee::negative_zero(n.bits))continue;z.raw=z.out={I(*iv),I(*iv)};z.poly=constant(I(*iv));z.valid=z.fixed=true;z.error=0;continue;}
         auto& l=r.f[n.a];auto& h=r.f[n.b];if(!l.valid||!h.valid)continue;if(l.poly&&h.poly)z.poly=algebra(n.op,*l.poly,*h.poly);
         if(n.op==Op::add)z.raw={l.out.lo+h.out.lo,l.out.hi+h.out.hi};else if(n.op==Op::sub)z.raw={l.out.lo-h.out.hi,l.out.hi-h.out.lo};else z.raw={l.out.lo*h.out.lo,l.out.hi*h.out.hi};
         if(z.poly)if(auto v=range(*z.poly,r.atoms)){z.raw.lo=std::max(z.raw.lo,v->lo);z.raw.hi=std::min(z.raw.hi,v->hi);}
@@ -41,7 +41,7 @@ inline Proof::Status cegar(const Arena& a,Id p,Id q,const Box& b,const Analysis&
     if(!f.f[p].valid||!f.f[q].valid)return Proof::unknown;
     std::set<Id> refined;for(;;){sat::Circuit c(61);std::array<sat::Circuit::Bits,vars> in,idx;std::vector<sat::Circuit::Bits> values(f.f.size());std::vector<Id> relaxed;
         for(unsigned i=0;i<vars;++i){auto g=b[i];U count=(g.hi-g.lo)/g.step;idx[i]=c.input(std::bit_width(count));c.s.add({c.le(idx[i],c.constant(count))});in[i]=c.add(c.constant(g.lo),c.mul(idx[i],c.constant(g.step)));}
-        for(Id i=0;i<f.f.size();++i){auto& z=f.f[i];if(!z.valid)continue;auto n=a.nodes[i];if(n.op==Op::var){values[i]=in[n.a];continue;}if(n.op==Op::constant){values[i]=c.constant(n.c);continue;}
+        for(Id i=0;i<f.f.size();++i){auto& z=f.f[i];if(!z.valid)continue;auto n=a.nodes[i];if(n.op==Op::var){values[i]=in[n.a];continue;}if(n.op==Op::constant){values[i]=c.constant(U(*ieee::integer_value(n.bits)));continue;}
             auto& x=values[n.a];auto& y=values[n.b];auto v=n.op==Op::add?c.add(x,y):n.op==Op::sub?c.sub(x,y):c.mul(x,y);
             if(z.error)values[i]=c.add(v,c.constant(U(*z.error)&((U{1}<<61)-1)));
             else if(z.fixed&&(!abstract||refined.count(i)))values[i]=c.round(v,z.shift);

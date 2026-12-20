@@ -344,12 +344,17 @@ private:
     // 選ぶ。逆順合成は (T,P) 半群
     //     (T2,P2)∘(T1,P1) = (T2·T1, P2 + T2·P1)
     // を新しい順に適用し、透過率 T が閾値を下回った画素を以降スキップする。
+    // Field order matches the GL per-stroke record layout (10 floats:
+    // fx0,fy0,fdx,fdy,L,width,rgba[4]) so a GL-selected batch can be uploaded
+    // with one memcpy instead of per-stroke conversion.
     struct PenRec {
-        float rgba[4];
-        float width;
         float fx0, fy0, fdx, fdy;
-        float L;   // float 精度の線分長（厳密経路と同一値）
+        float L;      // float 精度の線分長（厳密経路と同一値）
+        float width;
+        float rgba[4];
     };
+    static_assert(sizeof(PenRec) == 10 * sizeof(float),
+                  "PenRec must match the GL record layout");
     void penStrokeRaster(const PenRec& r);   // 前向き逐次合成（厳密経路）
     void penFlushCpuBatch();                 // バッチを penPx_ へ反映
     void penRasterReverse();                 // 逆順合成 + 早期終了
@@ -366,6 +371,21 @@ private:
     int penRcMode_ = -1;         // -1=auto, 0=forward 固定, 1=RC 固定
     bool penRcInit_ = false;
     uint64_t penRcFlushes_ = 0, penFwdFlushes_ = 0;
+    // Software OpenGL (llvmpipe / softpipe / SwiftShader ...) renders the pen
+    // through llvmpipe's parallel fragment path, which is slower than the CPU
+    // rasterizer for tiny strokes and concentrated overdraw (where the CPU
+    // reverse-compositing path skips work) but faster for large / dispersed
+    // strokes. In that environment each CPU batch chooses its renderer from
+    // the existing batch coverage statistics; hardware GL keeps the record
+    // path unchanged. penLayerOwner_ tracks which layer holds the latest
+    // pixels so switching renderers syncs the layer only when needed.
+    bool penSoftHybrid_ = false;
+    // 0 = penPx_ and the GL texture hold the same pixels, 1 = CPU bitmap is
+    // newer, 2 = GL FBO is newer. Sync happens only on ownership changes.
+    int penLayerOwner_ = 0;
+    bool penHybridUseGpu() const;
+    bool penHybridSyncToGpu();
+    void penReadbackFboToCpu();
     std::vector<float> penAcc_;      // 逆順合成の蓄積（premult rgb + T）
     std::vector<int32_t> penRowOpen_;  // 行ごとの T>=eps 画素数
 

@@ -10,17 +10,30 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release) # v1.2.0 performance-oriented default
 endif()
 
-option(XYO_JIT "Enable JIT support" ON)
+# AArch64 and ARMv7 have self-contained LLVM-free native JIT/AOT backends.
+# Older 32-bit ARM (armv6) has no native backend, so keep the interpreter
+# default there.  Users with LLVM can still pass -DXYO_JIT=ON
+# -DXYO_JIT_BACKEND=llvm.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(armv6l|armv6|arm)$")
+  set(_xyo_jit_default OFF)
+else()
+  set(_xyo_jit_default ON)
+endif()
+option(XYO_JIT "Enable JIT support" ${_xyo_jit_default})
 option(XYO_WASM_EXT "Enable native WASM extension provider (vendored wasm3)" ON)
 if(EMSCRIPTEN)
   # ブラウザでは WebAssembly を JS 側で使う。wasm3 はネイティブ専用。
   set(XYO_WASM_EXT OFF)
 endif()
-# x86-64 System V では LLVM 非依存の native バックエンドを既定にする。
-# LLVM が必要な場合だけ明示的に -DXYO_JIT_BACKEND=llvm を指定する。
+# x86-64 / AArch64 (Linux・macOS・Windows ARM64) / ARMv7 では LLVM 非依存の
+# native バックエンドを既定にする。LLVM が必要な場合だけ明示的に
+# -DXYO_JIT_BACKEND=llvm を指定する。
 set(_xyo_default_jit_backend "llvm")
-if(NOT EMSCRIPTEN AND NOT WIN32 AND
-   CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+if(NOT EMSCRIPTEN AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64|armv7|armv7l|armv7a)$")
+  # Windows x86-64 も native を既定にする。生成コード内部は SysV 風
+  # ABI のまま、境界だけ Win64 shim（src/jit/native/native_abi.hpp）
+  # で吸収する。
   set(_xyo_default_jit_backend "native")
 endif()
 set(XYO_JIT_BACKEND "${_xyo_default_jit_backend}" CACHE STRING "JIT backend implementation: llvm | native | wasm | none")
@@ -31,6 +44,11 @@ if(NOT XYO_JIT_BACKEND STREQUAL "llvm" AND
    NOT XYO_JIT_BACKEND STREQUAL "none" AND
    NOT XYO_JIT_BACKEND STREQUAL "wasm")
   message(FATAL_ERROR "Unsupported XYO_JIT_BACKEND=${XYO_JIT_BACKEND} (llvm|native|wasm|none)")
+endif()
+if(XYO_JIT AND XYO_JIT_BACKEND STREQUAL "native" AND NOT EMSCRIPTEN AND
+   NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64|armv7|armv7l|armv7a)$")
+  message(FATAL_ERROR
+    "XYO_JIT_BACKEND=native supports x86-64, AArch64 and armv7 only on this tree. Use -DXYO_JIT=OFF or -DXYO_JIT_BACKEND=llvm.")
 endif()
 option(XYO_BUILD_SHELL "Build xyo CLI shell" ON)
 option(XYO_BUILD_TESTS "Build tests" ON)
@@ -230,6 +248,10 @@ if(XYO_JIT)
        ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/closedform.cpp
        ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/matpow.cpp
        ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/matpow_rt.cpp)
+  # Canonical AArch32 emitter is a32_emitter.cpp.  Ignore a stale
+  # a32_emit.cpp duplicate if one is left by an interrupted/parallel edit.
+  list(REMOVE_ITEM XYO_JIT_SOURCES
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/native/a32_emit.cpp)
   if(XYO_JIT_BACKEND STREQUAL "llvm")
     list(REMOVE_ITEM XYO_JIT_SOURCES
          ${CMAKE_CURRENT_SOURCE_DIR}/src/jit/backend_none.cpp
@@ -310,8 +332,10 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
   else()
     list(APPEND XYO_CORE_SOURCES src/engine/fiber_x86_64_sysv.S)
   endif()
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
   list(APPEND XYO_CORE_SOURCES src/engine/fiber_aarch64.S)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm")
+  list(APPEND XYO_CORE_SOURCES src/engine/fiber_armv7.S)
 endif()
 
 # Optional fast JSON reader for large Scratch SB3 project files.
@@ -327,6 +351,11 @@ add_library(xyo STATIC ${XYO_CORE_SOURCES})
 target_compile_definitions(xyo PUBLIC
   XYO_APP_VERSION="${PROJECT_VERSION}"
   XYO_BUILD_TYPE="$<CONFIG>")
+# 32-bit ARM has no 64-bit atomic instructions in the base ISA; libgcc's
+# out-of-line __atomic_* helpers live in libatomic.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(armv[0-9]|arm$)" AND NOT MSVC)
+  target_link_libraries(xyo PUBLIC atomic)
+endif()
 
 # The GL compute executor compiles the same shader source as the Vulkan
 # executor (gpu_vm.comp). Embed it as a raw C++ string at build time so the
@@ -910,8 +939,12 @@ if(XYO_FULL_BUILD)
   if(EMSCRIPTEN)
     message(FATAL_ERROR "XYO_FULL_BUILD is for native targets (WASM uses a separate profile)")
   endif()
-  if(NOT XYO_JIT OR NOT XYO_JIT_BACKEND STREQUAL "llvm" OR NOT XYO_BUILD_SHELL)
-    message(FATAL_ERROR "XYO_FULL_BUILD requires XYO_JIT=ON and XYO_BUILD_SHELL=ON")
+  if(NOT XYO_JIT OR
+     NOT (XYO_JIT_BACKEND STREQUAL "llvm" OR
+          XYO_JIT_BACKEND STREQUAL "native") OR
+     NOT XYO_BUILD_SHELL)
+    message(FATAL_ERROR
+      "XYO_FULL_BUILD requires XYO_JIT=ON, a native JIT backend (llvm|native), and XYO_BUILD_SHELL=ON")
   endif()
   if(NOT XYO_SDL2 OR NOT SDL2_FOUND)
     message(FATAL_ERROR "XYO_FULL_BUILD requires SDL2 (play/gui/editor)")

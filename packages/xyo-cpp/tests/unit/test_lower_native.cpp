@@ -17,6 +17,7 @@
 #include "engine/runtime.hpp"
 #include "load/sb3.hpp"
 #include "core/cast.hpp"
+#include "core/sstr.hpp"
 
 namespace {
 
@@ -83,6 +84,153 @@ invokeAndCheckRegs:
     pop %r12
     pop %rbx
     pop %rbp
+    ret
+)");
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+asm(R"(
+.text
+.syntax unified
+.arch armv7-a
+.fpu vfpv3-d16
+.arm
+.globl invokeAndCheckRegs
+.type invokeAndCheckRegs,%function
+invokeAndCheckRegs:
+    push {r4-r11, lr}
+    sub sp, sp, #4
+    str r0, [sp]
+    mov r0, r1
+    movw r4, #0x4444
+    movt r4, #0x4444
+    movw r5, #0x5555
+    movt r5, #0x5555
+    movw r6, #0x6666
+    movt r6, #0x6666
+    movw r7, #0x7777
+    movt r7, #0x7777
+    movw r8, #0x8888
+    movt r8, #0x8888
+    movw r9, #0x9999
+    movt r9, #0x9999
+    movw r10, #0xaaaa
+    movt r10, #0xaaaa
+    movw r11, #0xbbbb
+    movt r11, #0xbbbb
+    ldr r12, [sp]
+    blx r12
+    mov r2, #0
+    movw r3, #0x4444
+    movt r3, #0x4444
+    cmp r4, r3
+    orrne r2, r2, #1
+    movw r3, #0x5555
+    movt r3, #0x5555
+    cmp r5, r3
+    orrne r2, r2, #2
+    movw r3, #0x6666
+    movt r3, #0x6666
+    cmp r6, r3
+    orrne r2, r2, #4
+    movw r3, #0x7777
+    movt r3, #0x7777
+    cmp r7, r3
+    orrne r2, r2, #8
+    movw r3, #0x8888
+    movt r3, #0x8888
+    cmp r8, r3
+    orrne r2, r2, #16
+    movw r3, #0x9999
+    movt r3, #0x9999
+    cmp r9, r3
+    orrne r2, r2, #32
+    movw r3, #0xaaaa
+    movt r3, #0xaaaa
+    cmp r10, r3
+    orrne r2, r2, #64
+    movw r3, #0xbbbb
+    movt r3, #0xbbbb
+    cmp r11, r3
+    orrne r2, r2, #128
+    mov r0, r2
+    mov r1, #0
+    add sp, sp, #4
+    pop {r4-r11, lr}
+    bx lr
+.size invokeAndCheckRegs, . - invokeAndCheckRegs
+)");
+#elif defined(__aarch64__) || defined(_M_ARM64)
+asm(R"(
+.text
+.globl invokeAndCheckRegs
+.type invokeAndCheckRegs,%function
+invokeAndCheckRegs:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    stp x19, x20, [sp, #-16]!
+    stp x21, x22, [sp, #-16]!
+    stp x23, x24, [sp, #-16]!
+    stp x25, x26, [sp, #-16]!
+    stp x27, x28, [sp, #-16]!
+    mov x9, x0
+    movz x19, #0x1919
+    movz x20, #0x1920
+    movz x21, #0x1921
+    movz x22, #0x1922
+    movz x23, #0x1923
+    movz x24, #0x1924
+    movz x25, #0x1925
+    movz x26, #0x1926
+    movz x27, #0x1927
+    movz x28, #0x1928
+    mov x0, x1
+    blr x9
+    mov x0, xzr
+    movz x10, #0x1919
+    cmp x19, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1920
+    cmp x20, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1921
+    cmp x21, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1922
+    cmp x22, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1923
+    cmp x23, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1924
+    cmp x24, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1925
+    cmp x25, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1926
+    cmp x26, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1927
+    cmp x27, x10
+    cset w11, ne
+    orr x0, x0, x11
+    movz x10, #0x1928
+    cmp x28, x10
+    cset w11, ne
+    orr x0, x0, x11
+    ldp x27, x28, [sp], #16
+    ldp x25, x26, [sp], #16
+    ldp x23, x24, [sp], #16
+    ldp x21, x22, [sp], #16
+    ldp x19, x20, [sp], #16
+    ldp x29, x30, [sp], #16
     ret
 )");
 #else
@@ -162,8 +310,8 @@ struct ScopedEnv {
 } // namespace
 
 int test_lower_native_main() {
-#if !defined(__x86_64__) && !defined(_M_X64)
-    std::printf("test_lower_native: skipped (x86-64 only)\n");
+#if !defined(__x86_64__) && !defined(_M_X64) && !defined(__aarch64__) && !defined(_M_ARM64) && !defined(__arm__)
+    std::printf("test_lower_native: skipped (x86-64/aarch64 only)\n");
     return 0;
 #endif
     // モジュール: setvar(x, 1.5); setvar(x, add(getvar x, 2.5)) ; return
@@ -340,6 +488,43 @@ int test_lower_native_main() {
                                 cast::toNumber(var3->value));
                 } else {
                     ++g_checks;
+                }
+            }
+        }
+    }
+
+    // Exercise both numeric paths with dynamic bits, including cold and warm strings.
+    {
+        mlir::Module mod;
+        auto* f = mod.createFunction("numeric_paths", {mlir::Type::ctx(), mlir::Type::i64()});
+        mlir::Builder nb(mod);
+        nb.setBlock(f->body);
+        auto arg = nb.create("xyo.arg", {}, {mlir::Type::value()},
+                             {{"index", mlir::Attr::integer(0)}})->result(0);
+        auto i = nb.create("xyo.to_int", {arg}, {mlir::Type::i32()})->result(0);
+        nb.setVar("vx", "x", nb.create("xyo.from_int", {i}, {mlir::Type::value()})->result(0));
+        nb.setVar("vy", "y", nb.create("xyo.from_num", {nb.toNum(arg)},
+                                       {mlir::Type::value()})->result(0));
+        nb.createTerminator("func.return", {});
+        CHECK(mlir::verify(mod));
+        ExecMem code;
+        auto l = lowerNative(mod, "numeric_paths", code);
+        CHECK(l.ok);
+        if (l.ok) {
+            code.finalize();
+            Fixture fx;
+            auto run = reinterpret_cast<void (*)(JitCtx*, int64_t)>(l.entry);
+            for (Value v : {Value::num(-4.75), Value::num(-0.0), Value::nan(),
+                            Value::boolean(true), Value::emptyStr(),
+                            Value::string(sstrFromAscii("42.75")),
+                            Value::string(sstrFromAscii("not numeric"))}) {
+                for (int pass = 0; pass < 2; ++pass) {
+                    run(&fx.ctx, static_cast<int64_t>(v.bits));
+                    const double d = cast::toNumber(v);
+                    auto* x = fx.thread->jitVarSlots[0];
+                    auto* y = fx.thread->jitVarSlots[1];
+                    CHECK(x && x->value.bits == Value::num(static_cast<int32_t>(d)).bits);
+                    CHECK(y && y->value.bits == Value::num(d).bits);
                 }
             }
         }

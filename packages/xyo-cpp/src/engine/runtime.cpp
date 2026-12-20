@@ -29,6 +29,13 @@ extern "C" void xyo_wasm_set_host_runtime(void*);
 
 namespace xyo {
 
+namespace {
+// Scheduler-thread-local pointer index for short synchronous receivers
+// (defined with the other threadMap helpers below).
+void clearShortReceiverIndex();
+void clearEagerShortThreads(const Runtime& rt);
+}
+
 /// コアブロックパッケージのプリミティブ/ハットを登録（blocks/ 側で定義）
 void registerCoreBlocks(Runtime& rt);
 
@@ -62,6 +69,8 @@ Runtime::Runtime()
 }
 
 Runtime::~Runtime() {
+    clearShortReceiverIndex();
+    clearEagerShortThreads(*this);
     if (const char* enabled = std::getenv("XYO_SCHED_TOTAL_STEPS");
         enabled && enabled[0] == '1')
         std::fprintf(stderr, "[sched-total-steps] frames=%llu\n",
@@ -413,6 +422,76 @@ std::vector<Thread*> Runtime::takeWaitWakeups() {
 // ------------------------------------------------------------- スレッド --
 
 namespace {
+// Reset a recycled Thread to the fresh-construction logical state without
+// destroying/reconstructing its dozens of containers. reclaimThreads has
+// already called releaseFinished() and proven the identity unreferenced;
+// this clears the fields releaseFinished() leaves for the destructor.
+void resetReusedThread(Thread& t, const std::string& id) {
+    // reclaimThreads() already called releaseFinished() when the thread
+    // was proven unreachable; re-running it here was pure duplicate work.
+    t.topBlock = id;
+    t.status = STATUS_RUNNING;
+    t.isKilled = false;
+    t.eventWaitSite = 0;
+    t.eventWaitEpoch = 0;
+    t.eventWaitExitCount = 0;
+    t.eventWatchBits = 0;
+    t.eventWatchSourceRevision = 0;
+    t.eventWatchStage = nullptr;
+    t.eventWatchLocalGeneration = 0;
+    t.eventWatchStageGeneration = 0;
+    t.runtimeIndex = SIZE_MAX;
+    t.target = nullptr;
+    t.blockContainer = nullptr;
+    t.stackClick = false;
+    t.updateMonitor = false;
+    t.requestScriptGlowInFrame = false;
+    if (t.hasWarpTimer) t.warpTimer = Timer{};
+    t.hasWarpTimer = false;
+    t.topBlockPtr = nullptr;
+    t.triedToCompile = false;
+    t.interpreterStarted = false;
+    t.asyncJitWarmupDeadlineMs = 0.0;
+    t.isCompiled = false;
+    t.compiled = nullptr;
+    t.jitCtx = nullptr;
+    t.fiber = nullptr;
+    t.reusableBroadcastReceiver = false;
+    t.executableHat = false;
+    // Reset the compatibility ExecContext fields in place. Assigning a
+    // fresh ExecContext{} was ~half of the per-receiver Thread reset cost.
+    {
+        ExecContext& ec = t.compatibilityStackFrame;
+        ec.vals.clear();
+        ec.timer.reset();
+        ec.duration = 0;
+        ec.broadcastVar = nullptr;
+        ec.startedThreads.clear();
+        ec.hasStartedThreads = false;
+        ec.executed = false;
+        ec.returnValue = Value::undefined();
+        ec.hasLoopCounter = false;
+        ec.loopCounter = 0;
+        ec.hasIndex = false;
+        ec.index = 0;
+        ec.matpowTried = false;
+        ec.startX = ec.startY = ec.endX = ec.endY = 0;
+    }
+    t.hasCompatStackFrame = false;
+    t.idCache_.clear();
+    t.accessCache = nullptr;
+    t.accessResolved = false;
+    t.accessGen = 0;
+    t.reclaimRetentionEpoch = 0;
+    t.megaReturnPcs.fill(0);
+    t.megaReturnDepth = 0;
+    t.megaScalarBindings.fill(nullptr);
+    t.megaScalarBindingsReady = false;
+    t.nestedWasmEligible = false;
+    t.fullAotExecuting = false;
+    t.fullAotState.reset();
+}
+
 std::unique_ptr<Thread> acquireThreadStorage(
         std::vector<std::unique_ptr<Thread>>& pool, const std::string& id,
         bool allowReuse = true) {
@@ -423,15 +502,235 @@ std::unique_ptr<Thread> acquireThreadStorage(
     if (recycleEnabled && allowReuse && !pool.empty()) {
         // Only reclaimThreads may populate this pool, after proving that no
         // join, scheduler snapshot or executing Fiber retains this identity.
-        // Construct a fresh logical Thread; never retain target/code/GC state.
-        std::string newId(id);
+        // Reset in place: destroy+construct was ~300ns per short-lived
+        // broadcast/clone receiver.
         auto thread = std::move(pool.back());
         pool.pop_back();
-        std::destroy_at(thread.get());
-        std::construct_at(thread.get(), std::move(newId));
+        resetReusedThread(*thread, id);
         return thread;
     }
     return std::make_unique<Thread>(id);
+}
+
+// Node-handle recycling for Thread::threadMap. Each short broadcast
+// receiver inserts and later erases one map node; reusing the node avoids
+// a malloc/free pair per receiver on the compaction hot path.
+using ThreadMapNodeList = std::vector<
+    std::unordered_map<std::string, Thread*>::node_type>;
+thread_local ThreadMapNodeList g_threadMapNodes;
+
+void insertThreadMapEntry(Runtime& rt, const std::string& key, Thread* t) {
+    auto& map = rt.threadMap;
+    if (!g_threadMapNodes.empty()) {
+        auto nh = std::move(g_threadMapNodes.back());
+        g_threadMapNodes.pop_back();
+        nh.key() = key;
+        nh.mapped() = t;
+        auto res = map.insert(std::move(nh));
+        if (!res.inserted) {
+            res.position->second = t;
+            if (res.node && g_threadMapNodes.size() < 4096)
+                g_threadMapNodes.push_back(std::move(res.node));
+        }
+        return;
+    }
+    map.insert_or_assign(key, t);
+}
+
+bool eraseThreadMapEntry(Runtime& rt, const std::string& key, Thread* expected) {
+    auto& map = rt.threadMap;
+    const auto it = map.find(key);
+    if (it == map.end() || it->second != expected) return false;
+    auto nh = map.extract(it);
+    if (nh && g_threadMapNodes.size() < 4096)
+        g_threadMapNodes.push_back(std::move(nh));
+    return true;
+}
+
+// Pointer-keyed restart index for short synchronous broadcast receivers.
+// These threads live only inside one scheduler pass and own no join handle.
+// Their identity is fully described by (Runtime, Target, top Block), so the
+// hot broadcast path can avoid building `target.id & blockId` strings and
+// hashing them into threadMap twice (insert + erase) per receiver.
+// Entries are scheduler-thread-local: short receivers can neither survive a
+// pass nor be spawned/restarted from a parallel worker (broadcast/clone are
+// classified as spawn in the dependency analysis, so they run serially).
+// clearShortReceiverIndex() is called when the authoritative threadMap is
+// rebuilt (updateThreadMap), on stopAll and when a Runtime is destroyed.
+struct ShortReceiverKey {
+    const Runtime* runtime = nullptr;
+    const Target* target = nullptr;
+    const Block* top = nullptr;
+    bool operator==(const ShortReceiverKey& o) const {
+        return runtime == o.runtime && target == o.target && top == o.top;
+    }
+};
+struct ShortReceiverKeyHash {
+    size_t operator()(const ShortReceiverKey& k) const {
+        uint64_t h = reinterpret_cast<uintptr_t>(k.runtime) *
+                     0x9e3779b97f4a7c15ull;
+        h ^= reinterpret_cast<uintptr_t>(k.target) * 0xc2b2ae3d27d4eb4full;
+        h = (h << 7) | (h >> 57);
+        h ^= reinterpret_cast<uintptr_t>(k.top) * 0x165667b19e3779f9ull;
+        return size_t(h ^ (h >> 29));
+    }
+};
+using ShortReceiverMap =
+    std::unordered_map<ShortReceiverKey, Thread*, ShortReceiverKeyHash>;
+using ShortReceiverNodeList = std::vector<ShortReceiverMap::node_type>;
+thread_local ShortReceiverMap g_shortReceivers;
+thread_local ShortReceiverNodeList g_shortReceiverNodes;
+
+// Fire-and-forget short receivers are removed from runtime.threads at the end
+// of the pass, but their Thread storage stays owned until the once-per-step
+// reclamation sweep. Keep the just-compacted, provably unjoined receivers in
+// a scheduler-thread-local eager list so the next broadcast can reuse the
+// storage without waiting for (or missing in) reusableThreads. The ownership
+// stays in Runtime::ownedThreads; reclamation clears this list before moving
+// unreferenced identities into the reusable pool.
+struct EagerShortThread {
+    const Runtime* runtime = nullptr;
+    Thread* thread = nullptr;
+};
+thread_local std::vector<EagerShortThread> g_eagerShortThreads;
+
+bool eagerShortReuseEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("XYO_EAGER_SHORT_THREADS");
+        return !env || env[0] != '0';
+    }();
+    return enabled;
+}
+
+void clearEagerShortThreads(const Runtime& rt) {
+    if (g_eagerShortThreads.empty()) return;
+    std::erase_if(g_eagerShortThreads, [&](const EagerShortThread& e) {
+        return e.runtime == &rt;
+    });
+}
+
+Thread* takeEagerShortThread(const Runtime& rt) {
+    if (g_eagerShortThreads.empty()) return nullptr;
+    for (size_t i = g_eagerShortThreads.size(); i-- > 0;) {
+        if (g_eagerShortThreads[i].runtime != &rt) continue;
+        Thread* t = g_eagerShortThreads[i].thread;
+        g_eagerShortThreads[i] = g_eagerShortThreads.back();
+        g_eagerShortThreads.pop_back();
+        return t;
+    }
+    return nullptr;
+}
+
+// Reset a Thread that was just compacted as a fire-and-forget short
+// synchronous receiver (releaseFinished already ran, so containers are
+// empty). This mirrors resetReusedThread for the fields that a non-yielding
+// non-main-thread compiled entry can observe, without re-clearing the many
+// containers that were never touched.
+void resetEagerShortThread(Thread& t, const std::string& id, Target* target,
+                           const Block* top, const CompiledScript* code) {
+    t.topBlock = id;
+    t.status = STATUS_RUNNING;
+    t.isKilled = false;
+    t.target = target;
+    t.stackClick = false;
+    t.updateMonitor = false;
+    t.requestScriptGlowInFrame = false;
+    t.hasWarpTimer = false;
+    t.blockContainer = target->blocks;
+    t.topBlockPtr = top;
+    t.triedToCompile = true;
+    t.compiled = code;
+    t.isCompiled = true;
+    t.jitCtx = nullptr;
+    t.fiber = nullptr;
+    t.reusableBroadcastReceiver = false;
+    t.executableHat = false;
+    t.interpreterStarted = false;
+    t.asyncJitWarmupDeadlineMs = 0;
+    t.pendingShortBroadcast = false;
+    t.accessCache = nullptr;
+    t.accessResolved = false;
+    t.accessGen = 0;
+    // Event-wait snapshots are unused by a non-yielding entry, but keep the
+    // same cleared state as resetReusedThread for provenance safety.
+    t.eventWaitSite = 0;
+    t.eventWaitEpoch = 0;
+    t.eventWaitExitCount = 0;
+    t.eventWatchBits = 0;
+    t.eventWatchSourceRevision = 0;
+    t.eventWatchStage = nullptr;
+    t.eventWatchLocalGeneration = 0;
+    t.eventWatchStageGeneration = 0;
+    t.idCache_.clear();
+    t.stack.clear();
+    {
+        ExecContext& ec = t.compatibilityStackFrame;
+        ec.timer.reset();
+        ec.duration = 0;
+        ec.broadcastVar = nullptr;
+        ec.startedThreads.clear();
+        ec.hasStartedThreads = false;
+        ec.executed = false;
+        ec.returnValue = Value::undefined();
+        ec.hasLoopCounter = false;
+        ec.loopCounter = 0;
+        ec.hasIndex = false;
+        ec.index = 0;
+        ec.matpowTried = false;
+        ec.startX = ec.startY = ec.endX = ec.endY = 0;
+    }
+    t.hasCompatStackFrame = false;
+}
+
+void clearShortReceiverIndex() {
+    if (g_shortReceivers.empty()) return;
+    g_shortReceivers.clear();
+}
+Thread* findShortReceiver(const Runtime& rt, const Target* target,
+                          const Block* top) {
+    if (g_shortReceivers.empty()) return nullptr;
+    const auto it =
+        g_shortReceivers.find(ShortReceiverKey{&rt, target, top});
+    return it == g_shortReceivers.end() ? nullptr : it->second;
+}
+void insertShortReceiver(const Runtime& rt, const Target* target,
+                         const Block* top, Thread* t) {
+    const ShortReceiverKey key{&rt, target, top};
+    if (!g_shortReceiverNodes.empty()) {
+        auto nh = std::move(g_shortReceiverNodes.back());
+        g_shortReceiverNodes.pop_back();
+        nh.key() = key;
+        nh.mapped() = t;
+        auto res = g_shortReceivers.insert(std::move(nh));
+        if (!res.inserted) {
+            res.position->second = t;
+            if (res.node && g_shortReceiverNodes.size() < 4096)
+                g_shortReceiverNodes.push_back(std::move(res.node));
+        }
+        return;
+    }
+    g_shortReceivers.emplace(key, t);
+}
+void replaceShortReceiver(const Runtime& rt, const Target* target,
+                          const Block* top, Thread* from, Thread* to) {
+    const auto it =
+        g_shortReceivers.find(ShortReceiverKey{&rt, target, top});
+    if (it != g_shortReceivers.end() && it->second == from) {
+        it->second = to;
+        return;
+    }
+    insertShortReceiver(rt, target, top, to);
+}
+bool eraseShortReceiver(const Runtime& rt, const Target* target,
+                        const Block* top, Thread* expected) {
+    if (g_shortReceivers.empty()) return false;
+    const auto it =
+        g_shortReceivers.find(ShortReceiverKey{&rt, target, top});
+    if (it == g_shortReceivers.end() || it->second != expected) return false;
+    auto nh = g_shortReceivers.extract(it);
+    if (nh && g_shortReceiverNodes.size() < 4096)
+        g_shortReceiverNodes.push_back(std::move(nh));
+    return true;
 }
 
 bool lightweightBroadcastRestartEnabled() {
@@ -474,7 +773,101 @@ void initializeThreadRoot(Thread& thread) {
     else
         thread.pushStack(thread.topBlock);
 }
+// Lean spawn for a receiver whose short synchronous native code is
+// already resolved. Mirrors pushThread's Thread/map/root wiring but skips
+// the per-spawn tryCompile decision and indexes it by pointer identity for
+// restart lookups instead of a freshly built `id&block` string key.
+Thread* spawnCompiledBroadcastReceiver(
+        Runtime& rt, Target* target, const std::string& topBlockId,
+        const Block* top, const CompiledScript* code,
+        bool invalidate = true) {
+    if (eagerShortReuseEnabled()) {
+        if (Thread* eager = takeEagerShortThread(rt)) {
+            // Storage is still owned by Runtime::ownedThreads (only the
+            // unique_ptr lives there); the identity was just retired and
+            // compacted, so reuse it in place without a pool round-trip.
+            Thread* t = eager;
+            resetEagerShortThread(*t, topBlockId, target, top, code);
+            t->runtimeIndex = rt.threads.size();
+            rt.threads.push_back(t);
+            if (invalidate) rt.invalidateSchedulerReadySet();
+            initializeThreadRoot(*t);
+            insertShortReceiver(rt, target, top, t);
+            return t;
+        }
+    }
+    auto thread = acquireThreadStorage(rt.reusableThreads, topBlockId);
+    Thread* t = thread.get();
+    t->target = target;
+    t->stackClick = false;
+    t->updateMonitor = false;
+    t->blockContainer = target->blocks;
+    t->runtimeIndex = rt.threads.size();
+    rt.threads.push_back(t);
+    if (invalidate) rt.invalidateSchedulerReadySet();
+    rt.ownedThreads.push_back(std::move(thread));
+    t->triedToCompile = true;
+    t->topBlockPtr = top;
+    t->compiled = code;
+    t->isCompiled = true;
+    initializeThreadRoot(*t);
+    insertShortReceiver(rt, target, top, t);
+    return t;
+}
+
 } // namespace
+
+// Used by Sequencer::compactFinishedThreads to recycle map nodes.
+bool xyo_threadmap_erase_thread(Runtime& rt, Thread* t) {
+    return eraseThreadMapEntry(rt, t->getId(), t);
+}
+
+// Pointer-keyed short receiver index erase (defined in runtime.cpp next to
+// its insert path). Returns false for ordinary threadMap-backed threads.
+bool xyo_short_receiver_erase_thread(Runtime& rt, Thread* t) {
+    if (!t || !t->target || !t->topBlockPtr) return false;
+    return eraseShortReceiver(rt, t->target, t->topBlockPtr, t);
+}
+
+// Called by the scheduler compactor after releaseFinished(). Only ordinary
+// fire-and-forget short receivers (never broadcast-and-wait joins) are
+// offered to the eager reuse list.
+// A completed broadcast-and-wait join releases its Thread* list here. Offer
+// those already-compacted short receivers to the eager storage list. The
+// caller must already have observed every thread as no longer present in
+// runtime.threads, and no detached scheduler pass may still reference them.
+void xyo_release_joined_short_threads(Runtime& rt,
+                                      const std::vector<Thread*>& threads) {
+    if (!eagerShortReuseEnabled() || threads.empty()) return;
+    if (!rt.sequencer || rt.sequencer->stepping != &rt.threads ||
+        !rt.sequencer->detachedLists.empty())
+        return;
+    for (Thread* t : threads) {
+        if (!t || t->jitCtx || t->fiber || t->isKilled) continue;
+        if (!t->isCompiled || !t->compiled) continue;
+        if (t->status != STATUS_DONE || !t->stack.empty()) continue;
+        if (rt.containsThread(t)) continue;
+        const auto* code = static_cast<const CompiledScript*>(t->compiled);
+        if (!code->entry || !code->shortSync || code->mayYield || code->wasm ||
+            code->coroResume || code->aotSourceRevision)
+            continue;
+        g_eagerShortThreads.push_back(EagerShortThread{&rt, t});
+    }
+}
+
+void xyo_note_eager_short_thread(Runtime& rt, Thread* t) {
+    if (!eagerShortReuseEnabled() || !t) return;
+    if (t->jitCtx || t->fiber || t->isKilled ||
+        t->status != STATUS_DONE || !t->stack.empty())
+        return;
+    if (!t->isCompiled || !t->compiled || !t->reusableBroadcastReceiver)
+        return;
+    const auto* code = static_cast<const CompiledScript*>(t->compiled);
+    if (!code->entry || !code->shortSync || code->mayYield || code->wasm ||
+        code->coroResume || code->aotSourceRevision)
+        return;
+    g_eagerShortThreads.push_back(EagerShortThread{&rt, t});
+}
 
 Thread* Runtime::pushThread(const std::string& id, Target* target,
                             bool stackClick, bool updateMonitor,
@@ -556,7 +949,7 @@ Thread* Runtime::pushThread(const std::string& id, Target* target,
         phases.allocNs += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
             phaseMap - phaseStart).count();
     if (!t->stackClick && !t->updateMonitor) {
-        threadMap[t->getId()] = t;
+        insertThreadMapEntry(*this, t->getId(), t);
     }
     const auto phaseJit = profileThisPush
         ? std::chrono::steady_clock::now()
@@ -669,7 +1062,17 @@ Thread* Runtime::restartThread(Thread* thread, const Block* topHint) {
     }
     initializeThreadRoot(*n);
     if (!n->stackClick && !n->updateMonitor) {
-        threadMap[n->getId()] = n;
+        // A restart of a short synchronous receiver keeps using the cheap
+        // pointer-keyed index; only ordinary threads use threadMap.
+        Thread* oldShort = thread;
+        if (oldShort && oldShort->target && oldShort->topBlockPtr &&
+            findShortReceiver(*this, oldShort->target, oldShort->topBlockPtr) ==
+                oldShort && n->target && n->topBlockPtr) {
+            replaceShortReceiver(*this, n->target, n->topBlockPtr,
+                                 oldShort, n);
+        } else {
+            insertThreadMapEntry(*this, n->getId(), n);
+        }
     }
     // A restartable broadcast may replace hundreds of receivers in a
     // single scheduler pass. Search-by-identity costs O(receiver-count²).
@@ -762,9 +1165,14 @@ void Runtime::addMonitorScript(const std::string& topBlockId, Target* optTarget)
 
 void Runtime::updateThreadMap() {
     threadMap.clear();
+    // Step-start rebuild is the authoritative snapshot: any short receiver
+    // that outlived its pass (e.g. opt-in sparse ready-slot iteration) is
+    // re-indexed by string key here.
+    clearShortReceiverIndex();
+    clearEagerShortThreads(*this);
     for (Thread* t : threads) {
         if (!t->stackClick && !t->updateMonitor) {
-            threadMap[t->getId()] = t;
+            insertThreadMapEntry(*this, t->getId(), t);
         }
     }
 }
@@ -824,6 +1232,10 @@ std::vector<Thread*> Runtime::startHats(
     const auto spawnMatched = [&](const std::string& topBlockId,
                                   const Block* top, Target* target) {
         if (hatMeta.restartExistingThreads) {
+            if (Thread* shortThread = findShortReceiver(*this, target, top)) {
+                newThreads.push_back(restartThread(shortThread, top));
+                return;
+            }
             static thread_local std::string lookupKey;
             lookupKey.assign(target->id);
             lookupKey.push_back('&');
@@ -1109,20 +1521,41 @@ static std::vector<Thread*> startBroadcastAndWaitIndexed(
     started.reserve(receivers->size());
     HatThreadSnapshot existing(rt.threads);
     static thread_local std::string key;
+    const CompiledScript* cachedReady = nullptr;
+    const Block* cachedTop = nullptr;
+    Blocks* cachedBlocks = nullptr;
+    // When the sender is the only thread present no receiver thread can
+    // exist to restart unless the sender itself is that receiver.
+    Thread* const activeThreadNow =
+        rt.sequencer ? rt.sequencer->activeThread : nullptr;
+    const bool onlyActiveThread = activeThreadNow &&
+        rt.threads.size() == 1 && rt.threads[0] == activeThreadNow;
+    bool spawnedNew = false;
     for (const Runtime::BroadcastReceiver& receiver : *receivers) {
         Thread* thread = nullptr;
         if (meta.restartExistingThreads) {
-            key.assign(receiver.target->id);
-            key.push_back('&');
-            key.append(receiver.blockId);
-            const auto it = rt.threadMap.find(key);
-            if (it != rt.threadMap.end()) {
-                const auto start = profile.enabled
-                    ? BcastClock::now() : BcastClock::time_point{};
-                thread = rt.restartThread(it->second, receiver.top);
-                if (profile.enabled) {
-                    ++profile.restarts;
-                    profile.restartNs += bcastElapsedNs(start);
+            const bool couldExist = !onlyActiveThread ||
+                (activeThreadNow->target == receiver.target &&
+                 activeThreadNow->topBlock == receiver.blockId);
+            if (couldExist) {
+                Thread* existingThread = findShortReceiver(
+                    rt, receiver.target, receiver.top);
+                if (!existingThread) {
+                    key.assign(receiver.target->id);
+                    key.push_back('&');
+                    key.append(receiver.blockId);
+                    const auto it = rt.threadMap.find(key);
+                    if (it != rt.threadMap.end())
+                        existingThread = it->second;
+                }
+                if (existingThread) {
+                    const auto start = profile.enabled
+                        ? BcastClock::now() : BcastClock::time_point{};
+                    thread = rt.restartThread(existingThread, receiver.top);
+                    if (profile.enabled) {
+                        ++profile.restarts;
+                        profile.restartNs += bcastElapsedNs(start);
+                    }
                 }
             }
         } else if (existing.contains(receiver.target, receiver.blockId)) {
@@ -1131,8 +1564,28 @@ static std::vector<Thread*> startBroadcastAndWaitIndexed(
         if (!thread) {
             const auto start = profile.enabled
                 ? BcastClock::now() : BcastClock::time_point{};
-            thread = rt.pushThread(receiver.blockId, receiver.target,
-                                   false, false, receiver.top);
+            if (rt.jit && jitEnabled() && receiver.top && receiver.target &&
+                receiver.target->blocks) {
+                if (receiver.top != cachedTop ||
+                    receiver.target->blocks != cachedBlocks) {
+                    cachedTop = receiver.top;
+                    cachedBlocks = receiver.target->blocks;
+                    const CompiledScript* ready =
+                        rt.jit->readyScript(receiver.top, cachedBlocks);
+                    cachedReady = ready && ready->entry && ready->shortSync &&
+                        !ready->mayYield && !ready->wasm &&
+                        !ready->aotSourceRevision ? ready : nullptr;
+                }
+                if (cachedReady) {
+                    thread = spawnCompiledBroadcastReceiver(
+                        rt, receiver.target, receiver.blockId, receiver.top,
+                        cachedReady, false);
+                    spawnedNew = true;
+                }
+            }
+            if (!thread)
+                thread = rt.pushThread(receiver.blockId, receiver.target,
+                                       false, false, receiver.top);
             if (profile.enabled) {
                 ++profile.pushes;
                 profile.pushNs += bcastElapsedNs(start);
@@ -1140,6 +1593,7 @@ static std::vector<Thread*> startBroadcastAndWaitIndexed(
         }
         started.push_back(thread);
     }
+    if (spawnedNew) rt.invalidateSchedulerReadySet();
     if (profile.enabled) {
         profile.receivers += started.size();
         profile.dispatchNs += bcastElapsedNs(dispatchStart);
@@ -1295,23 +1749,51 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
     if (hat == hats.end()) return;
     const HatMeta meta = hat->second;
 
-    const auto receivers = broadcastReceivers(name);
+    // The cached lookup below holds the same shared_ptr in Runtime. The
+    // receiver dispatch loop never executes Scratch code (interpreted hats
+    // are deferred to the loop after it), so the cache cannot be invalidated
+    // while the raw pointer is in use. Avoid two refcount atomics per
+    // fire-and-forget broadcast (one receiver in sched_restart).
+    const std::vector<BroadcastReceiver>* receivers = nullptr;
+    std::shared_ptr<const std::vector<BroadcastReceiver>> receiversHold;
+    if (!broadcastIndexDirty && lastBroadcastLookupValid &&
+        lastBroadcastLookupName == name) {
+        receivers = lastBroadcastLookupReceivers.get();
+    } else {
+        receiversHold = broadcastReceivers(name);
+        receivers = receiversHold.get();
+    }
     if (!receivers) return;
 
     HatThreadSnapshot existing(threads);
     std::vector<Thread*> interpreted;
+    const CompiledScript* cachedReady = nullptr;
+    const Block* cachedTop = nullptr;
+    Blocks* cachedBlocks = nullptr;
+    Thread* const activeThreadNow = sequencer ? sequencer->activeThread : nullptr;
+    const bool onlyActiveThread = activeThreadNow &&
+        threads.size() == 1 && threads[0] == activeThreadNow;
+    bool spawnedNew = false;
+    static thread_local std::string key;
     for (const BroadcastReceiver& receiver : *receivers) {
             Target* target = receiver.target;
             const std::string& top = receiver.blockId;
             Thread* next = nullptr;
             if (meta.restartExistingThreads) {
-                static thread_local std::string key;
-                key.assign(target->id);
-                key.push_back('&');
-                key.append(top);
-                const auto it = threadMap.find(key);
-                if (it != threadMap.end()) {
-                    Thread* previous = it->second;
+                const bool couldExist = !onlyActiveThread ||
+                    (activeThreadNow->target == target &&
+                     activeThreadNow->topBlock == top);
+                if (couldExist) {
+                Thread* previous = findShortReceiver(*this, target,
+                                                     receiver.top);
+                if (!previous) {
+                    key.assign(target->id);
+                    key.push_back('&');
+                    key.append(top);
+                    const auto it = threadMap.find(key);
+                    if (it != threadMap.end()) previous = it->second;
+                }
+                if (previous) {
                     // A JIT broadcast without wait never exposes its receiver
                     // to a join. Reuse a compiled receiver's storage instead
                     // of allocating and retiring another Thread per broadcast.
@@ -1356,11 +1838,35 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                         next = restartThread(previous, receiver.top);
                     }
                 }
+                }
             } else if (existing.contains(target, top)) {
                 // Ignore only this receiver. Other matching hats still start.
                 continue;
             }
-            if (!next) next = pushThread(top, target, false, false, receiver.top);
+            if (!next) {
+                if (jit && jitEnabled() && receiver.top && target &&
+                    target->blocks) {
+                    if (receiver.top != cachedTop ||
+                        target->blocks != cachedBlocks) {
+                        cachedTop = receiver.top;
+                        cachedBlocks = target->blocks;
+                        const CompiledScript* ready =
+                            jit->readyScript(receiver.top, cachedBlocks);
+                        cachedReady = ready && ready->entry &&
+                            ready->shortSync && !ready->mayYield &&
+                            !ready->wasm && !ready->aotSourceRevision
+                            ? ready : nullptr;
+                    }
+                    if (cachedReady) {
+                        next = spawnCompiledBroadcastReceiver(
+                            *this, target, top, receiver.top, cachedReady,
+                            false);
+                        spawnedNew = true;
+                    }
+                }
+                if (!next)
+                    next = pushThread(top, target, false, false, receiver.top);
+            }
             next->reusableBroadcastReceiver = next->isCompiled;
             const auto* native = next->isCompiled
                 ? static_cast<const CompiledScript*>(next->compiled) : nullptr;
@@ -1370,6 +1876,7 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                 next->stackFrames.empty() && !next->fiber && !next->jitCtx;
             if (!next->isCompiled) interpreted.push_back(next);
     }
+    if (spawnedNew) invalidateSchedulerReadySet();
     for (Thread* t : interpreted) {
         execute(*sequencer, *t);
         t->goToNextBlock();
@@ -1428,6 +1935,8 @@ void Runtime::stopAll() {
         threads.clear();
     }
     threadMap.clear();
+    clearShortReceiverIndex();
+    clearEagerShortThreads(*this);
 }
 
 void Runtime::greenFlag() {
@@ -1509,6 +2018,8 @@ void Runtime::reclaimThreads() {
     for (Thread* t : lastStepDoneThreads) retain(t);
     for (const auto& entry : waitQueue) retain(entry.thread);
     for (const auto& [id, t] : threadMap) retain(t);
+    for (const auto& [key, t] : g_shortReceivers)
+        if (key.runtime == this) retain(t);
     retain(sequencer->activeThread);
     if (sequencer->stepping)
         for (Thread* t : *sequencer->stepping) retain(t);
@@ -1541,7 +2052,14 @@ void Runtime::reclaimThreads() {
         const char* env = std::getenv("XYO_THREAD_REUSE");
         return !env || env[0] != '0';
     }();
-    constexpr size_t kMaxReusableThreads = 2048;
+    // One scheduler frame can complete tens of thousands of short-lived
+    // broadcast receivers before the next step reclaims them. A 2K cap
+    // forced nearly every spawn back through make_unique<Thread>; keep
+    // enough recycled identities to cover a frame.
+    constexpr size_t kMaxReusableThreads = 131072;
+    // Any eager short receiver not taken since the last pass must flow
+    // through the ordinary retention proof below before it can be reused.
+    clearEagerShortThreads(*this);
     std::erase_if(ownedThreads, [&](auto& up) {
         if (!up) return true;
         if (stampedRefs ? up->reclaimRetentionEpoch == epoch
@@ -2257,7 +2775,7 @@ Target* Runtime::getTargetByDrawableId(int drawableId) const {
     return nullptr;
 }
 
-Target* Runtime::getSpriteTargetByName(const std::u16string& name) const {
+Target* Runtime::getSpriteTargetByName(std::u16string_view name) const {
     for (Target* t : targets) {
         if (!t->isStage && t->sprite && t->sprite->name == name) return t;
     }
@@ -2551,6 +3069,12 @@ void markThread(Gc& g, Thread& t) {
 } // namespace
 
 void Runtime::markRoots(Gc& g) {
+    // Cached costume-name strings are shared by clones; mark once per sprite.
+    for (auto& sp : ownedSprites) {
+        if (!sp) continue;
+        for (auto& c : sp->costumes)
+            if (c.nameBits) g.markValue(Value{c.nameBits});
+    }
     for (Target* t : targets) {
         for (auto& [id, v] : t->variables) {
             g.markValue(v.value);

@@ -2,8 +2,19 @@
 // lower_native.cpp からの機械的分割（意味論は変更しない）。
 #include <cstdlib>
 #include "lower_native_internal.hpp"
+#include "lower_native_list_hoist.hpp"
 
 namespace xyo::native {
+
+// A/B: XYO_NATIVE_NOPINSKIP=1 で実使用の無い phi を pin しない選別を
+// 無効化する（従来の先頭優先 pin）。
+static bool pinSkipDisabled() {
+    static const bool off = [] {
+        const char* v = std::getenv("XYO_NATIVE_NOPINSKIP");
+        return v && v[0] == '1';
+    }();
+    return off;
+}
 
 // ---------------- 構造化制御フロー ----------------
 
@@ -15,17 +26,17 @@ void Lowerer::emitAllAtOnce(mlir::Op& op) {
         return;
     }
     const int32_t saved = allocSlot();
-    e().movMR(Reg::rax, Reg::rbx,
-              static_cast<int32_t>(offsetof(JitCtx, isWarp)));
+    e().movMR32(Reg::rax, Reg::rbx,
+                static_cast<int32_t>(offsetof(JitCtx, isWarp)));
     e().movRM(Reg::rbp, saved, Reg::rax);
     e().movImm32signext(Reg::rax, 1);
-    e().movRM(Reg::rbx, static_cast<int32_t>(offsetof(JitCtx, isWarp)),
-              Reg::rax);
+    e().movRM32(Reg::rbx, static_cast<int32_t>(offsetof(JitCtx, isWarp)),
+                Reg::rax);
     lowerBlock(*op.region(0)->entry());
     if (!error.empty()) return;
     e().movMR(Reg::rax, Reg::rbp, saved);
-    e().movRM(Reg::rbx, static_cast<int32_t>(offsetof(JitCtx, isWarp)),
-              Reg::rax);
+    e().movRM32(Reg::rbx, static_cast<int32_t>(offsetof(JitCtx, isWarp)),
+                Reg::rax);
 }
 
 
@@ -595,9 +606,14 @@ void Lowerer::emitWhile(mlir::Op& op) {
             }
         }
     }
+    std::vector<mlir::Op*> listHoistOps;
+    collectListHoistOps(*this, {before, body}, &listHoistOps);
+    for (mlir::Op* hop : listHoistOps) hoistOps.push_back(hop);
+    ListHoistGuard listHoistGuard(*this);
     for (mlir::Op* hop : hoistOps) emitOp(*hop);
     if (!error.empty()) return;
     for (mlir::Op* hop : hoistOps) loopHoistedOps.insert(hop);
+    listHoistGuard.attach(listHoistOps);
     // ---- ループ運搬 phi の pin（最内ループのみ。cond phi を pin する） ----
     static const Reg kPinRegsW[3] = {Reg::r12, Reg::r13, Reg::r14};
     const bool innermost = !regionHasLoop(before, 0) && !regionHasLoop(body, 0);
@@ -618,6 +634,8 @@ void Lowerer::emitWhile(mlir::Op& op) {
         for (size_t oi = 0; oi < order.size(); ++oi) {
             const mlir::Value& a = before->args[order[oi]];
             if (pinPriority(a.type) > 1) continue;
+            if (!pinSkipDisabled() && loopHotUseCount(op, a, sh) == 0)
+                continue;
             while (regIdx < 3 && pinRegInUse(kPinRegsW[regIdx])) ++regIdx;
             if (regIdx >= 3) break;
             if (tryPin(a, kPinRegsW[regIdx])) ++regIdx;
@@ -719,17 +737,7 @@ void Lowerer::emitWhile(mlir::Op& op) {
         eraseElidedKeys();
         // ホイスト済み cond 不変式はスロットのみに置く（レジスタ割付の
         // 対象から外す）。
-        for (mlir::Op* hop : hoistOps) {
-            for (uint32_t ri = 0; ri < hop->resultTypes.size(); ++ri) {
-                const mlir::Value hv = hop->result(ri);
-                if (!hv.valid()) continue;
-                const Key hk = keyOf(hv);
-                xmmAlloc.erase(hk);
-                gprAlloc.erase(hk);
-                lsaGpr.erase(hk);
-                lsaXmm.erase(hk);
-            }
-        }
+        eraseLoopHoistedAllocs(*this, {before, body});
     }
     const auto nonNanSaveW = nonNanAssumed;
     {
@@ -784,7 +792,7 @@ void Lowerer::emitWhile(mlir::Op& op) {
         for (size_t i = 1; i < term->operands.size(); ++i)
             srcs.push_back(term->operands[i]);
         edgeCopyPhis(srcs, body->args);
-        if (xaPhiNeedsReloadOnEdge(srcs, body->args)) xaReloadPhis();
+        xaReloadPhisOnEdge(srcs, body->args);
     }
     e().jmp(bodyBB);
     e().bind(bodyBB);
@@ -798,8 +806,7 @@ void Lowerer::emitWhile(mlir::Op& op) {
     // バックエッジ: yield operand → cond phi。ループ不変の phi は
     // スロットが同一で pin も変わらないためコピー・pin reload を省く。
     edgeCopyPhis(bodyTerm->operands, before->args, &invariantBefore);
-    if (xaPhiNeedsReloadOnEdge(bodyTerm->operands, before->args))
-        xaReloadPhis();
+    xaReloadPhisOnEdge(bodyTerm->operands, before->args);
     e().jmp(condBB);
     // 出口: pin を解除（スロットへ spill）してから cond phi → op 結果。
     e().bind(exitBB);
@@ -939,6 +946,13 @@ void Lowerer::emitRepeat(mlir::Op& op) {
         emitChunkedRepeat(op);
         return;
     }
+    std::vector<mlir::Op*> listHoistOps;
+    collectListHoistOps(*this, {body}, &listHoistOps);
+    ListHoistGuard listHoistGuard(*this);
+    for (mlir::Op* hop : listHoistOps) emitOp(*hop);
+    if (!error.empty()) return;
+    for (mlir::Op* hop : listHoistOps) loopHoistedOps.insert(hop);
+    listHoistGuard.attach(listHoistOps);
     const auto nonNanSaveR = nonNanAssumed;
     if (mlir::Op* bt = body->lastOp(); bt && bt->name == "xyo.yield") {
         std::vector<mlir::Value> entry(body->args.size());
@@ -972,6 +986,115 @@ void Lowerer::emitRepeat(mlir::Op& op) {
             dst.push_back(slotOf(body->args[i]));
         edgeCopyVals(srcs, dst);
     }
+    // ---- ループ不変な純粋 op の preheader ホイスト ----
+    // while 側（emitWhile）は cond/body のトップレベル不変式を preheader へ
+    // 出しているが、repeat 側には無かった。そのため入れ子 repeat の内側で
+    // 外側ループ変数の f64 影を to_int するたびに cvttsd2si が毎反復走る
+    // （life の内側ループで 2 本）。本体末尾 yield（warp_yield 透過）が同じ
+    // body arg を返す引数は不変なので、それだけに依存する純粋 op を本体
+    // （if 等の nested region 内も含む）から preheader へ移す。純粋 op は
+    // 0-trip でも実行して副作用がなく、結果スロットは write-through なので
+    // 本体側は loopHoistedOps で emission を省くだけでよい。
+    static const bool noRepeatHoist = [] {
+        const char* e = std::getenv("XYO_NATIVE_NOREPEATHOIST");
+        return e && e[0] == '1';
+    }();
+    if (!noRepeatHoist) {
+        std::unordered_set<uint32_t> invariantArgs;
+        if (mlir::Op* bt = body->lastOp(); bt && bt->name == "xyo.yield") {
+            for (size_t i = 0; i < body->args.size(); ++i) {
+                if (i >= bt->operands.size()) break;
+                mlir::Value v = bt->operands[i];
+                if (v.valid() && v.op && v.op->name == "xyo.warp_yield" &&
+                    v.index < v.op->operands.size())
+                    v = v.op->operands[v.index];
+                if (v.valid() && v.isBlockArg() && v.block == body &&
+                    v.argIndex == i)
+                    invariantArgs.insert(static_cast<uint32_t>(i));
+            }
+        }
+        if (!invariantArgs.empty()) {
+            std::unordered_set<const mlir::Op*> inBody;
+            std::unordered_set<const mlir::Block*> inBlocks;
+            std::function<void(mlir::Block&)> collectOps =
+                [&](mlir::Block& b) {
+                    inBlocks.insert(&b);
+                    for (mlir::Op* o : b.ops) {
+                        inBody.insert(o);
+                        for (auto& r : o->regions)
+                            if (r)
+                                for (auto& rb : r->blocks) collectOps(*rb);
+                    }
+                };
+            collectOps(*body);
+            auto pureHoistable = [](const std::string& n) {
+                static const std::unordered_set<std::string> ok = {
+                    "xyo.to_num", "xyo.to_num.d", "xyo.to_int",
+                    "xyo.from_int", "xyo.box.f", "xyo.from_num",
+                    "xyo.add.f", "xyo.sub.f", "xyo.mul.f", "xyo.div.f",
+                    "xyo.mod.f", "xyo.round.f", "xyo.mathop.f",
+                    "xyo.add.i", "xyo.sub.i", "xyo.mul.i", "xyo.div.i",
+                    "xyo.mod.i", "xyo.cmp.i", "xyo.cmp.f",
+                    "xyo.cmp.guarded", "xyo.lt", "xyo.gt", "xyo.eq",
+                    "xyo.bnot", "xyo.not", "xyo.and", "xyo.or",
+                    "xyo.band", "xyo.bor", "xyo.select", "xyo.select.f64",
+                    "xyo.boolval", "xyo.truthy", "xyo.num_ok",
+                    "xyo.int_exact_ok",
+                };
+                return ok.count(n) != 0;
+            };
+            std::unordered_map<const mlir::Op*, char> memo;
+            std::function<bool(const mlir::Value&)> invVal;
+            std::function<bool(const mlir::Op*)> invOp;
+            invVal = [&](const mlir::Value& v) -> bool {
+                if (!v.valid()) return false;
+                if (v.isBlockArg()) {
+                    // この repeat の入れ子領域（内側 while/repeat/if）の
+                    // block arg は内側ループの運搬値なので不変ではない。
+                    if (inBlocks.count(v.block))
+                        return v.block == body &&
+                               invariantArgs.count(v.argIndex) != 0;
+                    return true;  // 外側の SSA 値はこのループで不変
+                }
+                if (!v.op) return false;
+                if (hoistedOps.count(v.op)) return true;
+                if (!inBody.count(v.op)) return true;  // ループ外定義
+                return invOp(v.op);
+            };
+            invOp = [&](const mlir::Op* h) -> bool {
+                auto it = memo.find(h);
+                if (it != memo.end()) return it->second == 1;
+                memo[h] = 0;
+                bool ok = h->regions.empty() && pureHoistable(h->name);
+                if (ok)
+                    for (const mlir::Value& v : h->operands)
+                        if (!invVal(v)) {
+                            ok = false;
+                            break;
+                        }
+                memo[h] = ok ? 1 : 2;
+                return ok;
+            };
+            std::vector<mlir::Op*> invHoist;
+            std::function<void(mlir::Block&)> collectHoist =
+                [&](mlir::Block& b) {
+                    for (mlir::Op* o : b.ops) {
+                        if (o->regions.empty() && !hoistedOps.count(o) &&
+                            !elidedOps.count(o) &&
+                            !loopHoistedOps.count(o) &&
+                            pureHoistable(o->name) && invOp(o))
+                            invHoist.push_back(o);
+                        for (auto& r : o->regions)
+                            if (r)
+                                for (auto& rb : r->blocks) collectHoist(*rb);
+                    }
+                };
+            collectHoist(*body);
+            for (mlir::Op* hop : invHoist) emitOp(*hop);
+            if (!error.empty()) return;
+            for (mlir::Op* hop : invHoist) loopHoistedOps.insert(hop);
+        }
+    }
     // ---- ループ運搬 phi の pin（最内ループのみ） ----
     static const Reg kPinRegs[3] = {Reg::r12, Reg::r13, Reg::r14};
     const bool innermost = !regionHasLoop(body, 0);
@@ -992,6 +1115,8 @@ void Lowerer::emitRepeat(mlir::Op& op) {
         for (size_t oi = 0; oi < order.size(); ++oi) {
             const mlir::Value& a = body->args[order[oi]];
             if (pinPriority(a.type) > 1) continue;
+            if (!pinSkipDisabled() && loopHotUseCount(op, a, sh) == 0)
+                continue;
             while (regIdx < 3 && pinRegInUse(kPinRegs[regIdx])) ++regIdx;
             if (regIdx >= 3) break;
             if (tryPin(a, kPinRegs[regIdx])) ++regIdx;
@@ -1016,6 +1141,7 @@ void Lowerer::emitRepeat(mlir::Op& op) {
         gaSave.swap(gprAlloc);
         computeGprAlloc(curFn, op, idefs, *this, &gprAlloc, sh);
         eraseElidedKeys();
+        eraseLoopHoistedAllocs(*this, {body});
     }
     Emitter::Label head = e().newLabel();
     Emitter::Label bodyBB = e().newLabel();
@@ -1042,8 +1168,7 @@ void Lowerer::emitRepeat(mlir::Op& op) {
     e().movsdStore(Reg::rbp, remSlot, Xmm::xmm0);
     // バックエッジ: yield operand → body phi。
     edgeCopyPhis(term->operands, body->args);
-    if (xaPhiNeedsReloadOnEdge(term->operands, body->args))
-        xaReloadPhis();
+    xaReloadPhisOnEdge(term->operands, body->args);
     e().jmp(head);
     // 出口: pin を解除（スロットへ確定）してから body phi → op 結果。
     e().bind(exitBB);
@@ -1062,6 +1187,7 @@ void Lowerer::emitRepeat(mlir::Op& op) {
                              slotOf(op.result(static_cast<uint32_t>(i)))});
         edgeCopy(items);
     }
+    for (mlir::Op* hop : listHoistOps) loopHoistedOps.erase(hop);
     nonNanSaveR;
 }
 
@@ -1145,6 +1271,8 @@ void Lowerer::emitChunkedRepeat(mlir::Op& op) {
         for (size_t oi = 0; oi < order.size(); ++oi) {
             const mlir::Value& a = body->args[order[oi]];
             if (pinPriority(a.type) > 1) continue;
+            if (!pinSkipDisabled() && loopHotUseCount(op, a, sh) == 0)
+                continue;
             while (regIdx < 3 && pinRegInUse(kPinRegs[regIdx])) ++regIdx;
             if (regIdx >= 3) break;
             if (tryPin(a, kPinRegs[regIdx])) ++regIdx;
@@ -1297,8 +1425,7 @@ void Lowerer::emitChunkedRepeat(mlir::Op& op) {
         // 各コピーの境界で phi を更新（最終コピーでも同じ — head へ
         // 戻るので次のチャンクの入力になる）。
         edgeCopyPhis(term->operands, body->args);
-        if (xaPhiNeedsReloadOnEdge(term->operands, body->args))
-            xaReloadPhis();
+        xaReloadPhisOnEdge(term->operands, body->args);
     }
     for (mlir::Op* hop : chunkHoist) chunkSkipOps.erase(hop);
     // rem -= 64
@@ -1322,8 +1449,7 @@ void Lowerer::emitChunkedRepeat(mlir::Op& op) {
     e().subsd(Xmm::xmm0, Xmm::xmm1);
     e().movsdStore(Reg::rbp, remSlot, Xmm::xmm0);
     edgeCopyPhis(term->operands, body->args);
-    if (xaPhiNeedsReloadOnEdge(term->operands, body->args))
-        xaReloadPhis();
+    xaReloadPhisOnEdge(term->operands, body->args);
     e().jmp(tailHead);
     // ---- 出口: pin 解除 → body phi → op 結果 ----
     e().bind(exitBB);
@@ -1674,8 +1800,9 @@ void Lowerer::emitMatPowTry(mlir::Op& op) {
         loadVarPtr(varSlots[size_t(i)], Reg::rax);
         e().lea(Reg::rax, Reg::rax,
                 static_cast<int32_t>(offsetof(Variable, value)));
-        e().movRM(Reg::rbp,
-                  varsLow + static_cast<int32_t>(8 * i), Reg::rax);
+        nstorePtr(e(), Reg::rbp,
+                  varsLow + static_cast<int32_t>(kNativePtrBytes * i),
+                  Reg::rax);
     }
 
     // ---- xyo_matpow(ctx, n, vars, k, mat, dim, bound, out, post, writ,
@@ -1719,19 +1846,80 @@ void Lowerer::emitMatPowTry(mlir::Op& op) {
         }
         e().movRM(Reg::rsp, 48, Reg::rax);
     }
-    e().movRR(Reg::rdi, Reg::rbx);
-    e().lea(Reg::rsi, Reg::rbp, varsLow);
-    e().movImm64(Reg::rdx, kv);
-    if (aot) {
-        emitAotPtr(Reg::rcx, constSym, matOff);
+    if (kWin64) {
+        // Win64 は位置ベースの引数規約なので shim では正しく並ばない。
+        // Win64 ネイティブに並べて直接呼ぶ:
+        //   rcx=ctx xmm1=n rdx=vars r8=k r9=mat
+        //   [rsp+32]=dim [+40]=bound [+48]=out [+56]=post [+64]=writ
+        //   [+72]=flags [+80]=condKind [+88]=cmpKind [+96]=diff
+        // shadow(32) + 9 stack args(72) = 104 → 16 アラインで 112。
+        // （既に積んだ 64B の SysV レイアウト領域は使わず破棄する。）
+        e().subImm(Reg::rsp, 112);
+        e().movImm64(Reg::rax, dim);
+        e().movRM(Reg::rsp, 32, Reg::rax);
+        e().movImm64(Reg::rax, stmtBound);
+        e().movRM(Reg::rsp, 40, Reg::rax);
+        e().lea(Reg::rax, Reg::rbp, outLow);
+        e().movRM(Reg::rsp, 48, Reg::rax);
+        {
+            auto storeWin = [&](int32_t off, const void* ptr,
+                                int64_t aotAddend) {
+                if (aot) {
+                    emitAotPtr(Reg::rax, constSym, aotAddend);
+                } else {
+                    e().movImm64(Reg::rax, static_cast<int64_t>(
+                                               reinterpret_cast<intptr_t>(ptr)));
+                }
+                e().movRM(Reg::rsp, off, Reg::rax);
+            };
+            storeWin(56, postPtr, postOff);
+            storeWin(64, writPtr, writOff);
+        }
+        e().movImm64(Reg::rax, static_cast<int64_t>(flags));
+        e().movRM(Reg::rsp, 72, Reg::rax);
+        e().movImm64(Reg::rax, condKind);
+        e().movRM(Reg::rsp, 80, Reg::rax);
+        e().movImm64(Reg::rax, cmpKind);
+        e().movRM(Reg::rsp, 88, Reg::rax);
+        if (aot) {
+            if (condKind != 0)
+                emitAotPtr(Reg::rax, constSym, diffOff);
+            else
+                e().movImm64(Reg::rax, 0);
+        } else if (diffPtr) {
+            e().movImm64(Reg::rax,
+                         static_cast<int64_t>(reinterpret_cast<intptr_t>(diffPtr)));
+        } else {
+            e().movImm64(Reg::rax, 0);
+        }
+        e().movRM(Reg::rsp, 96, Reg::rax);
+        e().movRR(Reg::rcx, Reg::rbx);
+        e().lea(Reg::rdx, Reg::rbp, varsLow);
+        e().movImm64(Reg::r8, kv);
+        if (aot) {
+            emitAotPtr(Reg::r9, constSym, matOff);
+        } else {
+            e().movImm64(Reg::r9,
+                         static_cast<int64_t>(reinterpret_cast<intptr_t>(matPtr)));
+        }
+        e().movsdLoad(Xmm::xmm1, Reg::rbp, nSlot);
+        callHostWin64((void*)&xyo_matpow);
+        e().addImm(Reg::rsp, 112);
     } else {
-        e().movImm64(Reg::rcx,
-                     static_cast<int64_t>(reinterpret_cast<intptr_t>(matPtr)));
+        e().movRR(Reg::rdi, Reg::rbx);
+        e().lea(Reg::rsi, Reg::rbp, varsLow);
+        e().movImm64(Reg::rdx, kv);
+        if (aot) {
+            emitAotPtr(Reg::rcx, constSym, matOff);
+        } else {
+            e().movImm64(Reg::rcx,
+                         static_cast<int64_t>(reinterpret_cast<intptr_t>(matPtr)));
+        }
+        e().movImm64(Reg::r8, dim);
+        e().movImm64(Reg::r9, stmtBound);
+        e().movsdLoad(Xmm::xmm0, Reg::rbp, nSlot);
+        callSym((void*)&xyo_matpow);
     }
-    e().movImm64(Reg::r8, dim);
-    e().movImm64(Reg::r9, stmtBound);
-    e().movsdLoad(Xmm::xmm0, Reg::rbp, nSlot);
-    callSym((void*)&xyo_matpow);
     e().addImm(Reg::rsp, 64);
 
     // ret: 0=fallback, 1=apply, 2=done

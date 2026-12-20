@@ -1,0 +1,4 @@
+# Local scratch output from tests/manual probing
+tests/_out/
+__pycache__/
+*.pyc

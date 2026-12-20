@@ -1,15 +1,89 @@
 // xyo-cpp: native lowering — 文字列 op（join/letterof/strlen/strcontains）と時計系.
 // lower_native.cpp からの機械的分割（意味論は変更しない）。
 #include "lower_native_internal.hpp"
+#include "../../rt/runtime_helpers.hpp"
 
 namespace xyo::native {
 
 bool Lowerer::emitStringOp(mlir::Op& op) {
     const std::string& n = op.name;
-    if (n == "xyo.days2000" || n == "xyo.timer") {
+    if (n == "xyo.days2000" || n == "xyo.days2000.f64") {
+        const bool wantF64 = n == "xyo.days2000.f64";
+        // 高速路 0: ウォッチドッグが 1ms 毎にサンプルした days の NaN-box
+        // 済み bits を JitCtx::sampledUnixDaysBits 経由で読む。watchdog は
+        // wall-clock サンプルが有効な間だけポインタを差す（無効時は null）。
+        // これが最速経路（1 ロード）で、無ければ下の TSC ゲート経路へ。
+        Emitter::Label tsClock = e().newLabel();
+        Emitter::Label done = e().newLabel();
+        e().movMR(Reg::rax, Reg::rbx,
+                  static_cast<int32_t>(offsetof(JitCtx, sampledUnixDaysBits)));
+        e().testRR(Reg::rax, Reg::rax);
+        e().jcc(Cond::e, tsClock);
+        // atomic relaxed load = 通常の 64bit ロード（x86 で acquire 不要）
+        e().movMR(Reg::rax, Reg::rax, 0);
+        if (wantF64) e().movqToXmm(Xmm::xmm0, Reg::rax);
+        e().jmp(done);
+        e().bind(tsClock);
+#if (defined(__x86_64__) || defined(__i386__)) && !defined(XYO_NATIVE_NO_RDTSC)
+        // AOT ではグローバルの絶対アドレスがロード時に再配置され得る
+        // ため、シンボル機構を通らない movImm64 直書きは使えない。
+        // （callSym は aotSymForAddr でシンボル化するが、データ参照には
+        // その経路が無い。）AOT は従来の helper 呼出しへ落とす。
+        if (!aotMode()) {
+            // daysSince2000 の TSC ゲートを生成コードへインライン化する。
+            // ゲートヒット（~50µs 毎にしか実時計を読まない）では helper も
+            // xyo_num も呼ばず、キャッシュした f64 bits をそのまま Value 化
+            // する（days は常に有限なので numCanonical は恒等）。ミス時は
+            // xyo_sns_dayssince2000_f64（= rt::daysSince2000 全処理）へ落ちる。
+            Emitter::Label slow = e().newLabel();
+            Emitter::Label box = e().newLabel();
+            // rdtsc → rdx = tsc（eax=lo, edx=hi をゼロ拡張で結合）
+            e().rdtsc();
+            e().shlImm(Reg::rdx, 32);
+            e().orRR(Reg::rdx, Reg::rax);
+            e().movRR(Reg::rax, Reg::rdx);          // rax = tsc
+            // gateCycles == 0（未校正）なら slow へ
+            e().movImm64(Reg::r10,
+                         reinterpret_cast<int64_t>(&rt::g_daysGateCycles));
+            e().movMR(Reg::r10, Reg::r10, 0);
+            e().testRR(Reg::r10, Reg::r10);
+            e().jcc(Cond::e, slow);
+            // t - lastTsc < gate ?
+            e().movImm64(Reg::r11,
+                         reinterpret_cast<int64_t>(&rt::g_daysLastTsc));
+            e().movMR(Reg::r11, Reg::r11, 0);      // r11 = lastTsc
+            e().subRR(Reg::rax, Reg::r11);         // rax = t - last
+            e().cmpRR(Reg::rax, Reg::r10);
+            e().jcc(Cond::ae, slow);               // t-last >= gate → 実時計
+            // ヒット: cachedBits を f64 として取り出す（0 は未キャッシュ）
+            e().movImm64(Reg::r10,
+                         reinterpret_cast<int64_t>(&rt::g_daysCachedBits));
+            e().movMR(Reg::r10, Reg::r10, 0);      // r10 = f64 bits
+            e().testRR(Reg::r10, Reg::r10);
+            e().jcc(Cond::e, slow);
+            e().movqToXmm(Xmm::xmm0, Reg::r10);
+            e().jmp(box);
+            e().bind(slow);
+            e().movRR(Reg::rdi, Reg::rbx);         // ctx
+            callSym((void*)&xyo_sns_dayssince2000_f64); // xmm0 = f64
+            e().bind(box);
+            // Value::num は f64 bits の bitcast（有限なので canonicalize 不要）
+            if (!wantF64) e().movqFromXmm(Reg::rax, Xmm::xmm0);
+            e().jmp(done);
+        } else
+#endif
+        {
+            e().movRR(Reg::rdi, Reg::rbx);
+            callSym((void*)&xyo_sns_dayssince2000_f64);
+            if (!wantF64) callSym((void*)&xyo_num);
+        }
+        e().bind(done);
+        storeResult(op.result(0));
+        return true;
+    }
+    if (n == "xyo.timer") {
         e().movRR(Reg::rdi, Reg::rbx);
-        callSym(n == "xyo.timer" ? (void*)&xyo_timer
-                                 : (void*)&xyo_sns_dayssince2000_f64);
+        callSym((void*)&xyo_timer);
         callSym((void*)&xyo_num);
         storeResult(op.result(0));
         return true;
@@ -71,7 +145,9 @@ bool Lowerer::emitStringOp(mlir::Op& op) {
         callSym((void*)&xyo_ascii_cache);
         e().movRM(Reg::rbp, cacheSlot, Reg::rax);
         e().movMR(Reg::rax, Reg::rbp, cacheSlot);
-        e().movMRIdx(Reg::rcx, Reg::rax, Reg::rcx, 0);
+        e().shlImm(Reg::rcx, kNativePtrBytes == 4 ? 2 : 3);
+        e().addRR(Reg::rax, Reg::rcx);
+        nloadPtr(e(), Reg::rcx, Reg::rax, 0);
         e().movImm64(Reg::rax, static_cast<int64_t>(val::kTagStr));
         e().orRR(Reg::rcx, Reg::rax);
         e().movRR(Reg::rax, Reg::rcx);
@@ -175,22 +251,48 @@ bool Lowerer::emitStringOp(mlir::Op& op) {
         storeResult(op.result(0));
         return true;
     }
-    if (n == "xyo.join" || n == "xyo.strlen") {
-        void* sym = nullptr;
-        if (n == "xyo.join") {
-            const mlir::Value& rhs = op.operands[1];
-            const bool rhsLiteral =
-                rhs.op && rhs.op->name == "xyo.const" &&
-                (static_cast<uint64_t>(rhs.op->attrInt("bits")) >> 48) ==
-                    (static_cast<uint64_t>(val::kTagStr) >> 48);
-            sym = rhsLiteral ? (void*)&xyo_join_suffix : (void*)&xyo_join;
-        } else {
-            sym = (void*)&xyo_strlen;
-        }
+    if (n == "xyo.join") {
+        const mlir::Value& rhs = op.operands[1];
+        const bool rhsLiteral =
+            rhs.op && rhs.op->name == "xyo.const" &&
+            (static_cast<uint64_t>(rhs.op->attrInt("bits")) >> 48) ==
+                (static_cast<uint64_t>(val::kTagStr) >> 48);
         ldI(op.operands[0], Reg::rdi);
         if (op.operands.size() > 1)
             ldI(op.operands[1], Reg::rsi);
-        callSym(sym);
+        callSym(rhsLiteral ? (void*)&xyo_join_suffix : (void*)&xyo_join);
+        storeResult(op.result(0));
+        return true;
+    }
+    if (n == "xyo.strlen") {
+        // flat 文字列なら SStr::len を直接 boxed 数値へ（lower_llvm.cpp の
+        // inline fast path と同じ）。非文字列・composite/latin1・empty は
+        // xyo_strlen helper へ。
+        Emitter::Label slow = e().newLabel();
+        Emitter::Label done = e().newLabel();
+        ldI(op.operands[0], Reg::rax);
+        e().movRR(Reg::r8, Reg::rax);
+        e().shrImm(Reg::r8, 48);
+        e().cmpImm(Reg::r8, static_cast<int32_t>(val::kTagStr >> 48));
+        e().jcc(Cond::ne, slow);
+        e().movImm64(Reg::r9, static_cast<int64_t>(val::kPtrMask));
+        e().andRR(Reg::rax, Reg::r9);
+        e().testRR(Reg::rax, Reg::rax);
+        e().jcc(Cond::e, slow);
+        e().movMR32(Reg::r8, Reg::rax,
+                    static_cast<int32_t>(offsetof(SStr, flags)));
+        e().andImm(Reg::r8, SStr::kConsFlag | SStr::kAppendFlag |
+                               SStr::kLatin1Flag);
+        e().jcc(Cond::ne, slow);
+        e().movMR32(Reg::r8, Reg::rax,
+                    static_cast<int32_t>(offsetof(SStr, len)));
+        e().cvtsi2sd(Xmm::xmm0, Reg::r8);
+        e().movqFromXmm(Reg::rax, Xmm::xmm0);
+        e().jmp(done);
+        e().bind(slow);
+        ldI(op.operands[0], Reg::rdi);
+        callSym((void*)&xyo_strlen);
+        e().bind(done);
         storeResult(op.result(0));
         return true;
     }

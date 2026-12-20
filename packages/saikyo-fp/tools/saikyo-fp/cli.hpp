@@ -116,9 +116,13 @@ void parse_grid_option(const std::string& value, GridSpec& spec);
 void parse_int_option(const std::string& value, IntSpec& spec);
 void parse_point_option(const std::string& value, Point& point);
 
+bool looks_like_program_source(const std::string& s);
+[[noreturn]] void unexpected_positional(const std::string& arg);
+
 std::string read_file(const std::string& path);
 
 std::string hex64(uint64_t v);
+std::string fp_value_str(uint64_t bits);
 std::string dec_i128(saikyo::I v);
 std::string json_i128(saikyo::I v);
 std::string format_double(double v);

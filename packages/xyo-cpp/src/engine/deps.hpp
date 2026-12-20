@@ -97,10 +97,22 @@ struct AccessSet {
     /// 書き込みキーが相手の読み/書きと交差するか（読み同士は衝突しない）
     bool conflicts(const AccessSet& o) const {
         for (const MemKey& w : writes)
-            if (o.writes.count(w) || o.reads.count(w)) return true;
+            if (o.containsReadOrWrite(w)) return true;
         for (const MemKey& r : reads)
             if (o.writes.count(r)) return true;
         return false;
+    }
+    /// Small sets dominate scheduler batches (one counter/list per script);
+    /// a linear scan avoids hashing each key twice.
+    bool containsReadOrWrite(const MemKey& key) const {
+        if (writes.size() + reads.size() <= 8) {
+            for (const MemKey& w : writes)
+                if (w == key) return true;
+            for (const MemKey& r : reads)
+                if (r == key) return true;
+            return false;
+        }
+        return writes.count(key) != 0 || reads.count(key) != 0;
     }
 };
 

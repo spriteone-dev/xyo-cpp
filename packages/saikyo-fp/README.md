@@ -14,7 +14,8 @@ xyo-cpp の `third_party/saikyo` に vendored されていたヘッダのうち�
   判定図（ZDD）
 - `engine.hpp`: 浮動小数点式の Arena / 評価 / 領域分割証明
 - `fp_algebra.hpp`, `fp_symbolic.hpp`, `fp_proof.hpp`: 単一丸め多項式代数、
-  SAT/SMT 向けビットブロースト FP 式、完全 binary64 証明
+  bitwise 厳密な SAT 前段書き換え、SAT/SMT 向けビットブロースト FP 式、
+  完全 binary64 証明
 - `cdcl.hpp`, `hybrid.hpp`: 非負整数部分集合の CDCL/CEGAR 証明
 - `analysis.hpp`, `flow.hpp`, `recurrence.hpp`, `closed.hpp`,
   `invariants.hpp`, `piecewise.hpp`, `saturation.hpp`:
@@ -75,7 +76,8 @@ ctest --test-dir build --output-on-failure
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
 ./build/saikyo-fp expr prove --lhs 'x+x' --rhs '2*x' --grid x=-100:100:0
-./build/saikyo-fp loop analyze program.sai --method polynomial --int w=0:300000
+./build/saikyo-fp loop analyze 'for i in 0..w { x=x+y; y=y+z; z=z+1; } return x;' \
+  --method closed --grid w=0:1000:0
 ```
 
 ## 注意事項
@@ -87,5 +89,9 @@ cmake --build build -j 4
 - `verify` は同じ解析器による再実行であり、独立した形式証明カーネルでは
   ありません。証明書は必ず元の入力条件・仮定とともに実行時ガードへ
   変換してください。
+- `fp::prove` は SAT へ送る前に、IEEE で厳密に成り立つ書き換え
+  （2 冪倍の畳み込み、符号反転の除去、定数畳み込みなど）と、ゼロ符号・
+  無限大・NaN・subnormal を含む edge class の決定的探索を行います。
+  実数代数では等しくても binary64 では符号付きゼロで不一致になり得ます。
 - 丸めは round-to-nearest ties-to-even、NaN は正準 quiet NaN を前提と
   します。

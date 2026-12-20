@@ -289,9 +289,8 @@ void Lowerer::emitCall(mlir::Op& op) {
             reloadFuncListHdr();
         emitStackCleanup();
         // callee が suspend したか？（通常完了なら rax = reporter 戻り値）
-        e().movMR(Reg::rcx, Reg::rbx,
-                  static_cast<int32_t>(offsetof(JitCtx,
-                                                nativeCoroSuspended)));
+        nloadPtr(e(), Reg::rcx, Reg::rbx,
+                  static_cast<int32_t>(offsetof(JitCtx, nativeCoroSuspended)));
         e().testRR(Reg::rcx, Reg::rcx);
         e().jcc(Cond::ne, suspendBB);
         // 同期完了経路
@@ -319,14 +318,15 @@ void Lowerer::emitCall(mlir::Op& op) {
         emitCoroSuspend(resumeAfterBB);
         // 3) 再開後: callee を完了まで resume し、そのたびに suspend を伝播。
         e().bind(resumeAfterBB);
-        e().movMR(Reg::rdi, Reg::rbp, handleSlot);
+        // resume wrapper は handle を SysV では rdi、Win64 では rcx で
+        // 受け取る（C++ からの直接呼出しと共通の wrapper のため）。
+        e().movMR(kWin64 ? Reg::rcx : Reg::rdi, Reg::rbp, handleSlot);
         e().callRel32(calleeResume);
         xaReloadAll();
         if (!funcListHdr.empty() && callMayInvalidateListHdr(calleeName))
             reloadFuncListHdr();
-        e().movMR(Reg::rcx, Reg::rbx,
-                  static_cast<int32_t>(offsetof(JitCtx,
-                                                nativeCoroSuspended)));
+        nloadPtr(e(), Reg::rcx, Reg::rbx,
+                  static_cast<int32_t>(offsetof(JitCtx, nativeCoroSuspended)));
         e().testRR(Reg::rcx, Reg::rcx);
         e().jcc(Cond::ne, suspendBB);
         // callee 完了（rax = 戻り値）。child handle を破棄してから

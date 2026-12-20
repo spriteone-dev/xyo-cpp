@@ -357,7 +357,11 @@ int test_dp_main() {
     testDetectRejectNonWarp();
     testDetectRejectNonRecursive();
     testRunMatchesNoMemo();
+#if defined(XYO_JIT)
+    // This case verifies JIT compilation of the transformed two-call
+    // recursion. Without a JIT the interpreter result is not meaningful.
     testFibOnMlir();
+#endif
     std::printf("dp: %d checks, %d failures\n", g_checks, g_fail);
     return g_fail;
 }

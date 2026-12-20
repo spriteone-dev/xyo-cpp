@@ -26,7 +26,14 @@
 #include <cmath>
 
 #include "lower_native.hpp"
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include "a64_emit.hpp"
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
+#include "a32_emit.hpp"
+#else
 #include "x86_emit.hpp"
+#endif
+#include "native_abi.hpp"
 #include "aot_emit.hpp"
 #include "../jit.hpp"               // JitCtx ABI オフセット
 #include "../../mlir/ir.hpp"
@@ -59,6 +66,8 @@ int32_t xyo_truthy(uint64_t);
 uint64_t xyo_join(uint64_t, uint64_t);
 uint64_t xyo_join_suffix(uint64_t, uint64_t);
 uint64_t xyo_letterof(uint64_t, uint64_t);
+int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);
+int32_t xyo_letter_eq_i(int32_t, uint64_t, int32_t);
 uint64_t xyo_strlen(uint64_t);
 xyo::SStr* const* xyo_ascii_cache();
 uint64_t xyo_strcontains(uint64_t, uint64_t);
@@ -109,6 +118,8 @@ void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
 void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
 void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
 void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
+void xyo_list_fill(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t,
+                   uint64_t, uint64_t);
 uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
 uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
 uint64_t xyo_list_length(xyo::JitCtx*, xyo::Variable*);
@@ -160,6 +171,27 @@ int32_t intExactOk(uint64_t bits, int32_t nonNeg);
 } // namespace xyo::native_detail
 
 namespace xyo::native {
+
+// Guest pointer width of the host ABI used by generated code. Values/boxed
+// Scratch values stay 8 bytes everywhere, but raw C++ pointers in runtime
+// structures and arrays of pointers are 4 bytes on ARMv7 (ILP32).
+#if defined(__arm__) && !defined(__EMSCRIPTEN__)
+inline constexpr int32_t kNativePtrBytes = 4;
+inline void nloadPtr(Emitter& e, Reg dst, Reg base, int32_t disp) {
+    e.movMR32(dst, base, disp);
+}
+inline void nstorePtr(Emitter& e, Reg base, int32_t disp, Reg src) {
+    e.movRM32(base, disp, src);
+}
+#else
+inline constexpr int32_t kNativePtrBytes = 8;
+inline void nloadPtr(Emitter& e, Reg dst, Reg base, int32_t disp) {
+    e.movMR(dst, base, disp);
+}
+inline void nstorePtr(Emitter& e, Reg base, int32_t disp, Reg src) {
+    e.movRM(base, disp, src);
+}
+#endif
 
 // Blocking direct helpers whose Fiber implementation yields internally.
 // Native coroutine lowering expands them to begin/step/(suspend) form
@@ -318,6 +350,11 @@ struct Shared {
     std::vector<char> parforInvalid;
     // lowerNative が保持する本体関数ラベル配列（emit 中有効）。
     std::vector<Emitter::Label>* pfLabelVec = nullptr;
+    // Win64: SysV→Win64 トランスレータ（モジュール内に 1 つ）のラベル。
+    // probe/emit それぞれのパス先頭で lowerNative が現在の Emitter の
+    // ラベルへ張り替える（probe のラベルは解決されず捨てられる）。
+    // 意味論は native_abi.hpp 参照。SysV/AArch64 ビルドでは未使用。
+    Emitter::Label win64shim;
     // 小さな純粋手続きの lowering 時インライン化。true なら xyo.call の
     // emit で callee 本体を直接展開する（call/ret・引数 spill・out
     // スロット・stopped 検査がすべて消える）。モジュール参照は展開
@@ -567,10 +604,24 @@ struct Lowerer {
     // 同一基本ブロック内の定数索引 list.item / list.item.num の CSE。
     // 値がスロット常駐（レジスタ割付なし）のときだけ再利用する。
     std::unordered_map<std::string, mlir::Value> listReadCache;
-    void listReadCacheClear() { listReadCache.clear(); }
+    // LSA/pin でスロットを持たない CSE 結果は専用のフレームスロットへ
+    // 書き出してキャッシュする（レジスタは途中で再利用され得るため）。
+    std::unordered_map<std::string, int32_t> listReadSpill;
+    void listReadCacheClear() {
+        listReadCache.clear();
+        listReadSpill.clear();
+    }
     static bool listReadCseOff() {
         static const bool off = [] {
             const char* v = std::getenv("XYO_NATIVE_NOLISTCSE");
+            return v && v[0] == '1';
+        }();
+        return off;
+    }
+    // 非定数（SSA 値）索引の読み CSE を個別に無効化する A/B フラグ。
+    static bool listReadIdxCseOff() {
+        static const bool off = [] {
+            const char* v = std::getenv("XYO_NATIVE_NOIDXCSE");
             return v && v[0] == '1';
         }();
         return off;
@@ -680,6 +731,33 @@ struct Lowerer {
         bool s1 = false;
     };
     std::unordered_map<const mlir::Op*, CmpFromIntFuse> cmpFromIntFuse;
+    // cmp.guarded / xyo.eq の片側が xyo.letterof(idx, str) で、もう片側が
+    // 1 文字の xyo.const 文字列なら、文字列を作らず UTF-16 ユニットを
+    // 直接比較する（lower_llvm.cpp の emitLetterEqFast と同意味論）。
+    struct CmpLetterEqFuse {
+        mlir::Value idx;      // i32 値（idxI32）または boxed bits
+        mlir::Value str;      // 文字列の boxed bits
+        int32_t ch = 0;       // 比較する UTF-16 コードユニット
+        bool idxI32 = false;
+    };
+    std::unordered_map<const mlir::Op*, CmpLetterEqFuse> cmpLetterEqFuse;
+    // list.item / list.replace の boxed 添字が整数値 f64 式
+    // （from_int / 整数定数 / add.f / sub.f / mul.f / mod.f 定数）で
+    // 構成されているとき、f64 を経由せず i64 で評価する計画。
+    // 値域が ±2^53 に収まることを解析時に証明できたものだけ対象。
+    struct IntIndexExprPlan {
+        struct Node {
+            enum Kind { LeafI32, ConstI64, Add, Sub, Mul, ModConst };
+            Kind kind = ConstI64;
+            mlir::Value leaf;      // LeafI32: i32 値
+            int64_t c = 0;         // ConstI64 / ModConst の除数
+            int left = -1, right = -1;
+            int32_t tmpSlot = 0;   // 二項演算の左辺退避
+        };
+        std::vector<Node> nodes;
+        int root = -1;
+    };
+    std::unordered_map<const mlir::Op*, IntIndexExprPlan> intIndexPlans;
     std::unordered_set<const mlir::Op*> directFromIntNumOps;
     bool emittingHoist = false;
     // warp 手続きの isWarp 退避スロット。
@@ -858,6 +936,39 @@ struct Lowerer {
             e().movsdLoad(kv.second, Reg::rbp, s);
         }
     }
+    // phi 辺コピー後に「実際に書き換わった xmm 割付 phi」だけを復元する。
+    // xaPhiNeedsReloadOnEdge と同じ判定を 1 ペアずつ行い、不要な
+    // movsd ロード（変化しない pass-through phi 等）を省く。
+    void xaReloadPhisOnEdge(const std::vector<mlir::Value>& srcs,
+                            const std::vector<mlir::Value>& dstPhis) {
+        static const bool off = [] {
+            const char* v = std::getenv("XYO_NATIVE_NOXASEL");
+            return v && v[0] == '1';
+        }();
+        if (off) {
+            if (xaPhiNeedsReloadOnEdge(srcs, dstPhis)) xaReloadPhis();
+            return;
+        }
+        const size_t n = srcs.size() < dstPhis.size() ? srcs.size()
+                                                      : dstPhis.size();
+        XaReloadSet seen;
+        for (size_t i = 0; i < n; ++i) {
+            if (!srcs[i].valid() || !dstPhis[i].valid()) continue;
+            bool dx = false;
+            const Xmm dr = xaRegOf(dstPhis[i], &dx);
+            if (!dx) continue;
+            const Key dk = keyOf(dstPhis[i]);
+            const Key sk = keyOf(srcs[i]);
+            if (sk.owner == dk.owner && sk.index == dk.index &&
+                sk.blockArg == dk.blockArg)
+                continue;
+            bool sx = false;
+            const Xmm sr = xaRegOf(srcs[i], &sx);
+            if (sx && sr == dr) continue;
+            const int32_t s = slotForKey(dk);
+            if (seen.add(s, dr)) e().movsdLoad(dr, Reg::rbp, s);
+        }
+    }
     void xaReloadPhis() {
         // phi（block argument）だけ復元 — edge copy で書き換わるのは
         // phi のスロットだけ。非 phi の値は edge copy では変化しない。
@@ -949,7 +1060,7 @@ struct Lowerer {
                 const uint32_t sym = aotSymForStrLit(s->view());
                 if (sym != UINT32_MAX) {
                     emitAotPtr(Reg::r11, sym);   // r11 = &slotCell
-                    e().movMR(r, Reg::r11, 0);   // r = SStr*
+                    nloadPtr(e(), r, Reg::r11, 0); // r = SStr*
                     e().movImm64(Reg::r11,
                                  static_cast<int64_t>(val::kTagStr));
                     e().orRR(r, Reg::r11);       // r = kTagStr | SStr*
@@ -1015,7 +1126,14 @@ struct Lowerer {
             e().movsxd(r, gr);
             return;
         }
-        e().movsxdMR(r, Reg::rbp, slotOf(v));
+        if (i32CanonOff()) {
+            e().movsxdMR(r, Reg::rbp, slotOf(v));
+            return;
+        }
+        // スロット値は stI で符号拡張済み（正準）なので 64bit ロードで
+        // よい。movMR は Emitter の転送キャッシュ（直前に同じレジスタへ
+        // 書いた値なら再ロードを省略）が効く。
+        e().movMR(r, Reg::rbp, slotOf(v));
     }
     void loadIntNorm(const mlir::Value& v, Reg r) {
         if (v.type == mlir::Type::i32())
@@ -1043,16 +1161,34 @@ struct Lowerer {
         return sr;
     }
 
+    // A/B: XYO_NATIVE_NOI32CANON=1 で i32 スロットの正準化を無効化する。
+    // i32 SSA 値はその意味上「下位 32bit を符号拡張した 64bit 値」なので、
+    // スロットへ書く時点で正準化しておけば、読み側は movslq メモリロード
+    // ではなく 64bit mov（Emitter のストア→ロード転送が効く）で読める。
+    static bool i32CanonOff() {
+        static const bool off = [] {
+            const char* v = std::getenv("XYO_NATIVE_NOI32CANON");
+            return v && v[0] == '1';
+        }();
+        return off;
+    }
     void stI(const mlir::Value& v, Reg r) {
         bool la = false;
         Reg lr = lsaGprOf(v, &la);
         if (la) {
             // スロットは発行しない（SSA 値は不変・全使用がレジスタ読み）。
+            // LSA レジスタは符号拡張を読み側（ldI32）で行うので、ここでの
+            // 正準化は不要（i32 の余分な movsxd を省く）。
             if (lr != r) e().movRR(lr, r);
             if (lsaWriteThrough())
                 e().movRM(Reg::rbp, slotOf(v), lr);
             return;
         }
+        // i32 結果の正準化（符号拡張 64bit）。スロット/LSA/pin/gpr へ
+        // 移す入口で正準化すれば、以降の ldI32 は movMR（64bit ロード
+        // と同じ転送キャッシュ）で読める。LSA だけは上で除外済み。
+        if (v.type == mlir::Type::i32() && !i32CanonOff())
+            e().movsxd(r, r);
         if (isPinned(v)) {
             Reg pr = pinRegOf(v);
             if (pr != r) e().movRR(pr, r);
@@ -1358,9 +1494,9 @@ struct Lowerer {
                 // n>=0 は magic multiply で床商を求め、r=n-q*d を
                 // 1 回補正して [0,d) に収める（n<0 は従来の idiv 経路）。
                 // M = ceil(2^64/d) なので q は真の商か +1 のみ。
-                uint64_t M = static_cast<uint64_t>(
-                    (((__uint128_t)1 << 64) + (uint64_t)di - 1) /
-                    (uint64_t)di);
+                // ceil(2^64 / di) without 128-bit integer types.
+                const uint64_t dm = static_cast<uint64_t>(di);
+                uint64_t M = (uint64_t(-1) / dm) + 1u;
                 Emitter::Label negPath = e().newLabel();
                 Emitter::Label mergePath = e().newLabel();
                 Emitter::Label posR = e().newLabel();
@@ -1565,20 +1701,22 @@ struct Lowerer {
         e().bind(modDone);
     }
 
+    // Bitcast はタグ付きでも例外を発生させない。先にコピーして、通常の
+    // 数値なら分岐 1 回で完了する。fallthrough 側は必ず xmm0 を上書きする。
+    void branchIfPlainNumber(Emitter::Label done) {
+        e().movqToXmm(Xmm::xmm0, Reg::rax);
+        e().movImm64(Reg::rcx, kNumBitsLimit);
+        e().cmpRR(Reg::rax, Reg::rcx);
+        e().jcc(Cond::l, done);
+    }
+
     // bits→toNumber 意味論で xmm0 へ。plain double は bitcast、数値文字列は
     // numCache 直読み、未キャッシュ/非数値は xyo_to_num へ。全経路 done へ。
     void emitToNumFromBits(Emitter::Label done) {
         Emitter& em = e();
-        Emitter::Label tagged = em.newLabel();
         Emitter::Label nonStr = em.newLabel();
         Emitter::Label zero = em.newLabel();
-        Emitter::Label cacheHit = em.newLabel();
-        em.movImm64(Reg::rcx, static_cast<int64_t>(kNumBitsLimit));
-        em.cmpRR(Reg::rax, Reg::rcx);
-        em.jcc(Cond::ge, tagged);
-        em.movqToXmm(Xmm::xmm0, Reg::rax);
-        em.jmp(done);
-        em.bind(tagged);
+        branchIfPlainNumber(done);
         em.movRR(Reg::rcx, Reg::rax);
         em.shrImm(Reg::rcx, 48);
         // kTagStr >> 48 = 0x7ff9 は imm32 に収まる。
@@ -1592,14 +1730,11 @@ struct Lowerer {
         em.jcc(Cond::e, zero);
         em.movMR32(Reg::rdx, Reg::rcx,
                    static_cast<int32_t>(offsetof(SStr, numState)));
-        // 数値キャッシュ済み (state==1) を最短経路に。
-        em.cmpImm(Reg::rdx, 1);
-        em.jcc(Cond::e, cacheHit);
+        // 0 は未計算、2 は NaN。その他は numCache を直接読む。
         em.testRR(Reg::rdx, Reg::rdx);
         em.jcc(Cond::e, nonStr);
         em.cmpImm(Reg::rdx, 2);
         em.jcc(Cond::e, zero);
-        em.bind(cacheHit);
         em.movsdLoad(Xmm::xmm0, Reg::rcx,
                      static_cast<int32_t>(offsetof(SStr, numCache)));
         em.jmp(done);
@@ -1658,11 +1793,14 @@ struct Lowerer {
             if (a->isInt()) return true;
             return false;
         }
+        if (n == "xyo.days2000.f64") return true;  // 有限な経過 days
         if (n == "xyo.to_num" || n == "xyo.to_num.d") {
             if (v.op->operands.empty() || !v.op->operands[0].valid())
                 return false;
             const mlir::Value& in = v.op->operands[0];
             if (in.op && in.op->name == "xyo.from_int") return true;
+            // daysSince2000 は常に有限（経過 ms を 86400000 で割った値）。
+            if (in.op && in.op->name == "xyo.days2000") return true;
             double d = 0.0;
             if (constNum(in, &d)) return std::isfinite(d);
             return false;
@@ -1742,6 +1880,7 @@ struct Lowerer {
         if (!v.op) return false;
         const std::string& n = v.op->name;
         if (n == "xyo.to_num" || n == "xyo.to_num.d" ||
+            n == "xyo.days2000" || n == "xyo.days2000.f64" ||
             n == "xyo.list.item.num" || n == "xyo.list.item.num.i")
             return true;
         if (n == "xyo.const.f64") {
@@ -1769,8 +1908,22 @@ struct Lowerer {
             if (v.op->operands.size() < 2) return false;
             // 有限×有限は overflow で ±Inf になり得るが NaN にはならない
             // （0×Inf の組み合わせが無い）。
-            return f64IsFinite(v.op->operands[0], depth + 1) &&
-                   f64IsFinite(v.op->operands[1], depth + 1);
+            if (f64IsFinite(v.op->operands[0], depth + 1) &&
+                f64IsFinite(v.op->operands[1], depth + 1))
+                return true;
+            // 片側が有限·非零の定数なら、もう片側が ±Inf でも NaN には
+            // ならない（NaN を生むのは 0×Inf だけ）。非 NaN の他方と
+            // 掛けても非 NaN。
+            double da = 0.0, db = 0.0;
+            if (constNum(v.op->operands[0], &da) &&
+                std::isfinite(da) && da != 0.0 &&
+                f64IsNonNan(v.op->operands[1], depth + 1))
+                return true;
+            if (constNum(v.op->operands[1], &db) &&
+                std::isfinite(db) && db != 0.0 &&
+                f64IsNonNan(v.op->operands[0], depth + 1))
+                return true;
+            return false;
         }
         if (n == "xyo.div.f") {
             if (v.op->operands.size() < 2) return false;
@@ -2059,12 +2212,12 @@ struct Lowerer {
             e().movRM(Reg::rbp, hs.itemsSlot, Reg::r11);
             e().testRR(Reg::r10, Reg::r10);
             e().jcc(Cond::z, skip);
-            e().movMR(Reg::r11, Reg::r10, kExtraOff);
+            nloadPtr(e(), Reg::r11, Reg::r10, kExtraOff);
             e().testRR(Reg::r11, Reg::r11);
             e().jcc(Cond::nz, skip);
             e().movMR32(Reg::r11, Reg::r10, kLenOff);
             e().movRM(Reg::rbp, hs.lenSlot, Reg::r11);
-            e().movMR(Reg::r11, Reg::r10, kItemsOff);
+            nloadPtr(e(), Reg::r11, Reg::r10, kItemsOff);
             e().movRM(Reg::rbp, hs.itemsSlot, Reg::r11);
             e().movImm(Reg::r11, 1);
             e().movRM(Reg::rbp, hs.okSlot, Reg::r11);
@@ -2100,14 +2253,35 @@ struct Lowerer {
     // デリファレンスする。r11 は純粋スクラッチ。
     void emitAotSlotValue(Reg dst, uint32_t slotSym) {
         emitAotPtr(Reg::r11, slotSym);   // r11 = &slotCell
-        e().movMR(dst, Reg::r11, 0);     // dst = *slotCell
+        nloadPtr(e(), dst, Reg::r11, 0); // dst = *slotCell (host pointer width)
     }
 
     // callAbs 相当: rax=解決後アドレス; call rax。callSym の AOT 版。
     void callAbsAot(uint32_t symIdx) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        // Load the target into x8 (mapped r11) so AAPCS64 argument
+        // registers x0..x7 populated by a call bridge are not clobbered.
+        e().movImm64(Reg::r11, 0);
+        aotReloc(symIdx, 0);
+        e().call(Reg::r11);
+#elif defined(__arm__) && !defined(__EMSCRIPTEN__)
         e().movImm64(Reg::rax, 0);
         aotReloc(symIdx, 0);
         e().call(Reg::rax);
+#else
+        if (kWin64) {
+            // Win64 の AOT でも shim 経由（shim はモジュール内なので
+            // callRel32 で参照でき、リロケーションは不要）。
+            e().movImm64(Reg::r11, 0);
+            aotReloc(symIdx, 0);
+            e().callRel32(sh->win64shim);
+            xaReloadAll();
+            return;
+        }
+        e().movImm64(Reg::rax, 0);
+        aotReloc(symIdx, 0);
+        e().call(Reg::rax);
+#endif
     }
 
     // helper アドレス → シンボル index（kRtSymbols + 補助表を逆引き）。
@@ -2188,16 +2362,51 @@ struct Lowerer {
         // する前にスロットへ書き戻して正しさを回復する（復元は後段の
         // xaReloadAll が行う）。常駐 phi が無ければ何も emit されない。
         xaSpillResident();
+#if defined(__aarch64__) || defined(_M_ARM64)
+        e().prepareHostCall(sym);
+#endif
         if (aotMode()) {
             const uint32_t si = aotSymForAddr(sym);
             if (si == UINT32_MAX) return;
             callAbsAot(si);
+        } else if (kWin64) {
+            // Win64: 引数は SysV 風（rdi..r9 / xmm0-）に並べたまま shim へ。
+            // shim が Win64 引数へ並べ替えて本体を呼ぶ。浮動小数点引数の
+            // 位置違い（xmm1 以降）だけは call site 側で調整する。
+            e().movImm64(Reg::r11, reinterpret_cast<int64_t>(sym));
+            e().callRel32(sh->win64shim);
+            xaReloadAll();
+            return;
         } else {
             e().callAbs(sym);
         }
         // SysV では xmm は全て caller-saved → 静的割付は call で失われる。
         // スロット（write-through で常に正）から復元する。割当が無ければ
         // 何も emit されないので hot パスに影響しない。
+        xaReloadAll();
+    }
+
+    // Win64 専用: shim を介さずホスト helper を直接呼ぶ。
+    // 呼出し側の責務: この時点で rsp は 16 アライン済みで、かつ shadow
+    // space を含む outgoing 領域（少なくとも 32 バイト。スタック引数が
+    // あるなら [rsp+32..] と合わせて必要量）を sub 済みであること。
+    // 引数は Win64 ABI（rcx/rdx/r8/r9 + [rsp+32..]）に並べ済み。
+    // この関数は call の emit と後始末（xaReloadAll）だけを行い、
+    // rsp は触らない（解放は呼出し側）。
+    void callHostWin64(const void* sym) {
+        if (!kWin64) {
+            callSym(sym);
+            return;
+        }
+        if (aotMode()) {
+            const uint32_t si = aotSymForAddr(sym);
+            if (si == UINT32_MAX) return;
+            e().movImm64(Reg::rax, 0);
+            aotReloc(si, 0);
+            e().call(Reg::rax);
+        } else {
+            e().callAbs(sym);
+        }
         xaReloadAll();
     }
 
@@ -2479,7 +2688,9 @@ struct Lowerer {
                 e().movRM(Reg::rbp, pd.dstOff, pd.reg);
         }
         for (const auto& ri : regItems) {
-            ldI(ri.first, Reg::rax);
+            // i32 をスロットへ写す際は正準化（符号拡張）してから書く。
+            // LSA の i32 レジスタは正準化を省略しているため。
+            loadIntNorm(ri.first, Reg::rax);
             e().movRM(Reg::rbp, ri.second, Reg::rax);
         }
         // pin 宛の復元。pin は dst スロットが確定してから読む。
@@ -2550,7 +2761,7 @@ struct Lowerer {
         }
         parallelCopySlots(items);
         for (const auto& ri : regItems) {
-            ldI(ri.first, Reg::rax);
+            loadIntNorm(ri.first, Reg::rax);
             e().movRM(Reg::rbp, ri.second, Reg::rax);
         }
     }
@@ -2810,9 +3021,10 @@ struct Lowerer {
             e().movMR(r, Reg::rbp, it->second);
             return;
         }
-        e().movMR(Reg::rax, Reg::rbx,
-                  static_cast<int32_t>(offsetof(JitCtx, varSlotData)));
-        e().movMR(r, Reg::rax, static_cast<int32_t>(idx) * 8);
+        nloadPtr(e(), Reg::rax, Reg::rbx,
+                 static_cast<int32_t>(offsetof(JitCtx, varSlotData)));
+        nloadPtr(e(), r, Reg::rax,
+                 static_cast<int32_t>(idx) * kNativePtrBytes);
     }
     // list op の ptr オペランドを読む。直結可能な xyo.list.ptr なら
     // Variable* を直接フレームスロットから読む（list.ptr の stI と
@@ -2847,14 +3059,14 @@ struct Lowerer {
                     return;
                 }
                 loadVarPtr(it->second, r);
-                e().movMR(r, r, static_cast<int32_t>(
-                                       offsetof(xyo::Variable, list)));
+                nloadPtr(e(), r, r,
+                         static_cast<int32_t>(offsetof(xyo::Variable, list)));
                 return;
             }
         }
         ldI(v, r);
-        e().movMR(r, r,
-                  static_cast<int32_t>(offsetof(xyo::Variable, list)));
+        nloadPtr(e(), r, r,
+                 static_cast<int32_t>(offsetof(xyo::Variable, list)));
     }
     // prologue で計算済みの op を本体でスキップするとき、regalloc が
     // その結果に割り当てたレジスタへスロット値を戻す。
@@ -2945,6 +3157,18 @@ struct Lowerer {
     /// otherwise jump slow. Used for comparison fast paths.
     void emitNumericComparablePair(const mlir::Value& a, const mlir::Value& b,
                                    Emitter::Label slow, Emitter::Label done);
+    /// letterof(idx, str) == <1 文字> の fused 比較（結果を result へ格納）。
+    void emitLetterEqCompare(const CmpLetterEqFuse& f, bool invCmp,
+                             const mlir::Value& result);
+    /// a == b の inline 文字列比較 fast path。非数値（numState==2）の
+    /// flat string 同士なら case-insensitive に比較し rax=0/1 で done へ、
+    /// 判定不能なら helper へ落とす（呼び出し側は helper で xyo_eq を呼ぶ）。
+    /// invCmp なら結果を反転する。
+    void emitStringEqFast(const mlir::Value& a, const mlir::Value& b,
+                          bool invCmp, Emitter::Label helper,
+                          Emitter::Label done);
+    /// 整数値 f64 添字式を i64 で評価して rax へ（±2^53 証明済み）。
+    void emitIntIndexTree(const IntIndexExprPlan& plan);
     void emitWhile(mlir::Op& op);
     void emitRepeat(mlir::Op& op);
     void emitChunkedRepeat(mlir::Op& op);
@@ -2984,6 +3208,10 @@ struct Lowerer {
 // IR のみの決定論的関数。
 int pinPriority(mlir::Type t);
 bool regionHasLoop(mlir::Block* blk, int depth);
+// ループ内で v を参照する operand 回数（0 なら死んだ phi）。pin の
+// 選別用ヒューリスティクス。
+int loopHotUseCount(mlir::Op& loopOp, const mlir::Value& v,
+                    const Shared* sh);
 bool xyoLoopHasHotCall(mlir::Op& loopOp, const Shared* sh = nullptr);
 void computeXmmAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
                      const std::vector<mlir::Value>& phis,
@@ -3022,6 +3250,43 @@ bool emitOneFunction(
     EmitFrameInfo* outFrame = nullptr);
 bool emitParForBody(Emitter& e, Shared& sh, mlir::Region* region,
                     std::string* error);
+
+// Win64: SysV 風に並んだ引数を Win64 ABI へ並べ替えて r11 のターゲットを
+// 呼ぶトランスレータ。契約（call site は生成コード内部の SysV 風 ABI）:
+//   rdi=a1 rsi=a2 rdx=a3 rcx=a4 r8=a5 r9=a6、
+//   SysV スタック引数は [rsp+8+8i]（i>=0）、rsp ≡ 8 (mod 16)、
+//   浮動小数点は xmm0-（call site 側で位置調整済みのものは除く）。
+// shim 内では caller-saved な rax/r10/r11 と rdi/rsi（生成コードでは
+// SysV 的に caller-saved 扱い）だけを触る。xmm は読み替えの必要がある
+// 場合だけ call site 側で調整するのでここでは素通し。
+// レイアウト: sub rsp,136（136 ≡ 8 mod 16 で 16 アライン化）し、
+//   [rsp+32]=a5 [rsp+40]=a6 [rsp+48+8i]=SysV スタック引数 i（8 個まで）
+//   rcx=a1 rdx=a2 r8=a3 r9=a4
+// として call r11。戻り値レジスタは素通し（rax/xmm0）。
+inline void emitWin64shim(Emitter& e) {
+    e.subImm(Reg::rsp, 136);
+    // 並べ替えは依存順に注意: 読みは書きより先に行う。
+    //   rax←r9(a6)  r10←r8(a5)  r8←rdx(a3)  r9←rcx(a4)
+    //   rdx←rsi(a2)  rcx←rdi(a1)
+    e.movRR(Reg::rax, Reg::r9);
+    e.movRR(Reg::r10, Reg::r8);
+    e.movRR(Reg::r8, Reg::rdx);
+    e.movRR(Reg::r9, Reg::rcx);
+    e.movRR(Reg::rdx, Reg::rsi);
+    e.movRR(Reg::rcx, Reg::rdi);
+    e.movRM(Reg::rsp, 32, Reg::r10);  // Win64 a5
+    e.movRM(Reg::rsp, 40, Reg::rax);  // Win64 a6
+    // SysV スタック引数: shim エントリ時点では [rsp+8+8i]、sub 136 後は
+    // [rsp+136+8+8i] = [rsp+144+8i]。Win64 では a7+i は [rsp+48+8i]。
+    // 8 スロット（xyo_proc_push_ex の最大）だけ転送する。
+    for (int i = 0; i < 8; ++i) {
+        e.movMR(Reg::rax, Reg::rsp, 144 + 8 * i);
+        e.movRM(Reg::rsp, 48 + 8 * i, Reg::rax);
+    }
+    e.call(Reg::r11);
+    e.addImm(Reg::rsp, 136);
+    e.ret();
+}
 
 // ---- op フック（実験的 fast path の差し替えポイント） ----
 // emitOp は組込みディスパッチの前に登録順でフックを試す。true を返したら

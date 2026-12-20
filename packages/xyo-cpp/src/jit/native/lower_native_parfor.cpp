@@ -65,6 +65,12 @@ void Lowerer::emitParForTry(mlir::Op& op) {
     for (size_t j = 1; j < k; ++j) allocSlot();
     const int32_t basesArrBase = allocSlot();
     for (size_t j = 1; j < k; ++j) allocSlot();
+    // Pass arrays in ascending address order. Raw pointer arrays use the
+    // host pointer width (4 bytes on ARMv7), while bases are int64_t.
+    const int32_t listsLow =
+        listsArrBase - static_cast<int32_t>(8 * (k - 1));
+    const int32_t basesLow =
+        basesArrBase - static_cast<int32_t>(8 * (k - 1));
 
     const bool pfDbg = std::getenv("XYO_NATIVE_PFDEBUG") != nullptr;
     Emitter::Label failBB = e().newLabel();
@@ -138,26 +144,23 @@ void Lowerer::emitParForTry(mlir::Op& op) {
     for (size_t i = 0; i < k; ++i) {
         const uint32_t idx = slotFor(lists[i].first, lists[i].second, true);
         loadVarPtr(idx, Reg::rax);         // rax = Variable*（rax 破壊）
-        e().movMR(Reg::rcx, Reg::rax,
-                  static_cast<int32_t>(offsetof(Variable, list)));
+        nloadPtr(e(), Reg::rcx, Reg::rax,
+                 static_cast<int32_t>(offsetof(Variable, list)));
         e().testRR(Reg::rcx, Reg::rcx);
         e().jcc(Cond::e, failNull);
-        e().movRM(Reg::rbp,
-                  static_cast<int32_t>(listsArrBase - int32_t(i) * 8),
-                  Reg::rcx);
+        nstorePtr(e(), Reg::rbp,
+                  listsLow + int32_t(i) * kNativePtrBytes, Reg::rcx);
     }
     e().jmp(prepBB);
 
     // ---- prep: bases[k] = list->len、initF = to_num(counter) ----
     e().bind(prepBB);
     for (size_t i = 0; i < k; ++i) {
-        e().movMR(Reg::rax, Reg::rbp,
-                  static_cast<int32_t>(listsArrBase - int32_t(i) * 8));
+        nloadPtr(e(), Reg::rax, Reg::rbp,
+                 listsLow + int32_t(i) * kNativePtrBytes);
         e().movMR32(Reg::rax, Reg::rax,
                     static_cast<int32_t>(offsetof(SList, len)));
-        e().movRM(Reg::rbp,
-                  static_cast<int32_t>(basesArrBase - int32_t(i) * 8),
-                  Reg::rax);
+        e().movRM(Reg::rbp, basesLow + int32_t(i) * 8, Reg::rax);
     }
     {
         const uint32_t cidx = slotFor(std::string(op.attrStr("counter")),
@@ -171,28 +174,54 @@ void Lowerer::emitParForTry(mlir::Op& op) {
     }
 
     // ---- xyo_par_for(ctx, trip, init, delta, listsArr, basesArr, k, body)
-    // SysV 引数: rdi rsi rdx rcx r8 r9 [stack]、double は xmm0/xmm1 ----
-    e().movRR(Reg::rdi, Reg::rbx);
-    e().movMR(Reg::rsi, Reg::rbp, tripSlot);
-    e().movsdLoad(Xmm::xmm0, Reg::rbp, initSlot);
-    {
-        int64_t db;
-        std::memcpy(&db, &delta, 8);
-        e().movImm64(Reg::rax, db);
-        e().movqToXmm(Xmm::xmm1, Reg::rax);
+    if (kWin64) {
+        // Win64 は位置ベース: rcx=ctx rdx=trip xmm2=init xmm3=delta、
+        // lists/bases/nl/body は [rsp+32]/[+40]/[+48]/[+56]。
+        // shadow(32)+4 引数(32)=64 を確保（64 は 16 の倍数でアライン維持）。
+        e().subImm(Reg::rsp, 64);
+        e().lea(Reg::rax, Reg::rbp, listsLow);
+        e().movRM(Reg::rsp, 32, Reg::rax);
+        e().lea(Reg::rax, Reg::rbp, basesLow);
+        e().movRM(Reg::rsp, 40, Reg::rax);
+        e().movImm64(Reg::rax, static_cast<int64_t>(k));
+        e().movRM(Reg::rsp, 48, Reg::rax);
+        e().leaLabel(Reg::rax, (*pfBodyLabels)[pfIdx]);
+        e().movRM(Reg::rsp, 56, Reg::rax);
+        e().movRR(Reg::rcx, Reg::rbx);
+        e().movMR(Reg::rdx, Reg::rbp, tripSlot);
+        e().movsdLoad(Xmm::xmm2, Reg::rbp, initSlot);
+        {
+            int64_t db;
+            std::memcpy(&db, &delta, 8);
+            e().movImm64(Reg::rax, db);
+            e().movqToXmm(Xmm::xmm3, Reg::rax);
+        }
+        callHostWin64((void*)&xyo_par_for);
+        e().addImm(Reg::rsp, 64);
+    } else {
+        // SysV 引数: rdi rsi rdx rcx r8 r9 [stack]、double は xmm0/xmm1 ----
+        e().movRR(Reg::rdi, Reg::rbx);
+        e().movMR(Reg::rsi, Reg::rbp, tripSlot);
+        e().movsdLoad(Xmm::xmm0, Reg::rbp, initSlot);
+        {
+            int64_t db;
+            std::memcpy(&db, &delta, 8);
+            e().movImm64(Reg::rax, db);
+            e().movqToXmm(Xmm::xmm1, Reg::rax);
+        }
+        e().lea(Reg::rdx, Reg::rbp, listsLow);
+        e().lea(Reg::rcx, Reg::rbp, basesLow);
+        e().movImm64(Reg::r8, static_cast<int64_t>(k));
+        e().leaLabel(Reg::r9, (*pfBodyLabels)[pfIdx]);
+        // 8 番目の引数 body はスタック。rsp は現在 16 アラインなので
+        // 8 バイトのパディングを入れてから push する（call 時点で
+        // rsp ≡ 0 mod 16 を維持するため）。
+        e().subImm(Reg::rsp, 8);
+        e().push(Reg::r9);
+        callSym((void*)&xyo_par_for);
+        e().addImm(Reg::rsp, 16);
     }
-    e().lea(Reg::rdx, Reg::rbp, listsArrBase);
-    e().lea(Reg::rcx, Reg::rbp, basesArrBase);
-    e().movImm64(Reg::r8, static_cast<int64_t>(k));
-    e().leaLabel(Reg::r9, (*pfBodyLabels)[pfIdx]);
-    // 8 番目の引数 body はスタック。rsp は現在 16 アラインなので
-    // 8 バイトのパディングを入れてから push する（call 時点で
-    // rsp ≡ 0 mod 16 を維持するため）。
-    e().subImm(Reg::rsp, 8);
-    e().push(Reg::r9);
-    callSym((void*)&xyo_par_for);
     if (!funcListHdr.empty()) reloadFuncListHdr();
-    e().addImm(Reg::rsp, 16);
     // ok != 0 ならカウンタ書き戻し、そうでなければ逐次へ。
     if (pfDbg) {
         Emitter::Label callOk = e().newLabel();
@@ -285,12 +314,13 @@ bool Lowerer::emitPfOps(mlir::Op& op) {
         }
         const int64_t slot = op.attrInt("slot");
         loadAsBits(op.operands[0]);        // rax = item bits
-        e().movMR(Reg::r10, Reg::r13, static_cast<int32_t>(slot * 8));
+        nloadPtr(e(), Reg::r10, Reg::r13,
+                 static_cast<int32_t>(slot) * kNativePtrBytes);
         e().movMR(Reg::r11, Reg::r14, static_cast<int32_t>(slot * 8));
         e().movRR(Reg::rcx, Reg::r12);     // iter
         e().addRR(Reg::rcx, Reg::r11);     // rcx = base + iter
-        e().movMR(Reg::rdx, Reg::r10,
-                  static_cast<int32_t>(offsetof(SList, items)));
+        nloadPtr(e(), Reg::rdx, Reg::r10,
+                 static_cast<int32_t>(offsetof(SList, items)));
         e().shlImm(Reg::rcx, 3);           // index * 8
         e().addRR(Reg::rdx, Reg::rcx);     // rdx = items + idx*8
         e().movRM(Reg::rdx, 0, Reg::rax);
@@ -348,13 +378,32 @@ bool emitParForBody(Emitter& e, Shared& sh, mlir::Region* region,
     e.push(Reg::r13);
     e.push(Reg::r14);
     e.push(Reg::r15);
+    if (kWin64) {
+        // この関数は C++（xyo_par_for のワーカー）から直接呼ばれるので
+        // Win64 では引数は rcx/rdx/xmm2/r9/[rsp+40]（5 番目は shadow を
+        // 飛ばした [rsp+40]=rbp+48）。rdi/rsi と xmm6-15 は callee-saved。
+        e.push(Reg::rdi);
+        e.push(Reg::rsi);
+        e.subImm(Reg::rsp, 160);
+        for (int i = 6; i <= 15; ++i)
+            e.movdquStore(Reg::rsp, (i - 6) * 16, static_cast<Xmm>(i));
+    }
     e.subImm(Reg::rsp, 1024);
     const size_t framePatchPos = e.offset() - 4;
-    e.movRR(Reg::rbx, Reg::rdi);   // rbx = ctx
-    e.movRR(Reg::r12, Reg::rsi);   // r12 = iter
-    e.movRR(Reg::r13, Reg::rdx);   // r13 = lists
-    e.movRR(Reg::r14, Reg::rcx);   // r14 = bases
-    e.movqFromXmm(Reg::r15, Xmm::xmm0);  // r15 = cv bits
+    if (kWin64) {
+        e.movRR(Reg::rbx, Reg::rcx);   // rbx = ctx
+        e.movRR(Reg::r12, Reg::rdx);   // r12 = iter
+        e.movqFromXmm(Reg::r15, Xmm::xmm2);  // r15 = cv bits
+        e.movRR(Reg::r13, Reg::r9);    // r13 = lists
+        // bases は 5 番目の位置引数: callee の [rsp+40]（= rbp+48）。
+        e.movMR(Reg::r14, Reg::rbp, 48);
+    } else {
+        e.movRR(Reg::rbx, Reg::rdi);   // rbx = ctx
+        e.movRR(Reg::r12, Reg::rsi);   // r12 = iter
+        e.movRR(Reg::r13, Reg::rdx);   // r13 = lists
+        e.movRR(Reg::r14, Reg::rcx);   // r14 = bases
+        e.movqFromXmm(Reg::r15, Xmm::xmm0);  // r15 = cv bits
+    }
 
     // ---- 本体。xyo.yield / xyo.condition 終端は譲らないので無視 ----
     for (auto& blk : region->blocks) {
@@ -374,7 +423,17 @@ bool emitParForBody(Emitter& e, Shared& sh, mlir::Region* region,
 
     // ---- epilogue ----
     e.bind(l.ret());
-    e.lea(Reg::rsp, Reg::rbp, -40);
+    if (kWin64) {
+        // push 数は SysV の 5+2=7。xmm 領域は rbp - 8*7 - 160。
+        for (int i = 6; i <= 15; ++i)
+            e.movdquLoad(static_cast<Xmm>(i), Reg::rbp,
+                         -8 * 7 - 160 + (i - 6) * 16);
+        e.lea(Reg::rsp, Reg::rbp, -8 * 7);
+        e.pop(Reg::rsi);
+        e.pop(Reg::rdi);
+    } else {
+        e.lea(Reg::rsp, Reg::rbp, -40);
+    }
     e.pop(Reg::r15);
     e.pop(Reg::r14);
     e.pop(Reg::r13);

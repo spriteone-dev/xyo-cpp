@@ -35,7 +35,7 @@ int cmd_program_prove(const std::vector<std::string>& args) {
     saikyo::flow::Limits lim;
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
-        if (!tok) usage_error("unexpected positional argument: " + args[i]);
+        if (!tok) unexpected_positional(args[i]);
         const std::string& name = tok->name;
         if (name == "--help") {
             print_command_help("program", "prove");
@@ -103,7 +103,7 @@ int cmd_program_classify(const std::vector<std::string>& args) {
     std::optional<saikyo::U> budget;
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
-        if (!tok) usage_error("unexpected positional argument: " + args[i]);
+        if (!tok) unexpected_positional(args[i]);
         const std::string& name = tok->name;
         if (name == "--help") {
             print_command_help("program", "classify");

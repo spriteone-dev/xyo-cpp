@@ -540,6 +540,7 @@ static void test_rt_list() {
     // 数値 1 は typeof string ではない → join(' ') に切り替わる
     list->push(n(1));
     CHECK_EQ(ts(rt::listContents(list)), "a b c 1");
+    CHECK_EQ(ts(rt::listContents(list, true)), "abc1");
     // 2 文字要素が混ざる → join(' ')
     list->push(s("xy"));
     CHECK_EQ(ts(rt::listContents(list)), "a b c 1 xy");
@@ -713,10 +714,13 @@ extern int test_layq_main();
 extern int test_sstr_cons_main();
 extern int test_gc_pool_main();
 extern int test_opt_flags_main();
+extern int test_int128_main();
 #ifndef XYO_JIT_BACKEND_NATIVE
 extern int test_mlir_main();
 #endif
+#if defined(XYO_SAIKYO) && XYO_SAIKYO
 extern int test_saikyo_main();
+#endif
 extern int test_saikyo_interp_main();
 extern int test_x86_emit_main();
 extern int test_lower_native_main();
@@ -837,23 +841,37 @@ int main() {
     int sstrConsFail = test_sstr_cons_main();
     int gcPoolFail = test_gc_pool_main();
     int optFlagsFail = test_opt_flags_main();
+    int int128Fail = test_int128_main();
 #ifdef XYO_JIT_BACKEND_NATIVE
     int mlirFail = 0;
 #else
     int mlirFail = test_mlir_main();
 #endif
+#if defined(XYO_SAIKYO) && XYO_SAIKYO
     int saikyoFail = test_saikyo_main();
+#else
+    int saikyoFail = 0;  // SAIKYO requires __int128 and is disabled here
+#endif
     int saikyoInterpFail = test_saikyo_interp_main();
+#if defined(__x86_64__) || defined(_M_X64)
     int x86EmitFail = test_x86_emit_main();
+#else
+    int x86EmitFail = 0;  // architecture-specific x86 encoder test
+#endif
+#if defined(XYO_JIT)
     int lowerNativeFail = test_lower_native_main();
     int gpuCpuSimdFail = test_gpu_cpu_simd_main();
+#else
+    int lowerNativeFail = 0;  // lowerNative is built only with the JIT
+    int gpuCpuSimdFail = 0;
+#endif
     return (g_fail + e2eFail + penFail + aotFail + wasmEmitFail +
             wasmCompileFail + minifyFail + depsFail + analysisFail + complexityFail + parforFail + penHoistFail + rewriteFail +
             parallelStringsFail + schedulerFail + matpowFail + dpFail +
             equalityLiteralFail + colorFastFail + motionNumericFail + slotHoistFail +
             listCodegenBoundsFail + nanCodegenFail + literalContextFail + numericPromotionFail + typeProfileFail + dangerFail + listStringInternFail +
             glChunkPlanFail + scratchCompatFail + listLimitFail + listReadMemoFail + sstrConsFail + gcPoolFail +
-            optFlagsFail + layqFail + mlirFail + saikyoFail + saikyoInterpFail + x86EmitFail + lowerNativeFail + optimizeFail + gpuCpuSimdFail)
+            optFlagsFail + int128Fail + layqFail + mlirFail + saikyoFail + saikyoInterpFail + x86EmitFail + lowerNativeFail + optimizeFail + gpuCpuSimdFail)
                ? 1
                : 0;
 }

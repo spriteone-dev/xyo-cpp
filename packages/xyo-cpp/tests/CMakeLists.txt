@@ -667,14 +667,41 @@ endif()
 # xyo-tests has one main() (unit/test_cast.cpp). Standalone smoke tests
 # also live in unit/ and supply their own main(), so do not glob them.
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS unit/test_*.cpp)
-if(XYO_JIT AND NOT XYO_JIT_BACKEND STREQUAL "llvm")
+if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  # test_x86_emit verifies the x86-64 byte encoder directly and is compiled
+  # only on x86-64; AArch64/ARMv7 have separate encoder implementations.
+  list(REMOVE_ITEM TEST_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_x86_emit.cpp")
+endif()
+if(NOT XYO_JIT OR NOT XYO_JIT_BACKEND STREQUAL "llvm")
   # LLVM 型・LLVM IR ビルダへ直接依存するユニットテストは LLVM
-  # バックエンド構成でのみビルドする（native では libLLVM をリンクしない）。
+  # バックエンド構成でのみビルドする（native / interpreter-only では
+  # libLLVM や lower_native をリンクしない）。
   list(REMOVE_ITEM TEST_SOURCES
        "${CMAKE_CURRENT_SOURCE_DIR}/unit/jit_guard_fallback_instrument_test.cpp"
        "${CMAKE_CURRENT_SOURCE_DIR}/unit/jit_guard_fallback_native_test.cpp"
        "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_mlir.cpp"
        "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_scheduler.cpp")
+endif()
+if(NOT XYO_JIT)
+  # lowerNative and the native/LLVM JIT helpers are part of JIT builds only.
+  list(REMOVE_ITEM TEST_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_lower_native.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_e2e.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_aot.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_parfor.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_matpow.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_pen_hoist.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_slot_hoist.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_list_codegen_bounds.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_nan_codegen.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_literal_context.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_numeric_promotion.cpp"
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_danger.cpp")
+endif()
+if(NOT XYO_SAIKYO_ENABLED)
+  list(REMOVE_ITEM TEST_SOURCES
+       "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_saikyo.cpp")
 endif()
 # MockRenderer subclasses the runtime's no-RTTI RendererAPI.
 set_source_files_properties(unit/test_scheduler.cpp unit/test_motion_numeric.cpp PROPERTIES
@@ -682,6 +709,11 @@ set_source_files_properties(unit/test_scheduler.cpp unit/test_motion_numeric.cpp
 if(TEST_SOURCES)
   add_executable(xyo-tests ${TEST_SOURCES})
   target_link_libraries(xyo-tests PRIVATE xyo)
+  if(NOT XYO_JIT)
+    # The test runner skips LLVM/native-JIT-only suites in interpreter-only
+    # builds (aarch64/armv7 with XYO_JIT=OFF).
+    target_compile_definitions(xyo-tests PRIVATE XYO_JIT_BACKEND_NATIVE=1)
+  endif()
   if(XYO_STRING_CONS_POOL)
     target_compile_definitions(xyo-tests PRIVATE XYO_STRING_CONS_POOL=1)
   endif()

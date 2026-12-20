@@ -99,6 +99,7 @@ public:
     void mulReg(Reg r);                     // unsigned mul rdx:rax = rax * r
     void cvtsi2sd32(Xmm dst, Reg src);      // i32 (low bits of src) -> f64
     void cvttsd2si32(Reg dst, Xmm src);     // f64 -> i32 (truncated)
+    void rdtsc();                           // edx:eax = TSC (zero-extended)
 
     // ---- SSE2 scalar double ----
     void movsdRR(Xmm dst, Xmm src);
@@ -119,6 +120,8 @@ public:
     void movqToXmm(Xmm dst, Reg src);   // movq xmm, r64
     void sqrtsd(Xmm dst, Xmm src);
     void roundsd(Xmm dst, Xmm src, uint8_t mode); // SSE4.1
+    void movdquLoad(Xmm dst, Reg base, int32_t disp);   // unaligned 16B load
+    void movdquStore(Reg base, int32_t disp, Xmm src);  // unaligned 16B store
 
     // ---- misc ----
     void ud2();

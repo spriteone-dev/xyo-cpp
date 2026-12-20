@@ -1,0 +1,95 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro'
+import { ClientRouter } from 'astro:transitions'
+---
+
+<Default><slot /></Default>
+<ClientRouter />
+
+<style is:global>
+  #xyo-nav-progress {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 2px;
+    background: #ad99ff;
+    box-shadow: 0 0 8px rgba(173, 153, 255, 0.65);
+    transform: scaleX(0);
+    transform-origin: left center;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 9999;
+    view-transition-name: xyo-nav-progress;
+    will-change: transform, opacity;
+  }
+  ::view-transition-group(xyo-nav-progress),
+  ::view-transition-old(xyo-nav-progress),
+  ::view-transition-new(xyo-nav-progress) {
+    animation: none;
+  }
+  :root[data-theme='light'] #xyo-nav-progress {
+    background: #6d4aff;
+    box-shadow: 0 0 6px rgba(109, 74, 255, 0.45);
+  }
+</style>
+
+<script is:inline>
+  if (!window.__xyoNavProgressInit) {
+    window.__xyoNavProgressInit = true
+    let hideTimer = 0
+    let active = false
+
+    const getBar = () => {
+      let el = document.getElementById('xyo-nav-progress')
+      if (!el) {
+        el = document.createElement('div')
+        el.id = 'xyo-nav-progress'
+        document.documentElement.appendChild(el)
+      }
+      return el
+    }
+
+    const start = () => {
+      clearTimeout(hideTimer)
+      active = true
+      const el = getBar()
+      el.style.transition = 'none'
+      el.style.opacity = '1'
+      el.style.transform = 'scaleX(0)'
+      requestAnimationFrame(() => {
+        if (!active) return
+        el.style.transition = 'transform 1.8s cubic-bezier(0.22, 1, 0.36, 1)'
+        el.style.transform = 'scaleX(0.85)'
+      })
+    }
+
+    const done = () => {
+      if (!active) return
+      active = false
+      const el = getBar()
+      el.style.transition = 'transform 0.18s ease-out, opacity 0.2s ease 0.12s'
+      el.style.transform = 'scaleX(1)'
+      el.style.opacity = '0'
+      hideTimer = setTimeout(() => {
+        el.style.transition = 'none'
+        el.style.transform = 'scaleX(0)'
+      }, 340)
+    }
+
+    const cleanupHomeCss = () => {
+      if (location.pathname !== '/') {
+        document
+          .querySelectorAll('style[data-vite-dev-id*="global.css"]')
+          .forEach((el) => el.remove())
+      }
+    }
+
+    document.addEventListener('astro:before-preparation', start)
+    document.addEventListener('astro:after-swap', cleanupHomeCss)
+    document.addEventListener('astro:page-load', () => {
+      cleanupHomeCss()
+      done()
+    })
+  }
+</script>

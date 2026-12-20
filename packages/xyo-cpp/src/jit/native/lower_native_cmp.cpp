@@ -87,14 +87,249 @@ void Lowerer::emitNumericComparablePair(const mlir::Value& a,
     emitSide(b, Xmm::xmm1, done);
 }
 
+// letterof(idx, str) == <1 文字定数> の fused 比較。lower_llvm.cpp の
+// emitLetterEqFast と同じ判定（flat 文字列の char16 直接比較、端ケースは
+// xyo_letter_eq(_i) helper）を native へ移植。
+void Lowerer::emitLetterEqCompare(const CmpLetterEqFuse& f, bool invCmp,
+                                  const mlir::Value& result) {
+    Emitter::Label slow = e().newLabel();
+    Emitter::Label done = e().newLabel();
+    const int32_t ch = f.ch & 0xFFFF;
+    if (f.idxI32) {
+        // i32 添字: sext(idx) - 1（LLVM と同じ i64 減算）
+        loadIntNorm(f.idx, Reg::r8);
+        e().subImm(Reg::r8, 1);
+    } else {
+        // boxed 添字: toNumber → 0-based。NaN は helper へ（結果は
+        // 範囲外と同じ 0 になるが意味論を helper に任せる）。
+        ldI(f.idx, Reg::rax);
+        e().movqToXmm(Xmm::xmm0, Reg::rax);
+        e().ucomisd(Xmm::xmm0, Xmm::xmm0);
+        e().jcc(Cond::p, slow);
+        e().cvttsd2si(Reg::r8, Xmm::xmm0);
+        e().subImm(Reg::r8, 1);
+    }
+    ldI(f.str, Reg::r9);
+    // isStr: (bits >> 48) == 0x7FF9（kEmptyStr は 0x7FF8 系で除外）
+    e().movRR(Reg::r10, Reg::r9);
+    e().shrImm(Reg::r10, 48);
+    e().cmpImm(Reg::r10, static_cast<int32_t>(val::kTagStr >> 48));
+    e().jcc(Cond::ne, slow);
+    // sp = bits & kPtrMask（null は helper へ）
+    e().movImm64(Reg::r11, static_cast<int64_t>(val::kPtrMask));
+    e().andRR(Reg::r9, Reg::r11);
+    e().testRR(Reg::r9, Reg::r9);
+    e().jcc(Cond::e, slow);
+    // composite（cons/append/latin1）は inline body を持たない
+    e().movMR32(Reg::r10, Reg::r9,
+                static_cast<int32_t>(offsetof(SStr, flags)));
+    e().andImm(Reg::r10, SStr::kConsFlag | SStr::kAppendFlag |
+                               SStr::kLatin1Flag);
+    e().jcc(Cond::ne, slow);
+    // (uint)i0 < len
+    e().movMR32(Reg::r10, Reg::r9,
+                static_cast<int32_t>(offsetof(SStr, len)));
+    e().cmpRR(Reg::r8, Reg::r10);
+    e().jcc(Cond::ae, slow);
+    // char16 at sp + sizeof(SStr) + i0*2
+    e().lea(Reg::r10, Reg::r9, static_cast<int32_t>(sizeof(SStr)));
+    e().movRR(Reg::rcx, Reg::r8);
+    e().shlImm(Reg::rcx, 1);
+    e().addRR(Reg::r10, Reg::rcx);
+    e().movZX16MR(Reg::rcx, Reg::r10, 0);
+    e().cmpImm(Reg::rcx, ch);
+    e().setcc(Cond::e, Reg::rax);
+    e().movzx8to64(Reg::rax, Reg::rax);
+    e().jmp(done);
+    e().bind(slow);
+    if (f.idxI32)
+        loadIntNorm(f.idx, Reg::rdi);
+    else
+        ldI(f.idx, Reg::rdi);
+    ldI(f.str, Reg::rsi);
+    e().movImm32signext(Reg::rdx, ch);
+    callSym(f.idxI32 ? (void*)&xyo_letter_eq_i
+                     : (void*)&xyo_letter_eq);
+    e().movsxd(Reg::rax, Reg::rax);
+    e().testRR(Reg::rax, Reg::rax);
+    e().setcc(Cond::ne, Reg::rax);
+    e().movzx8to64(Reg::rax, Reg::rax);
+    e().bind(done);
+    if (invCmp) e().xorImm(Reg::rax, 1);
+    storeResult(result);
+}
+
+// a == b の inline 文字列比較 fast path（xyo_eq の slow 経路から呼ぶ）。
+// 数値比較の fast path に乗らなかった値だけがここへ来る。xyo_eq helper の
+// 非数値文字列ブランチ（numState==2 同士の case-insensitive 比較）と
+// 空文字列比較だけを inline 化し、それ以外は helper へ戻す。
+void Lowerer::emitStringEqFast(const mlir::Value& a, const mlir::Value& b,
+                               bool invCmp, Emitter::Label helper,
+                               Emitter::Label done) {
+    constexpr uint32_t kCompMask =
+        SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
+    Emitter::Label notEmptyA = e().newLabel();
+    Emitter::Label bothTagged = e().newLabel();
+    Emitter::Label emptyCheck = e().newLabel();
+    Emitter::Label loop = e().newLabel();
+    Emitter::Label keepA = e().newLabel();
+    Emitter::Label keepB = e().newLabel();
+    Emitter::Label equalRes = e().newLabel();
+    Emitter::Label mismatch = e().newLabel();
+    Emitter::Label stateCheck = e().newLabel();
+    Emitter::Label fin = e().newLabel();
+    // rdi/rsi は helper 呼出し用に保持し、作業は r8/r9 で行う。
+    ldI(a, Reg::rdi);
+    ldI(b, Reg::rsi);
+    e().movRR(Reg::r8, Reg::rdi);
+    e().movRR(Reg::r9, Reg::rsi);
+    e().cmpRR(Reg::r8, Reg::r9);
+    e().jcc(Cond::e, equalRes);
+    // 空文字列（kEmptyStr）: 相手がタグ付き文字列なら len==0 かで決まる。
+    e().movImm64(Reg::r10, static_cast<int64_t>(val::kEmptyStr));
+    e().cmpRR(Reg::r8, Reg::r10);
+    e().jcc(Cond::ne, notEmptyA);
+    e().movRR(Reg::r8, Reg::r9); // emptyCheck は「相手」を r8 で見る
+    e().jmp(emptyCheck);
+    e().bind(notEmptyA);
+    e().cmpRR(Reg::r9, Reg::r10);
+    e().jcc(Cond::ne, bothTagged);
+    // r8 が相手（a != empty）
+    e().bind(emptyCheck);
+    e().movRR(Reg::rcx, Reg::r8);
+    e().shrImm(Reg::rcx, 48);
+    e().cmpImm(Reg::rcx, static_cast<int32_t>(val::kTagStr >> 48));
+    e().jcc(Cond::ne, helper);
+    e().movImm64(Reg::r10, static_cast<int64_t>(val::kPtrMask));
+    e().andRR(Reg::r8, Reg::r10);
+    e().testRR(Reg::r8, Reg::r8);
+    e().jcc(Cond::e, helper);
+    e().movMR32(Reg::rcx, Reg::r8,
+                static_cast<int32_t>(offsetof(SStr, len)));
+    e().testRR(Reg::rcx, Reg::rcx);
+    e().setcc(Cond::e, Reg::rax);
+    e().movzx8to64(Reg::rax, Reg::rax);
+    e().jmp(fin);
+
+    e().bind(bothTagged);
+    // 両方タグ付き文字列か
+    e().movRR(Reg::r10, Reg::r8);
+    e().shrImm(Reg::r10, 48);
+    e().cmpImm(Reg::r10, static_cast<int32_t>(val::kTagStr >> 48));
+    e().jcc(Cond::ne, helper);
+    e().movRR(Reg::r10, Reg::r9);
+    e().shrImm(Reg::r10, 48);
+    e().cmpImm(Reg::r10, static_cast<int32_t>(val::kTagStr >> 48));
+    e().jcc(Cond::ne, helper);
+    e().movImm64(Reg::r10, static_cast<int64_t>(val::kPtrMask));
+    e().andRR(Reg::r8, Reg::r10);
+    e().andRR(Reg::r9, Reg::r10);
+    e().testRR(Reg::r8, Reg::r8);
+    e().jcc(Cond::e, helper);
+    e().testRR(Reg::r9, Reg::r9);
+    e().jcc(Cond::e, helper);
+    // xyo_eq の numState ショートカット: 両方既知（非0）で異なり、
+    // どちらも Infinity リテラル（state 4）でないなら内容は必ず異なる。
+    e().movMR32(Reg::r10, Reg::r8,
+                static_cast<int32_t>(offsetof(SStr, numState)));
+    e().movMR32(Reg::r11, Reg::r9,
+                static_cast<int32_t>(offsetof(SStr, numState)));
+    e().testRR(Reg::r10, Reg::r10);
+    e().jcc(Cond::e, stateCheck);
+    e().testRR(Reg::r11, Reg::r11);
+    e().jcc(Cond::e, stateCheck);
+    e().cmpRR(Reg::r10, Reg::r11);
+    e().jcc(Cond::e, stateCheck);
+    e().cmpImm(Reg::r10, 4);
+    e().jcc(Cond::e, stateCheck);
+    e().cmpImm(Reg::r11, 4);
+    e().jcc(Cond::e, stateCheck);
+    e().jmp(mismatch);
+    e().bind(stateCheck);
+    // numState == 2（非数値）同士のみ（xyo_eq の directNonnumericEq と同条件）
+    e().cmpImm(Reg::r10, 2);
+    e().jcc(Cond::ne, helper);
+    e().cmpImm(Reg::r11, 2);
+    e().jcc(Cond::ne, helper);
+    // flat のみ（composite/latin1 は helper）
+    e().movMR32(Reg::r10, Reg::r8,
+                static_cast<int32_t>(offsetof(SStr, flags)));
+    e().andImm(Reg::r10, static_cast<int32_t>(kCompMask));
+    e().jcc(Cond::ne, helper);
+    e().movMR32(Reg::r10, Reg::r9,
+                static_cast<int32_t>(offsetof(SStr, flags)));
+    e().andImm(Reg::r10, static_cast<int32_t>(kCompMask));
+    e().jcc(Cond::ne, helper);
+    // 長さが同じときだけ（Unicode folding で長さが変わり得るため、
+    // 長さ違いは helper に任せる）
+    e().movMR32(Reg::r10, Reg::r8,
+                static_cast<int32_t>(offsetof(SStr, len)));
+    e().movMR32(Reg::r11, Reg::r9,
+                static_cast<int32_t>(offsetof(SStr, len)));
+    e().cmpRR(Reg::r10, Reg::r11);
+    e().jcc(Cond::ne, helper);
+    // 文字単位で ASCII case-fold 比較（非 ASCII は helper へ）
+    e().xorRR(Reg::r11, Reg::r11);
+    e().bind(loop);
+    e().cmpRR(Reg::r11, Reg::r10);
+    e().jcc(Cond::ae, equalRes);
+    // A: rax = fold(u16 at r8 + sizeof(SStr) + i*2)
+    e().movRR(Reg::rax, Reg::r11);
+    e().shlImm(Reg::rax, 1);
+    e().lea(Reg::rcx, Reg::r8, static_cast<int32_t>(sizeof(SStr)));
+    e().addRR(Reg::rcx, Reg::rax);
+    e().movZX16MR(Reg::rcx, Reg::rcx, 0);
+    e().cmpImm(Reg::rcx, 0x80);
+    e().jcc(Cond::ae, helper);
+    e().movRR(Reg::rax, Reg::rcx);
+    e().subImm(Reg::rcx, static_cast<int32_t>('A'));
+    e().cmpImm(Reg::rcx, 25);
+    e().jcc(Cond::a, keepA);
+    e().addImm(Reg::rax, 32);
+    e().bind(keepA);
+    e().movRR(Reg::rdx, Reg::rax);
+    // B
+    e().movRR(Reg::rax, Reg::r11);
+    e().shlImm(Reg::rax, 1);
+    e().lea(Reg::rcx, Reg::r9, static_cast<int32_t>(sizeof(SStr)));
+    e().addRR(Reg::rcx, Reg::rax);
+    e().movZX16MR(Reg::rcx, Reg::rcx, 0);
+    e().cmpImm(Reg::rcx, 0x80);
+    e().jcc(Cond::ae, helper);
+    e().movRR(Reg::rax, Reg::rcx);
+    e().subImm(Reg::rcx, static_cast<int32_t>('A'));
+    e().cmpImm(Reg::rcx, 25);
+    e().jcc(Cond::a, keepB);
+    e().addImm(Reg::rax, 32);
+    e().bind(keepB);
+    e().cmpRR(Reg::rax, Reg::rdx);
+    e().jcc(Cond::ne, mismatch);
+    e().addImm(Reg::r11, 1);
+    e().jmp(loop);
+    e().bind(equalRes);
+    e().movImm32signext(Reg::rax, 1);
+    e().jmp(fin);
+    e().bind(mismatch);
+    e().xorRR(Reg::rax, Reg::rax);
+    e().bind(fin);
+    if (invCmp) e().xorImm(Reg::rax, 1);
+    e().jmp(done);
+}
+
 bool Lowerer::emitCmpOp(mlir::Op& op) {
     const std::string& n = op.name;
     if (n == "xyo.lt" || n == "xyo.gt" || n == "xyo.eq") {
+        auto lfit = cmpLetterEqFuse.find(&op);
+        if (lfit != cmpLetterEqFuse.end()) {
+            emitLetterEqCompare(lfit->second, false, op.result(0));
+            return true;
+        }
         void* sym = n == "xyo.lt" ? (void*)&xyo_lt
                   : n == "xyo.gt" ? (void*)&xyo_gt
                                   : (void*)&xyo_eq;
         Emitter::Label slow = e().newLabel();
         Emitter::Label done = e().newLabel();
+        Emitter::Label helper = e().newLabel();
         Emitter::Label checkNum = e().newLabel();
         Emitter::Label numericDone = e().newLabel();
         ldBitsConstNumeric(op.operands[0], Reg::r8);
@@ -119,6 +354,10 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
         emitNumericComparablePair(op.operands[0], op.operands[1], slow,
                                   numericDone);
         e().bind(slow);
+        if (n == "xyo.eq")
+            emitStringEqFast(op.operands[0], op.operands[1], false,
+                             helper, done);
+        e().bind(helper);
         ldI(op.operands[0], Reg::rdi);
         ldI(op.operands[1], Reg::rsi);
         callSym(sym);
@@ -183,6 +422,11 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
         // 検査は ucomisd の unordered 伝播が担保する（heal 済みの
         // ループ運搬影は常に非 NaN、ガードが責任を持つ範囲は LLVM と
         // 同じ bits 側の検査）。
+        auto lfit = cmpLetterEqFuse.find(&op);
+        if (lfit != cmpLetterEqFuse.end()) {
+            emitLetterEqCompare(lfit->second, invCmp, op.result(0));
+            return true;
+        }
         auto ilit = cmpIntLenFuse.find(&op);
         if (ilit != cmpIntLenFuse.end()) {
             // from_int(i32) と list.length(u32) の比較は両方とも正確な
@@ -378,6 +622,11 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
             failOp(op, "cmp.guarded: unsupported predicate");
             return true;
         } else {
+            Emitter::Label helper = e().newLabel();
+            if (pred == 4)
+                emitStringEqFast(op.operands[0], op.operands[1], invCmp,
+                                 helper, done);
+            e().bind(helper);
             ldI(op.operands[0], Reg::rdi);
             ldI(op.operands[1], Reg::rsi);
             callSym(sym);

@@ -10,6 +10,7 @@ Upstream Scratch / TurboWarp comparison benchmarks for `xyo`.
   - `stats.mjs` — Summary statistics and Markdown formatting helpers.
 - `blocks/` — Scratch blocks parsing & SVG rendering benchmark comparing `xyo-blocks` (`packages/render`, C++20 / WASM) against upstream [`scratchblocks`](https://github.com/scratchblocks/scratchblocks) in Chrome and Node.js.
 - `clean-up/` — "Clean up Blocks" (きれいにする) benchmark comparing `xyo-fmt` (`packages/formatter`) against TurboWarp (`editor-devtools` Clean up Blocks+) and official Scratch (`cleanUp`).
+- `lint/` — Static analysis & metrics benchmark comparing `xyo-lint` (`packages/linter`, C++20) against upstream [`se2p/LitterBox`](https://github.com/se2p/LitterBox) (Java) across synthetic (50 / 500 / 5000 blocks) and real LitterBox fixtures.
 - `scratchbench/` — Snapshot fetcher (`fetch.mjs`) for runtime scores from [ScratchBench](https://scratchbench.mistium.com/), written to `benchmarks/scratchbench/results.json` and `results.md`.
 
 ## Running Locally
@@ -50,6 +51,23 @@ node benchmarks/blocks/run.mjs --style scratch2
 ```
 
 Outputs are written to `benchmarks/blocks/results.json` and `benchmarks/blocks/results.md`.
+
+### `lint` (`xyo-lint` vs LitterBox)
+
+```bash
+# 1. Build xyo-lint
+cmake -S packages/linter -B packages/linter/build -DCMAKE_BUILD_TYPE=Release
+cmake --build packages/linter/build -j
+
+# 2. Run lint benchmark
+node benchmarks/lint/run.mjs
+
+# Options:
+node benchmarks/lint/run.mjs --runs 10
+node benchmarks/lint/run.mjs --litterbox-jar /path/to/LitterBox-full.jar
+```
+
+Outputs are written to `benchmarks/lint/results.json` and `benchmarks/lint/results.md`.
 
 ## GitHub Actions
 

@@ -6,6 +6,19 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   site: 'https://xyo.j9.si',
   base: '/',
+  prefetch: {
+    prefetchAll: true,
+    defaultStrategy: 'viewport',
+  },
+  redirects: {
+    '/blocks': '/blocks/getting-started/',
+    '/editor': '/editor/getting-started/',
+    '/fmt': '/fmt/getting-started/',
+    '/lint': '/lint/getting-started/',
+    '/mir': '/mir/getting-started/',
+    '/optimizer': '/optimizer/getting-started/',
+    '/plus': '/plus/getting-started/',
+  },
   vite: {
     plugins: [tailwindcss()],
   },
@@ -14,7 +27,10 @@ export default defineConfig({
       title: 'xyo',
       description: 'Scratch 3 ランタイム（C++20 / LLVM JIT）',
       customCss: ['./src/styles/geometric.css', './src/styles/motion.css'],
-      components: { Header: './src/components/DocHeader.astro' },
+      components: {
+        Header: './src/components/DocHeader.astro',
+        Head: './src/components/Head.astro',
+      },
       routeMiddleware: './src/routeData.ts',
       head: [
         { tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' } },
@@ -36,21 +52,15 @@ export default defineConfig({
       sidebar: [
         {
           label: 'xyo-editor',
-          items: [
-            { slug: 'editor', label: 'Overview' },
-            'editor/getting-started',
-            'editor/architecture',
-            'editor/api',
-          ],
+          items: ['editor/getting-started', 'editor/architecture', 'editor/api'],
         },
         {
           label: 'xyo-fmt',
-          items: [{ slug: 'fmt', label: 'Overview' }, 'fmt/getting-started'],
+          items: ['fmt/getting-started'],
         },
         {
           label: 'xyo-optimizer',
           items: [
-            { slug: 'optimizer', label: 'Overview' },
             'optimizer/getting-started',
             'optimizer/passes',
             'optimizer/api',
@@ -58,17 +68,41 @@ export default defineConfig({
           ],
         },
         {
+          label: 'xyo-lint',
+          items: [
+            'lint/getting-started',
+            'lint/cli',
+            'lint/rules',
+            'lint/metrics',
+            'lint/api',
+          ],
+        },
+        {
           label: 'xyo+',
-          items: [{ slug: 'plus', label: 'Overview' }, 'plus/getting-started', 'plus/cli', 'plus/launcher'],
+          items: [
+            'plus/getting-started',
+            {
+              label: 'Commands',
+              items: [
+                'plus/xyo-run',
+                'plus/xyo-test',
+                'plus/xyo-aot',
+                'plus/xyo-wasm',
+                'plus/xyo-analyze',
+                'plus/xyo-lint',
+                'plus/xyo-dump',
+                'plus/xyo-optimize',
+                'plus/xyo-rewrite',
+                'plus/xyo-minify',
+                'plus/xyo-gui',
+              ],
+            },
+            'plus/runtime-flags',
+          ],
         },
         {
           label: 'xyo-mir',
-          items: [
-            { slug: 'mir', label: 'Overview' },
-            'mir/getting-started',
-            'mir/architecture',
-            'mir/api',
-          ],
+          items: ['mir/getting-started', 'mir/architecture', 'mir/api'],
         },
         { label: 'はじめに', items: ['vm/getting-started', 'vm/installation', 'vm/benchmarks'] },
         { label: 'Playground', link: '/vm/playground/' },

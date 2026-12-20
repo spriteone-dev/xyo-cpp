@@ -1282,7 +1282,8 @@ Value dtListContents(const ArgValues& a, BlockUtility& u) {
     if (!var) return Value::emptyStr();
     // JS は monitor 実行時に「変更なしなら同一配列」を返して更新を抑制するが、
     // ネイティブでは報告値の等価比較で抑制するため常に contents を計算する。
-    return rt::listContents(listOf(var));
+    return rt::listContents(
+        listOf(var), u.runtime() && u.runtime()->turboWarpListContents);
 }
 Value dtAddToList(const ArgValues& a, BlockUtility& u) {
     Variable* var = lookupVar(a, u, "LIST", true);
@@ -1496,7 +1497,8 @@ Value looksCostumeNumberName(const ArgValues& a, BlockUtility& u) {
     if (str(a, "NUMBER_NAME") == u"number")
         return V(t->currentCostume + 1.0);
     const Costume* c = t->getCurrentCostume();
-    return c ? VS(c->name) : Value::emptyStr();
+    return c ? (c->nameBits ? Value{c->nameBits} : VS(c->name))
+             : Value::emptyStr();
 }
 Value looksBackdropNumberName(const ArgValues& a, BlockUtility& u) {
     Target* stage = u.runtime()->getTargetForStage();
@@ -1504,7 +1506,8 @@ Value looksBackdropNumberName(const ArgValues& a, BlockUtility& u) {
     if (str(a, "NUMBER_NAME") == u"number")
         return V(stage->currentCostume + 1.0);
     const Costume* c = stage->getCurrentCostume();
-    return c ? VS(c->name) : Value::emptyStr();
+    return c ? (c->nameBits ? Value{c->nameBits} : VS(c->name))
+             : Value::emptyStr();
 }
 
 // =============================================================== motion ====

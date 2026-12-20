@@ -28,7 +28,7 @@ python3 tests/differential/run_repros.py
 | 10  | Low          | `asin/acos/atan`/`e ^` の最終ビット                       | V8 14.6 の fdlibm 実装を `src/core/v8math.cpp` へ移植                              |
 | 11  | Medium       | 語末の Greek sigma（`"ΟΣ" = "οσ"`）                       | `u16ToLower` に Unicode Final_Sigma 判定を追加                                     |
 | 12  | Low          | Unicode 17 の新規小文字（U+A7CE 等）                      | 生成テーブルへ 28 コードポイント追加                                               |
-| 13  | Medium       | 1 桁数値リストの `list contents`（`[1,2,3]`）             | `rt::listContents` を scratch-vm の `typeof string` 判定に変更                     |
+| 13  | Medium       | 1 桁数値リストの `list contents`（`[1,2,3]`）             | `rt::listContents` を scratch-vm の `typeof string` 判定に変更（TurboWarp 作プロジェクトのみコンパイラ判定） |
 | 14  | Low          | `point towards` の向き（`atan2` の最終ビット）            | V8 fdlibm の `atan2` を `v8math` へ移植                                            |
 | 15  | Medium       | `move () steps` の x/y（`sin`/`cos` の最終ビット）        | V8 fdlibm の `sin`/`cos`（`rem_pio2` 込み）を `v8math` へ移植                      |
 | 16  | Low          | `sensing_timer` のミリ秒量子化                            | `currentMSecs` を整数 ms にし、ヘッドレスでも毎フレーム最低 1ms 進める             |
@@ -335,29 +335,30 @@ Node 26 は Unicode 17 で、U+A7CE/A7D2/A7D4 と U+16EA0..16EB8 の
 
 **再現**: `list_contents.sb3`
 
-| リスト       | 公式 Scratch (scratch-vm) | TurboWarp コンパイラ | 修正前 xyo |
-| ------------ | ------------------------- | -------------------- | ---------- |
-| `[1,2,3]`    | `1 2 3`                   | `123`                | `123`      |
-| `["a",1]`    | `a 1`                     | `a1`                 | `a1`       |
-| `["a","b"]`  | `ab`                      | `ab`                 | `ab`       |
-| `["a","bc"]` | `a bc`                    | `a bc`               | `a bc`     |
+| リスト       | 公式 Scratch (scratch-vm) | TurboWarp コンパイラ |
+| ------------ | ------------------------- | -------------------- |
+| `[1,2,3]`    | `1 2 3`                   | `123`                |
+| `["a",1]`    | `a 1`                     | `a1`                 |
+| `["a","b"]`  | `ab`                      | `ab`                 |
+| `["a","bc"]` | `a bc`                    | `a bc`               |
 
 `data_listcontents` は「全要素が**文字列**で長さ 1」のときだけ区切りなしで
 連結する。数値の `1` は `typeof === 'number'` なので区切りが入る。
-TurboWarp のコンパイラは `(item + '').length === 1` と判定するため
-`[1,2,3]` を `123` にする（TW の interp と JIT でも結果が違う箇所）。
-xyo は TW コンパイラ側に合わせていた。
+TurboWarp のコンパイラ（既定で有効）は `(item + '').length === 1` と判定する
+ため `[1,2,3]` を `123` にする（TW の interp と JIT でも結果が違う箇所）。
 
-### 修正
+### 修正と互換モード
 
-[runtime_helpers.cpp:346](../../src/rt/runtime_helpers.cpp) の `rt::listContents`
-を scratch-vm と同じ `Value` が文字列かつ長さ 1、という判定に変更した。
-数値・真偽値は必ず区切り対象になる。
+[runtime_helpers.cpp](../../src/rt/runtime_helpers.cpp) の `rt::listContents`
+は既定で scratch-vm と同じ判定を使い、数値・真偽値は区切り対象になる。
+一方、`meta.platform.name` が `TurboWarp` で始まるプロジェクトでは、
+TurboWarp の既定コンパイラと同じ `String(item).length === 1` 判定に切り替える。
+TurboWarp で作られ、数値入りリストを `list contents` で文字列化するプロジェクト
+（例: Tetris AI Ver.11）は、コンパイラ有効時を前提にしているため。
+環境変数 `XYO_LIST_CONTENTS=scratch|tw` で明示的に上書きできる。
 
-差分ハーネスの参照側も、公式 Scratch と同じ scratch-vm インタプリタで
-動かすよう `vm.setCompilerOptions({enabled: false})` を設定した
-（TurboWarp のコンパイラは既定で有効）。これで `list_contents.sb3` を含む
-15 件が scratch-vm と一致する。
+差分ハーネスの参照は scratch-vm インタプリタのまま。`list_contents.sb3` は
+プラットフォーム情報を持たないため scratch 側の判定で比較する。
 
 ## 14. point towards の atan2（Low）
 

@@ -1,0 +1,177 @@
+{
+  "benchmark": "lint",
+  "runs": 5,
+  "env": {
+    "os": "linux 7.3.8 (x64)",
+    "cpu": "AMD Ryzen AI 7 PRO 350 w/ Radeon 860M",
+    "cores": 16,
+    "node": "v26.14.0",
+    "timestamp": "2026-12-20T04:49:44.297Z"
+  },
+  "repos": {
+    "litterbox": {
+      "url": "https://github.com/se2p/LitterBox.git",
+      "sha": "42664b797d65a651cfabcab106c5a48762495d48",
+      "shortSha": "42664b797d",
+      "date": "2026-03-07T11:16:24+01:00"
+    }
+  },
+  "xyoLint": {
+    "binary": "/home/nakasyou/Projects/github.com/spriteone-dev/xyo-cpp/packages/linter/build/xyo-lint",
+    "version": "xyo-lint 0.1.0"
+  },
+  "litterbox": {
+    "available": false,
+    "reason": "LitterBox jar is not built yet and Maven is not installed (build with JDK 21+: mvn -f benchmarks/.repos/LitterBox/pom.xml -DskipTests package, or provide LITTERBOX_JAR)",
+    "java": "openjdk version \"17.0.21.1\" 2026-11-17",
+    "jar": null,
+    "maven": null,
+    "runs": 5,
+    "results": {}
+  },
+  "workloads": [
+    {
+      "name": "small",
+      "kind": "synthetic",
+      "format": "sb3",
+      "files": 1,
+      "targets": 2,
+      "scripts": 7,
+      "blockCount": 50,
+      "jsonBytes": 8565,
+      "sb3Bytes": 1543
+    },
+    {
+      "name": "medium",
+      "kind": "synthetic",
+      "format": "sb3",
+      "files": 1,
+      "targets": 2,
+      "scripts": 58,
+      "blockCount": 500,
+      "jsonBytes": 76367,
+      "sb3Bytes": 7264
+    },
+    {
+      "name": "large",
+      "kind": "synthetic",
+      "format": "sb3",
+      "files": 1,
+      "targets": 2,
+      "scripts": 612,
+      "blockCount": 5000,
+      "jsonBytes": 767068,
+      "sb3Bytes": 62008
+    },
+    {
+      "name": "real-fixtures",
+      "kind": "real",
+      "format": "json",
+      "files": 54,
+      "skippedFiles": 1,
+      "targets": 177,
+      "scripts": 725,
+      "blockCount": 10997,
+      "jsonBytes": 4777840,
+      "sb3Bytes": null
+    }
+  ],
+  "results": {
+    "small": {
+      "check": {
+        "coldMs": 4.942,
+        "runs": 5,
+        "minMs": 3.363,
+        "medianMs": 3.592,
+        "meanMs": 3.919,
+        "p95Ms": 4.958,
+        "maxMs": 4.958,
+        "opsPerSec": 278.4,
+        "blocksPerSec": 13919.82
+      },
+      "stats": {
+        "coldMs": 4.095,
+        "runs": 5,
+        "minMs": 3.636,
+        "medianMs": 3.946,
+        "meanMs": 4.046,
+        "p95Ms": 4.779,
+        "maxMs": 4.779,
+        "opsPerSec": 253.42,
+        "blocksPerSec": 12671.06
+      }
+    },
+    "medium": {
+      "check": {
+        "coldMs": 17.706,
+        "runs": 5,
+        "minMs": 18.127,
+        "medianMs": 18.412,
+        "meanMs": 18.595,
+        "p95Ms": 19.119,
+        "maxMs": 19.119,
+        "opsPerSec": 54.31,
+        "blocksPerSec": 27156.2
+      },
+      "stats": {
+        "coldMs": 15.735,
+        "runs": 5,
+        "minMs": 14.745,
+        "medianMs": 15.555,
+        "meanMs": 16.392,
+        "p95Ms": 20.44,
+        "maxMs": 20.44,
+        "opsPerSec": 64.29,
+        "blocksPerSec": 32144.01
+      }
+    },
+    "large": {
+      "check": {
+        "coldMs": 396.568,
+        "runs": 5,
+        "minMs": 353.155,
+        "medianMs": 356.924,
+        "meanMs": 357.719,
+        "p95Ms": 363.263,
+        "maxMs": 363.263,
+        "opsPerSec": 2.8,
+        "blocksPerSec": 14008.58
+      },
+      "stats": {
+        "coldMs": 101.13,
+        "runs": 5,
+        "minMs": 97.922,
+        "medianMs": 100.111,
+        "meanMs": 99.492,
+        "p95Ms": 100.653,
+        "maxMs": 100.653,
+        "opsPerSec": 9.99,
+        "blocksPerSec": 49944.56
+      }
+    },
+    "real-fixtures": {
+      "check": {
+        "coldMs": 393.744,
+        "runs": 5,
+        "minMs": 404.582,
+        "medianMs": 421.626,
+        "meanMs": 442.306,
+        "p95Ms": 544.931,
+        "maxMs": 544.931,
+        "opsPerSec": 2.37,
+        "blocksPerSec": 26082.36
+      },
+      "stats": {
+        "coldMs": 418.56,
+        "runs": 5,
+        "minMs": 378.434,
+        "medianMs": 414.787,
+        "meanMs": 415.982,
+        "p95Ms": 457.871,
+        "maxMs": 457.871,
+        "opsPerSec": 2.41,
+        "blocksPerSec": 26512.4
+      }
+    }
+  }
+}

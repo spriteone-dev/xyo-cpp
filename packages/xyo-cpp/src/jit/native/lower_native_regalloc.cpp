@@ -78,7 +78,12 @@ static bool opHasHotCall(const mlir::Op& op) {
            n == "xyo.compat.get" ||
            n == "xyo.wait" ||
            n == "xyo.bcastwait" || n == "xyo.empty_repeat" ||
-           n == "xyo.days2000" || n == "xyo.timer" ||
+           // xyo.days2000 は共有サンプル時 1 ロードだが、実測では days2000 を
+           // hot call 扱いから外して xa（xmm 割付）を有効にすると repeat が
+           // 7.4B → 8.9B と悪化した（write-through の store/reload 増が
+           // 上回る）。A/B 済みのため hot call のまま残す。
+           n == "xyo.days2000" || n == "xyo.days2000.f64" ||
+           n == "xyo.timer" ||
            n == "xyo.join" || n == "xyo.letterof" || n == "xyo.strlen" ||
            n == "xyo.strcontains" || n == "xyo.truthy" ||
            n == "xyo.round" || n == "xyo.list.itemnum" ||
@@ -122,6 +127,47 @@ static bool loopHasHotCall(mlir::Op& loopOp, const Shared* sh = nullptr) {
 }
 bool xyoLoopHasHotCall(mlir::Op& loopOp, const Shared* sh) {
     return loopHasHotCall(loopOp, sh);
+}
+
+int loopHotUseCount(mlir::Op& loopOp, const mlir::Value& v,
+                    const Shared* sh) {
+    if (!v.valid()) return 0;
+    const Key k = keyOf(v);
+    int count = 0;
+    std::function<void(mlir::Block&, int)> walk = [&](mlir::Block& b,
+                                                      int depth) {
+        if (depth > 32) return;
+        for (mlir::Op* op : b.ops) {
+            // pass-through だけの phi を pin しても実計算の load は
+            // 減らず、スロット共有が外れてコピーが増え得る。一方で
+            // 完全に未使用の phi はレジスタの無駄なので pin を避ける。
+            // ここでは全 operand（warp_yield/yield/condition を含む）を
+            // 数え、0 回のときだけ「死んだ phi」と判定する。
+            for (const mlir::Value& ov : op->operands) {
+                if (!ov.valid()) continue;
+                const Key ok = keyOf(ov);
+                if (ok.owner == k.owner && ok.index == k.index &&
+                    ok.blockArg == k.blockArg)
+                    ++count;
+            }
+            for (auto& r : op->regions)
+                if (r)
+                    for (auto& rb : r->blocks) walk(*rb, depth + 1);
+            if (op->name == "xyo.call" && sh && sh->mod &&
+                callWillInline(*op, sh, 0)) {
+                const std::string callee(op->attrStr("callee"));
+                mlir::Module::Function* cf = sh->mod->function(callee);
+                // インライン本体の xyo.arg は実引数を読む。call の
+                // operand 自体は上で数えているので、本体での phi の
+                // 直接使用は無い（actuals 経由）。ここでは入れない。
+                (void)cf;
+            }
+        }
+    };
+    for (auto& r : loopOp.regions)
+        if (r)
+            for (auto& b : r->blocks) walk(*b, 0);
+    return count;
 }
 
 // ループ op（xyo.repeat/while/forever）の xmm 割付を計算する。
@@ -332,6 +378,41 @@ static bool lsaOff() {
     }();
     return off;
 }
+// A/B: XYO_NATIVE_LSA_NOIF=1 で if region への LSA 拡張を無効化する。
+static bool lsaIfOff() {
+    static const bool off = [] {
+        const char* v = std::getenv("XYO_NATIVE_LSA_NOIF");
+        return v && v[0] == '1';
+    }();
+    return off;
+}
+
+// LSA 候補の live interval に置いて、caller-saved プール
+// {rsi,rdi,r8,r9} を壊し得る GPR のビットマスク（bit0=rsi,1=rdi,2=r8,
+// 3=r9）。デフォルトは全破壊（0xF、保守的）。emit がこれらの
+// レジスタを一切触らないと確認できる op だけ 0 以下を返す。
+static unsigned lsaCallerClobberMask(const mlir::Op& op) {
+    const std::string& n = op.name;
+    if (n == "xyo.const" || n == "xyo.const.f64" || n == "xyo.const.i" ||
+        n == "xyo.add.f" || n == "xyo.sub.f" || n == "xyo.mul.f" ||
+        n == "xyo.div.f" || n == "xyo.add.i" || n == "xyo.sub.i" ||
+        n == "xyo.mul.i" || n == "xyo.box.f" || n == "xyo.from_num" ||
+        n == "xyo.from_int" || n == "xyo.list.ptr" || n == "xyo.arg" ||
+        n == "xyo.boolval" || n == "xyo.and" || n == "xyo.or" ||
+        n == "xyo.not" || n == "xyo.bnot" || n == "xyo.band" ||
+        n == "xyo.bor" || n == "xyo.select")
+        return 0;
+    // div.i / mod.i: 非定数経路が除数を r8 に置く。
+    if (n == "xyo.div.i" || n == "xyo.mod.i") return 0x4u;
+    // getvar / setvar: loadVarPtr が r8 を使う。
+    if (n == "xyo.getvar" || n == "xyo.setvar") return 0x4u;
+    // to_int(f64) は heal + cvttsd2si の SSE のみ。
+    if (n == "xyo.to_int" && !op.operands.empty() &&
+        op.operands[0].valid() &&
+        op.operands[0].type == mlir::Type::f64())
+        return 0;
+    return 0xFu;
+}
 
 // op が emit 時に（任意の経路で）call を発行し得るか。発行しないものは
 // fence ではない。xmm/gpr どちらの割付でも同じ破壊なので共通。
@@ -358,6 +439,11 @@ static bool opLsaFence(const mlir::Op& op, const Shared* sh,
         n == "xyo.arg" || n == "xyo.list.ptr" ||
         n == "xyo.yield" || n == "xyo.condition" ||
         n == "xyo.procret" || n == "func.return")
+        return false;
+    // to_int(f64) は heal + cvttsd2si の SSE インラインのみ（helper call
+    // 経路が無い）。f64 入力を静的型で確認できるときだけ非 fence 扱い。
+    if (n == "xyo.to_int" && !op.operands.empty() &&
+        op.operands[0].valid() && op.operands[0].type == mlir::Type::f64())
         return false;
     // それ以外は全て fence（slow パスに helper call を持つものが多い）。
     return true;
@@ -464,6 +550,16 @@ static void lsaFlatten(mlir::Block& blk, const Shared* sh, LsaScan* sc,
             if (sc->defPos.count(k)) sc->dupDef[k] = 1;
             else sc->defPos[k] = static_cast<int>(pos);
         }
+        // xyo.if の then/else region も emit 順（then→else）でフラット化
+        // する。branch 内で定義・使用が完結する純粋値（分岐内の i32
+        // 索引計算など）が LSA の対象になる。region op 自身は fence と
+        // して残るので、その境界を跨ぐ値は従来どおり不適格。
+        if (op->name == "xyo.if" && !lsaIfOff()) {
+            for (auto& r : op->regions)
+                if (r)
+                    for (auto& b : r->blocks)
+                        lsaFlatten(*b, sh, sc, inlineDepth, actuals);
+        }
     }
 }
 
@@ -538,6 +634,19 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
             u.count++;
             if (memUse[p]) u.atMemUse = true;
             if (fence[p] && !readSafe[p]) u.atUnsafeFence = true;
+        }
+    }
+    // condTreePlan 等で emit が省かれる op の operand は実際には後続の
+    // 分岐位置で読まれるため、位置ベースの interval では追えない。
+    // それらの op 結果は候補外、operand は unsafe 扱いにして保守的に
+    // 除外する（誤割付防止）。
+    if (lowerer) {
+        for (int p = 0; p < npos; ++p) {
+            if (!lowerer->elidedOps.count(sc.ops[p])) continue;
+            for (const Key& uk : sc.uses[p]) {
+                auto uit = ui.find(uk);
+                if (uit != ui.end()) uit->second.atUnsafeFence = true;
+            }
         }
     }
     // ---- ストア転送（varFw）の模倣 ----
@@ -640,6 +749,7 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         bool xmm = false;
         int weight = 0;
         bool fenceTouched = false;
+        unsigned clobMask = 0;   // caller-saved pool の破壊マスク
     };
     std::vector<Cand> cands;
     for (const auto& kv : sc.defPos) {
@@ -649,6 +759,7 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         const int d = kv.second;
         if (!defOk[d]) continue;
         mlir::Op* defOp = sc.ops[d];
+        if (lowerer && lowerer->elidedOps.count(defOp)) continue;
         // 結果 index に応じた型を得る（result は index 保持）。
         if (k.index >= defOp->resultTypes.size()) continue;
         const mlir::Type ty = defOp->resultTypes[k.index];
@@ -793,6 +904,12 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         c.xmm = isXmm;
         c.weight = u.count + 1;  // store 1 + load n のメモリ削減量
         c.fenceTouched = fenceTouched;
+        {
+            unsigned m = 0;
+            for (int p = d; p <= u.last && p < npos; ++p)
+                m |= lsaCallerClobberMask(*sc.ops[p]);
+            c.clobMask = m;
+        }
         cands.push_back(c);
         ++nCand;
         if (lsaDbg && std::getenv("XYO_NATIVE_LSADEBUG2")) {
@@ -808,26 +925,55 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         }
     }
     // ---- linear scan: 定義位置順に、干渉しない物理レジスタを割る ----
-    std::stable_sort(cands.begin(), cands.end(),
-                     [](const Cand& a, const Cand& b) {
-                         if (a.def != b.def) return a.def < b.def;
-                         return a.weight > b.weight;
-                     });
+    // 区間の終了位置の早い順（earliest-finish）に割り付ける。開始順だと
+    // 長い寿命の値（例: mod.i→add.i まで跨ぐ mul.i）が 1 本のレジスタを
+    // 塞いだまま短い連鎖を全部弾き、同じレジスタを再利用できる短区間が
+    // 大量に落ちる。終了順なら 1 レジスタでも最大数の非重複区間を取れる。
+    static const bool lsaDefOrder = [] {
+        const char* v = std::getenv("XYO_NATIVE_LSA_DEFORDER");
+        return v && v[0] == '1';
+    }();
+    std::stable_sort(
+        cands.begin(), cands.end(), [lsaDefOrder](const Cand& a,
+                                                  const Cand& b) {
+            if (lsaDefOrder) {
+                if (a.def != b.def) return a.def < b.def;
+                return a.weight > b.weight;
+            }
+            if (a.last != b.last) return a.last < b.last;
+            if (a.weight != b.weight) return a.weight > b.weight;
+            return a.def < b.def;
+        });
     static const Xmm kXmmPool[12] = {
         Xmm::xmm4, Xmm::xmm5, Xmm::xmm6, Xmm::xmm7, Xmm::xmm8, Xmm::xmm9,
         Xmm::xmm10, Xmm::xmm11, Xmm::xmm12, Xmm::xmm13, Xmm::xmm14,
         Xmm::xmm15};
-    static const Reg kGprPool[3] = {Reg::r12, Reg::r13, Reg::r14};
+    // callee-saved 3 本（pin が使っていないもの）に加え、caller-saved の
+    // {rsi,rdi,r8,r9} も「interval 内の全 op が触らない」候補に限って
+    // 使う。pureOnly の候補は fence（call を含み得る op）を跨がないため、
+    // 区間内の破壊マスクだけを見れば安全。call 後ではなく interval 内で
+    // 生きている値を置くので、callee-saved のような復元は要らない。
+    static const bool noCaller = [] {
+        const char* v = std::getenv("XYO_NATIVE_LSA_NOCALLER");
+        return v && v[0] == '1';
+    }();
+    static const Reg kGprPool[7] = {Reg::r12, Reg::r13, Reg::r14,
+                                    Reg::rsi, Reg::rdi, Reg::r8, Reg::r9};
+    const int kNGpr = noCaller ? 3 : 7;
     // 物理レジスタごとに「確保済み interval の最終使用位置」を保持し、
     // 新しい interval の def がそれ以降なら再利用できる。
     int xmmBusyUntil[12];
-    int gprBusyUntil[3];
+    int gprBusyUntil[7];
     for (int i = 0; i < 12; ++i) xmmBusyUntil[i] = -1;
-    for (int i = 0; i < 3; ++i) gprBusyUntil[i] = -1;
-    bool xmmAvail[12], gprAvail[3];
+    for (int i = 0; i < 7; ++i) gprBusyUntil[i] = -1;
+    bool xmmAvail[12], gprAvail[7];
     for (int i = 0; i < 12; ++i) xmmAvail[i] = true;
-    for (int i = 0; i < 3; ++i)
-        gprAvail[i] = !lowerer->pinRegInUse(kGprPool[i]);
+    for (int i = 0; i < 7; ++i) {
+        if (i < 3)
+            gprAvail[i] = !lowerer->pinRegInUse(kGprPool[i]);
+        else
+            gprAvail[i] = true;
+    }
     for (const Cand& c : cands) {
         // fence 接点の候補は virgin レジスタ専有: 他の値が先に使った
         // レジスタは取らず、自分の死後も再利用させない（上のフラグ参照）。
@@ -846,7 +992,7 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
             int chosen = -1;
             for (int i = 0; i < 12; ++i) {
                 if (!xmmAvail[i]) continue;
-                if (xmmBusyUntil[i] >= c.def) continue;  // まだ生きている
+                if (xmmBusyUntil[i] > c.def) continue;  // まだ生きている
                 if (virginOnly && xmmBusyUntil[i] >= 0) continue; // 再利用不可
                 chosen = i;
                 break;
@@ -862,9 +1008,11 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
             }();
             if (gprOff) continue;
             int chosen = -1;
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < kNGpr; ++i) {
                 if (!gprAvail[i]) continue;
-                if (gprBusyUntil[i] >= c.def) continue;
+                // caller-saved は interval 内で壊されないことを要求。
+                if (i >= 3 && (c.clobMask & (1u << (i - 3)))) continue;
+                if (gprBusyUntil[i] > c.def) continue;
                 if (virginOnly && gprBusyUntil[i] >= 0) continue;
                 chosen = i;
                 break;

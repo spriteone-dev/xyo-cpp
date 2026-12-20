@@ -1,3 +1,4 @@
+#if !defined(__aarch64__) && !defined(_M_ARM64) && !defined(__arm__) && !defined(_M_ARM)
 // xyo-cpp: x86-64 (System V AMD64) machine code encoder implementation.
 // Pure byte emission; no external dependencies beyond <cstdint>/<vector>.
 
@@ -244,6 +245,15 @@ void Emitter::movImm32signext(Reg dst, int32_t imm) {
 }
 
 void Emitter::movImm(Reg dst, int64_t imm) {
+    // A 32-bit register write clears the high half without changing flags
+    // (including for zero). Keep explicit movImm64 fixed-width for relocations.
+    if (imm >= 0 && imm <= UINT32_MAX) {
+        rex(false, false, false, ext(idx(dst)));
+        u8(static_cast<uint8_t>(0xB8 + (idx(dst) & 7)));
+        u32(static_cast<uint32_t>(imm));
+        symReg_[idx(dst) & 15] = immTag(imm);
+        return;
+    }
     int64_t sext = static_cast<int64_t>(static_cast<int32_t>(imm));
     if (sext == imm)
         movImm32signext(dst, static_cast<int32_t>(imm));
@@ -672,6 +682,22 @@ void Emitter::roundsd(Xmm dst, Xmm src, uint8_t mode) {
     symClobberXmm(dst);
 }
 
+void Emitter::movdquLoad(Xmm dst, Reg base, int32_t disp) {
+    // F3 0F 6F /r — シンボリック追跡には乗せない（callee-saved レジスタの
+    // 復元専用で、値の同一性追跡と無関係に常に実ロードが必要）。
+    emitSseMemLoad(0xF3, 0x6F, dst, base, disp);
+    symClobberXmm(dst);
+}
+
+void Emitter::movdquStore(Reg base, int32_t disp, Xmm src) {
+    // F3 0F 7F /r — movdquLoad と同様に追跡しない。
+    u8(0xF3);
+    rex(false, ext(xidx(src)), false, ext(idx(base)));
+    u8(0x0F);
+    u8(0x7F);
+    modrmMem(xidx(src), base, disp);
+}
+
 void Emitter::cvtsi2sd(Xmm dst, Reg src) {
     u8(0xF2);
     rex(true, ext(xidx(dst)), false, ext(idx(src)));
@@ -740,6 +766,14 @@ void Emitter::cqo() {
     symClobberReg(Reg::rdx);
 }
 
+void Emitter::rdtsc() {
+    // RDTSC: 0F 31 — EDX:EAX = TSC, both zero-extended to 64-bit.
+    u8(0x0F);
+    u8(0x31);
+    symClobberReg(Reg::rax);
+    symClobberReg(Reg::rdx);
+}
+
 void Emitter::idivReg(Reg r) {
     if (ext(idx(r)))
         rex(true, false, false, true);
@@ -794,3 +828,5 @@ void Emitter::cvttsd2si32(Reg dst, Xmm src) {
 }
 
 } // namespace xyo::native
+
+#endif // !AArch64 && !ARM32

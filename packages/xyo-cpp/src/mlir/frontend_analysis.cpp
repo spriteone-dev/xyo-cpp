@@ -107,6 +107,10 @@ void ensureRuntimeEvalHooks() {
         hooks.join = &xyo_join;
         hooks.int_literal_bits = &runtimeIntLiteralBits;
         xyo::mir::dialect::setEvalHooks(hooks);
+#ifdef XYO_JIT_BACKEND_NATIVE
+        // native lowering は kinds='p'（bits+i32 対）を実装する。
+        xyo::mir::dialect::setPairKindsSupported(true);
+#endif
 #else
         // JIT 無しビルドでは純粋既定フックを保ち、文字列対応の
         // int_literal_bits だけ差し替える（xyo_* は存在しない）。
@@ -114,6 +118,9 @@ void ensureRuntimeEvalHooks() {
             xyo::mir::dialect::getEvalHooks();
         hooks.int_literal_bits = &runtimeIntLiteralBits;
         xyo::mir::dialect::setEvalHooks(hooks);
+#ifdef XYO_JIT_BACKEND_NATIVE
+        xyo::mir::dialect::setPairKindsSupported(true);
+#endif
 #endif
     });
 }
@@ -258,6 +265,120 @@ bool blockNumericExpr(const Blocks& tb, const xyo::Block* b,
 
 } // namespace
 
+/// ブロック → そのブロックへ到達し得る実行ルート（トップレベル hat の
+/// ブロック id）の集合。手続き定義の本体は、その手続きを（推移的に）
+/// 呼ぶ実行ルートへ帰属させる。どのルートからも呼ばれない手続きの
+/// ブロックは含まれない（実際には実行されない）。
+struct ReachableRoots {
+    std::unordered_map<const xyo::Block*, std::unordered_set<std::string>>
+        byBlock;
+    const std::unordered_set<std::string>* of(const xyo::Block& b) const {
+        auto it = byBlock.find(&b);
+        return it == byBlock.end() ? nullptr : &it->second;
+    }
+};
+
+/// プロジェクト全体の静的手続き呼び出しグラフを構築し、各実行ルートから
+/// 到達できるブロックへルート集合を伝播する。手続き定義を独立した
+/// スクリプトルートとして扱うと、実行されない手続きの非整数書き込みが
+/// 他のループの i32 昇格を妨げてしまうため、呼び出し元ルートへ正しく
+/// 帰属させる（健全性: 手続きは呼び出し元スレッド上で実行される）。
+void computeReachableRoots(Runtime& runtime, ReachableRoots* out) {
+    for (Target* t : runtime.targets) {
+        if (!t || !t->blocks) continue;
+        Blocks& tb = *t->blocks;
+        struct Node {
+            std::string id;
+            const xyo::Block* start = nullptr;
+            bool isRoot = false;
+            std::vector<const xyo::Block*> blocks;
+            std::unordered_set<std::string> callees;
+            std::unordered_set<std::string> rootIds;
+        };
+        std::unordered_map<std::string, Node> nodes;
+        for (const auto& [bid, blk] : tb.allBlocks()) {
+            if (!blk.topLevel) continue;
+            Node n;
+            n.id = blk.id;
+            if (blk.opcode == "procedures_definition") {
+                // 手続き本体は custom_block プロトタイプではなく next に続く。
+                n.start = blk.next.empty() ? nullptr : tb.getBlock(blk.next);
+            } else {
+                n.isRoot = true;
+                n.start = tb.getBlock(blk.id);
+            }
+            nodes.emplace(blk.id, std::move(n));
+        }
+        // 各トップレベルスタック（ルート / 手続き定義）の本体ブロックと
+        // 手続き呼び出し辺を集める。呼び先の本体へは降りない。
+        for (auto& [id, n] : nodes) {
+            (void)id;
+            if (!n.start) continue;
+            std::unordered_set<const xyo::Block*> seen;
+            std::vector<const xyo::Block*> stack{n.start};
+            while (!stack.empty()) {
+                const xyo::Block* b = stack.back();
+                stack.pop_back();
+                if (!b || !seen.insert(b).second) continue;
+                n.blocks.push_back(b);
+                if (b->opcode == "procedures_call" && b->mutation) {
+                    const std::string code = b->mutation->attr("proccode");
+                    const std::string defId = tb.getProcedureDefinition(code);
+                    if (!defId.empty()) n.callees.insert(defId);
+                }
+                for (const auto& [name, in] : b->inputs.items) {
+                    (void)name;
+                    if (!in.block.empty()) {
+                        if (const xyo::Block* cb = tb.getBlock(in.block))
+                            stack.push_back(cb);
+                    }
+                    if (!in.shadow.empty()) {
+                        if (const xyo::Block* sb = tb.getBlock(in.shadow))
+                            stack.push_back(sb);
+                    }
+                }
+                if (!b->next.empty()) {
+                    if (const xyo::Block* nb = tb.getBlock(b->next))
+                        stack.push_back(nb);
+                }
+            }
+        }
+        // 呼び出しグラフの不動点: 呼び出し元の実行ルート集合を呼び先へ。
+        std::vector<std::string> work;
+        std::unordered_set<std::string> inWork;
+        for (auto& [id, n] : nodes) {
+            if (!n.isRoot) continue;
+            n.rootIds.insert(n.id);
+            work.push_back(id);
+            inWork.insert(id);
+        }
+        while (!work.empty()) {
+            const std::string id = work.back();
+            work.pop_back();
+            inWork.erase(id);
+            auto it = nodes.find(id);
+            if (it == nodes.end()) continue;
+            for (const std::string& callee : it->second.callees) {
+                auto cit = nodes.find(callee);
+                if (cit == nodes.end()) continue;
+                bool changed = false;
+                for (const std::string& r : it->second.rootIds)
+                    changed |= cit->second.rootIds.insert(r).second;
+                if (changed && inWork.insert(callee).second)
+                    work.push_back(callee);
+            }
+        }
+        for (auto& [id, n] : nodes) {
+            (void)id;
+            if (n.rootIds.empty()) continue;
+            for (const xyo::Block* b : n.blocks) {
+                auto& dst = out->byBlock[b];
+                dst.insert(n.rootIds.begin(), n.rootIds.end());
+            }
+        }
+    }
+}
+
 /// 変数とリストの「常に数値」を不動点で求める。
 void computeNumericTypes(Runtime& runtime, Target* target, Blocks* blocks,
                          Module& m) {
@@ -301,12 +422,18 @@ void computeNumericTypes(Runtime& runtime, Target* target, Blocks* blocks,
         (void)t->blocks;
     }
     if (unknownOp || (vars.empty() && lists.empty())) return;
+    // 到達不能な手続き内の書き込みは実行されないので、数値型の判定から
+    // 除外する（インライン化されないデッドなカーネルが別カーネルの
+    // 数値変数に文字列を代入しているだけで i32 昇格が止まるのを防ぐ）。
+    ReachableRoots reach;
+    computeReachableRoots(runtime, &reach);
     for (int round = 0; round < 8; ++round) {
         std::unordered_set<std::string> badVars, badLists;
         for (Target* t : runtime.targets) {
             if (!t || !t->blocks) continue;
             const Blocks& tb = *t->blocks;
             for (const auto& [bid, blk] : tb.allBlocks()) {
+                if (!reach.of(blk)) continue;
                 const std::string& op = blk.opcode;
                 if (op == "data_setvariableto" ||
                     op == "data_changevariableby") {
@@ -409,6 +536,12 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
         m.intEligibleVars.insert(vid);
     }
     if (m.intEligibleVars.empty()) return;
+    // 実行ルート（トップレベル hat）からの到達性。到達不能な手続き本体内の
+    // 書き込みは実際には走らないので、clean 判定・非整数書き込み数・
+    // ルート集合のすべてから除外する（健全性: 手続きは呼び出し元
+    // スレッド上で実行され、到達しない手続きは実行されない）。
+    ReachableRoots reach;
+    computeReachableRoots(runtime, &reach);
     if (getenv("XYO_MLIR_INTDBG")) {
         size_t nblocks = blocks->allBlocks().size();
         size_t nwrites = 0, nav = 0;
@@ -489,6 +622,7 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
         if (!t || !t->blocks) continue;
         const Blocks& tb = *t->blocks;
         for (const auto& [bid, blk] : tb.allBlocks()) {
+            if (!reach.of(blk)) continue;  // 到達不能な手続き内の書き込み
             const std::string& op = blk.opcode;
             if (op != "data_addtolist" && op != "data_insertatlist" &&
                 op != "data_replaceitemoflist")
@@ -519,6 +653,7 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
     for (Target* t : runtime.targets) {
         if (!t || !t->blocks) continue;
         for (const auto& [bid, blk] : t->blocks->allBlocks()) {
+            if (!reach.of(blk)) continue;
             if (blk.opcode != "control_for_each") continue;
             auto it = blk.fields.find("VARIABLE");
             if (it != blk.fields.end() && !it->second.id.empty())
@@ -531,6 +666,7 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
             if (!t || !t->blocks) continue;
             const Blocks& tb = *t->blocks;
             for (const auto& [bid, blk] : tb.allBlocks()) {
+                if (!reach.of(blk)) continue;
                 const std::string& op = blk.opcode;
                 if (op == "data_setvariableto" ||
                     op == "data_changevariableby") {
@@ -567,6 +703,8 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
         if (!t || !t->blocks) continue;
         const Blocks& tb = *t->blocks;
         for (const auto& [bid, blk] : tb.allBlocks()) {
+            const auto* rr = reach.of(blk);
+            if (!rr) continue;  // 到達不能な手続き内の書き込みは数えない
             const std::string& op = blk.opcode;
             const char* field = nullptr;
             if (op == "data_setvariableto" || op == "data_changevariableby")
@@ -584,23 +722,14 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
                 writeIsCleanInt(tb, blk, cleanVars, m.intListRanges);
             if (!clean)
                 m.intNonLiteralWrites[it->second.id]++;
-            // box-repeat の交錯解析用: 非整数になり得る書き込みを
-            // スクリプトルート（topLevel ブロック）ごとに分類する。
-            // ループを含まないスレッドが yield 中に小数や文字列を書き込むと
-            // reload の to_int が黙って丸めるため、書き込みが複数スクリプト
-            // にまたがる変数は対象外にする。手続き本体の書き込みは呼び出し元
-            // スレッドで動くが、どこから呼ばれるか分からないので独立した
-            // ルートとして保守的に数える。
+            // box-repeat の交錯解析用: 非整数になり得る書き込みを、
+            // そのブロックへ到達し得る実行ルート（トップレベル hat）ごとに
+            // 分類する。手続き本体の書き込みは呼び出し元スレッドで動くので
+            // 呼び出し元ルートへ帰属済み（reach）。到達不能な手続きは
+            // そもそもここへ来ない。
             if (!clean) {
-                const xyo::Block* root = &blk;
-                for (int depth = 0; depth < 10000; ++depth) {
-                    if (root->parent.empty()) break;
-                    const xyo::Block* pb = tb.getBlock(root->parent);
-                    if (!pb) break;
-                    root = pb;
-                    if (root->topLevel) break;
-                }
-                m.intNonLiteralWriteRoots[it->second.id].insert(root->id);
+                for (const std::string& r : *rr)
+                    m.intNonLiteralWriteRoots[it->second.id].insert(r);
             }
         }
     }
@@ -630,6 +759,7 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
         if (!t || !t->blocks) continue;
         const Blocks& tb = *t->blocks;
         for (const auto& [bid, blk] : tb.allBlocks()) {
+            if (!reach.of(blk)) continue;
             const std::string& op = blk.opcode;
             if (op != "data_addtolist" && op != "data_insertatlist" &&
                 op != "data_replaceitemoflist")

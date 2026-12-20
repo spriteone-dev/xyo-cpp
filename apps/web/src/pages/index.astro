@@ -15,7 +15,7 @@ const products: { id: string; name: string; title: string; description: string; 
   { id: 'xyo-blocks', name: 'xyo-blocks', title: 'The Fastest Renderer of Blocks', description: 'Render thousands of Scratch blocks without missing a frame. Built from the ground up for crisp visuals and instant interaction.', kind: 'blocks', href: '/blocks' },
   { id: 'xyo-mir', name: 'xyo-mir', title: 'Inside a Scratch script', description: 'Turn Scratch blocks into an intermediate representation. Trace control flow, inspect variable access, and see how scripts depend on each other.', kind: 'mir', href: '/mir/' },
   { id: 'xyo-optimizer', name: 'xyo-optimizer', title: 'Smaller Scratch projects', description: 'Trim unused assets and compact your scripts. Share a smaller .sb3 that still opens in Scratch.', kind: 'optimizer', href: '/optimizer/' },
-  { id: 'xyo-lint', name: 'xyo-lint', title: 'The linter for Scratch', description: 'See your projects more clearly. Find the little things that stand between your blocks and your intent.', kind: 'lint', comingSoon: true },
+  { id: 'xyo-lint', name: 'xyo-lint', title: 'The linter for Scratch', description: 'See your projects more clearly. Find the little things that stand between your blocks and your intent.', kind: 'lint', href: '/lint/', github: 'https://github.com/spriteone-dev/xyo-cpp/tree/main/packages/linter' },
   { id: 'xyo-fmt', name: 'xyo-fmt', title: 'Tidy up your Scratch workspace', description: 'Blazing-fast C++20 Scratch .sb3 formatter compatible with TurboWarp Clean up Blocks+.', kind: 'fmt', href: '/formatter/' },
   { id: 'hikkaku', name: 'Hikkaku', title: 'The Scratch Compiler for AI', description: 'Connect AI and Scratch. Turn generated ideas into projects you can open, explore, and make your own.', kind: 'hikkaku', github: 'https://github.com/pnsk-lab/hikkaku', website: 'https://pnsk-lab.github.io/hikkaku' },
   { id: 'hikkaku-cloud', name: 'Hikkaku Cloud', title: 'The AI-powered Scratch Community', description: 'A place for ideas to meet. Create with AI, share what you make, and discover what comes next together.', kind: 'cloud', comingSoon: true },
@@ -94,28 +94,36 @@ const button = 'inline-flex min-h-12 items-center justify-between gap-[26px] rou
       </footer>
     </div>
     <script>
-      const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-product-section]'));
-      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-product-link]'));
-      let scheduled = false;
-      function updateActiveProduct() {
-        const marker = window.innerHeight * 0.35;
-        const active = sections.find(section => {
-          const bounds = section.getBoundingClientRect();
-          return bounds.top <= marker && bounds.bottom > marker;
-        });
-        if (active) links.forEach(link => {
-          if (link.hash === `#${active.id}`) link.setAttribute('aria-current', 'location');
-          else link.removeAttribute('aria-current');
-        });
-        scheduled = false;
-      }
-      window.addEventListener('scroll', () => {
-        if (!scheduled) {
-          scheduled = true;
-          requestAnimationFrame(updateActiveProduct);
+      let spyController: AbortController | undefined;
+      function initProductSpy() {
+        spyController?.abort();
+        spyController = new AbortController();
+        const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-product-section]'));
+        const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('[data-product-link]'));
+        if (sections.length === 0 || links.length === 0) return;
+        let scheduled = false;
+        function updateActiveProduct() {
+          const marker = window.innerHeight * 0.35;
+          const active = sections.find(section => {
+            const bounds = section.getBoundingClientRect();
+            return bounds.top <= marker && bounds.bottom > marker;
+          });
+          if (active) links.forEach(link => {
+            if (link.hash === `#${active.id}`) link.setAttribute('aria-current', 'location');
+            else link.removeAttribute('aria-current');
+          });
+          scheduled = false;
         }
-      }, { passive: true });
-      updateActiveProduct();
+        window.addEventListener('scroll', () => {
+          if (!scheduled) {
+            scheduled = true;
+            requestAnimationFrame(updateActiveProduct);
+          }
+        }, { passive: true, signal: spyController.signal });
+        updateActiveProduct();
+      }
+      initProductSpy();
+      document.addEventListener('astro:page-load', initProductSpy);
     </script>
   </body>
 </html>

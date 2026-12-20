@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -163,7 +164,7 @@ public:
     void setCostume(double index);
     int getCostumeIndexByName(const std::u16string& name) const;
     const Costume* getCurrentCostume() const;
-    void setEffect(const std::string& name, double value);
+    void setEffect(std::string_view name, double value);
     void clearEffects();
     void updateAllDrawableProperties();
     void emitVisualChange();
@@ -177,10 +178,10 @@ public:
     struct Bounds { double left, right, top, bottom; };
     /// renderer.getBounds。renderer 不在なら false
     bool getBounds(Bounds& out) const;
-    bool isTouchingObject(const std::u16string& obj);
+    bool isTouchingObject(std::u16string_view obj);
     bool isTouchingPoint(double px, double py) const;
     bool isTouchingEdge() const;
-    bool isTouchingSprite(const std::u16string& spriteName);
+    bool isTouchingSprite(std::u16string_view spriteName);
     bool isTouchingColor(uint32_t rgb) const;
     bool colorIsTouchingColor(uint32_t targetRgb, uint32_t maskRgb) const;
     /// keepInFence — bounds が得られなければ false（JS: undefined 返し）

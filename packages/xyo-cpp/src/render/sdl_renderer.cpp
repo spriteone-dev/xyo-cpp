@@ -1494,14 +1494,28 @@ bool SdlRenderer::skinPxAt(const Drawable& d, double px, double py,
     DrawXform f;
     if (!xformFor(d, *s, f)) return false;
     Rendered r;
-    // Scratch collision/mask passes ignore the ghost alpha of the tester.
-    const bool rawMask = ignoreGhost && t->effects.get("ghost") != 0;
-    const Rendered* rd = rawMask ? nullptr : renderedFor(t, s, &r);
-    if (rawMask) {
-        r.px = s->px.data();
-        r.w = s->w;
-        r.h = s->h;
-        rd = &r;
+    const Rendered* rd;
+    if (ignoreGhost) {
+        // Scratch collision/mask passes ignore the ghost alpha of the tester.
+        // Color and brightness only rewrite RGB and never change the alpha
+        // mask we sample here, so do not build/upload an effect bitmap (or
+        // create an SDL texture) just to test presence. Geometric effects
+        // (fisheye/whirl/pixelate/mosaic) still resample and are applied.
+        GraphicEffects mask = t->effects;
+        mask.values[GraphicEffects::index("color")] = 0.0;
+        mask.values[GraphicEffects::index("brightness")] = 0.0;
+        mask.values[GraphicEffects::index("ghost")] = 0.0;
+        if (hasActiveEffects(mask)) {
+            rd = renderedFor(t, s, &r, &mask);
+        } else {
+            r.tex = nullptr;
+            r.px = s->px.data();
+            r.w = s->w;
+            r.h = s->h;
+            rd = &r;
+        }
+    } else {
+        rd = renderedFor(t, s, &r);
     }
     if (!rd->px) return false;
 
@@ -2272,6 +2286,7 @@ void SdlRenderer::penResizeIfNeeded() {
         } else {
             g.ok = false;
         }
+        penLayerOwner_ = 0;
     }
 #endif
     SDL_DestroyTexture(penTex_);
@@ -2680,6 +2695,29 @@ GLuint penCompileShader(GLenum type, const char* src) {
     return s;
 }
 
+// Software OpenGL rasterizers (Mesa llvmpipe/softpipe/swrast, SwiftShader,
+// GDI Generic, ...) execute fragments on the CPU. The GL pen path is still
+// useful there for large/dispersed strokes (llvmpipe parallelizes fragments),
+// but tiny strokes and concentrated overdraw are faster in the CPU raster
+// path (cached coverage kernels + reverse-compositing early termination).
+bool glRendererNameIsSoftware(const char* name) {
+    if (!name) return false;
+    std::string rn = name;
+    for (char& ch : rn)
+        ch = char(std::tolower(static_cast<unsigned char>(ch)));
+    return rn.find("llvmpipe") != std::string::npos ||
+           rn.find("softpipe") != std::string::npos ||
+           rn.find("swrast") != std::string::npos ||
+           rn.find("swiftshader") != std::string::npos ||
+           rn.find("software") != std::string::npos ||
+           rn.find("basic render") != std::string::npos;
+}
+
+bool penEnvFlagOn(const char* name) {
+    const char* e = std::getenv(name);
+    return e && e[0] && e[0] != '0';
+}
+
 } // namespace
 
 bool SdlRenderer::penGpu() const {
@@ -2735,6 +2773,29 @@ bool SdlRenderer::initGlPen() {
         delete glPen_;
         glPen_ = nullptr;
         return false;
+    }
+    // Detect software OpenGL before choosing the interop path. XYO_PEN_HYBRID=0/1
+    // overrides the automatic choice; XYO_PEN_GL_SOFTWARE (or the GPU compute
+    // force switches) also restores the plain GL path for tests/A-B.
+    {
+        const char* gr = reinterpret_cast<const char*>(
+            glGetString(GL_RENDERER));
+        const bool software = glRendererNameIsSoftware(gr);
+        const bool forceGl = penEnvFlagOn("XYO_PEN_GL_SOFTWARE") ||
+                             penEnvFlagOn("XYO_GPU_SOFTWARE") ||
+                             penEnvFlagOn("XYO_GPU_FORCE") ||
+                             penEnvFlagOn("XYO_TEST_GPU");
+        const char* hyb = std::getenv("XYO_PEN_HYBRID");
+        if (hyb && hyb[0] == '1' && hyb[1] == '\0')
+            penSoftHybrid_ = true;
+        else if (hyb && hyb[0] == '0' && hyb[1] == '\0')
+            penSoftHybrid_ = false;
+        else
+            penSoftHybrid_ = software && !forceGl;
+        if (software && std::getenv("XYO_DEBUG"))
+            std::fprintf(stderr, "GL pen: software renderer (%s), hybrid=%d\n",
+                         gr ? gr : "?", int(penSoftHybrid_));
+        penLayerOwner_ = 0;
     }
     if (wantShared && sdlGlCtx_) {
         GLuint probe = 0;
@@ -3764,13 +3825,63 @@ bool SdlRenderer::penReplayOnGpu(int width, int height,
 }
 #endif
 
-// FBO を penPx_ へ readback する（fboDirty 時のみ）。
-// GL の readback は下→上なので行を反転して CPU バッファへ。
-void SdlRenderer::penSyncCpu(bool forceReadback) {
-    if (!penGpu()) { penFlushCpuBatch(); return; }
+// Software OpenGL: choose between the CPU rasterizer and the GL record path
+// per batch from the same coverage statistics used by the RC heuristic.
+// Calibrated on llvmpipe: CPU wins for tiny strokes (cached point kernels /
+// short segments) and concentrated overdraw (RC early termination); llvmpipe's
+// parallel fragment path wins for large or dispersed strokes.
+bool SdlRenderer::penHybridUseGpu() const {
+    if (!penGpu()) return false;
+    const size_t n = penBatch_.size();
+    // Without shared-texture interop a GL batch forces a full readback at
+    // display time, so keep tiny batches on the CPU; with interop the FBO is
+    // displayed directly and even small batches can use llvmpipe.
+    if (n < 256 && !(glPen_ && glPen_->interop)) return false;
+    const double bw = std::max(1.0, penBatchBx1_ - penBatchBx0_);
+    const double bh = std::max(1.0, penBatchBy1_ - penBatchBy0_);
+    const double overlap = penBatchArea_ / (bw * bh);
+    const double avg = penBatchArea_ / double(n);
+    // Measured on llvmpipe (non-interleaved and per-frame batches):
+    //   * CPU wins when the batch actually overdraws deeply enough for the
+    //     reverse-compositing path to seal pixels and skip older strokes:
+    //     overlap >= 100 always, or >= 20 for small/medium strokes (opaque
+    //     overdraw), or >= 3 for tiny strokes (cached kernels / cheap RC).
+    //   * Shallow batches (e.g. a few hundred strokes per interactive frame)
+    //     are faster on llvmpipe's parallel fragment path; CPU there also
+    //     pays a full-layer upload each frame.
+    const bool tiny = avg <= 10.0 && overlap >= 3.0;
+    const bool dense = overlap >= 100.0;
+    const bool mediumDense = avg <= 100.0 && overlap >= 20.0;
+    return !(tiny || dense || mediumDense);
+}
+
+// CPU bitmap -> GL texture (row-flipped to GL's bottom-up orientation).
+bool SdlRenderer::penHybridSyncToGpu() {
+    if (!glPen_ || !glPen_->ok) return false;
     GlPen& g = *glPen_;
-    penFlushGpu();
-    if (!g.fboDirty && !forceReadback) return;
+    const size_t row = static_cast<size_t>(penW_) * 4;
+    const size_t bytes = row * static_cast<size_t>(penH_);
+    if (penPx_.size() != bytes) return false;
+    if (SDL_GL_MakeCurrent(window_, g.ctx) != 0) return false;
+    if (g.readback.size() != bytes) g.readback.resize(bytes);
+    for (int y = 0; y < penH_; ++y)
+        std::memcpy(&g.readback[static_cast<size_t>(y) * row],
+                    &penPx_[static_cast<size_t>(penH_ - 1 - y) * row], row);
+    glBindTexture(GL_TEXTURE_2D, g.interop ? g.upTex : g.tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, penW_, penH_, GL_RGBA,
+                    GL_UNSIGNED_BYTE, g.readback.data());
+    g.fboDirty = false;
+    if (sdlGlCtx_) SDL_GL_MakeCurrent(window_, sdlGlCtx_);
+    penLayerOwner_ = 0;
+    return true;
+}
+
+// GL FBO -> CPU bitmap (row-flipped to top-down). Used by both the plain GL
+// sync path and the software-GL hybrid when ownership returns to the CPU.
+void SdlRenderer::penReadbackFboToCpu() {
+    if (!glPen_) return;
+    GlPen& g = *glPen_;
     PenTimer ptimer(&g_penProf.readbackMs, true);
     ++g_penProf.readbacks;
     if (SDL_GL_MakeCurrent(window_, g.ctx) != 0) return;
@@ -3786,6 +3897,24 @@ void SdlRenderer::penSyncCpu(bool forceReadback) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (sdlGlCtx_) SDL_GL_MakeCurrent(window_, sdlGlCtx_);
     penDirty_ = true;
+    penLayerOwner_ = 0;
+}
+
+// FBO を penPx_ へ readback する（fboDirty 時のみ）。
+// GL の readback は下→上なので行を反転して CPU バッファへ。
+void SdlRenderer::penSyncCpu(bool forceReadback) {
+    if (penSoftHybrid_) {
+        // Resolve pending CPU batches first; they may themselves choose the
+        // GL path or sync the layer as needed.
+        penFlushCpuBatch();
+        if (penLayerOwner_ == 2) penReadbackFboToCpu();
+        return;
+    }
+    if (!penGpu()) { penFlushCpuBatch(); return; }
+    GlPen& g = *glPen_;
+    penFlushGpu();
+    if (!g.fboDirty && !forceReadback) return;
+    penReadbackFboToCpu();
 }
 
 #if !defined(__APPLE__)
@@ -4650,6 +4779,9 @@ std::string nativeVariant(const std::string& src, int capture) {
 bool SdlRenderer::penUploadGpu() {
     // interop 有効時: ペン FBO は SDL テクスチャそのものなので、
     // 未描画バッチを流すだけで表示経路の readback / 変換 / upload が不要。
+    // ソフトウェア GL のハイブリッドでは、FBO が最新画素を持つときだけ
+    // interop 表示を使う（CPU ビットマップが新しいときは CPU upload 経路）。
+    if (penSoftHybrid_ && penLayerOwner_ == 1) return false;
     if (!penGpu()) return false;
     GlPen& g = *glPen_;
     if (!g.interop) return false;
@@ -5184,6 +5316,9 @@ bool SdlRenderer::penGpu() const { return false; }
 bool SdlRenderer::initGlPen() { return false; }
 void SdlRenderer::penFlushGpu() {}
 void SdlRenderer::penSyncCpu(bool) {}
+bool SdlRenderer::penHybridUseGpu() const { return false; }
+bool SdlRenderer::penHybridSyncToGpu() { return false; }
+void SdlRenderer::penReadbackFboToCpu() {}
 void SdlRenderer::penStrokeGpu(const float[4], float, float, float,
                                float, float, float) {}
 bool SdlRenderer::gpuComputeAllowed() { return true; }
@@ -5255,7 +5390,7 @@ void SdlRenderer::penStroke(const float rgba[4], double diameter,
     float fdx = static_cast<float>(x1 - x0);
     float fdy = static_cast<float>(y1 - y0);
     if (!std::isfinite(fdx) || !std::isfinite(fdy)) return;
-    if (penGpu()) {
+    if (penGpu() && !penSoftHybrid_) {
         // GPU 経路の L は float で十分（hypotf の PLT 呼び出しを避ける。
         // 入力は ±数百 px なので sqrt でオーバーフローしない）。
         const float fL = __builtin_sqrtf(fdx * fdx + fdy * fdy);
@@ -5277,6 +5412,12 @@ void SdlRenderer::penStroke(const float rgba[4], double diameter,
     // 高いと分かったら遅延バッチ（逆順合成）へ切り替える。低ければ即時の
     // まま（バッチのオーバーヘッドを払わない）。順序はどちらでも保たれる。
     penRcEnv();
+    // ソフトウェア OpenGL のハイブリッドでは、バッチ統計から CPU/GL を
+    // 選ぶため最初のストロークからバッチへ積む（明示的な前向き固定は除く）。
+    if (penSoftHybrid_ && penRcMode_ != 0) {
+        penBatchPush(rec);
+        return;
+    }
     // 少数本は即時ラスタ（遅延の利得がなく、微小描画・テストの同期性を
     // 保つ）。一定本数を超えたらバッチへ切り替え、フラッシュ時に
     // オーバードロー推定で逆順合成か前向き合成を選ぶ。
@@ -5609,14 +5750,62 @@ void SdlRenderer::penBatchPush(const PenRec& r) {
         penBatchBx1_ = std::max(penBatchBx1_, std::max(sx, ex) + m);
         penBatchBy1_ = std::max(penBatchBy1_, std::max(sy, ey) + m);
     }
-    // バッチ上限（ヒープ保護）: 面積 12 画面分 or 40 万本
+    // バッチ上限（ヒープ保護）: 面積 12 画面分 or 40 万本。
+    // ソフトウェア GL のハイブリッドで GL 経路が選ばれるバッチは、面積
+    // 上限で分割せず 40 万本まで溜める（1 フレームのストロークを複数の
+    // glDrawArraysInstanced に割らずに済む）。CPU ラスタが選ばれる
+    // バッチは通常の CPU 経路と同じ 12 画面で切る。
     if (penBatch_.size() >= 400000u ||
-        penBatchArea_ > 12.0 * double(penW_) * double(penH_))
+        (!(penSoftHybrid_ && penHybridUseGpu()) &&
+         penBatchArea_ > 12.0 * double(penW_) * double(penH_)))
         penFlushCpuBatch();
 }
 
 void SdlRenderer::penFlushCpuBatch() {
     if (penBatch_.empty()) return;
+#if defined(XYO_PEN_GL)
+    if (penSoftHybrid_) {
+        const bool useGpu = penHybridUseGpu();
+        if (std::getenv("XYO_PEN_HYBRID_DEBUG")) {
+            const size_t hn = penBatch_.size();
+            const double bw = std::max(1.0, penBatchBx1_ - penBatchBx0_);
+            const double bh = std::max(1.0, penBatchBy1_ - penBatchBy0_);
+            std::fprintf(stderr,
+                         "pen hybrid: n=%zu avg=%.1f overlap=%.2f -> %s\n",
+                         hn, penBatchArea_ / double(hn ? hn : 1),
+                         penBatchArea_ / (bw * bh), useGpu ? "gl" : "cpu");
+        }
+        if (useGpu && !(penLayerOwner_ == 1 && !penHybridSyncToGpu())) {
+            // PenRec has the same 10-float layout as a GL stroke record, so
+            // the whole batch is appended with one memcpy.
+            GlPen& g = *glPen_;
+            const size_t add = penBatch_.size() * 10u;
+            if (g.recLen + add > g.recCap) {
+                size_t nc = g.recCap ? g.recCap * 2 : (1u << 20);
+                while (nc < g.recLen + add) nc *= 2;
+                g.rec = static_cast<float*>(
+                    std::realloc(g.rec, nc * sizeof(float)));
+                g.recCap = nc;
+            }
+            if (add) {
+                std::memcpy(g.rec + g.recLen, penBatch_.data(),
+                            add * sizeof(float));
+                g.recLen += add;
+                g.recStrokes += penBatch_.size();
+                g_penProf.quads += penBatch_.size();
+            }
+            penFlushGpu();
+            penLayerOwner_ = 2;
+            penBatch_.clear();
+            penBatchArea_ = 0;
+            penImmediate_ = 0;
+            penBatchBx0_ = penBatchBy0_ = 1e30;
+            penBatchBx1_ = penBatchBy1_ = -1e30;
+            return;
+        }
+    }
+#endif
+    if (penSoftHybrid_ && penLayerOwner_ == 2) penReadbackFboToCpu();
     PenTimer t(&g_penProf.rasterMs, true);
     bool rc;
     if (penRcMode_ == 1) rc = true;
@@ -5653,6 +5842,7 @@ void SdlRenderer::penFlushCpuBatch() {
         for (const PenRec& r : penBatch_) penStrokeRaster(r);
         ++penFwdFlushes_;
     }
+    if (penSoftHybrid_) penLayerOwner_ = 1;
     penBatch_.clear();
     penBatchArea_ = 0;
     penImmediate_ = 0;
@@ -5684,10 +5874,28 @@ void SdlRenderer::penPoint(int skin, const float rgba[4], double diameter,
     // out of generic line/CPU-raster prologues, delta validation and sqrt.
     // Diagnostics deliberately retain the fully instrumented generic path.
     if (penGpu() && glPen_->useRecords && !g_penPointGeneric) {
-        ++g_penProf.strokes;
-        float width, fx, fy;
-        if (penOrigin(diameter, x, y, width, fx, fy))
-            penAppendRecord(rgba, width, fx, fy, 0.0f, 0.0f, 0.0f);
+        if (!penSoftHybrid_) {
+            ++g_penProf.strokes;
+            float width, fx, fy;
+            if (penOrigin(diameter, x, y, width, fx, fy))
+                penAppendRecord(rgba, width, fx, fy, 0.0f, 0.0f, 0.0f);
+        } else {
+            penRcEnv();
+            if (penRcMode_ == 0) {
+                penStroke(rgba, diameter, x, y, x, y);
+            } else {
+                ++g_penProf.strokes;
+                float width, fx, fy;
+                if (penOrigin(diameter, x, y, width, fx, fy)) {
+                    PenRec rec;
+                    rec.fx0 = fx; rec.fy0 = fy;
+                    rec.fdx = 0.0f; rec.fdy = 0.0f; rec.L = 0.0f;
+                    rec.width = width;
+                    for (int i = 0; i < 4; ++i) rec.rgba[i] = rgba[i];
+                    penBatchPush(rec);
+                }
+            }
+        }
     } else
 #endif
         penStroke(rgba, diameter, x, y, x, y);
@@ -5712,6 +5920,54 @@ void SdlRenderer::penLine(int skin, const float rgba[4], double diameter,
             dlssPenReplayStrokes_.push_back({
                 {rgba[0],rgba[1],rgba[2],rgba[3]},
                 float(diameter),float(x0),float(y0),float(x1),float(y1)});
+        }
+    }
+#endif
+#if defined(XYO_PEN_GL)
+    // Direct record path for lines on the GL backend (analogous to
+    // penPoint's point fast path): skip the generic penStroke prologue
+    // (guard object, trace/log selection, double conversions) for the
+    // common hardware-GL record submission path and for the software-GL
+    // hybrid batch accumulator.
+    if (penGpu() && glPen_->useRecords && !g_penPointGeneric) {
+        if (!penSoftHybrid_) {
+            ++g_penProf.strokes;
+            float width, fx0, fy0;
+            if (penOrigin(diameter, x0, y0, width, fx0, fy0)) {
+                const float fdx = static_cast<float>(x1 - x0);
+                const float fdy = static_cast<float>(y1 - y0);
+                if (std::isfinite(fdx) && std::isfinite(fdy)) {
+                    const float fL = __builtin_sqrtf(fdx * fdx + fdy * fdy);
+                    if (std::isfinite(fL))
+                        penAppendRecord(rgba, width, fx0, fy0, fdx, fdy, fL);
+                }
+            }
+            penDirty_ = true;
+            return;
+        }
+        penRcEnv();
+        if (penRcMode_ != 0) {
+            ++g_penProf.strokes;
+            float width, fx0, fy0;
+            if (penOrigin(diameter, x0, y0, width, fx0, fy0)) {
+                const float fdx = static_cast<float>(x1 - x0);
+                const float fdy = static_cast<float>(y1 - y0);
+                if (std::isfinite(fdx) && std::isfinite(fdy)) {
+                    // Same L computation as penStroke's CPU/batch path.
+                    const double L = double(static_cast<float>(
+                        std::hypot(x1 - x0, y1 - y0)));
+                    if (std::isfinite(L)) {
+                        PenRec rec;
+                        rec.fx0 = fx0; rec.fy0 = fy0;
+                        rec.fdx = fdx; rec.fdy = fdy;
+                        rec.L = static_cast<float>(L); rec.width = width;
+                        for (int i = 0; i < 4; ++i) rec.rgba[i] = rgba[i];
+                        penBatchPush(rec);
+                    }
+                }
+            }
+            penDirty_ = true;
+            return;
         }
     }
 #endif
@@ -5762,6 +6018,7 @@ bool SdlRenderer::restorePen(const std::vector<uint8_t>& pixels) {
         if (sdlGlCtx_) SDL_GL_MakeCurrent(window_, sdlGlCtx_);
     }
 #endif
+    penLayerOwner_ = 0;
     return true;
 }
 
@@ -5803,6 +6060,7 @@ void SdlRenderer::penClear(int skin) {
 #endif
     std::fill(penPx_.begin(), penPx_.end(), 0);
     penDirty_ = true;
+    penLayerOwner_ = 0;
 }
 
 void SdlRenderer::penStamp(int skin, int drawableID) {
@@ -5824,7 +6082,14 @@ void SdlRenderer::penStamp(int skin, int drawableID) {
     const Skin* s = skinForTarget(d->target);
     if (!s) return;
 #if defined(XYO_PEN_GL)
-    if (penStampGpu(*d, *s)) return;
+    // In software-GL hybrid mode a GPU stamp is only valid while the FBO owns
+    // the latest pixels (or both layers are in sync); otherwise the CPU bitmap
+    // is authoritative.
+    if (penGpu() && (!penSoftHybrid_ || penLayerOwner_ != 1) &&
+        penStampGpu(*d, *s)) {
+        if (penSoftHybrid_) penLayerOwner_ = 2;
+        return;
+    }
 #endif
     penSyncCpu();   // GPU unavailable: use exact CPU pixel sampling
     double b[4];
@@ -5921,6 +6186,7 @@ void SdlRenderer::penStamp(int skin, int drawableID) {
                         GL_UNSIGNED_BYTE, flip.data());
         glPen_->sdlTexDirty = true;
         if (sdlGlCtx_) SDL_GL_MakeCurrent(window_, sdlGlCtx_);
+        penLayerOwner_ = 0;
     }
 #endif
     penDirty_ = true;
@@ -6610,25 +6876,40 @@ void SdlRenderer::drawPenLayer() {
     if (gpuDirect) penVisualChanged = glPen_ && glPen_->sdlTexDirty;
 #endif
     if (penDirty_ && !gpuDirect) {
-        {
-            PenTimer pconv(&g_penProf.convertMs, true);
-            g_penProf.convPx += penPx_.size() / 4;
-            for (size_t i = 0; i < penPx_.size(); i += 4) {
-                uint8_t a = penPx_[i + 3];
-                uint8_t* q = &penUploadPx_[i];
-                if (a == 255) { std::memcpy(q, &penPx_[i], 4); continue; }
-                if (a == 0) { std::memset(q, 0, 4); continue; }
-                for (int c = 0; c < 3; ++c)
-                    q[c] = static_cast<uint8_t>(
-                        std::min(255, (penPx_[i + c] * 255 + a / 2) / a));
-                q[3] = a;
-            }
-        }
-        {
+        bool premultDirect = false;
+#if defined(XYO_PEN_GL)
+        // ハイブリッドで CPU が所有権を持つ場合、interop テクスチャは
+        // premultiplied ブレンド設定なので変換せずそのまま転送する。
+        premultDirect = penSoftHybrid_ && glPen_ && glPen_->interop;
+#endif
+        if (premultDirect) {
+            // CPU 所有時は SDL の通常描画（上下反転なし）で表示するため、
+            // interop テクスチャにも上→下の premultiplied 画素をそのまま
+            // 転送する。FBO 所有時だけ gpuDirect 側が上下反転して描く。
             PenTimer pup(&g_penProf.uploadMs, true);
             ++g_penProf.uploads;
-            SDL_UpdateTexture(penTex_, nullptr, penUploadPx_.data(),
-                              penW_ * 4);
+            SDL_UpdateTexture(penTex_, nullptr, penPx_.data(), penW_ * 4);
+        } else {
+            {
+                PenTimer pconv(&g_penProf.convertMs, true);
+                g_penProf.convPx += penPx_.size() / 4;
+                for (size_t i = 0; i < penPx_.size(); i += 4) {
+                    uint8_t a = penPx_[i + 3];
+                    uint8_t* q = &penUploadPx_[i];
+                    if (a == 255) { std::memcpy(q, &penPx_[i], 4); continue; }
+                    if (a == 0) { std::memset(q, 0, 4); continue; }
+                    for (int c = 0; c < 3; ++c)
+                        q[c] = static_cast<uint8_t>(
+                            std::min(255, (penPx_[i + c] * 255 + a / 2) / a));
+                    q[3] = a;
+                }
+            }
+            {
+                PenTimer pup(&g_penProf.uploadMs, true);
+                ++g_penProf.uploads;
+                SDL_UpdateTexture(penTex_, nullptr, penUploadPx_.data(),
+                                  penW_ * 4);
+            }
         }
         penDirty_ = false;
     }
