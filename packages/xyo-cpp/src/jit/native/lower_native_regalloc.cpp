@@ -934,7 +934,7 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         return v && v[0] == '1';
     }();
     std::stable_sort(
-        cands.begin(), cands.end(), [lsaDefOrder](const Cand& a,
+        cands.begin(), cands.end(), [](const Cand& a,
                                                   const Cand& b) {
             if (lsaDefOrder) {
                 if (a.def != b.def) return a.def < b.def;
