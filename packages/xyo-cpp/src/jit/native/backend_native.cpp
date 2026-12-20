@@ -76,6 +76,9 @@ public:
         // auto mode, headless execution and browser compilation unchanged.
 #if defined(__EMSCRIPTEN__)
         constexpr bool localOnly = false;
+        // Emscripten native HotCode is transactional: generated warp slices
+        // either complete without interleaving or roll back before commit.
+        m.atomicLoopBackend = true;
 #else
         const auto lazy = jitLazyMode();
         const bool localOnly = runtime.renderer &&
@@ -291,6 +294,8 @@ public:
 #else
         if (!thread.target || runtime.blockCountEnabled) return {};
         mlir::Module m;
+        // Same transactional guarantee for generated warp procedures.
+        m.atomicLoopBackend = true;
         mlir::computeIntEligibilityForBackend(runtime, thread.target, &blocks, m);
         mlir::BuildOptions buildOpts;
         buildOpts.coroMode = true;

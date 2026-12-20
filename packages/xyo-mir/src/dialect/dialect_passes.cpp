@@ -3698,7 +3698,7 @@ struct Promoter {
                 // frontend がブロックレベルで集計したルート集合を見る）。
                 // 多重起動し得るハットでは同一スクリプトの書き込みも
                 // 交錯し得るため、単一起動のときだけ許す。
-                {
+                if (!m.atomicLoopBackend) {
                     auto wr = m.intNonLiteralWriteRoots.find(id);
                     if (wr != m.intNonLiteralWriteRoots.end() &&
                         !wr->second.empty()) {
@@ -3714,7 +3714,15 @@ struct Promoter {
             }
             int own = insideNonLiteral[id];
             if (c.intGuarded) own += sameFuncOutside[id];
-            if (n != own) {
+            // Transactional backends do not let another Scratch thread
+            // interpose between the preheader writes and loop exit: either
+            // the warp slice runs atomically, or it rolls back before any
+            // speculative write becomes visible. External writes can still
+            // choose the entry state, but the strict proof only promotes
+            // variables whose integer entry/range is established statically
+            // inside the slice or checked by the entry guard; otherwise
+            // range analysis rejects them.
+            if (!m.atomicLoopBackend && n != own) {
                 // 非整数書き込みの数がループ内訳と一致しなくても、同じ
                 // 実行ルート（単一スポーン）の逐次書き込みならループと
                 // 交錯しない。同じ緑旗ルート配下の別カーネルが共有グローバル
