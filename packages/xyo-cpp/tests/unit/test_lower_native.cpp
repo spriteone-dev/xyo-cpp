@@ -35,7 +35,8 @@ using xyo::native::lowerNative;
 // callee-saved レジスタが生成コードによって保存されているか検査する
 // ラッパ。rbx/rbp/r12-r15 に判別可能な値を入れて entry を呼び、戻り値
 // として破壊の有無を返す。
-extern "C" uint64_t invokeAndCheckRegs(void (*entry)(JitCtx*), JitCtx* ctx);
+typedef void (*ArgFn)(JitCtx*, int64_t) XYO_JIT_HELPER_ABI;
+extern "C" XYO_JIT_HELPER_ABI uint64_t invokeAndCheckRegs(ScriptFn entry, JitCtx* ctx);
 // Mach-O prefixes C symbols with '_' and does not support ELF .type.
 #ifdef __APPLE__
 #define CHECK_REGS_LABEL ".globl _invokeAndCheckRegs\n_invokeAndCheckRegs:\n"
@@ -57,7 +58,7 @@ asm(".text\n" CHECK_REGS_LABEL R"(
     mov $0x1122334455667704, %r14
     mov $0x1122334455667705, %r15
 )"
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(XYO_JIT_SYSV_ABI)
 R"(
     // Win64: entry(rcx=ctx), 32 bytes of shadow space plus alignment.
     mov %rcx, %rax
@@ -249,7 +250,7 @@ asm(".text\n.p2align 2\n" CHECK_REGS_LABEL R"(
     ret
 )");
 #else
-extern "C" uint64_t invokeAndCheckRegs(void (*)(JitCtx*), JitCtx*) {
+extern "C" XYO_JIT_HELPER_ABI uint64_t invokeAndCheckRegs(ScriptFn, JitCtx*) {
     return 0;
 }
 #endif
@@ -292,9 +293,9 @@ void driveCoro(const NativeLowered& l, JitCtx& ctx) {
     if (!l.coro) return;
     CHECK(l.coroResume != nullptr && l.coroDone != nullptr &&
           l.coroDestroy != nullptr);
-    using ResumeFn = void (*)(void*);
-    using DoneFn = bool (*)(void*);
-    using DestroyFn = void (*)(void*);
+    using ResumeFn = CompiledScript::CoroResume;
+    using DoneFn = CompiledScript::CoroDone;
+    using DestroyFn = CompiledScript::CoroResume;
     auto resume = reinterpret_cast<ResumeFn>(l.coroResume);
     auto done = reinterpret_cast<DoneFn>(l.coroDone);
     auto destroy = reinterpret_cast<DestroyFn>(l.coroDestroy);
@@ -345,7 +346,7 @@ int test_lower_native_main() {
     CHECK(!lowered.mayYield);
 
     Fixture fx;
-    using Fn = void (*)(JitCtx*);
+    using Fn = ScriptFn;
     uint64_t regDamage = invokeAndCheckRegs(
         reinterpret_cast<Fn>(lowered.entry), &fx.ctx);
     CHECK(regDamage == 0);
@@ -515,7 +516,7 @@ int test_lower_native_main() {
         if (l.ok) {
             code.finalize();
             Fixture fx;
-            auto run = reinterpret_cast<void (*)(JitCtx*, int64_t)>(l.entry);
+            auto run = reinterpret_cast<ArgFn>(l.entry);
             for (Value v : {Value::num(-4.75), Value::num(-0.0), Value::nan(),
                             Value::boolean(true), Value::emptyStr(),
                             Value::string(sstrFromAscii("42.75")),
@@ -579,7 +580,6 @@ int test_lower_native_main() {
             double three = 3.0;
             int64_t bits = 0;
             std::memcpy(&bits, &three, sizeof(bits));
-            using ArgFn = void (*)(JitCtx*, int64_t);
             reinterpret_cast<ArgFn>(la.entry)(&fxA.ctx, bits);
             Variable* vx = nullptr;
             if (fxA.thread->jitVarSlots.size() > 0)
