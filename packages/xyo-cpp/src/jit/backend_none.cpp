@@ -16,13 +16,15 @@ public:
 };
 std::unique_ptr<JitBackend> createNativeBackend();
 
-std::unique_ptr<JitBackend> createJitBackend() {
+std::unique_ptr<JitBackend> createJitBackend(int kind, int* effectiveKind) {
     // XYO_JIT_BACKEND=native で LLVM 非依存の x86-64 直接 lowering へ
     // 切り替える（既定は従来通り。native が扱えないスクリプトは
     // compile が nullptr を返し、interpreter へフォールバックする）。
-    if (const char* backend = std::getenv("XYO_JIT_BACKEND");
-        backend && std::strcmp(backend, "native") == 0)
-        return createNativeBackend();
+    const char* backend = kind < 0 ? std::getenv("XYO_JIT_BACKEND") : nullptr;
+    const bool native = kind == 1 ||
+        (backend && std::strcmp(backend, "native") == 0);
+    if (effectiveKind) *effectiveKind = native ? 1 : 0;
+    if (native) return createNativeBackend();
     return std::make_unique<NullJitBackend>();
 }
 } // namespace xyo
