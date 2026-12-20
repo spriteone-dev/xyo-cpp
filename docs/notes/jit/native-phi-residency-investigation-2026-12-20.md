@@ -234,3 +234,27 @@ interleaved 3 rounds で比較すると、off は `math_mandel` +68.5%、
 一致した。現時点では resident phi の全面的な既定無効化は性能回帰なので
 採用しない。macOS arm64/x86_64 で別傾向が出るかだけを CI で確認し、
 採用する場合はアーキテクチャまたはループ形状で限定する。
+
+## GitHub Actions macOS 同一バイナリ計測（2026-12-20、MACOS-002）
+
+`macos-15`（arm64）と `macos-15-intel`（x86_64）で、同一ビルドを
+`XYO_NATIVE_RESIDENT_PHI=0/1` interleaved 3 rounds で実行した。base 側を
+別ビルドしない方式なので、コード配置差と main 側の macOS build break は
+結果に混入しない。
+
+結果は両アーキテクチャで Linux x86-64 の事前計測と逆だった。resident on
+では `sched_threads` が全 round で 404 ops / checksum 101 に停滞し、
+resident off では数百万 ops まで進行した。非 scheduler の checksum は
+47/47 で一致したが、scheduler workload の停滞が再現する以上、現行の
+resident phi lowering は実用上 broken と判断する。
+
+性能も resident off 側が悪くない。compute total（scheduler 除外）の
+on→off 換算は macOS arm64 で約 1.019×、macOS x86_64 で約 1.081×だった。
+`math_mandel`/`math_collatz` は on 側が速い一方、loops/strings/raycast
+などの退行が大きく、少なくとも全面有効化の利益はない。
+
+したがって既定無効（`XYO_NATIVE_RESIDENT_PHI=1` の場合のみ有効）を
+採用する。これは性能チューニングというより、macOS で再現した scheduler
+停滞の回避と、compute total が少なくとも悪化しないことの確認に基づく。
+再有効化する場合は sched_threads の停滞修正が先決で、その後にループ形状
+限定の選択的常駐を検討する。
