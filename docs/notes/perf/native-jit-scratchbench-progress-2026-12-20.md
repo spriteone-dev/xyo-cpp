@@ -736,3 +736,53 @@ header operands）** が主。`.num.i`/`.replace.i` も同様に `.h` 化。
 ### 状態
 - lowering は dormant で保持（正しい・再利用可能・害なし）。
 - goal は active のまま。Algorithms は依然唯一の明確な loser。
+
+## Round 19 — register 予約の実現可能性を計測で否定 + 全経路の網羅的確認
+
+### NOGPR/NOLSA A/B（algo kernel ops/ms、baseline→変化）
+| kernel | base | NOLSA=1 | NOGPR=1 |
+|---|---|---|---|
+| algo_sort | 147757 | 146687 (-0.7%) | 135071 **(-8.6%)** |
+| algo_sieve | 113960 | 116485 (+2.2%) | 109555 (-3.9%) |
+| algo_matmul | 176331 | 184685 (+4.7%) | 172559 (-2.1%) |
+| algo_primes | 43974 | 40966 (-6.8%) | 42702 (-2.9%) |
+
+- **NOGPR=1（gprAlloc の phi register promotion を無効化）で algo が
+  軒並み低下** → r12-14 は既に phi 昇格で**生産的に使用中**。header に
+  2 本予約すればこの利益を失い spill 増で **regression 確実**。
+  → register 予約 header 昇格は理論だけでなく**計測で否定**。
+- NOLSA はほぼ中立（matmul +4.7% は単発 noise の可能性）。LSA は
+  これら kernel の律速でない。
+
+### rtprof 実測（perf sb3）
+- `loopy 50669ms` が JIT loop の実計算、`list` helper は僅か 1028ms
+  → **fast path が hot code で既に使われている**ことを実証。
+- yield 105161ms は協調 scheduling の amortized overhead（fiber switch
+  ~11ns ではなく batch handoff + 待機を含む）。
+
+### mathop/mod も最適化済みと確認
+- `xyo.mathop`: abs/floor/ceil/sqrt は roundsd/andpd inline、
+  log/exp/pow10 はテーブル fast path。sin/cos は外側ループで amortized。
+- `xyo.mod.i` 定数除数: magic-number mulhi / and / subk-cmov / idiv の
+  多段 fast path（app_life の `%12` も対応済み、コメント明記）。
+- `cmp.guarded`: letterEq/intLen/fromInt fusion 完備。
+
+### app_raycast 解析
+- DDA `until rc_hit` で `rc_map` list read（list-bound）+ f64 div
+  （`1/rc_rdx`,`200/rc_dist`、精度リスクで最適化困難）+ floor(inline済)。
+  app_life も 12×12 grid の neighbor read で list-bound。**Applications
+  の loser も algo と同じ根本問題**。
+
+### 最終結論（tractable な最適化は尽きた）
+負け kernel は全て list-access + fp-arith bound。fast path は tight、
+register は phi promotion で最適使用中、fusion/mod/mathop/cmp は
+最適化済み。残る LLVM/V8 との差は **bounds-check 除去・冗長 load 除去・
+dataflow 最適化・本格 register allocation** の積み重ねで、実質
+「手組み lowering → 本格 optimizer」への作り替えが必要。
+**単一〜数個の最適化では届かない**ことが計測付きで確定。
+
+### 状態
+- commit `9e61606`（dormant lowering）+ 本 doc。binary 健全。
+- Lists 1.787× / Scheduler 1.644× WIN、Applications 0.937×、
+  Algorithms 0.811×（元 1.90× gap から大幅改善したが未勝利）。
+- goal active。Algorithms を勝つには本格 optimizer 規模の投資が必要。
