@@ -245,6 +245,8 @@ static void driveFullAot(Thread& thread, Runtime& runtime, bool hatOnly) {
         thread.fullAotExecuting = true;
         int status = invoke(state->code->handle, int(reinterpret_cast<uintptr_t>(registers.data())));
         thread.fullAotExecuting = false;
+        if (state->context.isWarp)
+            runtime.warpClockObserved = true;
         if (status < 0 || status > 3) fail("compiled module trapped or returned invalid status");
         if (status == 3 && hatOnly) return;
         if (thread.isKilled || thread.status == STATUS_DONE || state->done || status == 2) {
@@ -275,6 +277,18 @@ std::shared_ptr<HotCode> restoreFullAot(const JsonValue&) { return {}; }
 void resumeFullAot(Thread&, Runtime&) { fail("full Web AOT requires Wasm backend"); }
 void prepareFullAotHat(Thread&, Runtime&) { fail("full Web AOT requires Wasm backend"); }
 #endif
+
+bool fullAotWarpActive(const Thread& thread) {
+#if defined(__EMSCRIPTEN__) && defined(XYO_JIT)
+    if (!thread.fullAotState) return false;
+    const auto state = std::static_pointer_cast<FullState>(thread.fullAotState);
+    return state && state->context.isWarp;
+#else
+    (void)thread;
+    return false;
+#endif
+}
+
 } // namespace xyo::wasm
 
 // Mailbox ABI (full-aot-v2): the guest writes [helper:i32][binding:i32] at

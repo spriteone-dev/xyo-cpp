@@ -1870,6 +1870,45 @@ std::vector<Thread*> Sequencer::stepThreads() {
         timer.usesSteadyClock() && warpWatchdog_ && warpWatchdog_->armed();
     const int64_t budgetStartUs = int64_t(timer.startTime() * 1000.0);
     const int64_t budgetLimitUs = int64_t(WORK_TIME * 1000.0);
+    // Browser WASM cannot run the background watchdog sampler. When that
+    // watchdog is unavailable, several consecutive cheap scheduler passes may
+    // reuse the last frame-budget clock sample instead of crossing into JS for
+    // performance.now() every pass. Expensive warp-heavy passes keep the exact
+    // per-pass clock behavior; otherwise extra passes could overrun the frame
+    // and change Scratch-visible wall-clock timing. The deterministic
+    // explicit-pass harness and custom clocks are unaffected.
+    static const bool sampledBudgetClock = [] {
+        const char* env = std::getenv("XYO_SCHED_BUDGET_CLOCK");
+        return !env || env[0] != '0';
+    }();
+    const bool coarseBudgetClock = sampledBudgetClock &&
+        !fastBudgetClock && timer.usesSteadyClock();
+    if (coarseBudgetClock) {
+        bool warpActiveThisFrame = false;
+        for (const Thread* thread : runtime.threads) {
+            if (!thread) continue;
+            if (thread->hasWarpTimer ||
+                (thread->jitCtx && thread->jitCtx->isWarp) ||
+                wasm::fullAotWarpActive(*thread)) {
+                warpActiveThisFrame = true;
+                break;
+            }
+            for (const auto& frame : thread->stackFrames) {
+                if (frame && frame->warpMode) {
+                    warpActiveThisFrame = true;
+                    break;
+                }
+            }
+            if (warpActiveThisFrame) break;
+        }
+        runtime.warpClockObserved = warpActiveThisFrame;
+    }
+    double cachedWorkElapsed = 0.0;
+    double lastClockElapsed = 0.0;
+    uint32_t lastClockPass = 0;
+    uint32_t measuredBudgetPasses = 0;
+    double averagePassMs = 0.0;
+    bool cheapPassesProven = false;
     const auto workBudgetLeft = [&]() -> bool {
         if (explicitWorkPasses) return workPass < explicitWorkPasses;
         if (fastBudgetClock && (workPass & 255u) != 0) {
@@ -1877,7 +1916,28 @@ std::vector<Thread*> Sequencer::stepThreads() {
                 warpWatchdog_->sampledUs.load(std::memory_order_relaxed);
             return nowUs - budgetStartUs < budgetLimitUs;
         }
-        return timer.timeElapsed() < WORK_TIME;
+        if (coarseBudgetClock && !runtime.warpClockObserved &&
+            cheapPassesProven && (workPass & 7u) != 0)
+            return cachedWorkElapsed < WORK_TIME;
+        cachedWorkElapsed = timer.timeElapsed();
+        if (coarseBudgetClock) {
+            const uint32_t elapsedPasses = workPass - lastClockPass;
+            if (elapsedPasses > 0) {
+                const double elapsedMs = cachedWorkElapsed - lastClockElapsed;
+                const double passMs = elapsedMs / double(elapsedPasses);
+                averagePassMs = measuredBudgetPasses
+                    ? averagePassMs * 0.75 + passMs * 0.25 : passMs;
+                measuredBudgetPasses += elapsedPasses;
+                // Seven extra cheap passes are far below the frame budget,
+                // but seven extra warp-scale passes would not be. Enable the
+                // coarse clock only after observing that distinction.
+                cheapPassesProven = measuredBudgetPasses >= 8 &&
+                    averagePassMs < 0.05;
+            }
+            lastClockElapsed = cachedWorkElapsed;
+            lastClockPass = workPass;
+        }
+        return cachedWorkElapsed < WORK_TIME;
     };
     size_t numActiveThreads = SIZE_MAX;
     bool ranFirstTick = false;
@@ -2427,6 +2487,7 @@ void Sequencer::stepThread(Thread& thread) {
             // would incorrectly extend the atomic window after transfer.
             if (!thread.hasWarpTimer) {
                 thread.hasWarpTimer = true;
+                runtime.warpClockObserved = true;
                 if (deterministicWorkPassLimit)
                     thread.warpTimer = Timer([this] { return deterministicWorkNowMs; });
                 if (timer.usesSteadyClock() &&
@@ -3353,6 +3414,7 @@ void Sequencer::stepThreadBound(Thread& thread, size_t minDepth,
         bool isWarpMode = thread.peekStackFrame()->warpMode;
         if (isWarpMode && !thread.hasWarpTimer) {
             thread.hasWarpTimer = true;
+            runtime.warpClockObserved = true;
             if (deterministicWorkPassLimit)
                 thread.warpTimer = Timer([this] { return deterministicWorkNowMs; });
             thread.warpTimer.start();
@@ -3515,6 +3577,7 @@ void Sequencer::numericStepThread(Thread& thread) {
     // the interpreter. Normal Scratch repeat yields after every iteration.
     if (session->warp && !thread.hasWarpTimer) {
         thread.hasWarpTimer = true;
+        runtime.warpClockObserved = true;
         if (deterministicWorkPassLimit)
             thread.warpTimer = Timer([this] { return deterministicWorkNowMs; });
         thread.warpTimer.start();

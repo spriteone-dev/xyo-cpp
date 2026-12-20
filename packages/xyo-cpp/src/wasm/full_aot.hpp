@@ -44,6 +44,10 @@ std::shared_ptr<HotCode> restoreFullAot(const JsonValue& record);
 void resumeFullAot(Thread&, Runtime&);
 void prepareFullAotHat(Thread&, Runtime&);
 bool fullAotActive();
+// True while a suspended full-AOT activation is inside a warp procedure.
+// Full-AOT calls do not materialize interpreter StackFrames, so the
+// scheduler cannot infer this from the ordinary frame scan.
+bool fullAotWarpActive(const Thread&);
 }
 }
 extern "C" int32_t xyo_full_aot_g(int32_t context, int32_t mailbox);
