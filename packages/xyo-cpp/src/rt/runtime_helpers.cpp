@@ -1,5 +1,6 @@
 // xyo-cpp: jsexecute.js runtimeFunctions の移植。
 #include "runtime_helpers.hpp"
+#include "../engine/timer.hpp"
 #include "../ir/list_access.hpp"
 
 #include <atomic>
@@ -28,6 +29,9 @@
 // specified for daysSince2000.
 EM_JS(double, xyo_emscripten_days_since2000, (), {
   return (Date.now() - 946684800000) / 86400000;
+});
+EM_JS(double, xyo_emscripten_performance_now, (), {
+  return performance.now();
 });
 #endif
 
@@ -700,3 +704,9 @@ std::time_t wallTimeForCurrent(bool deterministic) {
 }
 
 } // namespace xyo::rt
+
+#if defined(__EMSCRIPTEN__)
+namespace xyo {
+double Timer::stdNow() { return xyo_emscripten_performance_now(); }
+} // namespace xyo
+#endif
