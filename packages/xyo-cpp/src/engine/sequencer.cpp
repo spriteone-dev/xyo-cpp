@@ -92,6 +92,27 @@ uint64_t megaElapsedNs(MegaClock::time_point started) {
     return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
         MegaClock::now() - started).count();
 }
+
+bool profEnvEnabled() {
+    static const bool enabled = std::getenv("XYO_PROF") != nullptr;
+    return enabled;
+}
+bool topProfEnvEnabled() {
+    static const bool enabled = std::getenv("XYO_TOPPROF") != nullptr;
+    return enabled;
+}
+bool topTraceEnvEnabled() {
+    static const bool enabled = std::getenv("XYO_TOPTRACE") != nullptr;
+    return enabled;
+}
+bool readyIndexEnvEnabled() {
+    static const bool enabled = std::getenv("XYO_SCHED_READY_INDEX") != nullptr;
+    return enabled;
+}
+bool megaBcastTraceEnabled() {
+    static const bool enabled = std::getenv("XYO_JIT_MEGA_BCAST_TRACE") != nullptr;
+    return enabled;
+}
 struct MegaStepProfile {
     MegaJoinProfile& stats;
     MegaClock::time_point start;
@@ -1960,7 +1981,9 @@ void Sequencer::stepThread(Thread& thread) {
         if (!thread.asyncJitWarmupDeadlineMs) {
             thread.asyncJitWarmupDeadlineMs =
                 runtime.currentMSecs + asyncWarmupMs;
-            if (std::getenv("XYO_JIT_ASYNC_WARMUP_LOG"))
+            static const bool asyncWarmupLog =
+                std::getenv("XYO_JIT_ASYNC_WARMUP_LOG") != nullptr;
+            if (asyncWarmupLog)
                 std::fprintf(stderr,
                     "[jit-warmup] deferred script=%s budget=%.0fms\n",
                     thread.topBlock.c_str(), asyncWarmupMs);
@@ -3430,13 +3453,14 @@ void Sequencer::numericStepThread(Thread& thread) {
     if (sourceChanged)
         session->continuation.rejectUnrunSlice(
             ir::NumericRollbackReason::SourceChanged);
+    static const bool verbose = std::getenv("XYO_JIT_VERBOSE") != nullptr;
     const auto result = sourceChanged
         ? ir::NumericSliceResult::Failed : ir::driveNumericKernel(
         *thread.target, *session->kernel, session->continuation,
         session->warp, run,
         [&] { return warpBudgetExhausted(thread); }, true);
     if (result == ir::NumericSliceResult::Completed) {
-        if (std::getenv("XYO_JIT_VERBOSE"))
+        if (verbose)
             std::fprintf(stderr, "xyo-common-cfg: completed script=%s result=%.17g\n",
                 thread.topBlock.c_str(),
                 Value{session->continuation.resultBits()}.asNumberUnchecked());
@@ -3453,7 +3477,7 @@ void Sequencer::numericStepThread(Thread& thread) {
     // No speculative writes from the failing slice were committed.
     // Restore the Scratch interpreter's repeat counter when earlier
     // iterations have already committed to the real Target.
-    if (std::getenv("XYO_JIT_VERBOSE"))
+    if (verbose)
         std::fprintf(stderr,
             "xyo-common-cfg: deopt script=%s committed=%d source_changed=%d"
             " reason=%s slices=%llu rollbacks=%llu\n",
@@ -4101,7 +4125,7 @@ void Sequencer::jitStepThread(Thread& thread) {
                     ++megaProfile.launches;
                     megaProfile.launchNs += megaElapsedNs(startTime);
                 }
-                if (std::getenv("XYO_JIT_MEGA_BCAST_TRACE"))
+                if (megaBcastTraceEnabled())
                     std::fprintf(stderr,
                         "[mega-bcast] start %s refs=%zu pc=%u status=%d\n",
                         thread.topBlock.c_str(), thread.megaJoinRefs.size(),
@@ -4136,7 +4160,7 @@ void Sequencer::jitStepThread(Thread& thread) {
                     thread.status = allWaiting
                         ? STATUS_YIELD_TICK
                         : (normalizeMegaYield ? STATUS_RUNNING : STATUS_YIELD);
-                    if (std::getenv("XYO_JIT_MEGA_BCAST_TRACE"))
+                    if (megaBcastTraceEnabled())
                         std::fprintf(stderr,
                             "[mega-bcast] wait %s status=%d refs=%zu\n",
                             thread.topBlock.c_str(), thread.status,
@@ -4184,7 +4208,7 @@ void Sequencer::jitStepThread(Thread& thread) {
                         return;
                     }
                 }
-                if (std::getenv("XYO_JIT_MEGA_BCAST_TRACE"))
+                if (megaBcastTraceEnabled())
                     std::fprintf(stderr,
                         "[mega-bcast] resume %s pc=%u remaining=%llu status=%d\n",
                         thread.topBlock.c_str(), thread.megaPc,
