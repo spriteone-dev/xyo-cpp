@@ -1552,6 +1552,16 @@ private:
         if (!cmpOperandLocal_)
             cmpOperandLocal_ = nextLocal(wasm::ValType::I32);
         emitIsNumberBits(bitsLocal);
+        // numericCompareOperand accepts numbers only when the original tagged
+        // value is not NaN. The paired f64 shadow may already have healed a
+        // canonical NaN to Scratch arithmetic's zero, so test the original
+        // bits here rather than relying on that shadow.
+        c().localGet(bitsLocal);
+        c().f64ReinterpretI64();
+        c().localGet(bitsLocal);
+        c().f64ReinterpretI64();
+        c().f64Eq();
+        c().i32And();
         c().localSet(cmpOperandLocal_);
         c().localGet(bitsLocal);
         c().i64Const(static_cast<int64_t>(val::kTrue));
