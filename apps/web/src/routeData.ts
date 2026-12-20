@@ -5,7 +5,7 @@ type SidebarEntry = StarlightRouteData['sidebar'][number]
 type SidebarLink = Extract<SidebarEntry, { type: 'link' }>
 
 function productOf(path: string): string {
-  return path.match(/(?:^|\/)(blocks|editor|fmt|mir|optimizer|plus|vm)(?:\/|$)/)?.[1] ?? 'vm'
+  return path.match(/(?:^|\/)(blocks|editor|fmt|lint|mir|optimizer|plus|vm)(?:\/|$)/)?.[1] ?? 'vm'
 }
 
 function filterEntries(entries: SidebarEntry[], product: string): SidebarEntry[] {
@@ -32,7 +32,9 @@ function flattenLinks(entries: SidebarEntry[]): SidebarLink[] {
 
 export const onRequest = defineRouteMiddleware((context) => {
   const route = context.locals.starlightRoute
-  const sidebar = filterEntries(route.sidebar, productOf(route.id))
+  const filtered = filterEntries(route.sidebar, productOf(route.id))
+  const sidebar =
+    filtered.length === 1 && filtered[0].type === 'group' ? filtered[0].entries : filtered
   route.sidebar = sidebar
 
   const links = flattenLinks(sidebar)

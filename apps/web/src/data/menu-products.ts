@@ -20,6 +20,6 @@ export const menuProducts: MenuProduct[] = [
   { id: 'blocks', label: 'blocks', logo: 'blocks', href: '/blocks' },
   { id: 'mir', label: 'mir', logo: 'analyzer', href: '/mir' },
   { id: 'optimizer', label: 'optimizer', logo: 'optimizer', href: '/optimizer' },
-  { id: 'lint', label: 'lint', logo: 'lint' },
+  { id: 'lint', label: 'lint', logo: 'lint', href: '/lint' },
   { id: 'fmt', label: 'fmt', logo: 'fmt', href: '/fmt' },
 ]
