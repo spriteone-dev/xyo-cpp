@@ -276,3 +276,43 @@ compilation tier）を native binary に要求するため失敗する。失敗�
 sched_threads を除く scheduler カーネルは全て >=1（looptick 0.70 を除き
 1.1〜3.0）→ **sched_threads 修正で Scheduler は ~0.39x → ~1.47x に回復**
 する見込み。現状の 0.39x はこの 1 カーネルのバグによる geomean 破壊。
+
+## 敗者カーネルのホットループ構造 (round 9 調査)
+
+clean bench 敗者の実コードを確認。共通律速は **list header の per-access
+frame-slot load + bounds + to_num**（`.item.num.i`/`.replace.i` fast path は
+既に CSE+slot header+畳み込み済みで、これ以上の削減は header の
+**レジスタ昇格**＝MIR schema 変更級の大規模作業が必要）。
+
+- **algo_sort** (0.44x): bubble `repeat 99-k_i { if l_a[k_j]>l_a[k_j+1]
+  {swap}; k_j+=1 }`。compare→swap で distinct index を再読（CSE は region
+  境界でクリアされ不発）。swap は `k_x=l_a[k_j]; l_a[k_j]=l_a[k_j+1];
+  l_a[k_j+1]=k_x` で compare と同じ 2 index を再読 — compare の値を SSA で
+  生かせば 2 read/swap 削れる可能性（要 MIR で値保持）。
+- **algo_sieve** (0.37x): `until k_j>5000 { l_flags[k_j]=k_g; k_j+=k_i }`
+  が **stride=k_i の等差 write fill**（値 k_g、~9500 writes/sieve-iter で
+  read 4999 を上回る）。現行 `analyzeListFill` は control_repeat+定数
+  count+step±1+定数 ITEM のみ → **until ループ・可変 stride・可変値・
+  if 内包**で対象外。`xyo_list_fill` helper は runtime stride/count を
+  既に取るので、検出器を until+loop-invariant stride/value へ拡張すれば
+  実現可能だが検出が複雑（nested if・data-dependent trip）。
+- **algo_matmul** (0.58x): `k_acc += l_a[k_i*16+k_n+1]*l_b[k_n*16+k_j+1]`
+  の inner。index は k_n に関し affine（stride 1 と 16）。`k_i*16` は
+  k_n ループ不変で hoist 可能。2 read/iter × 4096 iter が律速。
+- **app_life** (0.56x): neighbor-count `lf_a[(lf_y+lf_dy+12)%12*12+
+  (lf_x+lf_dx+12)%12+1]` ~4600 reads/until-iter（複合 index+mod）+
+  `lf_a[i]=lf_b[i]` copy 144×4。両方 list-bound。
+- **app_raycast** (0.70x): ray 反復の list/変数アクセス主体。
+
+### 次ラウンドの候補（効果順）
+1. **sched_threads 修正**（scheduler 0.39→~1.47x、正確性バグ）— broadcast
+   receiver が budget wait_until 中に schedule されない。runtime
+   instrument（receiver の schedule 時刻・fiber vs thread 配置・isStuck
+   タイミング差）が必要。do-not-touch ファイルを避ける。
+2. **list header レジスタ昇格**（algo/apps 全体、最大レバー）—
+   `xyo.list.ptr`/`len`/`items` を SSA 値化し hot loop で register 保持。
+   MIR schema + 両 backend + invalidation が必要な大規模変更。
+3. **sieve strided-fill 拡張**（algo_sieve 個別、~0.37→改善余地）—
+   analyzeListFill を until+可変 stride/value へ。検出複雑・中リスク。
+4. **sort compare→swap CSE**（algo_sort 個別）— compare の list read を
+   swap で再利用。region 跨ぎの値保持が必要・中リスク。
