@@ -438,6 +438,15 @@ bool resolveFastNumericLoopBody(
     return true;
 }
 
+bool onlyOneLiveSchedulerThread(const Runtime& runtime, const Thread& active) {
+    for (const Thread* thread : runtime.threads) {
+        if (!thread || thread == &active) continue;
+        if (!thread->isKilled && thread->status != STATUS_DONE)
+            return false;
+    }
+    return true;
+}
+
 bool executeFastNumericLoopBody(
         const FastNumericLoopProgram& program,
         const ResolvedFastNumericLoop& resolved,
@@ -656,7 +665,8 @@ bool execute(Sequencer& sequencer, Thread& thread) {
         if (fastNumericLoopBurst > 1 &&
             (blockCached->opcode == "control_repeat_until" ||
              blockCached->opcode == "control_while") &&
-            runtime.threads.size() == 1 && runtime.waitQueue.empty() &&
+            onlyOneLiveSchedulerThread(runtime, thread) &&
+            runtime.waitQueue.empty() &&
             !thread.peekStackFrame()->warpMode &&
             !runtime.renderer && !runtime.observableJournal &&
             !waitWakeRegistry && !ir001TraceInterpreterWritesEnabled()) {
