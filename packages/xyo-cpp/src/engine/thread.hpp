@@ -99,6 +99,9 @@ struct ExecContext {
     bool matpowTried = false;
     /// motion_glidesecstoxy
     double startX = 0, startY = 0, endX = 0, endY = 0;
+    /// Type-erased per-loop fast-path resolution cache. Owned here so a
+    /// source-validated loop does not allocate variable vectors every turn.
+    std::shared_ptr<void> fastLoopState;
 
     Value& operator[](const std::string& key) { return vals[key]; }
     bool has(const std::string& key) const { return vals.count(key) != 0; }

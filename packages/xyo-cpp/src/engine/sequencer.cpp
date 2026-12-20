@@ -3423,13 +3423,31 @@ void Sequencer::stepThreadBound(Thread& thread, size_t minDepth,
             retireThread(thread);
         } else {
             if (minDepth == 0) thread.interpreterStarted = true;
-            thread.nestedWasmEligible =
-                nestedJit_ && countBlocks && thread.stack.size() > 1 &&
-                !thread.isKilled &&
-                (!nestedWarpOnly_ || isWarpMode);
-            const bool interpreted = execute(*this, thread);
-            thread.nestedWasmEligible = false;
-            if (countBlocks && interpreted) ++blockCounter.n;
+            bool fastLoopExited = false;
+            if (minDepth == 0 && stepping) {
+                const FastSchedulerLoopStep fastLoop =
+                    stepFastSchedulerLoop(*this, thread);
+                if (fastLoop != FastSchedulerLoopStep::NotApplicable)
+                    thread.blockGlowInFrame = currentBlockId;
+                if (fastLoop == FastSchedulerLoopStep::Yield) {
+                    if (countBlocks) ++blockCounter.n;
+                    if (yielded) *yielded = true;
+                    return;
+                }
+                if (fastLoop == FastSchedulerLoopStep::Continue) {
+                    if (countBlocks) ++blockCounter.n;
+                    fastLoopExited = true;
+                }
+            }
+            if (!fastLoopExited) {
+                thread.nestedWasmEligible =
+                    nestedJit_ && countBlocks && thread.stack.size() > 1 &&
+                    !thread.isKilled &&
+                    (!nestedWarpOnly_ || isWarpMode);
+                const bool interpreted = execute(*this, thread);
+                thread.nestedWasmEligible = false;
+                if (countBlocks && interpreted) ++blockCounter.n;
+            }
         }
         thread.blockGlowInFrame = currentBlockId;
 

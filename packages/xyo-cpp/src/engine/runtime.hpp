@@ -713,6 +713,15 @@ public:
 // Returns false when an interpreter-owned WASM range ran instead of the
 // current primitive (for accurate interpreted-block profiling).
 bool execute(Sequencer& sequencer, Thread& thread);
+
+enum class FastSchedulerLoopStep : uint8_t {
+    NotApplicable, Yield, Continue
+};
+// Source-validated nonwarp loop fast path for numeric conditions and bodies
+// made of scalar writes plus static broadcasts. It preserves receiver
+// ordering and every Scratch yield boundary, but bypasses frame churn.
+FastSchedulerLoopStep stepFastSchedulerLoop(
+    Sequencer& sequencer, Thread& thread);
 /// 非同期プリミティブの完了報告（JS promise 解決相当）
 void resolveWait(Sequencer& sequencer, Thread& thread, Value resolvedValue);
 
