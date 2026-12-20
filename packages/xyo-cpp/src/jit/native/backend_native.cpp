@@ -177,7 +177,7 @@ public:
         const int handle = wasm::instantiate(
             wasmLowered.bytes.data(),
             static_cast<int>(wasmLowered.bytes.size()),
-            wasm::hasHostOptimizer());
+            wasm::hasHostOptimizer(), wasm::InstantiateEntryKind::Hot);
         if (handle < 0) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
                 dbg && dbg[0] == '1')
@@ -327,7 +327,7 @@ public:
         }
         const int handle = wasm::instantiate(
             lowered.bytes.data(), static_cast<int>(lowered.bytes.size()),
-            wasm::hasHostOptimizer());
+            wasm::hasHostOptimizer(), wasm::InstantiateEntryKind::Hot);
         if (handle < 0) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
                 dbg && dbg[0] == '1')
@@ -410,7 +410,7 @@ public:
             emitted.bytes.size() > 4 * 1024 * 1024) return {};
         const int handle = wasm::instantiate(
             emitted.bytes.data(), static_cast<int>(emitted.bytes.size()),
-            selection.hostOptimize);
+            selection.hostOptimize, wasm::InstantiateEntryKind::Numeric);
         if (handle < 0) return {};
         auto lifetime = std::shared_ptr<int>(new int(handle), [](int* p) {
             wasm::release(*p);
