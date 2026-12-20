@@ -479,16 +479,21 @@ jobs:
       # されることを JIT ログで確認する（interp フォールバックで
       # 黙って通る事故を防ぐ）。
       - name: Smoke (run / jit-log)
+        env:
+          # XYO_JIT_VERBOSE logs the attempt; the native backend logs success separately.
+          XYO_NATIVE_VERBOSE: '1'
         run: |
+          set -o pipefail
           bash tools/ci/smoke.sh run build-win-native/xyo.exe --jit-log
           XYO_JIT_VERBOSE=1 build-win-native/xyo.exe run \
             examples/play_demo.sb3 --frames 10 2>&1 | tee smoke-native-log.txt
-          grep -q "compiled" smoke-native-log.txt \
+          grep -Fq '[native] compiled ' smoke-native-log.txt \
             || { echo "native JIT がスクリプトをコンパイルしていません"; exit 1; }
 
       - name: Unit tests
-        run: XYO_MLIR=0 ctest --test-dir build-win-native --output-on-failure \
-               -R 'unit|fiber-smoke|scratch-ir' -j"$(nproc)"
+        run: |
+          XYO_MLIR=0 ctest --test-dir build-win-native --output-on-failure --no-tests=error \
+            -R 'unit|fiber-smoke|scratch-ir' -j"$(nproc)"
 
       - name: Upload native backend artifact (Windows)
         uses: actions/upload-artifact@v5
