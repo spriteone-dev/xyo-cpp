@@ -20,6 +20,17 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+// std::chrono::system_clock goes through clock_gettime before reaching the
+// same JS clock. Scratch reporters are hot enough that the extra host wasm
+// frames matter; Date.now() is already the exact integer-millisecond clock
+// specified for daysSince2000.
+EM_JS(double, xyo_emscripten_days_since2000, (), {
+  return (Date.now() - 946684800000) / 86400000;
+});
+#endif
+
 namespace xyo::rt {
 
 namespace {
@@ -671,8 +682,13 @@ Value listContents(SList* list, bool turboWarpCompilerJoin) {
 
 Rgb colorToList(Value v) { return cast::toRgbColorList(v); }
 
-// daysSince2000() は runtime_helpers.hpp の inline 定義（TSC ゲート
-// 付き）。JIT helper・interp 双方からインライン展開される。
+#if defined(__EMSCRIPTEN__)
+// Non-x86 hosts use the inline chrono implementation in runtime_helpers.hpp.
+// Emscripten's system_clock still goes through clock_gettime before the same
+// JS clock; call Date.now() directly for the exact millisecond basis.
+double daysSince2000() { return xyo_emscripten_days_since2000(); }
+#endif
+
 
 std::time_t wallTimeForCurrent(bool deterministic) {
     // deterministic harness は clock override で scheduler time を固定する。
