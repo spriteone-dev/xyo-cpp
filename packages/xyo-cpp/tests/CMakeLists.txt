@@ -1029,6 +1029,16 @@ if(TARGET xyo-cli)
               --out "${CMAKE_CURRENT_BINARY_DIR}/fast-numeric-condition")
     set_tests_properties(xyo-fast-numeric-condition PROPERTIES TIMEOUT 60)
 
+    # Bounded numeric loop bursts may coalesce empty scheduler turns only for
+    # a single live thread with a straight-line numeric body. Final variable
+    # state must remain exact for repeatuntil and while loops.
+    add_test(NAME xyo-fast-numeric-loop
+      COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/differential/fast_numeric_loop.py"
+              "$<TARGET_FILE:xyo-cli>"
+              --out "${CMAKE_CURRENT_BINARY_DIR}/fast-numeric-loop")
+    set_tests_properties(xyo-fast-numeric-loop PROPERTIES TIMEOUT 60)
+
 
     # Real Scratch SB3 Unicode contains/equals parity with optimized and
     # legacy case-fold paths across interpreter, eager JIT and HotSpot.

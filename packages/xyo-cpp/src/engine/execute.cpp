@@ -86,6 +86,17 @@ struct FastNumericProgram {
     std::vector<FastNumericVariable> variables;
 };
 
+struct FastNumericLoopStatement {
+    bool change = false;
+    FastNumericVariable target;
+    FastNumericProgram value;
+};
+
+struct FastNumericLoopProgram {
+    FastNumericProgram condition;
+    std::vector<FastNumericLoopStatement> statements;
+};
+
 const Block* fastInputBlock(const Blocks& blocks, const BlockInput& input) {
     // Blocks::getCachedExecute also uses only the active input block. In an
     // INPUT_BLOCK_NO_SHADOW/INPUT_SAME_BLOCK_SHADOW import this is the exact
@@ -190,8 +201,10 @@ bool compileFastNumericNode(const Blocks& blocks, const Block* block,
     return true;
 }
 
+
 std::optional<Value> evalFastNumericProgram(
-        const FastNumericProgram& program, Target& target) {
+        const FastNumericProgram& program, Target& target,
+        const std::vector<Variable*>* resolvedVariables = nullptr) {
     Value stack[64];
     size_t sp = 0;
     auto push = [&](Value value) {
@@ -216,8 +229,15 @@ std::optional<Value> evalFastNumericProgram(
             if (instruction.aux >= program.variables.size()) return std::nullopt;
             const FastNumericVariable& binding =
                 program.variables[instruction.aux];
-            Variable* variable = target.lookupOrCreateVariable(
-                binding.id, binding.name);
+            Variable* variable = nullptr;
+            if (resolvedVariables) {
+                if (instruction.aux >= resolvedVariables->size())
+                    return std::nullopt;
+                variable = (*resolvedVariables)[instruction.aux];
+            } else {
+                variable = target.lookupOrCreateVariable(
+                    binding.id, binding.name);
+            }
             if (!push(variable ? variable->value : Value::emptyStr()))
                 return std::nullopt;
             break;
@@ -311,6 +331,134 @@ FastNumericProgram* fastNumericConditionProgram(
         ? static_cast<FastNumericProgram*>(
               cached.fastNumericConditionProgram.get())
         : nullptr;
+}
+
+bool compileFastNumericLoopStatement(
+        const Blocks& blocks, const Block* block,
+        FastNumericLoopStatement& statement) {
+    if (!block) return false;
+    if (block->opcode == "data_setvariableto") statement.change = false;
+    else if (block->opcode == "data_changevariableby") statement.change = true;
+    else return false;
+    if (!unaryInputShape(block, "VALUE")) return false;
+    const auto field = block->fields.find("VARIABLE");
+    if (field == block->fields.end()) return false;
+    SStr* name = cast::toString(field->second.value);
+    if (!name) return false;
+    statement.target = {field->second.id, std::u16string(name->view())};
+    const Block* valueRoot = fastInputBlock(blocks, block->inputs.items[0].second);
+    return compileFastNumericNode(blocks, valueRoot, statement.value);
+}
+
+FastNumericLoopProgram* fastNumericLoopProgram(
+        BlockCached& cached, const Blocks& blocks,
+        const Block* conditionRoot, const Block* bodyRoot) {
+    uint8_t state = cached.fastNumericLoopState.load(std::memory_order_acquire);
+    if (state == 1) return nullptr;
+    if (state == 2)
+        return static_cast<FastNumericLoopProgram*>(
+            cached.fastNumericLoopProgram.get());
+
+    static std::mutex compileMutex;
+    std::lock_guard<std::mutex> lock(compileMutex);
+    state = cached.fastNumericLoopState.load(std::memory_order_relaxed);
+    if (state == 1) return nullptr;
+    if (state == 2)
+        return static_cast<FastNumericLoopProgram*>(
+            cached.fastNumericLoopProgram.get());
+
+    auto program = std::make_shared<FastNumericLoopProgram>();
+    bool valid = compileFastNumericNode(blocks, conditionRoot, program->condition);
+    const Block* statement = bodyRoot;
+    for (; valid && statement && program->statements.size() < 8;) {
+        FastNumericLoopStatement compiled;
+        if (!compileFastNumericLoopStatement(blocks, statement, compiled)) {
+            valid = false;
+            break;
+        }
+        program->statements.push_back(std::move(compiled));
+        statement = statement->next.empty()
+            ? nullptr : blocks.getBlock(statement->next);
+    }
+    valid = valid && !statement && !program->statements.empty();
+    if (valid) cached.fastNumericLoopProgram = std::move(program);
+    cached.fastNumericLoopState.store(valid ? 2 : 1,
+                                      std::memory_order_release);
+    return valid
+        ? static_cast<FastNumericLoopProgram*>(
+              cached.fastNumericLoopProgram.get())
+        : nullptr;
+}
+
+Variable* lookupExistingFastNumericVariable(
+        Target& target, const FastNumericVariable& binding) {
+    if (Variable* variable = target.lookupVariableById(binding.id))
+        return variable;
+    return target.lookupVariableByNameAndType(
+        binding.name, Variable::kScalarType);
+}
+
+bool resolveFastNumericVariables(
+        const FastNumericProgram& program, Target& target,
+        std::vector<Variable*>& resolved) {
+    resolved.clear();
+    resolved.reserve(program.variables.size());
+    for (const FastNumericVariable& binding : program.variables) {
+        Variable* variable = lookupExistingFastNumericVariable(target, binding);
+        if (!variable) return false;
+        resolved.push_back(variable);
+    }
+    return true;
+}
+
+struct ResolvedFastNumericLoop {
+    std::vector<Variable*> condition;
+    std::vector<std::vector<Variable*>> values;
+    std::vector<Variable*> targets;
+};
+
+bool resolveFastNumericLoopBody(
+        const FastNumericLoopProgram& program, Target& target,
+        ResolvedFastNumericLoop& resolved) {
+    resolved.values.clear();
+    resolved.targets.clear();
+    resolved.values.reserve(program.statements.size());
+    resolved.targets.reserve(program.statements.size());
+    for (const FastNumericLoopStatement& statement : program.statements) {
+        std::vector<Variable*> valueVariables;
+        if (!resolveFastNumericVariables(
+                statement.value, target, valueVariables))
+            return false;
+        Variable* variable = lookupExistingFastNumericVariable(
+            target, statement.target);
+        if (!variable) return false;
+        resolved.values.push_back(std::move(valueVariables));
+        resolved.targets.push_back(variable);
+    }
+    return true;
+}
+
+bool executeFastNumericLoopBody(
+        const FastNumericLoopProgram& program,
+        const ResolvedFastNumericLoop& resolved,
+        Target& target, Runtime& runtime) {
+    for (size_t i = 0; i < program.statements.size(); ++i) {
+        const FastNumericLoopStatement& statement = program.statements[i];
+        const auto value = evalFastNumericProgram(
+            statement.value, target, &resolved.values[i]);
+        Variable* variable = resolved.targets[i];
+        if (!value || !variable) return false;
+        if (statement.change) {
+            variable->value = Value::num(
+                cast::toNumber(variable->value) + cast::toNumber(*value));
+        } else {
+            variable->value = *value;
+        }
+        runtime.notifyWaitVariableWrite(*variable);
+        if (jitMode() == JitMode::HotSpot)
+            variable->observeValueType(variable->value);
+    }
+    return true;
 }
 
 } // namespace
@@ -478,6 +626,16 @@ bool execute(Sequencer& sequencer, Thread& thread) {
         const char* env = std::getenv("XYO_FAST_NUMERIC_CONDITION");
         return !env || env[0] != '0';
     }();
+    static const uint32_t fastNumericLoopBurst = [] {
+        const char* env = std::getenv("XYO_FAST_NUMERIC_LOOP_BURST");
+        if (!env || !*env) return 64u;
+        const unsigned long value = std::strtoul(env, nullptr, 10);
+        return value > 256 ? 256u : static_cast<uint32_t>(value);
+    }();
+    static const bool waitWakeRegistry = [] {
+        const char* env = std::getenv("XYO_WAIT_WAKE_REGISTRY");
+        return env && env[0] == '1';
+    }();
     if (fastNumericConditions && !runtime.blockCountEnabled && length > 1 &&
         ops.back() == blockCached && thread.target &&
         (blockCached->opcode == "control_repeat_until" ||
@@ -488,12 +646,74 @@ bool execute(Sequencer& sequencer, Thread& thread) {
         const BlockInput* conditionInput = blockCached->inputs.find("CONDITION");
         const Block* conditionRoot = conditionInput
             ? fastInputBlock(*blockContainer, *conditionInput) : nullptr;
-        if (FastNumericProgram* program = fastNumericConditionProgram(
-                *blockCached, *blockContainer, conditionRoot)) {
-            if (const auto value = evalFastNumericProgram(
-                    *program, *thread.target)) {
-                blockCached->argValues.ref("CONDITION") = *value;
-                i = length - 1;
+        bool handledCondition = false;
+        // A straight-line numeric body cannot spawn threads or perform I/O.
+        // When this is the only live Scratch thread, a bounded group of its
+        // loop turns is indistinguishable from the same turns spread over
+        // empty scheduler passes, except for wall-clock throughput itself.
+        // Keep the final turn on the ordinary control-flow path so the loop
+        // frame/yield machinery remains authoritative.
+        if (fastNumericLoopBurst > 1 &&
+            (blockCached->opcode == "control_repeat_until" ||
+             blockCached->opcode == "control_while") &&
+            runtime.threads.size() == 1 && runtime.waitQueue.empty() &&
+            !thread.peekStackFrame()->warpMode &&
+            !runtime.renderer && !runtime.observableJournal &&
+            !waitWakeRegistry && !ir001TraceInterpreterWritesEnabled()) {
+            // BlockCached deliberately filters SUBSTACK out of executable
+            // inputs; loop bodies are control-flow edges, not reporters.
+            // Read that edge from the immutable source block instead.
+            const Block* sourceBlock = blockContainer->getBlock(blockCached->id);
+            const BlockInput* bodyInput = sourceBlock
+                ? sourceBlock->inputs.find("SUBSTACK") : nullptr;
+            const Block* bodyRoot = bodyInput
+                ? fastInputBlock(*blockContainer, *bodyInput) : nullptr;
+            if (FastNumericLoopProgram* program = fastNumericLoopProgram(
+                    *blockCached, *blockContainer, conditionRoot, bodyRoot)) {
+                ResolvedFastNumericLoop resolved;
+                const bool resolvedAll = resolveFastNumericVariables(
+                    program->condition, *thread.target, resolved.condition) &&
+                    resolveFastNumericLoopBody(
+                        *program, *thread.target, resolved);
+                std::optional<Value> initial;
+                if (resolvedAll)
+                    initial = evalFastNumericProgram(
+                        program->condition, *thread.target, &resolved.condition);
+                if (initial) {
+                    const bool whileLoop = blockCached->opcode == "control_while";
+                    bool continues = whileLoop
+                        ? cast::toBoolean(*initial) : !cast::toBoolean(*initial);
+                    Value conditionValue = *initial;
+                    if (continues) {
+                        for (uint32_t turn = 1; turn < fastNumericLoopBurst; ++turn) {
+                            if (!executeFastNumericLoopBody(
+                                    *program, resolved, *thread.target, runtime))
+                                break;
+                            const auto condition = evalFastNumericProgram(
+                                program->condition, *thread.target,
+                                &resolved.condition);
+                            if (!condition) break;
+                            conditionValue = *condition;
+                            continues = whileLoop
+                                ? cast::toBoolean(*condition)
+                                : !cast::toBoolean(*condition);
+                            if (!continues) break;
+                        }
+                    }
+                    blockCached->argValues.ref("CONDITION") = conditionValue;
+                    i = length - 1;
+                    handledCondition = true;
+                }
+            }
+        }
+        if (!handledCondition) {
+            if (FastNumericProgram* program = fastNumericConditionProgram(
+                    *blockCached, *blockContainer, conditionRoot)) {
+                if (const auto value = evalFastNumericProgram(
+                        *program, *thread.target)) {
+                    blockCached->argValues.ref("CONDITION") = *value;
+                    i = length - 1;
+                }
             }
         }
     }

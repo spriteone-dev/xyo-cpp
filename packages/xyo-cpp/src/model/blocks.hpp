@@ -360,6 +360,11 @@ struct BlockCached {
     // optimizes. 0=unknown, 1=unsupported, 2=ready.
     mutable std::atomic<uint8_t> fastNumericConditionState{0};
     mutable std::shared_ptr<void> fastNumericConditionProgram;
+    // Type-erased straight-line numeric loop body plus condition. This is
+    // separate from the condition-only cache because the loop form executes
+    // variable writes and therefore uses much stricter scheduler isolation.
+    mutable std::atomic<uint8_t> fastNumericLoopState{0};
+    mutable std::shared_ptr<void> fastNumericLoopProgram;
     // 空本体 repeat の判定キャッシュ（-1 = 未判定）。インタプリタの warp
     // repeat で観測可能な効果が無い反復を丸ごと飛ばすためだけに使う。
     mutable std::atomic<int8_t> emptyRepeatBody{-1};
