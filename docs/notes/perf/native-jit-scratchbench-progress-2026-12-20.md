@@ -219,3 +219,50 @@ compilation tier）を native binary に要求するため失敗する。失敗�
   あれば memset で更に高速化する余地（ただし格納型を変えると parity リスク）。
 - Applications カテゴリ全体への寄与は projection のみ。他の負け
   （life/raycast/brainfuck/ast）は別要因。
+
+## clean bench 計測 + sched_threads native バグ発見 (15:30)
+
+`XYO_BIN=build/xyo bun run bench --runtime xyo-cpp,mistwarp --suite performance
+--runs 3 --no-variants`（hotspot variant、median of 3）でカテゴリ比を計測:
+
+| category | xyo/mistwarp | 判定 |
+|---|---|---|
+| Lists | 135964/92616 = **1.47x** | WIN |
+| Algorithms | 118673/169953 = **0.70x** | lose |
+| Applications | 8400/11033 = **0.76x** | lose |
+| Scheduler | 901.4/2299 = **0.39x** | lose (要因は下記バグ) |
+
+### sched_threads が native で破損（正確性バグ、fill 無関係）
+
+- native: `total_ms=404, ops=404, ops/ms=1, chk=101`（wait は ~80ms/round で正常）
+- LLVM backend: `ops/ms=23806, chk=2462582`（正常）
+- interpreter (`XYO_JIT_MODE=off`): `ops/ms=2184, chk=228765`（正常）
+- **chk=101 = worker 数（100 clone + 元 1）= `wait_until sc_done==101` の閾値**。
+  各 worker が `until sc_stop==1 {sc_n+=1}` を **~1 回しか回さず** sc_done+=1
+  して終了 → sc_n=101。LLVM では budget wait 中に worker が回り sc_n=2.4M。
+- `XYO_LISTFILL=0` でも再現 → fill 無関係。working tree に他エージェントの
+  xyo-cpp/src 未コミット変更も無し → **pre-existing の native backend バグ**
+  （note 旧計測の 0.78x はもっと古い状態、merge 91dec87/d93762d で混入の疑い）。
+
+### 切り分け済み（最小 fractch repro で検証）
+- 単純 `wait_until <time式>`（非 warp / warp / repeat 内）は native で正常
+  （waituntil_ms=100/101、rep 3 回で 303ms を確認）。
+- 変数条件 `wait_until sc_hits==k_n` / `sc_done==101` / `sc_n==101` は動く
+  （sched_clonechurn/fanout/waituntil は正常）。
+- **根因の絞り込み**: instrument 版 repro で `sc_n_at_budget_end=0`（両 backend）。
+  つまり budget `wait_until` は正常に待つが、**broadcast receiver の worker が
+  budget wait 中に schedule されず sc_n を increment しない**。sc_stop=1 後の
+  `wait_until sc_done` で worker が走り、sc_stop 既に 1 のため until が ~1 回
+  （do-while 的）で抜け sc_done+=1 → chk=worker 数。LLVM では worker が budget
+  中に走り sc_n が膨らむ。
+- **native 固有の scheduler/yield 問題**: `@sched_threads` は warp →
+  `emitWaitUntil` は coroFn 経路（`emitCoroSuspend`）。broadcast receiver の
+  非 warp until ループが wait_until の yield 中に schedule されない疑い。
+  最小 repro（20 clone）は timing が合わず native/llvm 共に sc_n=0 で再現せず
+  — real は 100 clone + suite 先行 kernel の状態が必要。要 fiber/yield/
+  broadcast scheduler の instrument 調査（do-not-touch ファイルは避ける）。
+
+### scheduler カテゴリへの影響
+sched_threads を除く scheduler カーネルは全て >=1（looptick 0.70 を除き
+1.1〜3.0）→ **sched_threads 修正で Scheduler は ~0.39x → ~1.47x に回復**
+する見込み。現状の 0.39x はこの 1 カーネルのバグによる geomean 破壊。
