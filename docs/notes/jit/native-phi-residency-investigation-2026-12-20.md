@@ -119,3 +119,32 @@ math_round は分岐のない直線 fp ループなのに 2.4x 開いている�
 リスク: emitter の正しさに広く関わる。cold path の洗い出しが網羅的で
 ないと破綻するため、まず 1 ループ形（xyo.while warp 内、cond/body が
 入れ子 region を持たないか if のみ）に限定して検証する。
+
+## 実装メモ（emitWhile 構造の調査結果）
+
+- 整数/value phi は既に callee-saved r12-r14 へ pin される機構がある
+  （emitWhile 内 `kPinRegsW`、最内ループのみ）。**問題は f64 phi のみ**:
+  SysV に callee-saved xmm が無いため同じ手が使えない
+- xa（write-through xmm）は xmm4-15 を使う。常駐 phi はこのプールと
+  調整が必要（例: 常駐は xmm12-15 優先、xa は残り）
+- write-through な phi 割付が悪化した理由の特定: phi スロットは
+  edge copy（parallelCopySlots のメモリ並行代入）で更新され stD を
+  通らない。xa 割付すると ldD は xmm を読むが、edge copy のたびに
+  xaReloadPhis がスロットから xmm を復元するロードを足すため相殺
+  される。**backedge で新値を phi xmm へ直接 movsd し、reload と
+  メモリ往復の両方を消すのが本質**
+- pass-through コピー（entry/cond→body）は slot 併合で既に src==dst
+  の no-op になっており cost ゼロ。実コストは backedge のみ
+- 入口: entry edge copy はスロットへ書く → ループ開始時に 1 回だけ
+  slot→xmm ロード（ループ外なので無料）
+- 出口: ループ結果は phi スロット経由で読まれる → exit で 1 回だけ
+  xmm→slot 書き戻し（無料）
+- ループ内 call（cold slow path のみ存在し得る）: call が xmm を
+  破壊するため、call 前に全常駐 phi を xmm→slot spill、call 後に
+  reload。callSym をフックすれば網羅できる。cold path だけで実行
+  されるので hot path コストゼロ。`loopHasHotCall` が false のループ
+  に限定すれば hot path に call は存在しない
+- warp_yield handoff は operand を ldD 経由で Variable へ spill、
+  再開時に Variable から result スロットへ reload するため SSA
+  スロットの途中正しさは不要。GC は f64 に無関係。deopt/OSR は
+  x86 native に存在しない
