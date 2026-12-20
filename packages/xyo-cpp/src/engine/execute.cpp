@@ -25,6 +25,10 @@
 
 namespace xyo {
 
+// Defined beside the short broadcast receiver index in runtime.cpp.
+void xyo_release_joined_short_threads(Runtime& rt,
+                                      const std::vector<Thread*>& threads);
+
 // 並列実行対策として thread_local（通常インタプリタはメインのみだが、
 // 万一 worker で compat が走っても破壊しないようにする）
 static thread_local BlockUtility g_util;
@@ -898,6 +902,7 @@ bool executeFastLoopStatements(
                 ? STATUS_YIELD_TICK : STATUS_RUNNING;
             return true;
         }
+        xyo_release_joined_short_threads(runtime, context.startedThreads);
         thread.popStack();
         thread.recycleTrashFrames();
         thread.status = STATUS_RUNNING;
@@ -1071,6 +1076,7 @@ FastSchedulerLoopStep stepFastSchedulerLoop(
             if (!prepareFastLoopExecution(
                     runtime, thread, *program, prepared))
                 return FastSchedulerLoopStep::NotApplicable;
+            xyo_release_joined_short_threads(runtime, context->startedThreads);
             thread.popStack();
             thread.recycleTrashFrames();
             thread.status = STATUS_RUNNING;

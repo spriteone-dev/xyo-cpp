@@ -1,7 +1,7 @@
 ---
 id: NATIVE-004
 title: native backend WebAssembly performance parity
-status: review
+status: in_progress
 owner: agent-devin-wasm-perf
 priority: P1
 updated: 2026-12-20
