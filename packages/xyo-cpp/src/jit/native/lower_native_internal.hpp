@@ -527,7 +527,18 @@ struct Lowerer {
         pins.erase(pins.begin() + static_cast<long>(i));
     }
     // 使用中の pin レジスタ集合。
+    // A loop-local reservation, independent of freezePins/thawPins. Both
+    // LSA and the write-through allocator consult pinRegInUse.
+    int64_t loopHeaderVar = -1;
+    static constexpr Reg loopItems = Reg::r14, loopLen = Reg::r13;
+    bool loopHeaderFor(const mlir::Value& ptr) const {
+        if (loopHeaderVar < 0) return false;
+        auto it = directListPtr.find(ptr.op);
+        return it != directListPtr.end() && it->second == loopHeaderVar;
+    }
+    void reloadLoopHeader();
     bool pinRegInUse(Reg r) const {
+        if (loopHeaderVar >= 0 && (r == loopItems || r == loopLen)) return true;
         for (const PinInfo& p : pins)
             if (p.reg == r) return true;
         return false;
@@ -861,6 +872,22 @@ struct Lowerer {
     // する。メモリは常駐中 stale になり得るため、call の前に spill して
     // 正しさを回復し、call 後は既存の xaReloadAll で復元する。
     std::set<Key> xaResident;
+    // 常駐 phi の call 前 spill / 後 reload 専用スロット（xmm ごと）。
+    // 常駐 phi の SSA スロット（slotForKey）は backedge source と
+    // aliasWhileBackedgeSlots で共有され、phi 更新値（to_num 結果等）が
+    // そこへ書かれる。spill が同じスロットを使うと、phi 更新値の書込みと
+    // backedge reload の間に挟まる call がその値を stale な xmm で
+    // 上書きしてしまう（sched_threads のカウンタ停滞バグ）。spill/reload
+    // はこの専用スロットを使い、SSA スロットは phi edge copy 専用にする。
+    std::map<int, int32_t> xaResSpill;
+    int32_t xaResSpillSlot(Xmm x) {
+        const int xi = static_cast<int>(x);
+        auto it = xaResSpill.find(xi);
+        if (it != xaResSpill.end()) return it->second;
+        const int32_t s = allocSlot();
+        xaResSpill.emplace(xi, s);
+        return s;
+    }
     Xmm xaRegOf(const mlir::Value& v, bool* ok) {
         if (!v.valid()) { *ok = false; return Xmm::xmm0; }
         auto it = xmmAlloc.find(keyOf(v));
@@ -870,16 +897,27 @@ struct Lowerer {
     }
     // 常駐 phi の xmm をスロットへ書き戻す（call/coro suspend の前、
     // ループ出口）。重複 store を避けるためスロット単位で dedup する。
-    void xaSpillResident() {
+    // toSpillSlot=true（call/coro suspend の前）: 専用 spill スロットへ
+    // 書く。SSA スロットは phi 更新値（to_num 結果等）と共有されており、
+    // ここで書くと pending な更新値を破壊する（sched_threads のカウンタ
+    // 停滞バグ）。toSpillSlot=false（ループ出口の writeback）: SSA
+    // スロットへ書き戻し、exit edge copy が読む値を確定させる。
+    void xaSpillResident(bool toSpillSlot = false) {
         if (xaResident.empty()) return;
         std::set<int32_t> done;
         for (const Key& k : xaResident) {
             auto it = xmmAlloc.find(k);
             if (it == xmmAlloc.end()) continue;
-            auto sit = slots.find(k);
-            if (sit == slots.end()) continue;
-            if (!done.insert(sit->second).second) continue;
-            e().movsdStore(Reg::rbp, sit->second, it->second);
+            int32_t s;
+            if (toSpillSlot) {
+                s = xaResSpillSlot(it->second);
+            } else {
+                auto sit = slots.find(k);
+                if (sit == slots.end()) continue;
+                s = sit->second;
+            }
+            if (!done.insert(s).second) continue;
+            e().movsdStore(Reg::rbp, s, it->second);
         }
     }
     // 割当てた xmm をスロットから全数復元（call / phi edge copy の後）。
@@ -927,7 +965,12 @@ struct Lowerer {
     void xaReloadAll() {
         XaReloadSet seen;
         for (const auto& kv : xmmAlloc) {
-            const int32_t s = slotForKey(kv.first);
+            // 常駐 phi は spill と同じ専用スロットから復元する（SSA
+            // スロットは phi 更新値を保持しており、ここで読むと次反復の
+            // 値を早期に読んでしまう）。
+            const int32_t s = xaResident.count(kv.first)
+                                  ? xaResSpillSlot(kv.second)
+                                  : slotForKey(kv.first);
             if (!seen.add(s, kv.second)) continue;
             e().movsdLoad(kv.second, Reg::rbp, s);
         }
@@ -2345,7 +2388,8 @@ struct Lowerer {
         // 常駐 phi はメモリが stale になり得るので、call が xmm を破壊
         // する前にスロットへ書き戻して正しさを回復する（復元は後段の
         // xaReloadAll が行う）。常駐 phi が無ければ何も emit されない。
-        xaSpillResident();
+        // 専用 spill スロットを使う（SSA スロットは phi 更新値と共有）。
+        xaSpillResident(true);
 #if defined(__aarch64__) || defined(_M_ARM64)
         e().prepareHostCall(sym);
 #endif

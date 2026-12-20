@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include "../core/value.hpp"
+
 namespace xyo {
 
 struct Block;
@@ -66,8 +68,9 @@ struct ListFillPlan {
     bool changeBeforeReplace = true;
     /// ループ反復回数（control_repeat の TIMES が数値定数のときのみ）。
     double count = 0.0;
-    /// fill する値（数値定数の f64 bits）。
-    uint64_t valueBits = 0;
+    /// fill する値（ITEM の生の定数 Value）。constFromValue で pin/正規化
+    /// してから格納する — 文字列リテラル等も通常経路と同じ bits になる。
+    xyo::Value itemValue;
 };
 
 /// `loop` が list-fill 化できる `control_repeat` なら plan を返す。

@@ -378,6 +378,81 @@ void Lowerer::emitCmpGuardedBranch(mlir::Op& op, bool whenTrue,
     e().bind(done);
 }
 
+void Lowerer::reloadLoopHeader() {
+    if (loopHeaderVar < 0) return;
+    const auto slot = listDataSlots.at(static_cast<uint32_t>(loopHeaderVar));
+    auto done = e().newLabel();
+    // Zero length forces the existing helper path for null/segmented lists.
+    e().movImm(loopLen, 0);
+    e().movImm(loopItems, 0);
+    e().movMR(Reg::r10, Reg::rbp, slot);
+    e().testRR(Reg::r10, Reg::r10);
+    e().jcc(Cond::z, done);
+    nloadPtr(e(), Reg::r11, Reg::r10, offsetof(SList, extra));
+    e().testRR(Reg::r11, Reg::r11);
+    e().jcc(Cond::nz, done);
+    e().movMR32(loopLen, Reg::r10, offsetof(SList, len));
+    nloadPtr(e(), loopItems, Reg::r10, offsetof(SList, items));
+    e().bind(done);
+}
+
+namespace {
+bool chunkLeafOk(const std::string& n);
+
+// Unlike the function cache, a loop may follow list initialization. Reject
+// structural changes to *any* list (two variable slots can alias), and allow
+// only the two suspension ops whose handoff paths refresh the reservation.
+struct LoopHeaderScope {
+    Lowerer& l;
+    bool active = false;
+    explicit LoopHeaderScope(Lowerer& lowerer) : l(lowerer) {}
+    ~LoopHeaderScope() { if (active) l.loopHeaderVar = -1; }
+    void enter(mlir::Op& loop) {
+        static const bool enabled = [] {
+            const char* v = std::getenv("XYO_NATIVE_LOOPHDR");
+#if defined(__x86_64__) && !defined(_WIN32)
+            return !v || *v != '0';
+#else
+            return v && *v == '1';
+#endif
+        }();
+        if (!enabled || l.aotMode() || l.listDataSlots.empty() || !loop.attrInt("warp") ||
+            l.pinRegInUse(Lowerer::loopLen) || l.pinRegInUse(Lowerer::loopItems) ||
+            !l.gprAlloc.empty() || !l.lsaGpr.empty()) return;
+        std::map<uint32_t, unsigned> counts;
+        auto scan = [&](auto& self, mlir::Op& parent) -> bool {
+            for (auto& region : parent.regions) for (auto& b : region->blocks)
+                for (auto* op : b->ops) {
+                    const auto& n = op->name;
+                    if (n == "xyo.if") {
+                        if (!self(self, *op)) return false;
+                        continue;
+                    }
+                    if (!op->regions.empty()) return false;
+                    if (n == "xyo.list.item.i" || n == "xyo.list.item.num.i" ||
+                        n == "xyo.list.replace.i") {
+                        auto it = l.directListPtr.find(op->operands[0].op);
+                        if (it != l.directListPtr.end() && l.listDataSlots.count(it->second))
+                            ++counts[it->second];
+                    } else if (n != "xyo.list.ptr" && n != "xyo.list.length" &&
+                               n != "xyo.condition" && n != "xyo.cmp.guarded" &&
+                               (n.starts_with("xyo.list.") || !chunkLeafOk(n))) return false;
+                }
+            return true;
+        };
+        if (!scan(scan, loop) || counts.empty()) return;
+        auto best = std::max_element(counts.begin(), counts.end(),
+            [](const auto& a, const auto& b) { return a.second < b.second; });
+        l.loopHeaderVar = best->first;
+        if (std::getenv("XYO_NATIVE_LOOPHDR_TRACE"))
+            std::fprintf(stderr, "[loophdr] %s %u sites=%u\n",
+                         loop.name.c_str(), best->first, best->second);
+        active = true;
+        l.reloadLoopHeader();
+    }
+};
+} // namespace
+
 void Lowerer::emitWhile(mlir::Op& op) {
     if (op.regions.size() != 2 || !op.region(0)->entry() ||
         !op.region(1)->entry()) {
@@ -622,8 +697,10 @@ void Lowerer::emitWhile(mlir::Op& op) {
     std::map<Key, Reg> gaSave;
     std::map<Key, Reg> lgSave;
     std::map<Key, Xmm> lxSave;
+    LoopHeaderScope header(*this);
     const size_t pinBase = pins.size();
     if (innermost) {
+        header.enter(op);
         std::vector<size_t> order(before->args.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
         std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
@@ -673,7 +750,11 @@ void Lowerer::emitWhile(mlir::Op& op) {
             const char* e = std::getenv("XYO_NATIVE_RESIDENT_PHI");
             return e && e[0] == '1';
         }();
-        if (residentPhiEnabled && !xyoLoopHasHotCall(op, sh)) {
+        static const bool noRes = [] {
+            const char* v = std::getenv("XYO_NATIVE_NORES");
+            return v && v[0] == '1';
+        }();
+        if (residentPhiEnabled && !noRes && !xyoLoopHasHotCall(op, sh)) {
             mlir::Op* bt = body->lastOp();
             if (bt && bt->name == "xyo.yield") {
                 static const Xmm kResPool[4] = {Xmm::xmm15, Xmm::xmm14,
@@ -719,6 +800,13 @@ void Lowerer::emitWhile(mlir::Op& op) {
                         }
                     }
                 }
+            }
+            // 常駐 phi の spill/reload 専用スロットをここで確保する。
+            // probe pass と実 emit で同じスロット配置になるよう、lazy
+            // 確保ではなく resident 割当と同じ地点で確定させる。
+            for (const Key& rk : xaResident) {
+                auto it = xmmAlloc.find(rk);
+                if (it != xmmAlloc.end()) xaResSpillSlot(it->second);
             }
         }
         unifyXaSlots();
@@ -1104,8 +1192,10 @@ void Lowerer::emitRepeat(mlir::Op& op) {
     std::map<Key, Reg> gaSave;
     std::map<Key, Reg> lgSave;
     std::map<Key, Xmm> lxSave;
+    LoopHeaderScope header(*this);
     const size_t pinBase = pins.size();
     if (innermost) {
+        header.enter(op);
         std::vector<size_t> order(body->args.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
         std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {

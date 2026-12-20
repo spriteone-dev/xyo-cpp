@@ -97,8 +97,9 @@ void emitWarpDueCheckNative(Lowerer& l, Emitter::Label handBB,
 void Lowerer::emitCoroSuspend(Emitter::Label resume) {
     // 常駐 phi はメモリが stale になり得るため、suspend で他 fiber が
     // 走る前にスロットへ書き戻す（resume 後の xaReloadAll が正しく
-    // 復元できるように）。
-    xaSpillResident();
+    // 復元できるように）。専用 spill スロットを使う（SSA スロットは
+    // phi 更新値と共有されている）。
+    xaSpillResident(true);
     // この関数の own handle は frame の self slot に保持する。entry は
     // 初回先頭で確保済み。手続きフレームは初回 suspend まで遅延確保する
     // （suspend しない呼出しは handle も heap 確保も不要）。
@@ -210,6 +211,7 @@ void Lowerer::emitLoopYield(mlir::Op& op) {
         e().movRR(Reg::rdi, Reg::rbx);
         callSym((void*)&xyo_yield);
     }
+    reloadLoopHeader();
     if (!funcListHdr.empty()) reloadFuncListHdr();
     recomputeListHoistOps(*this);
     e().bind(done);
@@ -383,6 +385,7 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
         e().movRR(Reg::rdi, Reg::rbx);
         callSym((void*)&xyo_yield);
     }
+    reloadLoopHeader();
     if (!funcListHdr.empty()) reloadFuncListHdr();
     recomputeListHoistOps(*this);
     // reload → 結果スロットへ。call をまたぐ値はすべてスロット経由。
