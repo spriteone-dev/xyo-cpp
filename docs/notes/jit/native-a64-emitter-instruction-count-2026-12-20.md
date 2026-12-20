@@ -41,3 +41,16 @@ qemu-user の wall-clock は translation block の区切りに敏感で、
 `loops_repeat` などが命令数削減と逆方向に大きく揺れた。したがって速度の
 採用根拠は qemu 時間ではなく、上記の生成命令数と macOS arm64 CI での
  smoke/correctness に置く。
+
+## push/pop 1命令化の取り下げ（2026-12-20 追加）
+
+merge後の macOS arm64 perf job では `optimize_demo.sb3` smoke が
+Bus error(10) で落ちた。生成コードは x86 風の 8 byte push/pop で SP を
+16 byte 境界から外す。pre/post-indexed `str/ldr [sp]` は AArch64 の
+SP base alignment check に触れるため、macOS 実機では使えない。qemu-user
+はこの違反を再現しなかった。
+
+したがって push/pop だけ従来の 3 命令へ戻す。残りの即値・indexed
+memory・ANDS・cmp 最適化は維持する。修正後の生成命令数は
+`optimize_demo.sb3` で 4,102→3,681（-10.3%）、scratch-bench
+`performance.sb3` で 278,167→251,013（-9.8%）。

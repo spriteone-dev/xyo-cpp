@@ -866,21 +866,15 @@ void Emitter::cmovcc(Cond cc, Reg dst, Reg src) {
         u32(movRegW(rd, rs));
 }
 void Emitter::push(Reg r) {
-    if (r != Reg::rsp) {
-        // STR Xt, [sp, #-8]! — sub/mov/str の 3 命令と同じ結果。
-        u32(0xF81F8FE0u | uint32_t(xr(r)));
-        return;
-    }
+    // 生成コードは x86 風の 8 byte push/pop で SP を 16 byte 境界から
+    // 外す。pre/post-indexed SP 形式は AArch64 の SP base alignment
+    // check に触れて macOS 実機で Bus error になるため、コピー経由の
+    // 3 命令を維持する。
     u32(addSubImmW(true, false, XP, XP, 8));
     u32(addSubImmW(false, false, S0, XP, 0));
     u32(0xF9000000u | (uint32_t(S0) << 5) | uint32_t(xr(r)));
 }
 void Emitter::pop(Reg r) {
-    if (r != Reg::rsp) {
-        // LDR Xt, [sp], #8
-        u32(0xF84087E0u | uint32_t(xr(r)));
-        return;
-    }
     u32(addSubImmW(false, false, S0, XP, 0));
     u32(0xF9400000u | (uint32_t(S0) << 5) | uint32_t(xr(r)));
     u32(addSubImmW(false, false, XP, XP, 8));
