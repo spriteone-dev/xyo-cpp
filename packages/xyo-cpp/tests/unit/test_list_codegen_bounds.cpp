@@ -275,6 +275,75 @@ void testLazyListOnScalarId(JitMode mode) {
           "list replacement never corrupts original scalar");
 }
 
+// A dynamic insertion point and a literal deletion point may be fused.
+// Observers, different lists and dynamic/special deletion points may not.
+void testInsertDelete(JitMode mode) {
+    Graph g;
+    g.add("hat", "event_whenflagclicked", "ins0", "{}", "{}",
+          ",\"topLevel\":true");
+    const std::string items = field("LIST", "items", "items");
+    const std::string other = field("LIST", "other", "other");
+    auto insert = [&](int id, std::string idx, std::string next) {
+        g.add("ins" + std::to_string(id), "data_insertatlist", next,
+              "{\"INDEX\":" + idx + ",\"ITEM\":[1,[10,\"X\"]]}", items);
+    };
+    auto erase = [&](int id, std::string idx, std::string next,
+                     const std::string& list) {
+        g.add("del" + std::to_string(id), "data_deleteoflist", next,
+              "{\"INDEX\":" + idx + "}", list);
+    };
+    g.add("index", "data_variable", "", "{}", field("VARIABLE", "p", "p"));
+    insert(0, blockRef("index"), "del0");
+    erase(0, number(4), "ins1", items);                  // 1 X 2 4 5
+    insert(1, number(5), "del1");
+    erase(1, number(1), "ins2", items);                  // X 2 4 X 5
+    insert(2, number(9), "del2");                         // invalid insert
+    erase(2, number(2), "ins3", items);                  // X 4 X 5
+    insert(3, number(5), "del3");
+    erase(3, number(6), "ins4", items);                  // X 4 X 5 X (invalid delete)
+    insert(4, number(3), "observe");
+    g.add("length", "data_lengthoflist", "", "{}", items);
+    g.append("observe", "del4", blockRef("length"));      // sees length 6
+    erase(4, number(4), "ins5", items);
+    insert(5, number(1), "del5");
+    erase(5, number(2), "ins6", other);                  // X X 4 X 5 X
+    insert(6, number(1), "del6");
+    erase(6, "[1,[10,\"last\"]]", "ins7", items);       // X X X 4 X 5
+    insert(7, number(3), "del7");
+    g.add("after", "data_lengthoflist", "", "{}", items);
+    erase(7, blockRef("after"), "", items);              // X X X X 4 X
+    const std::string json =
+        "{\"targets\":[{\"isStage\":true,\"name\":\"Stage\","
+        "\"variables\":{\"p\":[\"p\",2]},\"lists\":{\"items\":[\"items\",[1,2,3,4,5]],"
+        "\"other\":[\"other\",[7,8]],\"results\":[\"results\",[]]},\"blocks\":{" +
+        g.blocks + "},\"costumes\":[],\"sounds\":[]}],\"monitors\":[],\"extensions\":[],\"meta\":{}}";
+    setJitMode(mode);
+    Runtime rt;
+    check(loadSb3(rt, json, nullptr).ok, "load insert/delete fixture");
+    Target* stage = rt.getTargetForStage();
+    if (!stage) return;
+    rt.greenFlag();
+#ifdef XYO_JIT
+    if (mode == JitMode::Eager)
+        for (Thread* t : rt.threads)
+            check(t->isCompiled, "insert/delete compiles eagerly");
+#endif
+    rt.runUntilDone(100);
+    check(rt.threads.empty(), "insert/delete script terminates");
+    SList* l = stage->lookupVariableById("items")->list;
+    SList* b = stage->lookupVariableById("other")->list;
+    SList* result = stage->lookupVariableById("results")->list;
+    check(result->len == 1 && cast::toNumber(result->get0(0)) == 6,
+          "length between edits sees inserted item");
+    check(b->len == 1 && cast::toNumber(b->get0(0)) == 7,
+          "deletion from a different list is preserved");
+    check(l->len == 6 && !l->numericOnly, "mixed insert/delete feedback");
+    for (uint32_t i = 0; i < l->len; ++i)
+        check(i == 4 ? l->get0(i).isNumber() && cast::toNumber(l->get0(i)) == 4
+                     : l->get0(i).isString() && cast::toString(l->get0(i))->view() == u"X",
+              "insert/delete preserves tags and post-insertion order");
+}
+
 void testMonotoneNumericFlag(JitMode mode) {
     // JIT writes to the same list: a numeric insert preserves numericOnly,
     // a string clears it, and a later numeric replacement must not restore
@@ -349,6 +418,8 @@ void testMonotoneNumericFlag(JitMode mode) {
 
 int test_list_codegen_bounds_main() {
     JitMode saved = jitMode();
+#ifndef XYO_JIT_BACKEND_NATIVE
+    // Existing LLVM-specific compilation and inlining checks.
     for (int arithmeticIndex = 0; arithmeticIndex < 7; ++arithmeticIndex) {
         run(JitMode::Off, arithmeticIndex);
         run(JitMode::Eager, arithmeticIndex);
@@ -357,6 +428,9 @@ int test_list_codegen_bounds_main() {
     testLazyListOnScalarId(JitMode::Eager);
     testMonotoneNumericFlag(JitMode::Off);
     testMonotoneNumericFlag(JitMode::Eager);
+#endif
+    testInsertDelete(JitMode::Off);
+    testInsertDelete(JitMode::Eager);
     setJitMode(saved);
     std::printf("list codegen bounds: %d checks, %d failures\n", checks, failures);
     return failures;

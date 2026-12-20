@@ -100,6 +100,7 @@ XYO_JIT_HELPER_ABI void xyo_list_add(xyo::JitCtx* p0, xyo::Variable* p1, uint64_
 XYO_JIT_HELPER_ABI void xyo_list_delete(xyo::JitCtx* p0, xyo::Variable* p1, uint64_t p2);
 XYO_JIT_HELPER_ABI void xyo_list_deleteall(xyo::JitCtx* p0, xyo::Variable* p1);
 XYO_JIT_HELPER_ABI void xyo_list_insert(xyo::JitCtx* p0, xyo::Variable* p1, uint64_t p2, uint64_t p3);
+XYO_JIT_HELPER_ABI void xyo_list_insert_delete(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t, uint32_t);
 XYO_JIT_HELPER_ABI void xyo_list_replace(xyo::JitCtx* p0, xyo::Variable* p1, uint64_t p2, uint64_t p3);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_item(xyo::JitCtx* p0, xyo::Variable* p1, uint64_t p2);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_itemnum(xyo::JitCtx* p0, xyo::Variable* p1, uint64_t p2);
@@ -636,6 +637,12 @@ static uint64_t w_xyo_list_deleteall(uint64_t* vr, uint32_t oldsp) {
 static uint64_t w_xyo_list_insert(uint64_t* vr, uint32_t oldsp) {
     (void)vr; (void)oldsp;
     xyo_list_insert(a32Arg<xyo::JitCtx*>(vr[7]), a32Arg<xyo::Variable*>(vr[6]), a32Arg<uint64_t>(vr[2]), a32Arg<uint64_t>(vr[1]));
+    return 0;
+}
+
+static uint64_t w_xyo_list_insert_delete(uint64_t* vr, uint32_t oldsp) {
+    (void)oldsp;
+    xyo_list_insert_delete(a32Arg<xyo::JitCtx*>(vr[7]), a32Arg<xyo::Variable*>(vr[6]), a32Arg<uint64_t>(vr[2]), a32Arg<uint64_t>(vr[1]), a32Arg<uint32_t>(vr[8]));
     return 0;
 }
 
@@ -1989,6 +1996,7 @@ static const WrapEntry kEntries[] = {
     {reinterpret_cast<const void*>(&xyo_list_delete), &w_xyo_list_delete, 0},
     {reinterpret_cast<const void*>(&xyo_list_deleteall), &w_xyo_list_deleteall, 0},
     {reinterpret_cast<const void*>(&xyo_list_insert), &w_xyo_list_insert, 0},
+    {reinterpret_cast<const void*>(&xyo_list_insert_delete), &w_xyo_list_insert_delete, 0},
     {reinterpret_cast<const void*>(&xyo_list_replace), &w_xyo_list_replace, 0},
     {reinterpret_cast<const void*>(&xyo_list_item), &w_xyo_list_item, 1},
     {reinterpret_cast<const void*>(&xyo_list_itemnum), &w_xyo_list_itemnum, 1},

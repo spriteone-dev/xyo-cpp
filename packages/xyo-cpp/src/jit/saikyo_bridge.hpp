@@ -31,6 +31,47 @@ struct InputBox {
     int64_t hi = 0;
 };
 
+// 呼出し側は整数（ゼロは +0）・各反復で 1 回だけ x += step を保証する。
+// Trips は実反復数、他は継続必要条件 x <= bound / x*x <= bound。
+enum class InductionTest { Trips, AtMost, SquareAtMost };
+struct InductionProof {
+    InputBox head, exit;
+    std::optional<InputBox> body;
+};
+std::optional<InductionProof> proveInduction(InputBox start, InputBox step, InputBox bound,
+                                            InductionTest test) noexcept;
+
+// 各反復で変わる a,b に対して全ての積と部分和が正確なら終了区間を返す。
+std::optional<InputBox> proveProductSum(InputBox start, InputBox a, InputBox b,
+                                        InputBox trips) noexcept;
+
+// first = first accessed counter (after an optional pre-increment).
+struct ProgressionProof { InputBox first; int64_t stride; };
+std::optional<ProgressionProof> proveProgression(int64_t step, int64_t count, int64_t scale,
+                                                 int64_t bias, int64_t period) noexcept;
+
+enum class Rounding { Floor, Ceil, Nearest };
+struct QuotientProof {
+    InputBox quotient;
+    int64_t bias;
+    uint64_t reciprocal;
+    unsigned shift;
+};
+std::optional<QuotientProof> proveQuotient(InputBox n, int64_t d, Rounding mode) noexcept;
+
+// 成功時は d で参照する定数表。n%d == 0 iff uint64_t(n*M[d]) <= M[d]-1。
+// 証明できないか表の範囲外なら nullptr。
+const uint64_t* proveDivisibility(InputBox dividend, InputBox divisor) noexcept;
+
+// x <- (x * scale + bias) % modulus. reciprocal == 0 なら mask で剰余を取れる。
+struct ResidueProof {
+    InputBox residue;
+    uint64_t reciprocal;
+    unsigned shift;
+};
+std::optional<ResidueProof> proveResidue(InputBox start, InputBox scale, InputBox bias,
+                                        int64_t modulus) noexcept;
+
 /// 多項式ループ証明の結果。`proved` のとき `evaluate` で閉形式の
 /// 参照評価（数値）が取れる。失敗理由は reason に入る。
 struct LoopProof {

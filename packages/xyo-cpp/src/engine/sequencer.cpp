@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <algorithm>
 #include <vector>
@@ -1441,7 +1442,9 @@ void Sequencer::compactFinishedThreads(std::vector<Thread*>& doneThreads) {
                 return env && env[0] == '1';
             }();
             size_t erased = 0;
-            if (xyo_short_receiver_erase_thread(runtime, t)) {
+            if (t->skipThreadMap) {
+                // Not indexed when spawned.
+            } else if (xyo_short_receiver_erase_thread(runtime, t)) {
                 erased = 1;
             } else if (smallScan && runtime.threadMap.size() <= 4) {
                 for (auto it = runtime.threadMap.begin();
@@ -1490,29 +1493,191 @@ void Sequencer::compactFinishedThreads(std::vector<Thread*>& doneThreads) {
     record();
 }
 
+namespace {
+inline bool advancedNativeHandlingEnabled() {
+    static const bool advancedNativeHandling = [] {
+        static const char* const names[] = {
+            "XYO_RT_SOURCE_HANDOFF_PROBE",
+            "XYO_RT_NATIVE_DEOPT_ONCE",
+            "XYO_RT_NATIVE_DEOPT_AFTER",
+            "XYO_RT_TEST_DEOPT_AFTER_CALLEE_ONLY",
+            "XYO_RT_TEST_DEOPT_ROOT_AFTER_LOOP_ONLY",
+            "XYO_RT_ROOT_ONLY_DEOPT",
+            "XYO_RT_TEST_ROOT_YIELD_COUNT",
+            "XYO_RT_TEST_BUMP_SOURCE_REVISION",
+            "XYO_RT_TEST_REAL_CACHE_RESET",
+            "XYO_RT_TEST_DIRECT_SOURCE_EDIT",
+            "XYO_RT_TEST_DIRECT_PARENT_EDIT",
+            "XYO_RT_TEST_GC_AFTER_ADOPT",
+            "XYO_RT_TEST_GC_DURING_SSA_TRANSFER",
+        };
+        for (const char* name : names)
+            if (std::getenv(name)) return true;
+        return false;
+    }();
+    return advancedNativeHandling;
+}
+
+inline bool verifyWaitBindingsEnabled() {
+    static const bool verifyWaitBindings = [] {
+        const char* env = std::getenv("XYO_WAIT_REGISTRY_VERIFY");
+        return env && env[0] == '1';
+    }();
+    return verifyWaitBindings;
+}
+
+inline bool indexedReadyEnabled() {
+    static const bool indexedReady = [] {
+        const char* env = std::getenv("XYO_SCHED_READY_INDEX");
+        return env && env[0] == '1';
+    }();
+    return indexedReady;
+}
+
+inline bool plainFiberReady(const Thread& thread, const CompiledScript* compiled) {
+    static const bool fastDeferGc = [] {
+        const char* v = std::getenv("XYO_RT_REQUIRE_GENERATED_SSA_ROOTS");
+        return v && v[0] == '1';
+    }();
+#if !defined(XYO_DISABLE_RT_PROF)
+    if (prof().enabled || nativeResumeBreakdown().enabled) return false;
+#endif
+    return compiled && compiled->entry && compiled->mayYield &&
+        !compiled->wasm && !compiled->coroResume &&
+        !compiled->aotSourceRevision && !compiled->nestedOsrInFlightGuard &&
+        thread.jitCtx && thread.jitCtx->fiber &&
+        !thread.megaDispatch && !thread.osrActive &&
+        !thread.nestedOsrActive && !fastDeferGc &&
+        !thread.isKilled && thread.status != STATUS_DONE &&
+        !thread.jitCtx->fiber->finished();
+}
+
+inline void publishQuantum(Runtime& runtime, size_t numActiveThreads) {
+    // LAYQ v2 push: publish the recommended pure-class quantum derived
+    // from this pass's still-runnable count, but only when it changes —
+    // steady state performs zero stores, so JIT readers keep a shared
+    // L1 line. Only adaptive JIT reads the hint (fixed pins its own
+    // constant; off needs nothing), so publish only in adaptive mode.
+    // Release store; relaxed JIT loads (see layq.hpp contract). Danger
+    // pins the hint to the pure cap: polls can never fire for time
+    // budgets there, so contention-driven shrinking would only add
+    // overhead.
+    if (layqMode() == LayqMode::Adaptive) {
+        const LayqConfig layqCfg = layqConfig();
+        const uint64_t competitors =
+            layqCompetitors((uint64_t)numActiveThreads);
+        // With no competition the shift is zero. Preserve the floor
+        // even for a configured QMIN larger than QMAX.
+        uint64_t target = layqCfg.qmaxPure;
+        if (!runtime.dangerMode) {
+            target = competitors
+                ? layqTarget(competitors, layqCfg.qmaxPure, layqCfg.qmin)
+                : std::max(layqCfg.qmaxPure, layqCfg.qmin);
+        }
+        const auto qt = target > 0xFFFFFFFFu
+            ? 0xFFFFFFFFu
+            : static_cast<uint32_t>(target);
+        static const bool layqTrace = std::getenv("XYO_YIELD_QTRACE") !=
+            nullptr;
+        if (layqTrace)
+            std::fprintf(stderr,
+                         "[layq-pub] active=%zu competitors=%llu "
+                         "target=%llu\n",
+                         numActiveThreads,
+                         (unsigned long long)competitors,
+                         (unsigned long long)target);
+        if (runtime.yieldQuantumHint.load(std::memory_order_relaxed) !=
+            qt)
+            runtime.yieldQuantumHint.store(qt, std::memory_order_release);
+    }
+}
+} // namespace
+
+inline void Sequencer::installClockPointers(JitCtx* c) {
+    // Clock pointer wiring shared by the fast paths and the general path.
+    // Bundle mode reads the watchdog armed bit once instead of four times;
+    // it is equivalent to the individual sampled* queries below.
+    static const bool bundleSampledClocks = [] {
+        const char* env = std::getenv("XYO_JIT_CLOCK_PTR_BUNDLE");
+        return !env || env[0] != '0';
+    }();
+    if (bundleSampledClocks) {
+        WarpClockWatchdog* clock = warpWatchdog_.get();
+        if (clock && clock->armed()) {
+            c->sampledWarpClockUs = &clock->sampledUs;
+            c->sampledWarpDeadlineUs = &clock->deadlineUs;
+            const bool wall = clock->samplesWallClock();
+            c->sampledUnixMs = wall ? &clock->sampledUnixMs : nullptr;
+            c->sampledUnixDaysBits = wall
+                ? &clock->sampledUnixDaysBits : nullptr;
+        } else {
+            c->sampledWarpClockUs = nullptr;
+            c->sampledWarpDeadlineUs = nullptr;
+            c->sampledUnixMs = nullptr;
+            c->sampledUnixDaysBits = nullptr;
+        }
+    } else {
+        c->sampledWarpClockUs = sampledWarpClock();
+        c->sampledWarpDeadlineUs = sampledWarpDeadline();
+        c->sampledUnixMs = sampledUnixClock();
+        c->sampledUnixDaysBits = sampledUnixDays();
+    }
+}
+
+inline void Sequencer::resumePlainFiber(Thread& thread) {
+    JitCtx* c = thread.jitCtx;
+    thread.pendingShortBroadcast = false;
+    c->target = thread.target;
+    if (!c->sampledWarpClockUs) installClockPointers(c);
+    thread.nativeGcSoftBudgetYieldDue = false;
+    c->fiber->resume();
+    const bool finished = c->fiber->finished() ||
+        thread.status == STATUS_DONE || thread.isKilled;
+    bool activeNow = !finished;
+    if (activeNow) {
+        const size_t idx = thread.runtimeIndex;
+        activeNow = idx < runtime.threads.size() &&
+            runtime.threads[idx] == &thread;
+        if (!activeNow) activeNow = runtime.isActiveThread(&thread);
+    }
+    if (!activeNow) {
+        // Same normal completion tail as finishNative() for the
+        // non-nested/non-OSR shapes admitted to this fast path.
+        thread.nestedOsrActive = false;
+        thread.osrActive = false;
+        thread.status = STATUS_DONE;
+        thread.stack.clear();
+        FiberPool::release(c->fiber);
+        thread.fiber = nullptr;
+        releaseJitCtx(c);
+        thread.jitCtx = nullptr;
+    } else if (thread.status == STATUS_YIELD) {
+        thread.status = STATUS_RUNNING;
+    }
+}
+
 // Execute exactly one Scratch scheduler pass. Iteration deliberately observes
 // append/restart operations performed by a running receiver. The pass itself
 // owns completion compaction; the outer tick loop owns time and redraw policy.
 size_t Sequencer::runSchedulerPass(
     bool ranFirstTick, bool eventDriven, bool isolatedWatch,
     bool allowParallel, std::vector<Thread*>& doneThreads) {
-        size_t numActiveThreads = 0;
-        bool stoppedThread = false;
-        // JS: const threads = this.runtime.threads — パス開始時に掴む。
-        // stopAll で差し替わっても stepping 経由で旧配列を反復する。
-        stepping = &runtime.threads;
+    // stopAll can detach this array; keep scanning the original slots.
+    stepping = &runtime.threads;
+    return continueSchedulerPass(ranFirstTick, eventDriven, isolatedWatch,
+                                 allowParallel, doneThreads, 0, 0, false);
+}
+
+size_t Sequencer::continueSchedulerPass(
+    bool ranFirstTick, bool eventDriven, bool isolatedWatch,
+    bool allowParallel, std::vector<Thread*>& doneThreads,
+    size_t nextIndex, size_t numActiveThreads, bool stoppedThread) {
         // Debug-only safety net for direct Target::variables edits. Normal
         // scheduling never scans the reverse dependency registry.
-        static const bool verifyWaitBindings = [] {
-            const char* env = std::getenv("XYO_WAIT_REGISTRY_VERIFY");
-            return env && env[0] == '1';
-        }();
+        const bool verifyWaitBindings = verifyWaitBindingsEnabled();
         if (verifyWaitBindings)
             runtime.validateWaitDependencyBindings();
-        static const bool indexedReady = [] {
-            const char* env = std::getenv("XYO_SCHED_READY_INDEX");
-            return env && env[0] == '1';
-        }();
+        const bool indexedReady = indexedReadyEnabled();
         // Experimental wait-ready suppression is distinct from the normal
         // Ready Index. Require a reverse writer registry, and keep all other
         // waiters in the conservative live scan.
@@ -1643,7 +1808,6 @@ size_t Sequencer::runSchedulerPass(
             !waitReadySleep;
         const bool fastShortPath = fastShortAllowed && !eventDriven &&
             !isolatedWatch;
-        size_t nextIndex = 0;
         size_t sparseCursor = 0;
         for (;;) {
             size_t i;
@@ -1716,9 +1880,31 @@ size_t Sequencer::runSchedulerPass(
                               activeThread->compiled)
                         : nullptr;
                     if (!fastCompiled || !fastCompiled->shortSync) {
+                        activeThread->hasWarpTimer = false;
+                        if (parBatch_.empty() && !eventSchedulerEnabled()) {
+                            // The last worker would just be enqueued and
+                            // immediately popped by flushParBatch's size-1 case.
+                            if (nextIndex == stepping->size()) {
+                                jitStepThread(*activeThread);
+                                numActiveThreads += activeThread->status == STATUS_RUNNING;
+                                stoppedThread |= activeThread->stack.empty() ||
+                                                 activeThread->status == STATUS_DONE;
+                                break;
+                            }
+                            // Recheck a repeated worker-safe suffix in one
+                            // scan instead of rebuilding two parallel queues.
+                            ParFlush fr;
+                            if (!sparsePass && stepping == &runtime.threads &&
+                                commonWriterSets_.size() == stepping->size() - i &&
+                                commonWriterGeneration_ == runtime.jit->accessGeneration() &&
+                                tryResumeWorkerChain(fr, i)) {
+                                numActiveThreads += fr.active;
+                                stoppedThread |= fr.stopped;
+                                break;
+                            }
+                        }
                         parBatch_.push_back(activeThread);
                         parSets_.push_back(activeThread->accessCache);
-                        activeThread->hasWarpTimer = false;
                         continue;
                     }
                 }
@@ -1742,7 +1928,7 @@ size_t Sequencer::runSchedulerPass(
                 }
             }
         }
-        {
+        if (!parBatch_.empty()) {
             ParFlush fr = flushParBatch();
             stoppedThread |= fr.stopped;
             numActiveThreads += fr.active;
@@ -1768,38 +1954,7 @@ size_t Sequencer::runSchedulerPass(
             }
         }
         if (stoppedThread) compactFinishedThreads(doneThreads);
-        // LAYQ v2 push: publish the recommended pure-class quantum derived
-        // from this pass's still-runnable count, but only when it changes —
-        // steady state performs zero stores, so JIT readers keep a shared
-        // L1 line. Only adaptive JIT reads the hint (fixed pins its own
-        // constant; off needs nothing), so publish only in adaptive mode.
-        // Release store; relaxed JIT loads (see layq.hpp contract). Danger
-        // pins the hint to the pure cap: polls can never fire for time
-        // budgets there, so contention-driven shrinking would only add
-        // overhead.
-        if (layqMode() == LayqMode::Adaptive) {
-            const LayqConfig layqCfg = layqConfig();
-            const uint64_t competitors =
-                layqCompetitors((uint64_t)numActiveThreads);
-            uint64_t target = layqTarget(competitors, layqCfg.qmaxPure,
-                                         layqCfg.qmin);
-            if (runtime.dangerMode) target = layqCfg.qmaxPure;
-            const auto qt = target > 0xFFFFFFFFu
-                ? 0xFFFFFFFFu
-                : static_cast<uint32_t>(target);
-            static const bool layqTrace = std::getenv("XYO_YIELD_QTRACE") !=
-                nullptr;
-            if (layqTrace)
-                std::fprintf(stderr,
-                             "[layq-pub] active=%zu competitors=%llu "
-                             "target=%llu\n",
-                             numActiveThreads,
-                             (unsigned long long)competitors,
-                             (unsigned long long)target);
-            if (runtime.yieldQuantumHint.load(std::memory_order_relaxed) !=
-                qt)
-                runtime.yieldQuantumHint.store(qt, std::memory_order_release);
-        }
+        publishQuantum(runtime, numActiveThreads);
         return numActiveThreads;
 }
 
@@ -1944,6 +2099,12 @@ std::vector<Thread*> Sequencer::stepThreads() {
         return cachedWorkElapsed < WORK_TIME;
     };
     size_t numActiveThreads = SIZE_MAX;
+    size_t publishedActive = SIZE_MAX;
+    const auto publishActive = [&](size_t active) {
+        if (active == publishedActive) return;
+        publishQuantum(runtime, active);
+        publishedActive = active;
+    };
     bool ranFirstTick = false;
     const bool allowParallel = parallelEnabled();
     static const bool repeatBurstRequested = [] {
@@ -1955,6 +2116,19 @@ std::vector<Thread*> Sequencer::stepThreads() {
         return flag && flag[0] == '1' && flag[1] == '\0';
     }();
 
+    // The serial dispatch normally goes through stepThread. Keep all its
+    // optional handoff/profiling hooks on that path when requested.
+    static const bool plainResumes = !std::getenv("XYO_TOPPROF") &&
+        !std::getenv("XYO_TOPTRACE") && !std::getenv("XYO_RT_GC_SOFT_BUDGET_MB") &&
+        !advancedNativeHandlingEnabled();
+    const bool trySingleFiber = allowParallel && !eventDriven && plainResumes &&
+        !indexedReadyEnabled() && !verifyWaitBindingsEnabled();
+    // A lone, read-only sound-polling forever has nothing to observe until
+    // another Scratch script can change a condition.
+    static const bool idleSoundPoll = [] {
+        const char* v = std::getenv("XYO_IDLE_SOUND_POLL");
+        return !v || v[0] != '0';
+    }();
     while (!runtime.threads.empty() && numActiveThreads > 0 &&
            workBudgetLeft() &&
            (runtime.turboMode || !runtime.redrawRequested)) {
@@ -1996,19 +2170,120 @@ std::vector<Thread*> Sequencer::stepThreads() {
                 }
             }
         }
-        numActiveThreads = runSchedulerPass(
-            ranFirstTick, eventDriven, isolatedWatch, allowParallel,
-            doneThreads);
+        // Resume at most one ordinary Fiber on the scheduler thread. A
+        // negative access-cache entry means serial, not ineligible: the
+        // rest of the script may broadcast even when this turn does not.
+        bool resumed = false;
+        if (trySingleFiber && ranFirstTick && runtime.threads.size() == 1 &&
+            parBatch_.empty() && runtime.jit) {
+            Thread* t = runtime.threads.front();
+            const auto* cs = static_cast<const CompiledScript*>(t->compiled);
+            if (t->status == STATUS_RUNNING && !t->stack.empty() &&
+                !t->eventWaitArmed && !t->hasWarpTimer && !t->numericSession &&
+                t->accessResolved && t->accessGen == runtime.jit->accessGeneration() &&
+                t->isCompiled && cs && !cs->shortSync && plainFiberReady(*t, cs)) {
+                const bool tIdlePoll = idleSoundPoll && idleSoundPollFor(*t);
+                stepping = &runtime.threads;
+                resumed = true;
+                for (;;) {
+                    activeThread = t;
+                    const bool serial = !t->accessCache;
+                    resumePlainFiber(*t);
+                    // resumePlainFiber also retires a replaced/detached Fiber.
+                    if (serial) t->hasWarpTimer = false;
+                    const bool activeNow = t->status == STATUS_RUNNING;
+                    const bool stackEmpty = t->stack.empty();
+                    const bool stopped = stackEmpty || t->status == STATUS_DONE;
+                    numActiveThreads = activeNow;
+                    bool tReady = activeNow && !stackEmpty;
+                    if (stepping->size() > 1) {
+                        bool fastSecond = false;
+                        if (stepping->size() == 2 && plainResumes && !eventDriven &&
+                            !isolatedWatch && parBatch_.empty() &&
+                            !verifyWaitBindingsEnabled() &&
+                            !advancedNativeHandlingEnabled()) {
+                            Thread* t2 = (*stepping)[1];
+                            if (t2 && t2->isCompiled && t2->status == STATUS_RUNNING &&
+                                !t2->stack.empty() && !t2->eventWaitArmed &&
+                                !t2->jitCtx && !t2->fiber && !t2->numericSession &&
+                                !t2->hasWarpTimer && !t2->isKilled) {
+                                const auto* c2 = static_cast<const CompiledScript*>(
+                                    t2->compiled);
+                                if (c2 && c2->entry && !c2->mayYield && !c2->wasm &&
+                                    !c2->coroResume && !c2->aotSourceRevision &&
+                                    !t2->megaDispatch && !t2->osrActive &&
+                                    !t2->nestedOsrActive &&
+                                    !t2->interpreterStarted) {
+                                    activeThread = t2;
+                                    stepThread(*t2);
+                                    // A non-yielding entry either completes or is
+                                    // stopped; both leave it dead for compaction.
+                                    numActiveThreads = t->status == STATUS_RUNNING ? 1 : 0;
+                                    if (t2->status == STATUS_RUNNING &&
+                                        !t2->stack.empty())
+                                        ++numActiveThreads;
+                                    if (stepping->size() > 2) {
+                                        numActiveThreads = continueSchedulerPass(
+                                            ranFirstTick, eventDriven, isolatedWatch,
+                                            allowParallel, doneThreads, 2,
+                                            numActiveThreads, true);
+                                        publishedActive = SIZE_MAX;
+                                    } else {
+                                        compactFinishedThreads(doneThreads);
+                                        publishActive(numActiveThreads);
+                                    }
+                                    fastSecond = true;
+                                }
+                            }
+                        }
+                        if (!fastSecond) {
+                            // New receivers get their turn in this same pass. A
+                            // replacement at index zero must wait for the next one.
+                            numActiveThreads = continueSchedulerPass(
+                                ranFirstTick, eventDriven, isolatedWatch, allowParallel,
+                                doneThreads, 1, numActiveThreads, stopped);
+                            publishedActive = SIZE_MAX;
+                        }
+                    } else {
+                        if (stopped) compactFinishedThreads(doneThreads);
+                        publishActive(numActiveThreads);
+                    }
+                    if (stepping->size() > 1)
+                        tReady = t->status == STATUS_RUNNING && !t->stack.empty();
+                    // Stay in this tight loop only for the same lone ready
+                    // fiber. The compiled-code/access-generation invariants
+                    // were checked at entry; a new thread, stop, yield edge or
+                    // redraw falls back to the outer scheduler loop.
+                    if (tIdlePoll || repeatBurstRequested || numActiveThreads == 0 ||
+                        runtime.threads.size() != 1 ||
+                        runtime.threads.front() != t || !tReady ||
+                        t->eventWaitArmed || t->hasWarpTimer ||
+                        t->numericSession || t->isKilled ||
+                        t->osrActive || t->nestedOsrActive ||
+                        !parBatch_.empty() ||
+                        !(runtime.turboMode || !runtime.redrawRequested))
+                        break;
+                    if ((explicitWorkPasses || !fastBudgetClock ||
+                         (workPass & 15u) == 0) &&
+                        !workBudgetLeft())
+                        break;
+                    ++workPass;
+                    if (explicitWorkPasses) {
+                        const double budget = explicitWorkBudgetMs > 0.0
+                            ? explicitWorkBudgetMs
+                            : 0.75 * runtime.currentStepTime;
+                        deterministicWorkNowMs += budget / double(explicitWorkPasses);
+                    }
+                }
+            }
+        }
+        if (!resumed) {
+            numActiveThreads = runSchedulerPass(
+                ranFirstTick, eventDriven, isolatedWatch, allowParallel,
+                doneThreads);
+            publishedActive = SIZE_MAX;
+        }
         ranFirstTick = true;
-        // A lone, read-only sound-polling forever has nothing to observe
-        // until another Scratch script can change a condition. No other
-        // runnable thread remains in this tick, so probing it thousands of
-        // times cannot start any new audio. Re-check once next frame.
-        // Disable with XYO_IDLE_SOUND_POLL=0 for scheduling A/B tests.
-        static const bool idleSoundPoll = [] {
-            const char* v = std::getenv("XYO_IDLE_SOUND_POLL");
-            return !v || v[0] != '0';
-        }();
         if (idleSoundPoll && !runtime.threads.empty()) {
             Thread* lone = nullptr;
             bool multiple = false;
@@ -2101,27 +2376,7 @@ void Sequencer::stepThread(Thread& thread) {
         // opt-in native deopt/handoff experiments or a soft GC budget
         // request. Skip the whole bookkeeping chain for the default path
         // (short broadcast/clone receivers dominate scheduler passes).
-        static const bool advancedNativeHandling = [] {
-            static const char* const names[] = {
-                "XYO_RT_SOURCE_HANDOFF_PROBE",
-                "XYO_RT_NATIVE_DEOPT_ONCE",
-                "XYO_RT_NATIVE_DEOPT_AFTER",
-                "XYO_RT_TEST_DEOPT_AFTER_CALLEE_ONLY",
-                "XYO_RT_TEST_DEOPT_ROOT_AFTER_LOOP_ONLY",
-                "XYO_RT_ROOT_ONLY_DEOPT",
-                "XYO_RT_TEST_ROOT_YIELD_COUNT",
-                "XYO_RT_TEST_BUMP_SOURCE_REVISION",
-                "XYO_RT_TEST_REAL_CACHE_RESET",
-                "XYO_RT_TEST_DIRECT_SOURCE_EDIT",
-                "XYO_RT_TEST_DIRECT_PARENT_EDIT",
-                "XYO_RT_TEST_GC_AFTER_ADOPT",
-                "XYO_RT_TEST_GC_DURING_SSA_TRANSFER",
-            };
-            for (const char* name : names)
-                if (std::getenv(name)) return true;
-            return false;
-        }();
-        if (!advancedNativeHandling && !thread.nativeGcSoftBudgetYieldDue)
+        if (!advancedNativeHandlingEnabled() && !thread.nativeGcSoftBudgetYieldDue)
             return;
         static const bool sourceHandoffProbe = [] {
             const char* setting = std::getenv("XYO_RT_SOURCE_HANDOFF_PROBE");
@@ -3655,36 +3910,6 @@ void Sequencer::jitStepThread(Thread& thread) {
     }
     thread.pendingShortBroadcast = false;
     const auto* compiled = static_cast<const CompiledScript*>(thread.compiled);
-    // Clock pointer wiring shared by the fast paths and the general path.
-    // Bundle mode reads the watchdog armed bit once instead of four times;
-    // it is equivalent to the individual sampled* queries below.
-    static const bool bundleSampledClocks = [] {
-        const char* env = std::getenv("XYO_JIT_CLOCK_PTR_BUNDLE");
-        return !env || env[0] != '0';
-    }();
-    const auto installClockPointers = [&](JitCtx* c) {
-        if (bundleSampledClocks) {
-            WarpClockWatchdog* clock = warpWatchdog_.get();
-            if (clock && clock->armed()) {
-                c->sampledWarpClockUs = &clock->sampledUs;
-                c->sampledWarpDeadlineUs = &clock->deadlineUs;
-                const bool wall = clock->samplesWallClock();
-                c->sampledUnixMs = wall ? &clock->sampledUnixMs : nullptr;
-                c->sampledUnixDaysBits = wall
-                    ? &clock->sampledUnixDaysBits : nullptr;
-            } else {
-                c->sampledWarpClockUs = nullptr;
-                c->sampledWarpDeadlineUs = nullptr;
-                c->sampledUnixMs = nullptr;
-                c->sampledUnixDaysBits = nullptr;
-            }
-        } else {
-            c->sampledWarpClockUs = sampledWarpClock();
-            c->sampledWarpDeadlineUs = sampledWarpDeadline();
-            c->sampledUnixMs = sampledUnixClock();
-            c->sampledUnixDaysBits = sampledUnixDays();
-        }
-    };
     // Fast path: resume an already-started stackless coroutine. The general
     // path below performs the same source/binding validation and handoff,
     // but also walks wasm/mega/OSR/fiber defenses that cannot apply here.
@@ -3773,58 +3998,11 @@ void Sequencer::jitStepThread(Thread& thread) {
         thread.jitCtx = nullptr;
         return;
     }
-    // Fast path: resume an already-running legacy Fiber for a plain native
-    // entry. The general path below repeats source/OSR/deopt/GC-deferral
-    // defenses on every turn; HotSpot non-Mega yielding loops (sched_looptick)
-    // pay that full sequence ~100ns per iteration even though the fiber and
-    // its context are unchanged.
-    {
-        static const bool fastDeferGc = [] {
-            const char* v = std::getenv("XYO_RT_REQUIRE_GENERATED_SSA_ROOTS");
-            return v && v[0] == '1';
-        }();
-        if (compiled && compiled->entry && compiled->mayYield &&
-            !compiled->wasm && !compiled->coroResume &&
-            !compiled->aotSourceRevision && !compiled->nestedOsrInFlightGuard &&
-            thread.jitCtx && thread.jitCtx->fiber &&
-            !thread.megaDispatch && !thread.osrActive &&
-            !thread.nestedOsrActive && !fastDeferGc &&
-            !thread.isKilled && thread.status != STATUS_DONE &&
-            !thread.jitCtx->fiber->finished()
-#if !defined(XYO_DISABLE_RT_PROF)
-            && !prof().enabled && !nativeResumeBreakdown().enabled
-#endif
-            ) {
-            JitCtx* c = thread.jitCtx;
-            c->target = thread.target;
-            if (!c->sampledWarpClockUs) installClockPointers(c);
-            thread.nativeGcSoftBudgetYieldDue = false;
-            c->fiber->resume();
-            const bool finished = c->fiber->finished() ||
-                thread.status == STATUS_DONE || thread.isKilled;
-            bool activeNow = !finished;
-            if (activeNow) {
-                const size_t idx = thread.runtimeIndex;
-                activeNow = idx < runtime.threads.size() &&
-                    runtime.threads[idx] == &thread;
-                if (!activeNow) activeNow = runtime.isActiveThread(&thread);
-            }
-            if (!activeNow) {
-                // Same normal completion tail as finishNative() for the
-                // non-nested/non-OSR shapes admitted to this fast path.
-                thread.nestedOsrActive = false;
-                thread.osrActive = false;
-                thread.status = STATUS_DONE;
-                thread.stack.clear();
-                FiberPool::release(c->fiber);
-                thread.fiber = nullptr;
-                releaseJitCtx(c);
-                thread.jitCtx = nullptr;
-            } else if (thread.status == STATUS_YIELD) {
-                thread.status = STATUS_RUNNING;
-            }
-            return;
-        }
+    // The singleton dispatch in stepThreads uses this same check and
+    // completion tail; keep the slow-path defenses in one place.
+    if (plainFiberReady(thread, compiled)) {
+        resumePlainFiber(thread);
+        return;
     }
     if (compiled && compiled->wasm && compiled->wasm->fullAot) {
         wasm::resumeFullAot(thread, runtime);
@@ -5069,6 +5247,104 @@ void runGroup(void* p) {
 }
 } // namespace
 
+// An already-initialized, worker-safe native Fiber can be resumed
+// without the intermediate C++ scheduler boundary. Both the existing
+// all-writer case and the optional generic single-component case use
+// exactly this proof; neither starts a new Fiber nor skips a Scratch
+// yield. Do not chain source/GC handoff or profiler activations.
+bool Sequencer::tryResumeWorkerChain(ParFlush& result, size_t tailStart) {
+    // Worker-safe batches cannot mutate the live thread array. The caller
+    // only supplies a tail when length and access generation both match.
+    const bool cachedTail = tailStart != SIZE_MAX;
+    const auto batch = cachedTail
+        ? std::span(runtime.threads).subspan(tailStart)
+        : std::span(parBatch_);
+    static const bool chainEnabled = [] {
+        const char* env = std::getenv("XYO_FIBER_CHAIN");
+        return !env || env[0] != '0';
+    }();
+    if (!chainEnabled || batch.size() < 2) return false;
+#if !defined(XYO_DISABLE_RT_PROF)
+    if (prof().enabled) return false;
+#endif
+    auto& fibers = parFibers_;
+    fibers.resize(batch.size());
+    size_t nextFiber = 0;
+    // Every member resumes with the same watchdog/session clock sample
+    // slots; hoist the four accessor calls out of the per-thread loop.
+    auto* const warpClock = sampledWarpClock();
+    auto* const warpDeadline = sampledWarpDeadline();
+    auto* const unixClock = sampledUnixClock();
+    auto* const unixDays = sampledUnixDays();
+    for (Thread* t : batch) {
+        // parBatch_ was already filtered by runSchedulerPass. For a
+        // repeated tail, validate the exact same ordered worker-safe
+        // accesses and reject all exceptional dispatch states. A miss
+        // resumes the ordinary live scan without running any Fiber.
+        if (cachedTail) {
+            if (t->status != STATUS_RUNNING || t->eventWaitArmed ||
+                t->megaDispatch || t->hasWarpTimer || !t->accessResolved ||
+                t->accessGen != commonWriterGeneration_ ||
+                t->accessCache != commonWriterSets_[nextFiber] ||
+                !t->isCompiled || !t->compiled ||
+                static_cast<const CompiledScript*>(t->compiled)->shortSync)
+                return false;
+        } else {
+            if (!t->isCompiled || !t->compiled ||
+                (t->status != STATUS_RUNNING &&
+                 t->status != STATUS_YIELD)) return false;
+        }
+        if (t->stack.empty() || !t->jitCtx || !t->fiber ||
+            t->fiber->finished() || t->isKilled) return false;
+        const size_t idx = t->runtimeIndex;
+        if ((idx >= runtime.threads.size() ||
+             runtime.threads[idx] != t) &&
+            !runtime.containsThread(t)) return false;
+        JitCtx* c = t->jitCtx;
+        c->target = t->target;
+        c->sampledWarpClockUs = warpClock;
+        c->sampledWarpDeadlineUs = warpDeadline;
+        c->sampledUnixMs = unixClock;
+        c->sampledUnixDaysBits = unixDays;
+        fibers[nextFiber++] = t->fiber;
+    }
+    if (cachedTail) {
+        // Just like queueing the whole non-mutating suffix and flushing
+        // it at end of pass, activeThread is the final live identity.
+        activeThread = batch.back();
+        ++parStats_.batches;
+        parStats_.threads += batch.size();
+        ++parStats_.groups;
+    }
+    ++parStats_.chainedPasses;
+    Fiber::resumeChain(fibers.data(), fibers.size());
+    for (Thread* t : batch) {
+        JitCtx* c = t->jitCtx;
+        bool activeNow = !(t->fiber->finished() ||
+                           t->status == STATUS_DONE || t->isKilled);
+        if (activeNow && t->stack.empty()) activeNow = false;
+        if (activeNow) {
+            const size_t idx = t->runtimeIndex;
+            if ((idx >= runtime.threads.size() ||
+                 runtime.threads[idx] != t) &&
+                !runtime.containsThread(t)) activeNow = false;
+        }
+        if (!activeNow) {
+            t->status = STATUS_DONE;
+            t->stack.clear();
+            FiberPool::release(c->fiber);
+            t->fiber = nullptr;
+            releaseJitCtx(c);
+            t->jitCtx = nullptr;
+            result.stopped = true;
+            continue;
+        }
+        if (t->status == STATUS_YIELD) t->status = STATUS_RUNNING;
+        if (t->status == STATUS_RUNNING) ++result.active;
+    }
+    return true;
+}
+
 /// 溜まった適格スレッドを実行し、実行後の帳簿を返す。
 /// 衝突グラフの連結成分ごとにグループ化し、独立グループをワーカー
 /// プールで並列実行する（グループ内はバッチ順 = spawn 順を保持）。
@@ -5080,85 +5356,22 @@ Sequencer::ParFlush Sequencer::flushParBatch() {
     auto& batch = parBatch_;
     auto& sets = parSets_;
 
-    auto finish = [&]() -> ParFlush {
+    auto finish = [&](bool counted = false) -> ParFlush {
         // Parallel batches only contain newly entered event waits; resumed
         // waiters are forced onto the serial path by stepThreads().
         if (eventSchedulerEnabled())
             eventProgressEpoch.fetch_add(1, std::memory_order_relaxed);
-        for (Thread* t : batch) {
-            if (t->status == STATUS_RUNNING) ++r.active;
-            if (t->stack.empty() || t->status == STATUS_DONE)
-                r.stopped = true;
+        if (!counted) {
+            for (Thread* t : batch) {
+                if (t->status == STATUS_RUNNING) ++r.active;
+                if (t->stack.empty() || t->status == STATUS_DONE) r.stopped = true;
+            }
         }
         batch.clear();
         sets.clear();
         return r;
     };
 
-    // An already-initialized, worker-safe native Fiber can be resumed
-    // without the intermediate C++ scheduler boundary. Both the existing
-    // all-writer case and the optional generic single-component case use
-    // exactly this proof; neither starts a new Fiber nor skips a Scratch
-    // yield. Do not chain source/GC handoff or profiler activations.
-    const auto tryResumeExistingChain = [&]() -> bool {
-        static const bool chainEnabled = [] {
-            const char* env = std::getenv("XYO_FIBER_CHAIN");
-            return !env || env[0] != '0';
-        }();
-        if (!chainEnabled || batch.size() < 2) return false;
-#if !defined(XYO_DISABLE_RT_PROF)
-        if (prof().enabled) return false;
-#endif
-        auto& fibers = parFibers_;
-        fibers.clear();
-        // Every member resumes with the same watchdog/session clock sample
-        // slots; hoist the four accessor calls out of the per-thread loop.
-        auto* const warpClock = sampledWarpClock();
-        auto* const warpDeadline = sampledWarpDeadline();
-        auto* const unixClock = sampledUnixClock();
-        auto* const unixDays = sampledUnixDays();
-        // Inline isActiveThread/containsThread (both out-of-line in
-        // runtime.cpp) using the runtimeIndex hint. The fallback linear
-        // validation stays in Runtime for edited/restarted thread arrays.
-        const auto activeInline = [&](Thread* t) {
-            if (t->stack.empty() || t->status == STATUS_DONE) return false;
-            const size_t idx = t->runtimeIndex;
-            if (idx < runtime.threads.size() &&
-                runtime.threads[idx] == t) return true;
-            return runtime.containsThread(t);
-        };
-        for (Thread* t : batch) {
-            // Only worker-safe scripts are collected into parBatch_, and
-            // serial barriers flush the batch before any restart/spawn.
-            if (!t->isCompiled || !t->jitCtx || !t->fiber ||
-                t->fiber->finished() || t->isKilled || !activeInline(t) ||
-                (t->status != STATUS_RUNNING &&
-                 t->status != STATUS_YIELD)) return false;
-            t->jitCtx->target = t->target;
-            t->jitCtx->sampledWarpClockUs = warpClock;
-            t->jitCtx->sampledWarpDeadlineUs = warpDeadline;
-            t->jitCtx->sampledUnixMs = unixClock;
-            t->jitCtx->sampledUnixDaysBits = unixDays;
-            fibers.push_back(t->fiber);
-        }
-        ++parStats_.chainedPasses;
-        Fiber::resumeChain(fibers.data(), fibers.size());
-        for (Thread* t : batch) {
-            JitCtx* c = t->jitCtx;
-            if (t->fiber->finished() || t->status == STATUS_DONE ||
-                t->isKilled || !activeInline(t)) {
-                t->status = STATUS_DONE;
-                t->stack.clear();
-                FiberPool::release(c->fiber);
-                t->fiber = nullptr;
-                releaseJitCtx(c);
-                t->jitCtx = nullptr;
-            } else if (t->status == STATUS_YIELD) {
-                t->status = STATUS_RUNNING;
-            }
-        }
-        return true;
-    };
     if (batch.size() == 1) {
         jitStepThread(*batch[0]);
         return finish();
@@ -5191,12 +5404,16 @@ Sequencer::ParFlush Sequencer::flushParBatch() {
                 ++prof().parBatches;
             }
 #endif
-            // Existing serialized writer path: same native chain proof as
-            // before, now shared with generic graph components.
-            if (!tryResumeExistingChain()) {
+            const bool chained = tryResumeWorkerChain(r);
+            if (!chained) {
                 for (Thread* t : batch) jitStepThread(*t);
+            } else if (runtime.jit) {
+                // Immutable until JitEngine::invalidate(). Only remember
+                // successful chains, not one-shot or synchronous batches.
+                commonWriterGeneration_ = runtime.jit->accessGeneration();
+                commonWriterSets_ = sets;
             }
-            return finish();
+            return finish(chained);
         }
     }
 
@@ -5230,15 +5447,14 @@ Sequencer::ParFlush Sequencer::flushParBatch() {
         }();
         if (chainGenericComponent)
             ++parStats_.genericComponentCandidates;
-        const bool chained = chainGenericComponent &&
-                             tryResumeExistingChain();
+        const bool chained = chainGenericComponent && tryResumeWorkerChain(r);
         if (chained) {
             ++parStats_.genericComponentChained;
             parStats_.genericComponentThreads += batch.size();
         } else {
             for (Thread* t : batch) jitStepThread(*t);
         }
-        return finish();
+        return finish(chained);
     }
 
     if (!parPool_) parPool_ = std::make_unique<WorkerPool>();

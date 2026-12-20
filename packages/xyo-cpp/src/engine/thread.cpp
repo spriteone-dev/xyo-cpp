@@ -131,15 +131,27 @@ void Thread::releaseFinished() {
         wasmSlotStack.clear();
         fullAotLiterals.clear();
     }
+    // Keep a couple of reset StackFrames for this Thread's next run. A
+    // reused clone/receiver Thread used to allocate and free its root frame
+    // on every completion.
+    constexpr size_t kKeepFrames = 2;
+    const auto keepFrame = [&](std::unique_ptr<StackFrame>& f) {
+        if (!f || framePool.size() >= kKeepFrames) return;
+        f->reset();
+        framePool.push_back(std::move(f));
+    };
+    for (auto& f : stackFrames) keepFrame(f);
+    for (auto& f : trashFrames) keepFrame(f);
     stack.clear();
     stackFrames.clear();
     trashFrames.clear();
-    framePool.clear();
+    if (framePool.size() > kKeepFrames) framePool.resize(kKeepFrames);
     blockGlowInFrame.clear();
     justReported = Value::undefined();
     compatibilityStackFrame.vals.clear();
     compatibilityStackFrame.startedThreads.clear();
-    compatibilityStackFrame.startedThreads.shrink_to_fit();
+    if (compatibilityStackFrame.startedThreads.capacity() > 64)
+        compatibilityStackFrame.startedThreads.shrink_to_fit();
     compatibilityStackFrame.returnValue = Value::undefined();
     compatibilityStackFrame.hasStartedThreads = false;
     hasCompatStackFrame = false;

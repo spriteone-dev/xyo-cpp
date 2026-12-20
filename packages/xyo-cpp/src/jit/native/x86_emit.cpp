@@ -112,11 +112,14 @@ Emitter::Label Emitter::newLabel() {
 }
 
 void Emitter::bind(Label label) {
+    lastCopyValid_ = false;
     int32_t li = -1 - label.pos;
     assert(li >= 0 && li < static_cast<int32_t>(labelPos_.size()));
     // 直前に emit した無条件 jmp がこのラベルへの jump-to-next なら
     // 削除する（while/repeat の preheader や if の merge で頻出）。
-    if (code_.size() >= 5 && !fixups_.empty()) {
+    // Two different labels can bind at the same offset (empty else arm).
+    // Rewinding past the first would leave its branches targeting +5 bytes.
+    if (code_.size() >= lastBound_ + 5 && !fixups_.empty()) {
         const Fixup& f = fixups_.back();
         if (f.label == li &&
             f.at == static_cast<int32_t>(code_.size()) - 4 &&
@@ -125,7 +128,8 @@ void Emitter::bind(Label label) {
             fixups_.pop_back();
         }
     }
-    labelPos_[li] = static_cast<int32_t>(code_.size());
+    lastBound_ = code_.size();
+    labelPos_[li] = static_cast<int32_t>(lastBound_);
     // 制御フローの合流点: シンボリック追跡を全て破棄する（どの経路の
     // 状態でも安全に落ちるようにするため）。
     resetSym();
@@ -162,6 +166,8 @@ uint8_t Emitter::condBits(Cond cc) {
     case Cond::p:  return 0xA;
     case Cond::np: return 0xB;
     case Cond::ns: return 0x9;
+    case Cond::o:  return 0x0;
+    case Cond::no: return 0x1;
     }
     return 0x4;
 }
@@ -217,6 +223,11 @@ void Emitter::symClobberCall() {
 }
 
 void Emitter::movRR(Reg dst, Reg src) {
+    if (dst == src) return;
+    if (lastCopyValid_ && lastCopyKind_ == 1 &&
+        lastCopyDst_ == uint8_t(idx(src)) &&
+        lastCopySrc_ == uint8_t(idx(dst)))
+        return;
     const int st = symReg_[idx(src) & 15];
     if (st && symReg_[idx(dst) & 15] == st) {
         return; // 既に同じ値（タグ一致）— コピー自体が不要
@@ -225,6 +236,10 @@ void Emitter::movRR(Reg dst, Reg src) {
     u8(0x89); // mov r/m64, r64
     modrmRR(idx(src), idx(dst));
     symReg_[idx(dst) & 15] = symReg_[idx(src) & 15];
+    lastCopyKind_ = 1;
+    lastCopyDst_ = uint8_t(idx(dst));
+    lastCopySrc_ = uint8_t(idx(src));
+    lastCopyValid_ = true;
 }
 
 void Emitter::movImm64(Reg dst, int64_t imm) {
@@ -299,6 +314,15 @@ void Emitter::movRM(Reg base, int32_t disp, Reg src) {
         }
         symMem_[slot] = tag;
     }
+}
+
+void Emitter::movImm32Mem(Reg base, int32_t disp, int32_t imm) {
+    const int slot = slotTagOf(base, disp);
+    if (slot) symMem_[slot] = 0; // unknown/cleared forwarding target
+    rex(true, false, false, ext(idx(base)));
+    u8(0xC7); // mov qword ptr [base+disp], imm32 (sign extended)
+    modrmMem(0, base, disp);
+    u32(static_cast<uint32_t>(imm));
 }
 
 void Emitter::movMR32(Reg dst, Reg base, int32_t disp) {
@@ -388,6 +412,64 @@ void Emitter::emitRRreverse(uint8_t opcode2, Reg dst, Reg src) {
     modrmRR(idx(dst), idx(src));
 }
 
+void Emitter::addRR32(Reg dst, Reg src) {
+    rex(false, ext(idx(src)), false, ext(idx(dst)));
+    u8(0x01);
+    modrmRR(idx(src), idx(dst));
+    symClobberReg(dst);
+}
+void Emitter::subRR32(Reg dst, Reg src) {
+    rex(false, ext(idx(src)), false, ext(idx(dst)));
+    u8(0x29);
+    modrmRR(idx(src), idx(dst));
+    symClobberReg(dst);
+}
+void Emitter::addImm32(Reg dst, int32_t imm) {
+    symClobberReg(dst);
+    rex(false, false, false, ext(idx(dst)));
+    if (imm >= -128 && imm <= 127) {
+        u8(0x83);
+        modrmRR(0, idx(dst));
+        u8(static_cast<uint8_t>(imm));
+    } else {
+        u8(0x81);
+        modrmRR(0, idx(dst));
+        u32(static_cast<uint32_t>(imm));
+    }
+}
+void Emitter::subImm32(Reg dst, int32_t imm) {
+    symClobberReg(dst);
+    rex(false, false, false, ext(idx(dst)));
+    if (imm >= -128 && imm <= 127) {
+        u8(0x83);
+        modrmRR(5, idx(dst));
+        u8(static_cast<uint8_t>(imm));
+    } else {
+        u8(0x81);
+        modrmRR(5, idx(dst));
+        u32(static_cast<uint32_t>(imm));
+    }
+}
+void Emitter::imulRR32(Reg dst, Reg src) {
+    symClobberReg(dst);
+    rex(false, ext(idx(dst)), false, ext(idx(src)));
+    u8(0x0F);
+    u8(0xAF);
+    modrmRR(idx(dst), idx(src));
+}
+void Emitter::imulImm32(Reg dst, Reg src, int32_t imm) {
+    symClobberReg(dst);
+    rex(false, ext(idx(dst)), false, ext(idx(src)));
+    if (imm >= -128 && imm <= 127) {
+        u8(0x6B);
+        modrmRR(idx(dst), idx(src));
+        u8(static_cast<uint8_t>(imm));
+    } else {
+        u8(0x69);
+        modrmRR(idx(dst), idx(src));
+        u32(static_cast<uint32_t>(imm));
+    }
+}
 void Emitter::addRR(Reg dst, Reg src) { emitRR(0x01, dst, src); }
 void Emitter::orRR(Reg dst, Reg src)  { emitRR(0x09, dst, src); }
 void Emitter::andRR(Reg dst, Reg src) { emitRR(0x21, dst, src); }
@@ -419,6 +501,33 @@ void Emitter::emitGroup1Imm(uint8_t extField, Reg dst, int32_t imm) {
     } else {
         u8(0x81);
         modrmRR(extField, idx(dst));
+        u32(static_cast<uint32_t>(imm));
+    }
+}
+void Emitter::subMemoryImm(Reg base, int32_t disp, int32_t imm) {
+    const int slot = slotTagOf(base, disp);
+    rex(true, false, false, ext(idx(base)));
+    if (imm >= -128 && imm <= 127) {
+        u8(0x83);
+        modrmMem(5, base, disp);
+        u8(static_cast<uint8_t>(imm));
+    } else {
+        u8(0x81);
+        modrmMem(5, base, disp);
+        u32(static_cast<uint32_t>(imm));
+    }
+    if (slot) symMem_[slot] = 0;
+}
+void Emitter::imulImm(Reg dst, Reg src, int32_t imm) {
+    symClobberReg(dst);
+    rex(true, ext(idx(dst)), false, ext(idx(src)));
+    if (imm >= -128 && imm <= 127) {
+        u8(0x6B);
+        modrmRR(idx(dst), idx(src));
+        u8(static_cast<uint8_t>(imm));
+    } else {
+        u8(0x69);
+        modrmRR(idx(dst), idx(src));
         u32(static_cast<uint32_t>(imm));
     }
 }
@@ -593,11 +702,35 @@ void Emitter::emitSseMemLoad(uint8_t prefix, uint8_t opcode, Xmm dst,
     modrmMem(xidx(dst), base, disp);
 }
 
+void Emitter::movapdRR(Xmm dst, Xmm src) {
+    // Unlike MOVSD, this has no dependency on the previous high half of dst.
+    if (dst == src) return;
+    if (lastCopyValid_ && lastCopyKind_ == 2 &&
+        lastCopyDst_ == uint8_t(xidx(src)) &&
+        lastCopySrc_ == uint8_t(xidx(dst)))
+        return;
+    emitSseRR(0x66, 0x28, dst, src);
+    symXmm_[xidx(dst) & 15] = symXmm_[xidx(src) & 15];
+    lastCopyKind_ = 2;
+    lastCopyDst_ = uint8_t(xidx(dst));
+    lastCopySrc_ = uint8_t(xidx(src));
+    lastCopyValid_ = true;
+}
+
 void Emitter::movsdRR(Xmm dst, Xmm src) {
+    if (dst == src) return;
+    if (lastCopyValid_ && lastCopyKind_ == 3 &&
+        lastCopyDst_ == uint8_t(xidx(src)) &&
+        lastCopySrc_ == uint8_t(xidx(dst)))
+        return;
     const int st = symXmm_[xidx(src) & 15];
     if (st && symXmm_[xidx(dst) & 15] == st) return; // 既に同じ値
     emitSseRR(0xF2, 0x10, dst, src);
     symXmm_[xidx(dst) & 15] = symXmm_[xidx(src) & 15];
+    lastCopyKind_ = 3;
+    lastCopyDst_ = uint8_t(xidx(dst));
+    lastCopySrc_ = uint8_t(xidx(src));
+    lastCopyValid_ = true;
 }
 
 void Emitter::movsdLoad(Xmm dst, Reg base, int32_t disp) {
@@ -649,6 +782,56 @@ void Emitter::sqrtsd(Xmm dst, Xmm src) {
     emitSseRR(0xF2, 0x51, dst, src);
     symClobberXmm(dst);
 }
+void Emitter::emitVex3(uint8_t opcode, uint8_t pp, Xmm dst, Xmm src1,
+                       bool rmHigh) {
+    // 3-byte VEX prefix: C4 R X B mmmmm | W vvvv L pp.
+    // Scalar double arithmetic uses map 0F (1), pp=F2 (3), W=0 (WIG),
+    // L=0 (128-bit), no SIB index (X=1). R/B encode the high bits of the
+    // destination and r/m operands in inverted form.
+    const uint8_t rbar = (xidx(dst) >= 8) ? 0x00 : 0x80;
+    const uint8_t bbar = rmHigh ? 0x00 : 0x20;
+    const uint8_t vvvv = uint8_t((~xidx(src1)) & 0x0F) << 3;
+    u8(0xC4);
+    u8(uint8_t(rbar | 0x40 | bbar | 0x01));
+    u8(uint8_t(vvvv | (pp & 3)));
+    u8(opcode);
+}
+void Emitter::vAddsd(Xmm dst, Xmm src1, Xmm src2) {
+    emitVex3(0x58, 3, dst, src1, xidx(src2) >= 8);
+    modrmRR(xidx(dst) & 7, xidx(src2) & 7);
+    symClobberXmm(dst);
+}
+void Emitter::vSubsd(Xmm dst, Xmm src1, Xmm src2) {
+    emitVex3(0x5C, 3, dst, src1, xidx(src2) >= 8);
+    modrmRR(xidx(dst) & 7, xidx(src2) & 7);
+    symClobberXmm(dst);
+}
+void Emitter::vMulsd(Xmm dst, Xmm src1, Xmm src2) {
+    emitVex3(0x59, 3, dst, src1, xidx(src2) >= 8);
+    modrmRR(xidx(dst) & 7, xidx(src2) & 7);
+    symClobberXmm(dst);
+}
+void Emitter::vDivsd(Xmm dst, Xmm src1, Xmm src2) {
+    emitVex3(0x5E, 3, dst, src1, xidx(src2) >= 8);
+    modrmRR(xidx(dst) & 7, xidx(src2) & 7);
+    symClobberXmm(dst);
+}
+void Emitter::vSqrtsd(Xmm dst, Xmm src1, Xmm src2) {
+    emitVex3(0x51, 3, dst, src1, xidx(src2) >= 8);
+    modrmRR(xidx(dst) & 7, xidx(src2) & 7);
+    symClobberXmm(dst);
+}
+#define XYO_VEX_MEM(NAME, OP) \
+    void Emitter::NAME(Xmm dst, Xmm src1, Reg base, int32_t disp) { \
+        emitVex3(OP, 3, dst, src1, idx(base) >= 8); \
+        modrmMem(xidx(dst) & 7, base, disp); \
+        symClobberXmm(dst); \
+    }
+XYO_VEX_MEM(vAddsdMem, 0x58)
+XYO_VEX_MEM(vSubsdMem, 0x5C)
+XYO_VEX_MEM(vMulsdMem, 0x59)
+XYO_VEX_MEM(vDivsdMem, 0x5E)
+#undef XYO_VEX_MEM
 void Emitter::xorpdZero(Xmm x) {
     emitSseRR(0x66, 0x57, x, x);
     symClobberXmm(x);
@@ -669,6 +852,14 @@ void Emitter::cmppd(Xmm dst, Xmm src, uint8_t imm) {
 }
 void Emitter::cmpordpd(Xmm dst, Xmm src) { cmppd(dst, src, 7); }
 void Emitter::ucomisd(Xmm a, Xmm b) { emitSseRR(0x66, 0x2E, a, b); }
+void Emitter::ucomisdMem(Xmm a, Reg base, int32_t disp) {
+    u8(0x66);
+    if (ext(xidx(a)) || ext(idx(base)))
+        rex(false, ext(xidx(a)), false, ext(idx(base)));
+    u8(0x0F);
+    u8(0x2E);
+    modrmMem(xidx(a), base, disp);
+}
 
 void Emitter::roundsd(Xmm dst, Xmm src, uint8_t mode) {
     u8(0x66);
@@ -747,6 +938,7 @@ void Emitter::clear() {
     code_.clear();
     fixups_.clear();
     labelPos_.clear();
+    lastBound_ = 0;
 }
 
 

@@ -397,6 +397,10 @@ public:
     uint32_t accessGen = 0;
     // Append-only: all previously emitted JIT field offsets are unchanged.
     bool nestedOsrActive = false;
+    // Clone-start hats are never restarted by ID; keeping them out of the
+    // id&block threadMap saves a string key allocation and hash entry per
+    // clone. Cleared when a Thread storage is reused.
+    bool skipThreadMap = false;
     // Optional mark-epoch for Thread reclamation graph closure. This is
     // NOT a GC mark, native ABI field, or script-visible state.
     uint64_t reclaimRetentionEpoch = 0;

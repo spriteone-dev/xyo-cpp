@@ -23,6 +23,12 @@
 #include "../aot_emit.hpp"  // JitPinned
 #include "exec_mem.hpp"
 #include "lower_native.hpp"
+#if defined(__x86_64__) && !defined(_WIN32)
+#include "native_fixed_point.hpp"
+#include "native_numeric_nest.hpp"
+#include "native_float_region.hpp"
+#include "native_integer_calls.hpp"
+#endif
 #include "lower_native_wasm.hpp"
 #include "aot_native.hpp"
 #include "../../wasm/host_bridge.hpp"
@@ -161,6 +167,14 @@ public:
             return e && e[0] == '1';
         }();
         if (inlineOn) mlir::inlineSmallProcedures(m);
+        // Region kernels share the generated script's W^X allocation/lifetime.
+        auto mem = std::make_unique<native::ExecMem>();
+#if defined(__x86_64__) && !defined(_WIN32)
+        native::fixed::run(m);
+        native::nest::run(m, *mem);
+        native::iregion::run(m, *mem);
+        native::real::run(m, *mem);
+#endif
         mlir::runStandardPipeline(m, &stats);
         if (!mlir::verify(m, &errors)) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
@@ -172,6 +186,9 @@ public:
                 std::fprintf(stderr, "%s\n", m.print().c_str());
             return {};
         }
+#if defined(__x86_64__) && !defined(_WIN32)
+        native::icall::run(m, *mem);
+#endif
         if (const char* dump = std::getenv("XYO_NATIVE_DUMP");
             dump && dump[0] == '1')
             std::fprintf(stderr, "%s\n", m.print().c_str());
@@ -231,7 +248,6 @@ public:
 
         // 生成コード用の実行メモリ。スクリプトキャッシュはエンジン寿命
         // まで生きるので、このバックエンドが append-only で保持する。
-        auto mem = std::make_unique<native::ExecMem>();
         native::NativeLowered lowered = native::lowerNative(m, entryName, *mem);
         if (!lowered.ok || !lowered.entry) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");

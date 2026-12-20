@@ -3,7 +3,9 @@
 // yield = fiber switch — C++ スタックが保持されるため、ヘルパ内部で
 // 中断してもローカル状態は維持される（executeInCompatibilityLayer 相当）。
 #include "jit.hpp"
+#include "math_pair.hpp"
 #include "layq.hpp"
+#include "native/native_warp_slice.hpp"
 #include "aot_lazy_cache.hpp"
 #include "rtprof.hpp"
 #include "procedure_frame_state.hpp"
@@ -199,24 +201,9 @@ std::mutex& coroFrameMutex() {
     return m;
 }
 
-} // namespace
-
-extern "C" {
-
-// GC is stop-the-world; the collection counter is read only while a
-// generated fiber is running. Never use a cached string pointer when a GC
-// collection occurred during a yield, even if the boxed bits match (ABA).
-XYO_JIT_HELPER_ABI uint64_t xyo_gc_epoch() {
-    return static_cast<uint64_t>(Gc::get().collectCount());
-}
-
-// --- 基本 -------------------------------------------------------------
-
-XYO_JIT_HELPER_ABI void xyo_yield(JitCtx* c) {
-    // Synchronous Mega-batch workers have no Fiber. Their scripts are
-    // admitted only when every reachable yield is a cooperative warp-budget
-    // check (CompiledScript::cooperativeOnly), so skipping it is sound.
-    if (!c->fiber) return;
+// Keep snapshot construction and profiling off the ordinary Fiber
+// stack so that observer-free yields can tail-call the context switch.
+[[gnu::noinline]] void yieldWithObservers(JitCtx* c) {
     // A soft budget request may only be published at an actual native
     // source-authenticated AfterLoopBody checkpoint with independently
     // retained generated-string SSA roots. This never authorizes an
@@ -241,12 +228,9 @@ XYO_JIT_HELPER_ABI void xyo_yield(JitCtx* c) {
     // its logical return PCs or numeric argument snapshots.
     if (c->thread && c->thread->nativeProcedureFrames)
         c->thread->nativeProcedureFrames->beforeYield();
-    // This is the only native JIT fiber suspension boundary. Commit the
-    // whole slice before the host can observe/suspend/restart this thread.
+    // Commit before a host can observe, suspend or restart the script.
     flushJitBlockCount(c);
 #if !defined(XYO_DISABLE_RT_PROF)
-    // This is the per-iteration hot path of non-warp Scratch scripts.
-    // Avoid constructing two profiling guards when profiling is disabled.
     if (RTProf::get().enabled) {
         XYO_RT_PROF(kYield);
         c->fiber->yield();
@@ -258,6 +242,41 @@ XYO_JIT_HELPER_ABI void xyo_yield(JitCtx* c) {
     c->fiber->yield();
     if (c->thread && c->thread->nativeProcedureFrames)
         c->thread->nativeProcedureFrames->afterYield();
+}
+
+} // namespace
+
+extern "C" {
+
+// GC is stop-the-world; the collection counter is read only while a
+// generated fiber is running. Never use a cached string pointer when a GC
+// collection occurred during a yield, even if the boxed bits match (ABA).
+XYO_JIT_HELPER_ABI uint64_t xyo_gc_epoch() {
+    return static_cast<uint64_t>(Gc::get().collectCount());
+}
+
+// --- 基本 -------------------------------------------------------------
+
+XYO_JIT_HELPER_ABI void xyo_yield(JitCtx* c) {
+    // Synchronous Mega-batch workers have no Fiber. Their scripts are
+    // admitted only when every reachable yield is a cooperative warp-budget
+    // check (CompiledScript::cooperativeOnly), so skipping it is sound.
+    if (!c->fiber) return;
+    // Sibling scripts, host input and GC may change any observed value.
+    // Invalidate on both sides, including a resume on another worker.
+    native::fixedPointFrame = nullptr;
+    // A mirror can only be created by the running script. Without a
+    // mirror or profiler there is no post-yield work: the receiving
+    // worker invalidates TLS at every Fiber entry (including chains).
+    // Tail-call the real switch, so live callee-saved values are in
+    // FiberRegs, scanned alongside the stack by Runtime::markRoots.
+    if ((c->thread && c->thread->nativeProcedureFrames)
+#if !defined(XYO_DISABLE_RT_PROF)
+        || RTProf::get().enabled
+#endif
+    ) [[unlikely]] return yieldWithObservers(c);
+    flushJitBlockCount(c);
+    return c->fiber->yield();
 }
 
 XYO_JIT_HELPER_ABI int32_t xyo_is_stuck(JitCtx* c) { return isStuck(c) ? 1 : 0; }
@@ -799,29 +818,37 @@ XYO_JIT_HELPER_ABI double xyo_math_abs(JitCtx*, double x) { return std::fabs(x);
 XYO_JIT_HELPER_ABI double xyo_math_floor(JitCtx*, double x) { return std::floor(x); }
 XYO_JIT_HELPER_ABI double xyo_math_ceil(JitCtx*, double x) { return std::ceil(x); }
 XYO_JIT_HELPER_ABI double xyo_math_sqrt(JitCtx*, double x) { return std::sqrt(x); }
-XYO_JIT_HELPER_ABI double xyo_math_sin(JitCtx*, double x) {
+namespace {
+inline double mathSinImpl(double x) {
     if (x == 0.0) return 0.0;
     return jsnum::jsRound(v8math::sin(kPiDeg * x / 180.0) * 1e10) / 1e10;
 }
-XYO_JIT_HELPER_ABI double xyo_math_cos(JitCtx*, double x) {
+inline double mathCosImpl(double x) {
     return jsnum::jsRound(v8math::cos(kPiDeg * x / 180.0) * 1e10) / 1e10;
 }
-XYO_JIT_HELPER_ABI double xyo_math_tan(JitCtx*, double x) {
+inline double mathTanImpl(double x) {
     double a = std::fmod(x, 360.0);
     if (a == 0.0) return 0.0;
     if (a == -270.0 || a == 90.0) return INFINITY;
     if (a == -90.0 || a == 270.0) return -INFINITY;
     return jsnum::jsRound(std::tan(kPiDeg * a / 180.0) * 1e10) / 1e10;
 }
-XYO_JIT_HELPER_ABI double xyo_math_asin(JitCtx*, double x) {
-    return v8math::asin(x) * 180.0 / kPiDeg;
-}
-XYO_JIT_HELPER_ABI double xyo_math_acos(JitCtx*, double x) {
-    return v8math::acos(x) * 180.0 / kPiDeg;
-}
-XYO_JIT_HELPER_ABI double xyo_math_atan(JitCtx*, double x) {
-    return v8math::atan(x) * 180.0 / kPiDeg;
-}
+inline double mathAsinImpl(double x) { return v8math::asin(x) * 180.0 / kPiDeg; }
+inline double mathAcosImpl(double x) { return v8math::acos(x) * 180.0 / kPiDeg; }
+}  // namespace
+// The _nc variants omit the unused JitCtx argument for the region JIT.
+XYO_JIT_HELPER_ABI double xyo_math_sin_nc(double x) { return mathSinImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_cos_nc(double x) { return mathCosImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_tan_nc(double x) { return mathTanImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_asin_nc(double x) { return mathAsinImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_acos_nc(double x) { return mathAcosImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_sin(JitCtx*, double x) { return mathSinImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_cos(JitCtx*, double x) { return mathCosImpl(x); }
+// xyo_math_sincos is defined in core/v8math.cpp next to the fdlibm kernels.
+XYO_JIT_HELPER_ABI double xyo_math_tan(JitCtx*, double x) { return mathTanImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_asin(JitCtx*, double x) { return mathAsinImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_acos(JitCtx*, double x) { return mathAcosImpl(x); }
+// xyo_math_atan is defined in core/v8math.cpp next to atan().
 const std::vector<double>& mathLogIntegerTable() {
     // jsLog そのもので実行時初期化するので、bit 値は通常経路と一致する。
     static const std::vector<double>* const table = [] {
@@ -863,7 +890,8 @@ XYO_JIT_HELPER_ABI const double* xyo_math_exp_table_data() {
 XYO_JIT_HELPER_ABI const double* xyo_math_pow10_table_data() {
     return mathPow10TwentiethsTable().data();
 }
-XYO_JIT_HELPER_ABI double xyo_math_ln(JitCtx*, double x) {
+namespace {
+inline double mathLnImpl(double x) {
     // MATH-008 と同じ整数格子 table。NaN は範囲比較で fallback へ行く。
     static const bool tableOn = [] {
         const char* v = std::getenv("XYO_JIT_LOG_TABLE");
@@ -876,10 +904,8 @@ XYO_JIT_HELPER_ABI double xyo_math_ln(JitCtx*, double x) {
     }
     return jsnum::jsLog(x);
 }
-XYO_JIT_HELPER_ABI double xyo_math_log(JitCtx*, double x) {
-    return jsnum::jsLog(x) / 2.302585092994046;
-}
-XYO_JIT_HELPER_ABI double xyo_math_exp(JitCtx*, double x) {
+inline double mathLogImpl(double x) { return jsnum::jsLog(x) / 2.302585092994046; }
+inline double mathExpImpl(double x) {
     // numeric_repeat_float_ssa.inc の tenths table と同じ判定。table 値も
     // fallback と同じ v8math::exp で作るので bit 差は入らない。
     static const bool tableOn = [] {
@@ -894,7 +920,7 @@ XYO_JIT_HELPER_ABI double xyo_math_exp(JitCtx*, double x) {
     }
     return v8math::exp(x);
 }
-XYO_JIT_HELPER_ABI double xyo_math_pow10(JitCtx*, double x) {
+inline double mathPow10Impl(double x) {
     static const bool tableOn = [] {
         const char* v = std::getenv("XYO_JIT_POW10_TABLE");
         return !v || v[0] != '0';
@@ -907,6 +933,15 @@ XYO_JIT_HELPER_ABI double xyo_math_pow10(JitCtx*, double x) {
     }
     return std::pow(10.0, x);
 }
+}  // namespace
+XYO_JIT_HELPER_ABI double xyo_math_ln_nc(double x) { return mathLnImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_log_nc(double x) { return mathLogImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_exp_nc(double x) { return mathExpImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_pow10_nc(double x) { return mathPow10Impl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_ln(JitCtx*, double x) { return mathLnImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_log(JitCtx*, double x) { return mathLogImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_exp(JitCtx*, double x) { return mathExpImpl(x); }
+XYO_JIT_HELPER_ABI double xyo_math_pow10(JitCtx*, double x) { return mathPow10Impl(x); }
 
 XYO_JIT_HELPER_ABI double xyo_round(double x) {
     XYO_RT_PROF(kArith);

@@ -257,6 +257,19 @@ int test_x86_emit_main() {
     // ---- branches with forward fixups ----
     {
         Emitter e;
+        auto other = e.newLabel(), end = e.newLabel();
+        e.jcc(Cond::e, other);
+        e.jmp(end);
+        e.bind(other); // empty else
+        e.bind(end);
+        e.ret();
+        e.resolve();
+        int32_t delta;
+        std::memcpy(&delta, e.code().data() + 2, sizeof(delta));
+        CHECK(6 + delta == int(e.code().size()) - 1);
+    }
+    {
+        Emitter e;
         auto skip = e.newLabel();
         e.movImm32signext(Reg::rax, 1);
         e.jmp(skip);

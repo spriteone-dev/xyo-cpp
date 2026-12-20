@@ -152,6 +152,13 @@ public:
     /// 閾値超過時は collect を先行実行する。
     enum class PoolKind : uint8_t { General = 0, Cons = 1 };
     void* alloc(GcType type, uint32_t bytes);
+    /// Fast bump allocation for flat leaf strings (the dominant GC object).
+    /// Falls back to alloc() when the TLS run is full or a collection is due.
+    void* allocLeafFast(uint32_t bytes);
+    /// Allocate on the malloc/allObjects_ path even when a slab class fits.
+    /// Composite strings own children/external bodies and need normal
+    /// destroyPayload sweeping; flat leaves use the fast pooled path.
+    void* allocUnpooled(GcType type, uint32_t bytes);
 #if defined(XYO_STRING_CONS_POOL)
     // Used only by sstrCons in the allocator-specialized build; keep the
     // common two-argument allocation ABI identical in the baseline variant.
@@ -265,8 +272,10 @@ private:
     // and payload ABIs remain unchanged. Lists/large strings retain malloc.
     static constexpr size_t kSlabBytes = 64 * 1024;
     static constexpr size_t kCellBytes[3] = {80, 96, 128};
+    struct SlabArena;
     struct SmallSlab {
         SmallSlab* availableNext;
+        SlabArena* arena;
         uint32_t classIndex;
         PoolKind pool;
         uint32_t capacity;
@@ -277,8 +286,18 @@ private:
         uint32_t nextFreeCell;
         uint32_t freeRunEnd;
         uint64_t allocated[16];
+        // Mark-phase live cells for General slabs; swept into allocated
+        // without touching every dead flat string.
+        uint64_t liveBits[16];
     };
     static constexpr size_t kSlabDataOffset = (sizeof(SmallSlab) + 15) & ~size_t(15);
+    static constexpr size_t kSlabsPerArena = 32;
+    static constexpr size_t kArenaBytes = kSlabsPerArena * kSlabBytes;
+    struct SlabArena {
+        void* block;
+        SmallSlab* freeSlabs;
+        uint32_t used;
+    };
     static_assert((kSlabBytes - kSlabDataOffset) / kCellBytes[0] <= 16 * 64);
     static_assert(alignof(GcHeader) <= 16);
     static SmallSlab* slabBase(uintptr_t p) {
@@ -299,6 +318,7 @@ private:
     // while retaining safe fallback for malloc / foreign collector strings.
     bool fastConsChildMark_ = true;
     std::vector<SmallSlab*> poolSlabs_;
+    std::vector<SlabArena*> arenas_;
     PtrSet slabBases_;
     SmallSlab* availableSlabs_[2][3] = {};
     /// Bumped after every collection. A thread's cached slab pointer is only

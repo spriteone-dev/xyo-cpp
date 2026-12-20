@@ -21,6 +21,79 @@ namespace xyo::jit::saikyo {
 
 bool available() { return true; }
 
+std::optional<InductionProof> proveInduction(InputBox start, InputBox step, InputBox bound,
+                                            InductionTest test) noexcept {
+    using Test = ::saikyo::induction::Test;
+    Test mode;
+    switch (test) {
+        case InductionTest::Trips: mode = Test::trips; break;
+        case InductionTest::AtMost: mode = Test::at_most; break;
+        case InductionTest::SquareAtMost: mode = Test::square_at_most; break;
+        default: return {};
+    }
+    const auto c = ::saikyo::api::analyze_induction({start.lo, start.hi}, {step.lo, step.hi},
+                                                     {bound.lo, bound.hi}, mode);
+    if (!c) return {};
+    auto narrow = [](::saikyo::recurrence::Interval v) {
+        return InputBox{int64_t(v.lo), int64_t(v.hi)};
+    };
+    InductionProof out{narrow(c->head), narrow(c->exit), {}};
+    if (c->body) out.body = narrow(*c->body);
+    return out;
+}
+
+std::optional<InputBox> proveProductSum(InputBox start, InputBox a, InputBox b,
+                                        InputBox trips) noexcept {
+    const auto c = ::saikyo::api::analyze_product_sum({start.lo, start.hi}, {a.lo, a.hi},
+                                                      {b.lo, b.hi}, {trips.lo, trips.hi});
+    if (!c) return {};
+    return InputBox{int64_t(c->exit.lo), int64_t(c->exit.hi)};
+}
+
+std::optional<ProgressionProof> proveProgression(int64_t step, int64_t count, int64_t scale,
+                                                 int64_t bias, int64_t period) noexcept {
+    const auto c = ::saikyo::api::analyze_progression(step, count, scale, bias, period);
+    if (!c) return {};
+    return ProgressionProof{{int64_t(c->first.lo), int64_t(c->first.hi)}, int64_t(c->stride)};
+}
+
+std::optional<QuotientProof> proveQuotient(InputBox n, int64_t d, Rounding mode) noexcept {
+    using Rule = ::saikyo::induction::Rounding;
+    Rule rule;
+    switch (mode) {
+        case Rounding::Floor: rule = Rule::floor; break;
+        case Rounding::Ceil: rule = Rule::ceil; break;
+        case Rounding::Nearest: rule = Rule::nearest; break;
+        default: return {};
+    }
+    const auto c = ::saikyo::api::analyze_quotient({n.lo, n.hi}, d, rule);
+    if (!c) return {};
+    return QuotientProof{{int64_t(c->quotient.lo), int64_t(c->quotient.hi)},
+                         int64_t(c->bias), c->reciprocal, c->shift};
+}
+
+const uint64_t* proveDivisibility(InputBox dividend, InputBox divisor) noexcept {
+    // Constants depend only on the divisor, never on a project's runtime inputs.
+    static constexpr auto table = [] {
+        std::array<uint64_t, 257> m{};
+        for (size_t d = 1; d < m.size(); ++d)
+            m[d] = ::saikyo::induction::DivisibilityCertificate::multiplier(d);
+        return m;
+    }();
+    if (divisor.hi >= int64_t(table.size()) ||
+        !::saikyo::api::analyze_divisibility({dividend.lo, dividend.hi}, {divisor.lo, divisor.hi}))
+        return nullptr;
+    return table.data();
+}
+
+std::optional<ResidueProof> proveResidue(InputBox start, InputBox scale, InputBox bias,
+                                        int64_t modulus) noexcept {
+    const auto c = ::saikyo::api::analyze_residue({start.lo, start.hi}, {scale.lo, scale.hi},
+                                                  {bias.lo, bias.hi}, modulus);
+    if (!c) return {};
+    return ResidueProof{{int64_t(c->residue.lo), int64_t(c->residue.hi)}, c->reciprocal, c->shift};
+}
+
 namespace {
 
 /// x,y,z,w の順に入力箱を SAIKYO の DomainFact へ変換する。

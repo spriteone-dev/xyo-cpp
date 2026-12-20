@@ -31,6 +31,9 @@
 namespace {
 
 typedef void (*ParForBody)(xyo::JitCtx*, int64_t, double, void**, int64_t*) XYO_JIT_HELPER_ABI;
+typedef void (*ParForRangeBody)(xyo::JitCtx*, int64_t lo, int64_t hi, double init,
+                                double delta, void** lists, int64_t* bases)
+    XYO_JIT_HELPER_ABI;
 
 bool parForEnabled() {
     static const bool on = [] {
@@ -81,15 +84,21 @@ struct Chunk {
     double delta;
     void** lists;
     int64_t* bases;
-    ParForBody body;
+    void* body;
+    bool range;
     int64_t lo, hi;
 };
 
 void runChunk(void* p) {
     const Chunk* c = static_cast<const Chunk*>(p);
+    if (c->range) {
+        reinterpret_cast<ParForRangeBody>(c->body)(
+            c->ctx, c->lo, c->hi, c->init, c->delta, c->lists, c->bases);
+        return;
+    }
+    auto body = reinterpret_cast<ParForBody>(c->body);
     for (int64_t it = c->lo; it < c->hi; ++it)
-        c->body(c->ctx, it, c->init + double(it) * c->delta, c->lists,
-                c->bases);
+        body(c->ctx, it, c->init + double(it) * c->delta, c->lists, c->bases);
 }
 
 }  // namespace
@@ -150,8 +159,9 @@ XYO_JIT_HELPER_ABI void xyo_par_slot(void* listPtr, int64_t idx, int64_t bits) {
 
 /// 成功したら 1（リストは trip 個伸びて埋まっている）、
 /// 何もせず逐次ループへ戻すなら 0。
-XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx* ctx, int64_t trip, double init, double delta,
-                void** lists, int64_t* bases, int64_t nl, ParForBody body) {
+static int runParForCore(xyo::JitCtx* ctx, int64_t trip, double init,
+                         double delta, void** lists, int64_t* bases,
+                         int64_t nl, void* body, bool range) {
     if (trip <= 0) return 1;   // 0 回 = 何もしないで成功
     if (!ctx || !body || nl <= 0 || !lists || !bases) return 0;
     if (!parForEnabled()) return 0;
@@ -173,12 +183,26 @@ XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx* ctx, int64_t trip, double init, 
                 uint64_t(xyo::xyo_list_limit))
                 return 0;
 
+    auto runRange = [&](int64_t lo, int64_t hi) {
+        if (range) {
+            reinterpret_cast<ParForRangeBody>(body)(
+                ctx, lo, hi, init, delta, lists, bases);
+            return;
+        }
+        auto fn = reinterpret_cast<ParForBody>(body);
+        for (int64_t it = lo; it < hi; ++it)
+            fn(ctx, it, init + double(it) * delta, lists, bases);
+    };
+
+    const int64_t chunk = minChunk();
+    const int64_t candidateChunks = std::max<int64_t>(1, trip / chunk);
     static const bool skipZeroFill = [] {
         const char* env = std::getenv("XYO_PARFOR_SKIP_ZERO_FILL");
         return !env || env[0] != '0';
     }();
-    // GC must not inspect a partially filled list between increasing len
-    // and the last body store. This also protects allocated SStr values.
+    // Both the sequential and parallel paths write directly into
+    // items[base + iter], so the destination ranges must be reserved (and
+    // len advanced) before any body runs. GC deferral covers both paths too.
     xyo::Gc::DeferCollect defer;
     // 予約は直列区間で（len/cap の共有書き込みを作らない）
     for (int64_t k = 0; k < nl; ++k) {
@@ -188,19 +212,12 @@ XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx* ctx, int64_t trip, double init, 
         list->numericOnly = false;
         reserveParForDestination(list, bases[k] + trip, skipZeroFill);
     }
-
-    // The common small-batch path must not initialize the worker pool or
-    // acquire the global try-lock. These overheads dominate append loops
-    // that execute thousands of times. Keep exactly the same body ordering
-    // and GC deferral as the old one-chunk fallback.
-    const int64_t chunk = minChunk();
-    const int64_t candidateChunks = std::max<int64_t>(1, trip / chunk);
     if (trip < minParallelTrip() || candidateChunks <= 1) {
         if (std::getenv("XYO_PARFOR_DEBUG"))
-            std::fprintf(stderr, "parfor: sequential trip=%lld chunks=1\n",
-                         (long long)trip);
-        for (int64_t it = 0; it < trip; ++it)
-            body(ctx, it, init + double(it) * delta, lists, bases);
+            std::fprintf(stderr,
+                         "parfor: sequential trip=%lld chunks=1 range=%d\n",
+                         (long long)trip, int(range));
+        runRange(0, trip);
         return 1;
     }
 
@@ -211,17 +228,17 @@ XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx* ctx, int64_t trip, double init, 
         if (std::getenv("XYO_PARFOR_DEBUG"))
             std::fprintf(stderr,
                          "parfor: sequential trip=%lld workers=%d chunks=%lld "
-                         "lock=%d\n",
+                         "lock=%d range=%d\n",
                          (long long)trip, workers, (long long)nChunks,
-                         int(lk.owns_lock()));
-        for (int64_t it = 0; it < trip; ++it)
-            body(ctx, it, init + double(it) * delta, lists, bases);
+                         int(lk.owns_lock()), int(range));
+        runRange(0, trip);
         return 1;
     }
 
     if (std::getenv("XYO_PARFOR_DEBUG"))
-        std::fprintf(stderr, "parfor: parallel trip=%lld workers=%d chunks=%lld\n",
-                     (long long)trip, workers, (long long)nChunks);
+        std::fprintf(stderr,
+                     "parfor: parallel trip=%lld workers=%d chunks=%lld range=%d\n",
+                     (long long)trip, workers, (long long)nChunks, int(range));
     ++xyo_parfor_runs;
     xyo_parfor_iters += trip;
 
@@ -233,12 +250,25 @@ XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx* ctx, int64_t trip, double init, 
     for (int64_t c = 0; c < nChunks; ++c) {
         const int64_t lo = c * per;
         const int64_t hi = (c + 1 == nChunks) ? trip : lo + per;
-        chunks[size_t(c)] = Chunk{ctx, init, delta, lists, bases, body, lo, hi};
+        chunks[size_t(c)] = Chunk{ctx, init, delta, lists, bases, body, range, lo, hi};
         tasks[size_t(c)] =
             xyo::WorkerPool::Task{&runChunk, &chunks[size_t(c)]};
     }
     parPool().run(tasks.data(), tasks.size());
     return 1;
+}
+
+XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx* ctx, int64_t trip, double init, double delta,
+                void** lists, int64_t* bases, int64_t nl, ParForBody body) {
+    return runParForCore(ctx, trip, init, delta, lists, bases, nl,
+                         reinterpret_cast<void*>(body), false);
+}
+
+XYO_JIT_HELPER_ABI int xyo_par_for_native(xyo::JitCtx* ctx, int64_t trip, double init,
+                double delta, void** lists, int64_t* bases, int64_t nl,
+                ParForRangeBody body) {
+    return runParForCore(ctx, trip, init, delta, lists, bases, nl,
+                         reinterpret_cast<void*>(body), true);
 }
 
 }  // extern "C"

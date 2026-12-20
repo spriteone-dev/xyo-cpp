@@ -183,6 +183,23 @@ void test_v8math() {
           "sin large argument bit-exact");
     check(bits(v8math::cos(1e300)) == bits(-0.5753861119575491),
           "cos large argument bit-exact");
+    for (int i = -2000; i <= 20000; ++i) {
+        const double x = i * 0.137 + (i % 7) * 1e-9;
+        double s = 0, c = 0;
+        v8math::sincos(x, s, c);
+        check(bits(s) == bits(v8math::sin(x)) && bits(c) == bits(v8math::cos(x)),
+              "shared sin/cos bit-exact");
+    }
+    for (double x : {0.0, -0.0, static_cast<double>(INFINITY),
+                     static_cast<double>(-INFINITY),
+                     std::numeric_limits<double>::quiet_NaN(), 1e300, -1e300,
+                     std::numeric_limits<double>::max(),
+                     -std::numeric_limits<double>::max()}) {
+        double s = 0, c = 0;
+        v8math::sincos(x, s, c);
+        check(bits(s) == bits(v8math::sin(x)) && bits(c) == bits(v8math::cos(x)),
+              "shared sin/cos special values bit-exact");
+    }
 }
 
 void test_list_contents() {

@@ -210,6 +210,14 @@ XYO_JIT_HELPER_ABI uint64_t xyo_join(uint64_t a, uint64_t b) {
     };
     SStr* s1 = nullptr;
     SStr* s2 = nullptr;
+    if (asString(b, s2) && (!s2 || s2->len == 0)) {
+        if (asString(a, s1)) return a;
+        return toB(cast::toStringValue(toV(a)));
+    }
+    if (asString(a, s1) && (!s1 || s1->len == 0)) {
+        if (asString(b, s2)) return b;
+        return toB(cast::toStringValue(toV(b)));
+    }
     if (asString(a, s1) && asString(b, s2)) {
         if (!s1 || s1->len == 0) return b;
         if (!s2 || s2->len == 0) return a;
@@ -219,7 +227,7 @@ XYO_JIT_HELPER_ABI uint64_t xyo_join(uint64_t a, uint64_t b) {
         if (stringStorageMode() == StringStorageMode::Rope &&
             totalLen <= UINT32_MAX) {
             auto* s = static_cast<SStr*>(
-                Gc::get().alloc(GcType::Str, sizeof(SStr)));
+                Gc::get().allocUnpooled(GcType::Str, sizeof(SStr)));
             s->len = static_cast<uint32_t>(totalLen);
             s->hash = 0;
             s->initCaches();
@@ -246,9 +254,12 @@ XYO_JIT_HELPER_ABI uint64_t xyo_join(uint64_t a, uint64_t b) {
 XYO_JIT_HELPER_ABI uint64_t xyo_join_suffix(uint64_t a, uint64_t suffix) {
     XYO_RT_PROF(kStr);
     Value lhs = toV(a);
-    if (!lhs.isString()) return toB(rt::join(lhs, toV(suffix)));
-    SStr* s1 = lhs.asStrPtr();
     SStr* s2 = toV(suffix).asStrPtr();
+    if (!lhs.isString()) {
+        if (!s2 || s2->len == 0) return toB(cast::toStringValue(lhs));
+        return toB(rt::join(lhs, toV(suffix)));
+    }
+    SStr* s1 = lhs.asStrPtr();
     if (!s1 || s1->len == 0) return suffix;
     if (!s2 || s2->len == 0) return a;
     if (size_t(s1->len) + s2->len >= 16)
@@ -268,6 +279,17 @@ XYO_JIT_HELPER_ABI uint64_t xyo_letterof(uint64_t letter, uint64_t s) {
         return val::kUndefined;
     return result;
 }
+// Each operand is a single UTF-16 unit, so numeric comparison can only
+// make two identical digits equal. Compare any other pair by JS lowercase
+// (including expansion and isolated surrogate behavior) without a GC object.
+static bool equalLetterUnit(char16_t a, char16_t b) {
+    if (a == b) return true;
+    if ((a | b) < 128) {
+        const int folded = a | 32;
+        return folded >= 'a' && folded <= 'z' && folded == (b | 32);
+    }
+    return compareStringsCaseInsensitive({&a, 1}, {&b, 1}) == 0;
+}
 // letter of <idx> == <1 文字定数> を、1 文字文字列を作らずに比較する。
 // 位置の解釈は rt::letterOf と同一（NaN→0、範囲外は不一致）。
 XYO_JIT_HELPER_ABI int32_t xyo_letter_eq(uint64_t letter, uint64_t str, int32_t ch) {
@@ -278,10 +300,7 @@ XYO_JIT_HELPER_ABI int32_t xyo_letter_eq(uint64_t letter, uint64_t str, int32_t 
     if (std::isnan(index)) index = 0.0;
     SStr* ss = cast::toString(s);
     if (index < 0 || index >= static_cast<double>(ss->len)) return 0;
-    return ss->unitAt(static_cast<uint32_t>(index)) ==
-                   static_cast<char16_t>(ch)
-               ? 1
-               : 0;
+    return equalLetterUnit(ss->unitAt(static_cast<uint32_t>(index)), static_cast<char16_t>(ch));
 }
 /// 整数 SSA の添字版（toNumber を挟まない）。idx は 1 始まり。
 XYO_JIT_HELPER_ABI int32_t xyo_letter_eq_i(int32_t idx, uint64_t str, int32_t ch) {
@@ -289,10 +308,7 @@ XYO_JIT_HELPER_ABI int32_t xyo_letter_eq_i(int32_t idx, uint64_t str, int32_t ch
     SStr* ss = cast::toString(Value{str});
     const int64_t i = static_cast<int64_t>(idx) - 1;
     if (i < 0 || i >= static_cast<int64_t>(ss->len)) return 0;
-    return ss->unitAt(static_cast<uint32_t>(i)) ==
-                   static_cast<char16_t>(ch)
-               ? 1
-               : 0;
+    return equalLetterUnit(ss->unitAt(static_cast<uint32_t>(i)), static_cast<char16_t>(ch));
 }
 XYO_JIT_HELPER_ABI uint64_t xyo_strlen(uint64_t s) {
     XYO_RT_PROF(kStr);
@@ -349,6 +365,23 @@ XYO_JIT_HELPER_ABI void xyo_list_deleteall(JitCtx* c, Variable* v) {
 XYO_JIT_HELPER_ABI void xyo_list_insert(JitCtx* c, Variable* v, uint64_t idx, uint64_t item) {
     XYO_RT_PROF(kList);
     if (SList* l = listOfVar(v)) rt::listInsert(l, toV(idx), toV(item));
+}
+// As in rt::listInsert, resolve the insertion index (including random/last)
+// exactly once. The delete index has already been proven a positive integer
+// literal and converted to zero-based by native lowering.
+XYO_JIT_HELPER_ABI void xyo_list_insert_delete(JitCtx*, Variable* v,
+                                                uint64_t idx, uint64_t item,
+                                                uint32_t j) {
+    XYO_RT_PROF(kList);
+    SList* l = listOfVar(v);
+    if (!l) return;
+    const int32_t i = cast::listIndex(toV(idx), l->len + 1);
+    if (i < 0) {
+        rt::listDelete(l, V(double(j) + 1));
+        return;
+    }
+    l->insertErase0(uint32_t(i), toV(item), j);
+    l->monitorDirty = true;
 }
 XYO_JIT_HELPER_ABI void xyo_list_replace(JitCtx* c, Variable* v, uint64_t idx, uint64_t item) {
     XYO_RT_PROF(kList);
@@ -1177,8 +1210,11 @@ XYO_JIT_HELPER_ABI int32_t xyo_ctl_deleteclone_begin(JitCtx* c) {
     XYO_RT_PROF(kBlocks);
     Target* t = c->target;
     if (t->isOriginal) return 0;
+    // disposeTarget -> Target::dispose -> Runtime::stopForTarget stops every
+    // thread on this clone, including the current one. Calling stopForTarget
+    // again here only repeats the whole thread scan (and uses the pointer
+    // after delete).
     c->runtime->disposeTarget(t);
-    c->runtime->stopForTarget(t, nullptr);
     c->stopped = 1;
     c->runtime->transitionThread(*c->thread, STATUS_DONE);
     return 1;
@@ -1189,7 +1225,7 @@ XYO_JIT_HELPER_ABI void xyo_ctl_deleteclone(JitCtx* c) {
     Target* t = c->target;
     if (t->isOriginal) return;
     c->runtime->disposeTarget(t);
-    c->runtime->stopForTarget(t, nullptr);
+    // disposeTarget -> Target::dispose already stops all threads of t.
     // このスレッドは削除済み — 二度と resume されないよう永久中断
     c->stopped = 1;
     c->runtime->transitionThread(*c->thread, STATUS_DONE);

@@ -198,6 +198,31 @@ struct SList {
             if (extra) extra->erase(len);
         }
     }
+    // Equivalent to insert0(i, v); erase0(j), where j indexes the list
+    // *after* insertion. No reader may observe the intermediate list.
+    void insertErase0(uint32_t i, Value v, uint32_t j) {
+        // Keep growth, tail truncation, adaptive feedback and audited writes
+        // identical to two separate edits. Either index can be out of bounds.
+        if (i > len || j > len || len >= cap || extra ||
+            (xyo_list_limit && len >= xyo_list_limit) ||
+            xyo_list_storage_mode == 7 || ir::listContentEpochEnabled()) {
+            insert0(i, v);
+            erase0(j);
+            return;
+        }
+        // The two suffix shifts cancel outside [min(i,j), max(i,j)).
+        // Deleting the inserted value still affects numericOnly.
+        numericOnly &= v.isNumber();
+        if (i < j) {
+            if (j - i > 1)
+                std::memmove(items + i + 1, items + i, (j - i - 1) * sizeof(Value));
+            items[i] = v;
+        } else if (j < i) {
+            if (i - j > 1)
+                std::memmove(items + j, items + j + 1, (i - j - 1) * sizeof(Value));
+            items[i - 1] = v;
+        }
+    }
     void replace0(uint32_t i, Value v) {
         if (i >= len) return;
         noteAdaptiveRead();

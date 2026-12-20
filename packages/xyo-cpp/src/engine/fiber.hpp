@@ -10,6 +10,23 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "../jit/native/native_warp_slice.hpp"
+
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    ifndef XYO_ASAN
+#      define XYO_ASAN 1
+#    endif
+#  endif
+#elif defined(__SANITIZE_ADDRESS__)
+#  ifndef XYO_ASAN
+#    define XYO_ASAN 1
+#  endif
+#endif
+#ifdef XYO_ASAN
+#  include <sanitizer/asan_interface.h>
+#endif
+
 namespace xyo { class Fiber; }
 
 /// ファイバの C++ 側エントリ（asm trampoline から tail-call される。戻らない）
@@ -68,6 +85,28 @@ extern "C" void xyo_fiber_trampoline();
 
 using FiberEntry = void (*)(void* arg);
 
+namespace detail {
+extern thread_local FiberRegs gSchedulerRegs;
+extern thread_local Fiber* gCurrentFiber;
+#ifndef XYO_ASAN
+struct FiberChain {
+    Fiber* const* fibers;
+    size_t count;
+    size_t next;
+};
+extern thread_local FiberChain* gFiberChain;
+inline Fiber* chainNext() {
+    FiberChain* chain = gFiberChain;
+    return chain && chain->next < chain->count
+               ? chain->fibers[chain->next++] : nullptr;
+}
+#endif
+inline void activate(Fiber* next) {
+    native::fixedPointFrame = nullptr;
+    gCurrentFiber = next;
+}
+} // namespace detail
+
 class Fiber {
 public:
     /// スレッドに紐付くファイバ。初回 resume で entry(arg) から実行開始。
@@ -80,7 +119,17 @@ public:
 
     /// 呼び出し側（スケジューラ）コンテキストへ切り替えて入る。
     /// 戻ってきた時点でファイバは yield/kill 済み。
-    void resume();
+    void resume() {
+        Fiber* prev = detail::gCurrentFiber;
+        detail::activate(this);
+#ifdef XYO_ASAN
+        const void* bottom =
+            static_cast<const uint8_t*>(stackBase_) - stackReserve_;
+        __sanitizer_start_switch_fiber(&asanCallerFake_, bottom, stackReserve_);
+#endif
+        xyo_fiber_switch(&detail::gSchedulerRegs, &regs_);
+        detail::gCurrentFiber = prev;
+    }
 
     /// A batch of already-initialized fibers, each executed once. A yield
     /// advances directly to the next fiber without visiting the scheduler.
@@ -89,7 +138,20 @@ public:
     static void resumeChain(Fiber* const* fibers, size_t count);
 
     /// ファイバ内からスケジューラへ yield。
-    void yield();
+    void yield() {
+#ifndef XYO_ASAN
+        if (Fiber* next = detail::chainNext()) {
+            detail::activate(next);
+            xyo_fiber_switch(&regs_, &next->regs_);
+            return;
+        }
+#endif
+#ifdef XYO_ASAN
+        __sanitizer_finish_switch_fiber(asanCallerFake_,
+                                        &asanSelfBottom_, &asanSelfSize_);
+#endif
+        xyo_fiber_switch(&regs_, &detail::gSchedulerRegs);
+    }
 
     bool finished() const { return finished_; }
     bool started() const { return started_; }
@@ -143,10 +205,5 @@ struct FiberPool {
     static size_t unsafeCount();
 };
 
-namespace detail {
-/// スケジューラ側コンテキスト（resume の復帰先）。
-extern thread_local FiberRegs gSchedulerRegs;
-extern thread_local Fiber* gCurrentFiber;
-} // namespace detail
 
 } // namespace xyo

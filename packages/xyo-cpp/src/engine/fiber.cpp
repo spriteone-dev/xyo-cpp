@@ -1,5 +1,6 @@
 // xyo-cpp: ファイバ実装（POSIX mmap / Win32 VirtualAlloc + fiber_<arch>.S 切替）。
 #include "../jit/jit_rt_abi.hpp"
+#include "../jit/native/native_warp_slice.hpp"
 #include "fiber.hpp"
 
 #ifdef _WIN32
@@ -31,18 +32,9 @@ namespace xyo {
 namespace detail {
 thread_local FiberRegs gSchedulerRegs{};
 thread_local Fiber* gCurrentFiber = nullptr;
+
 #ifndef XYO_ASAN
-struct FiberChain {
-    Fiber* const* fibers;
-    size_t count;
-    size_t next;
-};
 thread_local FiberChain* gFiberChain = nullptr;
-Fiber* chainNext() {
-    FiberChain* chain = gFiberChain;
-    return chain && chain->next < chain->count
-               ? chain->fibers[chain->next++] : nullptr;
-}
 #endif
 } // namespace detail
 
@@ -136,23 +128,6 @@ Fiber::~Fiber() {
     }
 }
 
-void Fiber::resume() {
-    Fiber* prev = detail::gCurrentFiber;
-    detail::gCurrentFiber = this;
-#ifdef XYO_ASAN
-    // ASan fiber プロトコル: 切替先の bottom（low end）+ size を通知し、
-    // 現在の fake stack を asanCallerFake_ に退避させる。fiber 側の
-    // finish_switch がこの値を受け取って呼出し側へ復元する。
-    const void* bottom =
-        static_cast<const uint8_t*>(stackBase_) - stackReserve_;
-    __sanitizer_start_switch_fiber(&asanCallerFake_, bottom, stackReserve_);
-#endif
-    xyo_fiber_switch(&detail::gSchedulerRegs, &regs_);
-    // ここに戻ってきた時点でファイバは yield または終了している
-    // （fake stack の復元は fiber 側の finish_switch が済ませている）。
-    detail::gCurrentFiber = prev;
-}
-
 void Fiber::resumeChain(Fiber* const* fibers, size_t count) {
     if (!count) return;
     // A native fast-yield experiment may omit looking for a successor.
@@ -180,21 +155,6 @@ void Fiber::resumeChain(Fiber* const* fibers, size_t count) {
     fibers[0]->resume();
     detail::gFiberChain = nullptr;
 #endif
-}
-
-void Fiber::yield() {
-#ifndef XYO_ASAN
-    if (Fiber* next = detail::chainNext()) {
-        detail::gCurrentFiber = next;
-        xyo_fiber_switch(&regs_, &next->regs_);
-        return;
-    }
-#endif
-#ifdef XYO_ASAN
-    __sanitizer_finish_switch_fiber(asanCallerFake_,
-                                    &asanSelfBottom_, &asanSelfSize_);
-#endif
-    xyo_fiber_switch(&regs_, &detail::gSchedulerRegs);
 }
 
 // Called at source-certified non-warp loop yields by generated LLVM.
@@ -487,12 +447,12 @@ extern "C" [[noreturn]] void xyo_fiber_main(xyo::Fiber* f) {
     f->finished_ = true;
 #ifndef XYO_ASAN
     if (xyo::Fiber* next = xyo::detail::chainNext()) {
-        xyo::detail::gCurrentFiber = next;
+        xyo::detail::activate(next);
         xyo_fiber_switch(&f->regs_, next->regs());
         __builtin_unreachable();
     }
 #endif
-    xyo::detail::gCurrentFiber = nullptr;
+    xyo::detail::activate(nullptr);
 #ifdef XYO_ASAN
     __sanitizer_finish_switch_fiber(f->asanCallerFake_,
                                     &f->asanSelfBottom_, &f->asanSelfSize_);

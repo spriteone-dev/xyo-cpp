@@ -28,6 +28,43 @@ bool Lowerer::emitConvOp(mlir::Op& op) {
         return true;
     }
     if (n == "xyo.to_num") {
+        if (auto it = stringNumberRoundtrips.find(&op);
+            it != stringNumberRoundtrips.end() && !aotMode() && !coroFn) {
+            // toNumber(String(x)): for a plain non-NaN number this is x,
+            // except that both signed zeros become +0 and NaN becomes 0.
+            // Other tags (numeric strings, booleans, ...) run the original
+            // join + parse path, so no conversion semantics are skipped.
+            Emitter::Label slow = e().newLabel();
+            Emitter::Label plain = e().newLabel();
+            Emitter::Label zero = e().newLabel();
+            Emitter::Label done = e().newLabel();
+            ldI(it->second.value, Reg::rax);
+            e().movImm64(Reg::rcx, static_cast<int64_t>(val::kNan));
+            e().cmpRR(Reg::rax, Reg::rcx);
+            e().jcc(Cond::e, zero);
+            e().jcc(Cond::b, plain);
+            e().jmp(slow);
+            e().bind(plain);
+            e().movRR(Reg::rcx, Reg::rax);
+            e().shlImm(Reg::rcx, 1);
+            e().jcc(Cond::e, zero); // +0 and -0 stringify as "0"
+            e().movqToXmm(Xmm::xmm0, Reg::rax);
+            e().ucomisd(Xmm::xmm0, Xmm::xmm0);
+            e().jcc(Cond::p, zero); // non-canonical plain NaN
+            e().jmp(done);
+            e().bind(zero);
+            e().xorpdZero(Xmm::xmm0);
+            e().jmp(done);
+            e().bind(slow);
+            ldI(it->second.value, Reg::rdi);
+            emitConstBits(*it->second.empty, Reg::rsi);
+            callSym((void*)&xyo_join);
+            e().movRR(Reg::rdi, Reg::rax);
+            callSym((void*)&xyo_to_num);
+            e().bind(done);
+            storeResult(op.result(0));
+            return true;
+        }
         // 定数は toNumber をコンパイル時に畳む（数値定数・数値文字列・
         // 非数値文字列の NaN まで constNum が同じ値を返す）。
         double dc = 0.0;

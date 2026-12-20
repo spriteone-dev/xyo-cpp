@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cmath>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -326,10 +327,99 @@ SStr* smallIntString(double d) {
 // Canonical String(number) is ASCII and round-trips to the original number,
 // except that String(-0) is "0" and reparses as positive zero. Seed the same
 // cache states as numberOrNaNImpl without parsing the freshly formatted text.
+// Exact fast path for short plain decimals (up to six fractional digits).
+// The formatted decimal is only used when rounding back to double via an
+// integer division reproduces the input exactly; the grid spacing is far
+// above one ulp in this range, so no shorter decimal can round to the same
+// value. Trailing zeros are stripped.
+namespace {
+constexpr std::array<char, 4000> makeTripleTable() {
+    std::array<char, 4000> a{};
+    for (int i = 0; i < 1000; ++i) {
+        a[4 * i + 0] = char('0' + i / 100);
+        a[4 * i + 1] = char('0' + (i / 10) % 10);
+        a[4 * i + 2] = char('0' + i % 10);
+    }
+    return a;
+}
+inline constexpr auto kTriples = makeTripleTable();
+}  // namespace
+
+static SStr* shortDecimalString(double d) {
+    if (!(d > -1000000.0 && d < 1000000.0)) return nullptr;
+    const bool neg = d < 0.0;
+    const double a = neg ? -d : d;
+    if (a == 0.0) return nullptr;
+    constexpr double kScale = 1000000.0;
+    const double scaled = a * kScale + 0.5;
+    if (!(scaled >= 1.0) || scaled >= 9007199254740992.0) return nullptr;
+    const uint64_t u = static_cast<uint64_t>(scaled);
+    if (static_cast<double>(u) / kScale != a) return nullptr;
+    uint64_t ip = u / 1000000ull;
+    uint32_t fr = uint32_t(u % 1000000ull);
+    if (ip >= 1000000ull) return nullptr;
+    char buf[32];
+    size_t pos = 0;
+    auto put3 = [&](uint32_t v) {
+        const char* t = &kTriples[4 * v];
+        buf[pos++] = t[0];
+        buf[pos++] = t[1];
+        buf[pos++] = t[2];
+    };
+    if (neg) buf[pos++] = '-';
+    if (ip == 0) {
+        buf[pos++] = '0';
+    } else if (ip >= 100000) {
+        put3(uint32_t(ip / 1000));
+        put3(uint32_t(ip % 1000));
+    } else if (ip >= 10000) {
+        const uint32_t hi = uint32_t(ip / 1000);
+        buf[pos++] = char('0' + hi / 10);
+        buf[pos++] = char('0' + hi % 10);
+        put3(uint32_t(ip % 1000));
+    } else if (ip >= 1000) {
+        buf[pos++] = char('0' + uint32_t(ip / 1000));
+        put3(uint32_t(ip % 1000));
+    } else if (ip >= 100) {
+        put3(uint32_t(ip));
+    } else if (ip >= 10) {
+        buf[pos++] = char('0' + uint32_t(ip / 10));
+        buf[pos++] = char('0' + uint32_t(ip % 10));
+    } else {
+        buf[pos++] = char('0' + uint32_t(ip));
+    }
+    if (fr) {
+        int flen = 6;
+        uint32_t tf = fr;
+        while (flen > 0 && tf % 10 == 0) {
+            tf /= 10;
+            --flen;
+        }
+        const char* hi = &kTriples[4 * (fr / 1000)];
+        const char* lo = &kTriples[4 * (fr % 1000)];
+        buf[pos++] = '.';
+        if (flen <= 3) {
+            for (int i = 0; i < flen; ++i) buf[pos++] = hi[i];
+        } else {
+            buf[pos++] = hi[0];
+            buf[pos++] = hi[1];
+            buf[pos++] = hi[2];
+            for (int i = 0; i < flen - 3; ++i) buf[pos++] = lo[i];
+        }
+    }
+    SStr* s = sstrFromAscii(std::string_view(buf, pos));
+    s->publishNumCache(d, 1);
+    return s;
+}
+
 static SStr* numberToString(double d) {
     if (SStr* cached = smallIntString(d)) return cached;
     const uint64_t key = numberKey(d);
     if (SStr* cached = lookupNumberStringCache(key)) return cached;
+    if (SStr* fast = shortDecimalString(d)) {
+        storeNumberStringCache(key, fast);
+        return fast;
+    }
 #if defined(XYO_NUM_TO_STR_DIRECT_BUFFER)
     // The number is formatted once into an on-stack buffer and copied
     // directly into the GC-owned UTF-16 string. Avoid an intermediate

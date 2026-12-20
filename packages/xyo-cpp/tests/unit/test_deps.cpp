@@ -1,10 +1,21 @@
 // Component-only dependency scheduling must match the full graph exactly.
+#include <algorithm>
 #include <cstdio>
 #include <cstdint>
 #include <vector>
 
+#include "../../src/core/cast.hpp"
+#include "../../src/core/slist.hpp"
 #include "../../src/engine/deps.hpp"
 #include "../../src/engine/runtime.hpp"
+#include "../../src/engine/sequencer.hpp"
+#include "../../src/jit/layq.hpp"
+#if defined(XYO_JIT) && !defined(__EMSCRIPTEN__) && !defined(XYO_WII)
+#include "../../src/engine/fiber.hpp"
+#include "../../src/jit/jit.hpp"
+#include "../../src/jit/native/native_warp_slice.hpp"
+#endif
+#include "../../src/load/sb3.hpp"
 #include "../../src/model/target.hpp"
 #include "../../src/model/variable.hpp"
 
@@ -209,11 +220,160 @@ void testAnalysis() {
               "scheduler-mutating operations still bar worker scheduling");
     }
 }
+// Drive actual passes, not only the dependency graph: two writers resume
+// in live array order, then a different pair of the same width is independent.
+void testDependencyPasses() {
+    Runtime rt;
+    const auto loaded = loadSb3(rt, R"({"targets":[{
+      "isStage":true,"name":"Stage","variables":{"v":["v",0]},
+      "lists":{"out":["out",[]]},"broadcasts":{"go":"go"},"costumes":[],"sounds":[],
+      "blocks":{
+        "sender":{"opcode":"event_whenflagclicked","topLevel":true,"next":"delay"},
+        "delay":{"opcode":"control_repeat","next":"send","inputs":{"TIMES":[1,[4,"3"]],"SUBSTACK":[2,"three"]}},
+        "three":{"opcode":"data_addtolist","inputs":{"ITEM":[1,[4,"3"]]},"fields":{"LIST":["out","out"]}},
+        "send":{"opcode":"event_broadcast","inputs":{"BROADCAST_INPUT":[1,[11,"go","go"]]}},
+        "recv":{"opcode":"event_whenbroadcastreceived","topLevel":true,"next":"rr","fields":{"BROADCAST_OPTION":["go","go"]}},
+        "rr":{"opcode":"control_repeat","inputs":{"TIMES":[1,[4,"2"]],"SUBSTACK":[2,"four"]}},
+        "four":{"opcode":"data_addtolist","inputs":{"ITEM":[1,[4,"4"]]},"fields":{"LIST":["out","out"]}},
+        "a":{"opcode":"event_whenflagclicked","topLevel":true,"next":"ra"},
+        "ra":{"opcode":"control_repeat","inputs":{"TIMES":[1,[4,"10"]],"SUBSTACK":[2,"one"]}},
+        "one":{"opcode":"data_addtolist","inputs":{"ITEM":[1,[4,"1"]]},"fields":{"LIST":["out","out"]}},
+        "b":{"opcode":"event_whenflagclicked","topLevel":true,"next":"rb"},
+        "rb":{"opcode":"control_repeat","inputs":{"TIMES":[1,[4,"3"]],"SUBSTACK":[2,"two"]}},
+        "two":{"opcode":"data_addtolist","inputs":{"ITEM":[1,[4,"2"]]},"fields":{"LIST":["out","out"]}},
+        "c":{"opcode":"event_whenflagclicked","topLevel":true,"next":"rc"},
+        "rc":{"opcode":"control_repeat","inputs":{"TIMES":[1,[4,"2"]],"SUBSTACK":[2,"inc"]}},
+        "inc":{"opcode":"data_changevariableby","inputs":{"VALUE":[1,[4,"1"]]},"fields":{"VARIABLE":["v","v"]}}
+      }}],"monitors":[],"extensions":[],"meta":{}})", nullptr);
+    check(loaded.ok, "load scheduler dependency pass fixture");
+    if (!loaded.ok) return;
+    auto& seq = *rt.sequencer;
+    auto* stage = rt.getTargetForStage();
+    auto* a = rt.pushThread("a", stage);
+    auto* b = rt.pushThread("b", stage);
+    auto* out = stage->lookupVariableById("out")->list;
+    std::vector<Thread*> done;
+    auto pass = [&](bool ranFirst = true) {
+        return seq.runSchedulerPass(ranFirst, false, false, seq.parallelEnabled(), done);
+    };
+    check(pass(false) == 2 && pass() == 2, "both writers run once per pass");
+    b->status = STATUS_PROMISE_WAIT;
+    check(pass() == 1 && out->len == 5 && b->status == STATUS_PROMISE_WAIT,
+          "a newly waiting member does not run in a repeated writer chain");
+    b->status = STATUS_RUNNING;
+    std::swap(rt.threads[0], rt.threads[1]);
+    check(pass() == 2 && pass() == 1 && done.size() == 1 && done[0] == b,
+          "reordered writer chain compacts only its finished member");
+    bool ordered = out->len == 8;
+    const int expected[] = {1, 2, 1, 2, 1, 2, 1, 1};
+    for (size_t i = 0; ordered && i < out->len; ++i)
+        ordered = cast::toNumber(out->items[i]) == expected[i];
+    check(ordered, "shared writes follow live order, even with stale slot hints");
+    auto* c = rt.pushThread("c", stage);
+    check(pass() == 2 && cast::toNumber(stage->lookupVariableById("v")->value) == 1,
+          "replacement runs instead of previous writer");
+    const auto groups = seq.parallelStats().groups;
+    check(pass() == 2 && cast::toNumber(stage->lookupVariableById("v")->value) == 2,
+          "new worker pair resumes exactly once per pass");
+    if (seq.parallelEnabled() && a->accessCache && c->accessCache &&
+        !a->megaDispatch && !c->megaDispatch)
+        check(seq.parallelStats().groups == groups + 2,
+              "same batch size does not reuse a stale common-writer proof");
+    check(pass() == 1 && done.size() == 2, "only one live worker remains");
+    a->status = STATUS_YIELD_TICK;
+    check(pass() == 0 && out->len == 11, "lone worker respects tick wait");
+    check(pass(false) == 1 && out->len == 12 && pass() == 1 && out->len == 13,
+          "lone worker resumes exactly once per pass");
+    if (layqMode() == LayqMode::Adaptive && !rt.dangerMode) {
+        const auto cfg = layqConfig();
+        const auto target = layqTarget(0, cfg.qmaxPure, cfg.qmin);
+        check(rt.yieldQuantumHint.load() == std::min<uint64_t>(target, UINT32_MAX),
+              "lone worker publishes the uncontended quantum including its floor");
+    }
+    check(pass() == 0 && rt.threads.empty() && done.size() == 3,
+          "lone worker completion is compacted exactly once");
+
+    // stepThreads may dispatch an already-started lone worker directly.
+    // It must still return after the exact per-tick number of passes.
+    auto* single = rt.pushThread("a", stage);
+    seq.deterministicWorkPassLimit = 4;
+    check(seq.stepThreads().empty() && out->len == 17 &&
+          rt.threads.size() == 1 && rt.threads.front() == single,
+          "four passes advance a lone loop by exactly four iterations");
+    single->status = STATUS_PROMISE_WAIT;
+    check(seq.stepThreads().empty() && out->len == 17,
+          "the scheduler does not resume a waiting lone loop");
+    single->status = STATUS_YIELD_TICK;
+    check(seq.stepThreads().empty() && out->len == 21,
+          "the first pass wakes a tick-waiting lone loop");
+    const auto finished = seq.stepThreads();
+    check(rt.threads.empty() && finished.size() == 1 &&
+          finished.front() == single && out->len == 23,
+          "a lone loop compacts once on early completion in a tick");
+
+    // A serial script can stop being alone halfway through its turn.
+    // Pass four must both finish the sender and run the new receiver.
+    auto* sender = rt.pushThread("sender", stage);
+    const auto sent = seq.stepThreads();
+    check(sent.size() == 1 && sent.front() == sender && rt.threads.size() == 1 &&
+          rt.threads.front()->topBlock == "recv" && out->len == 27 &&
+          cast::toNumber(out->items[26]) == 4,
+          "a lone sender's appended receiver runs in the same pass");
+    check(seq.stepThreads().size() == 1 && rt.threads.empty() && out->len == 28,
+          "the appended receiver resumes and compacts exactly once");
+}
+
+#if defined(XYO_JIT) && !defined(__EMSCRIPTEN__) && !defined(XYO_WII)
+void testFiberHandoffs() {
+    std::atomic<uint64_t> blocks{0};
+    JitCtx ctx{};
+    ctx.blockCounter = &blocks;
+    int resumes = 0;
+    struct State { JitCtx* ctx; int* resumes; } state{&ctx, &resumes};
+    Fiber receiver([](void* arg) {
+        auto& state = *static_cast<State*>(arg);
+        for (int i = 0; i < 3; ++i) {
+            check(!native::fixedPointFrame && currentFiber() == state.ctx->fiber,
+                  "scheduler and peer handoffs invalidate native fixed points");
+            ++*state.resumes;
+            native::fixedPointFrame = arg;
+            state.ctx->pendingBlockCount = 2;
+            xyo_yield(state.ctx);
+        }
+        check(!native::fixedPointFrame, "ordinary resume invalidates stale TLS");
+    }, &state);
+    ctx.fiber = &receiver;
+    Fiber peer([](void* arg) {
+        native::fixedPointFrame = arg;
+        currentFiber()->yield(); // peer enters an already-suspended receiver
+        native::fixedPointFrame = arg; // completion also enters the receiver
+    }, &state);
+    native::fixedPointFrame = &state;
+    receiver.resume();
+    check(!native::fixedPointFrame && blocks.load() == 2 && resumes == 1,
+          "yield publishes the slice and clears TLS before the scheduler");
+    Fiber* chain[] = {&peer, &receiver};
+    Fiber::resumeChain(chain, 2);
+    check(!peer.finished() && blocks.load() == 4 && resumes == 2,
+          "a yielding peer advances one receiver turn");
+    Fiber::resumeChain(chain, 2);
+    check(peer.finished() && blocks.load() == 6 && resumes == 3,
+          "a completing peer advances one receiver turn");
+    native::fixedPointFrame = &state;
+    receiver.resume();
+    check(receiver.finished() && !currentFiber() && !ctx.pendingBlockCount,
+          "all Fiber turns finish with no pending blocks");
+}
+#endif
 } // namespace
 
 int test_deps_main() {
     using namespace xyo;
     testAnalysis();
+    testDependencyPasses();
+#if defined(XYO_JIT) && !defined(__EMSCRIPTEN__) && !defined(XYO_WII)
+    testFiberHandoffs();
+#endif
     Variable vars[32];
     const MemKey a = MemKey::var(&vars[0]);
     const MemKey b = MemKey::var(&vars[1]);

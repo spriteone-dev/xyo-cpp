@@ -56,6 +56,7 @@ if(SAIKYO_FP_BUILD_TESTS)
     saikyo_fp_add_test(closed_test tests/closed_test.cpp)
     saikyo_fp_add_test(analysis_test tests/analysis_test.cpp)
     saikyo_fp_add_test(invariants_test tests/invariants_test.cpp)
+    saikyo_fp_add_test(induction_test tests/induction_test.cpp)
     saikyo_fp_add_test(piecewise_test tests/piecewise_test.cpp)
     saikyo_fp_add_test(saturation_test tests/saturation_test.cpp)
 

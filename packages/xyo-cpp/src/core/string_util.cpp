@@ -196,8 +196,8 @@ uint32_t checkedLeafLength(size_t length, bool compact) {
     return static_cast<uint32_t>(bytes);
 }
 SStr* allocateLeaf(size_t length, bool compact) {
-    auto* s = static_cast<SStr*>(Gc::get().alloc(
-        GcType::Str, checkedLeafLength(length, compact)));
+    auto* s = static_cast<SStr*>(
+        Gc::get().allocLeafFast(checkedLeafLength(length, compact)));
     s->len = static_cast<uint32_t>(length);
     s->hash = 0;
     s->initCaches();
@@ -540,7 +540,8 @@ const char16_t* SStr::appendBody() const {
 // Important: allocation can trigger GC, so hold the collector's deferral guard
 // while constructing the log and publishing the snapshot.
 static SStr* makeAppendSnapshot(AppendLog* log, uint32_t length, bool ascii) {
-    auto* result = static_cast<SStr*>(Gc::get().alloc(GcType::Str, sizeof(SStr)));
+    auto* result = static_cast<SStr*>(
+        Gc::get().allocUnpooled(GcType::Str, sizeof(SStr)));
     result->len = length;
     result->hash = 0;
     result->initCaches();
@@ -880,7 +881,8 @@ SStr* sstrCons(SStr* a, SStr* b) {
 #if defined(XYO_STRING_CONS_POOL)
     auto* s = static_cast<SStr*>(Gc::get().allocCons(sizeof(SStr)));
 #else
-    auto* s = static_cast<SStr*>(Gc::get().alloc(GcType::Str, sizeof(SStr)));
+    auto* s = static_cast<SStr*>(
+        Gc::get().allocUnpooled(GcType::Str, sizeof(SStr)));
 #endif
     s->len = a->len + b->len;
     s->hash = 0;
@@ -1464,6 +1466,41 @@ __attribute__((target("avx2"))) bool containsFoldedUnitAvx2(
         if (foldAscii(p[i]) == wanted) return true;
     return false;
 }
+
+// Two/three-character ASCII needles: use AVX2 to find candidates for the
+// first folded character and verify only those lanes. This keeps the general
+// case (e.g. a long negative search) linear with 16-wide loads.
+__attribute__((target("avx2"))) bool containsShortAsciiAvx2(
+    std::u16string_view hay, std::u16string_view needle) {
+    const size_t n = needle.size();
+    const char16_t c0 = foldAscii(needle[0]);
+    const char16_t c1 = foldAscii(needle[1]);
+    const char16_t c2 = n > 2 ? foldAscii(needle[2]) : char16_t(0);
+    const __m256i needlev = _mm256_set1_epi16(static_cast<short>(c0));
+    const char16_t* p = hay.data();
+    const size_t size = hay.size();
+    size_t i = 0;
+    for (; i + 15 + n <= size; i += 16) {
+        const __m256i v = foldAsciiU16Avx2(_mm256_loadu_si256(
+            reinterpret_cast<const __m256i*>(p + i)));
+        uint32_t mask = static_cast<uint32_t>(
+            _mm256_movemask_epi8(_mm256_cmpeq_epi16(v, needlev)));
+        while (mask) {
+            const unsigned lane = static_cast<unsigned>(__builtin_ctz(mask)) >> 1;
+            const size_t at = i + lane;
+            if (foldAscii(p[at + 1]) == c1 &&
+                (n == 2 || foldAscii(p[at + 2]) == c2))
+                return true;
+            mask &= ~(3u << (2 * lane));
+        }
+    }
+    for (; i + n <= size; ++i) {
+        if (foldAscii(p[i]) == c0 && foldAscii(p[i + 1]) == c1 &&
+            (n == 2 || foldAscii(p[i + 2]) == c2))
+            return true;
+    }
+    return false;
+}
 #endif
 
 // Boyer-Moore-Horspool over case-folded ASCII. Scratch contains checks often
@@ -1486,6 +1523,10 @@ static bool containsAscii(std::u16string_view hay, std::u16string_view needle) {
     // Short needles are cheaper with the straightforward scan; constructing
     // a skip table costs more than it saves for the common two/three chars.
     if (n < 4) {
+#ifdef XYO_STRING_X86_AVX2
+        if (hay.size() >= 32 && avx2Enabled())
+            return containsShortAsciiAvx2(hay, needle);
+#endif
         const char16_t first = foldAscii(needle[0]);
         const size_t last = hay.size() - n;
         for (size_t i = 0; i <= last; ++i) {

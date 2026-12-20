@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <mutex>
 #include <string>
@@ -115,6 +116,7 @@ XYO_JIT_HELPER_ABI void xyo_list_add(xyo::JitCtx*, xyo::Variable*, uint64_t);
 XYO_JIT_HELPER_ABI void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
 XYO_JIT_HELPER_ABI void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
 XYO_JIT_HELPER_ABI void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_insert_delete(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t, uint32_t);
 XYO_JIT_HELPER_ABI void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);void xyo_list_fill(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t,
                    uint64_t, uint64_t);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
@@ -160,6 +162,10 @@ XYO_JIT_HELPER_ABI int xyo_matpow(void*, double, const xyo::Value* const*, int64
 XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx*, int64_t trip, double init, double delta,
                 void** lists, int64_t* bases, int64_t nl,
                 void (*body)(xyo::JitCtx*, int64_t, double, void**, int64_t*));
+XYO_JIT_HELPER_ABI int xyo_par_for_native(xyo::JitCtx*, int64_t trip, double init, double delta,
+                void** lists, int64_t* bases, int64_t nl,
+                void (*body)(xyo::JitCtx*, int64_t, int64_t, double, double,
+                             void**, int64_t*));
 }
 
 namespace xyo::native_detail {
@@ -673,6 +679,8 @@ struct Lowerer {
     };
     std::map<uint32_t, ListHdrSlots> funcListHdr;
     std::unordered_map<const mlir::Op*, uint32_t> directListPtr;
+    // insert → zero-based index of the immediately following fused delete.
+    std::unordered_map<const mlir::Op*, uint32_t> insertEraseIndex;
     std::unordered_set<const mlir::Op*> hoistedOps;
     // prologue で数値正準化してから hoist する xyo.arg（use が数値/比較系
     // に閉じているものだけ。詳しくは preparePrologue）。
@@ -748,6 +756,14 @@ struct Lowerer {
         bool idxI32 = false;
     };
     std::unordered_map<const mlir::Op*, CmpLetterEqFuse> cmpLetterEqFuse;
+    // to_num(join(value, "")): for a plain non-NaN number the string
+    // roundtrip is the identity except that both zeros become +0 and NaN
+    // becomes 0. Non-number tags use the original join + parse path.
+    struct StringNumberRoundtrip {
+        mlir::Value value;
+        mlir::Op* empty = nullptr;
+    };
+    std::unordered_map<const mlir::Op*, StringNumberRoundtrip> stringNumberRoundtrips;
     // list.item / list.replace の boxed 添字が整数値 f64 式
     // （from_int / 整数定数 / add.f / sub.f / mul.f / mod.f 定数）で
     // 構成されているとき、f64 を経由せず i64 で評価する計画。
@@ -778,6 +794,10 @@ struct Lowerer {
     int32_t pfCvSlot = 0;
     int32_t pfListsSlot = 0;
     int32_t pfBasesSlot = 0;
+    // Range-based native parfor: precomputed items+base*8 target slots,
+    // indexed by the parfor list slot. Empty for single-iteration bodies.
+    std::vector<int32_t> pfTargetSlots;
+    std::unordered_set<const mlir::Op*> pfCtrElide;
     // parfor 本体関数のラベル（採番順）。
     const std::vector<Emitter::Label>* pfBodyLabels = nullptr;
 
@@ -1810,27 +1830,118 @@ struct Lowerer {
         e().bind(ok);
     }
     // !xyo.f64 値が有限と静的証明できるか（そこから non-NaN も導ける）。
-    bool f64IsFinite(const mlir::Value& v, int depth = 0) const {
+    // Conservative magnitude bound for a typed f64 expression. Only used
+    // to justify omitting value healing / NaN boxing; the emitted arithmetic
+    // is unchanged. Every bound must hold for the value *including* the
+    // healed input as lowered by loadF64Healed.
+    bool f64AbsBound(const mlir::Value& v, double& bound, int depth = 0) const {
         if (depth > 32 || !v.valid() || !v.op) return false;
         const std::string& n = v.op->name;
         if (n == "xyo.const.f64") {
             const mlir::Attr* a = v.op->attr("d");
             if (!a) return false;
-            if (a->isDouble()) return std::isfinite(a->d);
-            if (a->isInt()) return true;
+            double d = 0.0;
+            if (a->isDouble()) d = a->d;
+            else if (a->isInt()) d = static_cast<double>(a->i);
+            else return false;
+            if (!std::isfinite(d)) return false;
+            bound = std::fabs(d);
+            return true;
+        }
+        if (n == "xyo.from_int" || n == "xyo.from_int.i") {
+            bound = 2147483648.0;
+            return true;
+        }
+        if (n == "xyo.to_num" || n == "xyo.to_num.d") {
+            if (v.op->operands.empty() || !v.op->operands[0].valid()) return false;
+            const mlir::Value& in = v.op->operands[0];
+            if (in.op && (in.op->name == "xyo.from_int" ||
+                          in.op->name == "xyo.from_int.i")) {
+                bound = 2147483648.0;
+                return true;
+            }
+            double d = 0.0;
+            if (constNum(in, &d) && std::isfinite(d)) {
+                bound = std::fabs(d);
+                return true;
+            }
             return false;
         }
+        if (n == "xyo.mathop.f") {
+            if (v.op->operands.size() != 1) return false;
+            const int64_t fn = v.op->attrInt("op");
+            if (fn == 4 || fn == 5) { // sin/cos (degrees), rounded by helper
+                double x = 0.0;
+                // kPi*x must itself remain finite in the helper; a huge
+                // finite argument would turn into Infinity and then NaN.
+                if (!f64AbsBound(v.op->operands[0], x, depth + 1) || x > 1e307)
+                    return false;
+                bound = 1.0;
+                return true;
+            }
+            if (fn == 9) { // atan in degrees, including atan(+-Infinity)
+                bound = 100.0;
+                return true;
+            }
+            if (fn == 0)
+                return f64AbsBound(v.op->operands[0], bound, depth + 1);
+            if (fn == 1 || fn == 2) { // floor/ceil can add less than one
+                if (!f64AbsBound(v.op->operands[0], bound, depth + 1) ||
+                    bound > 1e307)
+                    return false;
+                bound = std::nextafter(bound + 1.0,
+                                       std::numeric_limits<double>::infinity());
+                return true;
+            }
+            return false;
+        }
+        if (n == "xyo.add.f" || n == "xyo.sub.f" || n == "xyo.mul.f") {
+            if (v.op->operands.size() < 2) return false;
+            double a = 0.0, b = 0.0;
+            if (!f64AbsBound(v.op->operands[0], a, depth + 1) ||
+                !f64AbsBound(v.op->operands[1], b, depth + 1))
+                return false;
+            if (n == "xyo.mul.f") {
+                if (a > 1e150 || b > 1e150) return false;
+                bound = std::nextafter(a * b,
+                                       std::numeric_limits<double>::infinity());
+                return std::isfinite(bound);
+            }
+            if (a > 1e307 || b > 1e307) return false;
+            bound = std::nextafter(a + b,
+                                   std::numeric_limits<double>::infinity());
+            return true;
+        }
+        if (n == "xyo.select.f64") {
+            if (v.op->operands.size() < 3) return false;
+            double a = 0.0, b = 0.0;
+            if (!f64AbsBound(v.op->operands[1], a, depth + 1) ||
+                !f64AbsBound(v.op->operands[2], b, depth + 1))
+                return false;
+            bound = std::max(a, b);
+            return true;
+        }
+        return false;
+    }
+    bool f64IsFinite(const mlir::Value& v, int depth = 0) const {
+        if (depth > 32 || !v.valid() || !v.op) return false;
+        double bound = 0.0;
+        if (f64AbsBound(v, bound, depth)) return true;
+        const std::string& n = v.op->name;
         if (n == "xyo.days2000.f64") return true;  // 有限な経過 days
         if (n == "xyo.to_num" || n == "xyo.to_num.d") {
             if (v.op->operands.empty() || !v.op->operands[0].valid())
                 return false;
             const mlir::Value& in = v.op->operands[0];
-            if (in.op && in.op->name == "xyo.from_int") return true;
             // daysSince2000 は常に有限（経過 ms を 86400000 で割った値）。
             if (in.op && in.op->name == "xyo.days2000") return true;
             double d = 0.0;
             if (constNum(in, &d)) return std::isfinite(d);
             return false;
+        }
+        if (n == "xyo.round.f") {
+            return !v.op->operands.empty() &&
+                   f64AbsBound(v.op->operands[0], bound, depth + 1);
         }
         return false;
     }
@@ -1917,19 +2028,19 @@ struct Lowerer {
             if (a->isInt()) return true;
             return false;
         }
+        // emitArithOp は .f 演算の各入力を loadF64Healed で読み、NaN
+        // はその場で +0 に直す。演算の *結果* の非 NaN 証明にはこの
+        // 変換後の値を使う。診断用 NOHEAL では変換前の証明だけを使う。
+        auto healed = [&](const mlir::Value& input) {
+            return !noHealEnv() || f64IsNonNan(input, depth + 1);
+        };
         if (n == "xyo.add.f" || n == "xyo.sub.f") {
             if (v.op->operands.size() < 2) return false;
             const mlir::Value& a = v.op->operands[0];
             const mlir::Value& b = v.op->operands[1];
-            // 片側が有限なら、もう片側が ±Inf でも inf-inf だけが NaN を
-            // 生む。有限側があるのでその組み合わせは起きない。
-            if (f64IsFinite(a, depth + 1) &&
-                f64IsNonNan(b, depth + 1))
-                return true;
-            if (f64IsFinite(b, depth + 1) &&
-                f64IsNonNan(a, depth + 1))
-                return true;
-            return false;
+            // 有限な片側があれば、Inf 同士の相殺が起きない。
+            return (f64IsFinite(a, depth + 1) && healed(b)) ||
+                   (f64IsFinite(b, depth + 1) && healed(a));
         }
         if (n == "xyo.mul.f") {
             if (v.op->operands.size() < 2) return false;
@@ -1938,19 +2049,12 @@ struct Lowerer {
             if (f64IsFinite(v.op->operands[0], depth + 1) &&
                 f64IsFinite(v.op->operands[1], depth + 1))
                 return true;
-            // 片側が有限·非零の定数なら、もう片側が ±Inf でも NaN には
-            // ならない（NaN を生むのは 0×Inf だけ）。非 NaN の他方と
-            // 掛けても非 NaN。
+            // 有限・非零定数との積なら 0×Inf は起きない。
             double da = 0.0, db = 0.0;
-            if (constNum(v.op->operands[0], &da) &&
-                std::isfinite(da) && da != 0.0 &&
-                f64IsNonNan(v.op->operands[1], depth + 1))
-                return true;
-            if (constNum(v.op->operands[1], &db) &&
-                std::isfinite(db) && db != 0.0 &&
-                f64IsNonNan(v.op->operands[0], depth + 1))
-                return true;
-            return false;
+            return (constNum(v.op->operands[0], &da) &&
+                    std::isfinite(da) && da != 0.0 && healed(v.op->operands[1])) ||
+                   (constNum(v.op->operands[1], &db) &&
+                    std::isfinite(db) && db != 0.0 && healed(v.op->operands[0]));
         }
         if (n == "xyo.div.f") {
             if (v.op->operands.size() < 2) return false;
@@ -1964,14 +2068,11 @@ struct Lowerer {
                         denNonZeroConst = a->i != 0;
                 }
             }
-            // 有限非零の除数なら 0/0 と inf/inf は起きない。分子が非 NaN
-            // （inf を含む）なら商が NaN になる経路は残らない。
-            return denNonZeroConst &&
-                   f64IsNonNan(v.op->operands[0], depth + 1);
+            // 有限非零の除数なら 0/0 と Inf/Inf は起きない。
+            return denNonZeroConst && healed(v.op->operands[0]);
         }
         if (n == "xyo.round.f") {
-            return !v.op->operands.empty() &&
-                   f64IsNonNan(v.op->operands[0], depth + 1);
+            return !v.op->operands.empty() && healed(v.op->operands[0]);
         }
         if (n == "xyo.mathop" || n == "xyo.mathop.f") {
             if (v.op->operands.empty()) return false;
@@ -1982,9 +2083,13 @@ struct Lowerer {
             // 入力 NaN が既に 0 へ潰れている。
             if (fn == 0 || fn == 1 || fn == 2 || fn == 9 ||
                 fn == 12 || fn == 13) {
-                return n == "xyo.mathop" ||
-                       f64IsNonNan(v.op->operands[0], depth + 1);
+                return n == "xyo.mathop" || healed(v.op->operands[0]);
             }
+            // sin/cos/tan of a finite argument are never NaN (tan's poles
+            // yield Infinity). The helper receives the healed input, so a
+            // proven finite raw argument is enough.
+            if ((fn == 4 || fn == 5 || fn == 6) && n == "xyo.mathop.f")
+                return f64IsFinite(v.op->operands[0], depth + 1);
             return false;
         }
         if (n == "xyo.warp_yield") {
@@ -2002,12 +2107,11 @@ struct Lowerer {
         }
         if (n == "xyo.if") {
             // 両分岐の yield が同じ index の f64 を非NaN で返すなら非NaN。
-            if (v.index >= v.op->regions.size() || !v.op->regions[v.index])
-                return false;
+            // v.index は結果番号。分岐（region）は結果数によらず 0 と 1。
+            if (v.op->regions.size() != 2 || !v.op->regions[0] ||
+                !v.op->regions[1]) return false;
             mlir::Block* thenB = v.op->regions[0]->entry();
-            mlir::Block* elseB = v.op->regions.size() > 1
-                                     ? v.op->regions[1]->entry()
-                                     : nullptr;
+            mlir::Block* elseB = v.op->regions[1]->entry();
             if (!thenB || !elseB) return false;
             mlir::Op* ty = thenB->lastOp();
             mlir::Op* ey = elseB->lastOp();
@@ -3228,6 +3332,9 @@ struct Lowerer {
     bool emitDirectOp(mlir::Op& op);
     bool emitWaitOp(mlir::Op& op);
     bool emitEmptyRepeatOp(mlir::Op& op);
+
+    // 末尾の自己呼出しが許されるときのみ仮引数の spill から再入する。
+    std::optional<Emitter::Label> selfTailEntry;
 };
 
 // ---- ループメタ最適化の解析（lower_native_regalloc.cpp） ----

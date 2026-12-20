@@ -19,7 +19,7 @@ enum class Xmm : uint8_t {
 };
 
 enum class Cond : uint8_t {
-    e, ne, l, le, g, ge, b, be, a, ae, z, nz, s, ns, p, np
+    e, ne, l, le, g, ge, b, be, a, ae, z, nz, s, ns, p, np, o, no
 };
 
 class Emitter {
@@ -41,7 +41,11 @@ public:
     // [base + index*8 + disp] 形式（リスト items の添字アクセス用）。
     void movMRIdx(Reg dst, Reg base, Reg index, int32_t disp);
     void movRMIdx(Reg base, Reg index, int32_t disp, Reg src);
-    void movMR32(Reg dst, Reg base, int32_t disp);          // load dword (zero-extends)
+    void movMR32(Reg dst, Reg base, int32_t disp);
+    // Store a sign-extended 32-bit immediate to [base+disp]. Used for the
+    // hot zero-tag stores in the numeric/float region kernels (one
+    // instruction instead of xor+mov).
+    void movImm32Mem(Reg base, int32_t disp, int32_t imm);          // load dword (zero-extends)
     void movRM32(Reg base, int32_t disp, Reg src);          // store dword
     void movMR8(Reg dst, Reg base, int32_t disp);           // movzbl byte load
     void movZX16MR(Reg dst, Reg base, int32_t disp);        // movzx r64, word load
@@ -51,6 +55,12 @@ public:
 
     // ---- integer arithmetic / logic (64-bit) ----
     void addRR(Reg dst, Reg src);
+    void addRR32(Reg dst, Reg src);
+    void subRR32(Reg dst, Reg src);
+    void addImm32(Reg dst, int32_t imm);
+    void subImm32(Reg dst, int32_t imm);
+    void imulRR32(Reg dst, Reg src);
+    void imulImm32(Reg dst, Reg src, int32_t imm);
     void subRR(Reg dst, Reg src);
     void andRR(Reg dst, Reg src);
     void orRR(Reg dst, Reg src);
@@ -62,6 +72,8 @@ public:
     void orImm(Reg dst, int32_t imm);
     void xorImm(Reg dst, int32_t imm);
     void cmpImm(Reg dst, int32_t imm);
+    void subMemoryImm(Reg base, int32_t disp, int32_t imm);
+    void imulImm(Reg dst, Reg src, int32_t imm);
     void cmpRR(Reg a, Reg b);
     void testRR(Reg a, Reg b);
     void testImm(Reg dst, int32_t imm);
@@ -103,6 +115,7 @@ public:
 
     // ---- SSE2 scalar double ----
     void movsdRR(Xmm dst, Xmm src);
+    void movapdRR(Xmm dst, Xmm src); // full-register copy; replaces the upper lane too
     void movsdLoad(Xmm dst, Reg base, int32_t disp);
     void movsdStore(Reg base, int32_t disp, Xmm src);
     void addsd(Xmm dst, Xmm src);
@@ -114,11 +127,24 @@ public:
     void cmpordpd(Xmm dst, Xmm src); // cmppd imm=3 (ordered mask)
     void cmppd(Xmm dst, Xmm src, uint8_t imm); // 66 0F C2 /r ib
     void ucomisd(Xmm a, Xmm b);
+    void ucomisdMem(Xmm a, Reg base, int32_t disp);
     void cvtsi2sd(Xmm dst, Reg src);  // i64 -> f64
     void cvttsd2si(Reg dst, Xmm src); // f64 -> i64 (truncate)
     void movqFromXmm(Reg dst, Xmm src); // movq r64, xmm
     void movqToXmm(Xmm dst, Reg src);   // movq xmm, r64
     void sqrtsd(Xmm dst, Xmm src);
+    // AVX 3-operand scalar double forms. Emitted only when the host CPU
+    // (checked by the region compiler) supports AVX; src1 is the preserved
+    // upper-lane source / NDS source and src2 is the arithmetic operand.
+    void vAddsd(Xmm dst, Xmm src1, Xmm src2);
+    void vSubsd(Xmm dst, Xmm src1, Xmm src2);
+    void vMulsd(Xmm dst, Xmm src1, Xmm src2);
+    void vDivsd(Xmm dst, Xmm src1, Xmm src2);
+    void vSqrtsd(Xmm dst, Xmm src1, Xmm src2);
+    void vAddsdMem(Xmm dst, Xmm src1, Reg base, int32_t disp);
+    void vSubsdMem(Xmm dst, Xmm src1, Reg base, int32_t disp);
+    void vMulsdMem(Xmm dst, Xmm src1, Reg base, int32_t disp);
+    void vDivsdMem(Xmm dst, Xmm src1, Reg base, int32_t disp);
     void roundsd(Xmm dst, Xmm src, uint8_t mode); // SSE4.1
     void movdquLoad(Xmm dst, Reg base, int32_t disp);   // unaligned 16B load
     void movdquStore(Reg base, int32_t disp, Xmm src);  // unaligned 16B store
@@ -156,9 +182,13 @@ private:
         int32_t label; // index into labels_
     };
     std::vector<int32_t> labelPos_; // -1 = unbound
+    size_t lastBound_ = 0; // never delete an instruction across a bound label
     std::vector<Fixup> fixups_;
 
-    void u8(uint8_t v) { code_.push_back(v); }
+    void u8(uint8_t v) {
+        code_.push_back(v);
+        lastCopyValid_ = false;
+    }
     void u32(uint32_t v);
     void u64(uint64_t v);
     void patch32(size_t at, int32_t v);
@@ -181,6 +211,7 @@ private:
 
     void emitSseRR(uint8_t prefix, uint8_t opcode, Xmm dst, Xmm src);
     void emitSseMemLoad(uint8_t prefix, uint8_t opcode, Xmm dst, Reg base, int32_t disp);
+    void emitVex3(uint8_t opcode, uint8_t pp, Xmm dst, Xmm src1, bool rmHigh);
 
     void emitRel32(int32_t labelIndex);  // emits placeholder + fixup entry
     static uint8_t condBits(Cond cc);
@@ -198,6 +229,12 @@ private:
     // 「スロット S の現在値は値 T」。スロットへの書き込みは全て
     // symMem_ を更新するためリンクは壊れない（helper のフレーム書き
     // 込みはあり得ない。call では mem を全域破棄済み）。
+    // Adjacent reverse-copy peephole: mov A,B followed immediately by
+    // mov B,A is a no-op (both copies already hold the same bits).
+    uint8_t lastCopyKind_ = 0; // 1=GPR, 2=movapd, 3=movsd
+    uint8_t lastCopyDst_ = 0;
+    uint8_t lastCopySrc_ = 0;
+    bool lastCopyValid_ = false;
     int nextFreshTag_ = 40000;
     int freshTag() {
         int t = nextFreshTag_++;
