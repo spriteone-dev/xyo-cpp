@@ -329,6 +329,7 @@ private:
     uint32_t strPtrLocal_ = 0;
     uint32_t strStateLocal_ = 0;
     uint32_t cmpOperandLocal_ = 0;
+    uint32_t intGuardLocal_ = 0;
     uint32_t fuelGlobal_ = 0;
     uint32_t statusGlobal_ = 0;
     std::vector<FuncInfo> funcs_;
@@ -511,6 +512,7 @@ private:
         strPtrLocal_ = 0;
         strStateLocal_ = 0;
         cmpOperandLocal_ = 0;
+        intGuardLocal_ = 0;
         nextLocalIndex_ = 1 + info.argCount;
         bitsLocal_ = nextLocal(wasm::ValType::I64);
         numLocal_ = nextLocal(wasm::ValType::F64);
@@ -5010,6 +5012,45 @@ private:
                 const uint32_t scratch = scratchOffset();
                 emitTagged(op.operands[0]);
                 c().localSet(bitsLocal_);
+                if (!intGuardLocal_)
+                    intGuardLocal_ = nextLocal(wasm::ValType::I32);
+                // Hot integer loops overwhelmingly carry plain numeric bits.
+                // Evaluate xyo_int_exact_ok's numeric domain inline and keep
+                // the host helper only for canonical integer strings (whose
+                // lexical form must be inspected). This is exact for numbers:
+                // NaN and infinity fail the range comparisons, non-integers
+                // fail trunc equality, and -0.0 is rejected by bit pattern.
+                emitIsNumberBits(bitsLocal_);
+                c().if_();
+                c().localGet(bitsLocal_);
+                c().f64ReinterpretI64();
+                c().localSet(numLocal_);
+                c().localGet(numLocal_);
+                c().f64Trunc();
+                c().localGet(numLocal_);
+                c().f64Eq();
+                c().localGet(bitsLocal_);
+                c().i64Const(static_cast<int64_t>(0x8000000000000000ULL));
+                c().i64Ne();
+                c().i32And();
+                if (op.attrInt("nonneg")) {
+                    c().localGet(numLocal_);
+                    c().f64Const(0.0);
+                    c().f64Ge();
+                    c().i32And();
+                    c().localGet(numLocal_);
+                    c().f64Const(1073741824.0);
+                    c().f64Le();
+                    c().i32And();
+                } else {
+                    c().localGet(numLocal_);
+                    c().f64Abs();
+                    c().f64Const(1073741824.0);
+                    c().f64Le();
+                    c().i32And();
+                }
+                c().localSet(intGuardLocal_);
+                c().else_();
                 c().localGet(0);
                 c().localGet(bitsLocal_);
                 c().i64Store(3, scratch);
@@ -5018,6 +5059,9 @@ private:
                 c().f64Load(3, scratch);
                 c().f64Const(0.0);
                 c().f64Ne();
+                c().localSet(intGuardLocal_);
+                c().end();
+                c().localGet(intGuardLocal_);
             }
             storeResult(op.result(0));
             return;
