@@ -65,6 +65,7 @@ struct Scan {
     bool usesDays2000 = false;
     bool usesMod = false;
     bool usesMathop = false;
+    bool usesMathTable = false;
     bool usesLetterEq = false;
     bool usesAsciiCache = false;
 
@@ -129,8 +130,11 @@ struct Scan {
                 usesDays2000 = true;
             else if (op->name == "xyo.mod" || op->name == "xyo.mod.f")
                 usesMod = true;
-            else if (op->name == "xyo.mathop" || op->name == "xyo.mathop.f")
+            else if (op->name == "xyo.mathop" || op->name == "xyo.mathop.f") {
                 usesMathop = true;
+                const int64_t fn = op->attrInt("op", -1);
+                if (fn == 10 || fn == 12 || fn == 13) usesMathTable = true;
+            }
             else if (op->name == "xyo.cmp.guarded")
                 usesLetterEq = true;
             else if (op->name == "xyo.letterof")
@@ -161,7 +165,8 @@ public:
         std::vector<std::string> slots, const std::set<uint32_t>& written,
         std::vector<std::string> lists,
         uint32_t procedureArgs, bool procedureReporter, bool useDaysNow,
-        bool useMod, bool useMathop, bool useLetterEq, bool useAsciiCache)
+        bool useMod, bool useMathop, bool useMathTable,
+        bool useLetterEq, bool useAsciiCache)
         : source_(source), fn_(fn), slotIds_(std::move(slots)),
           listIds_(std::move(lists)),
           procedureArgCount_(procedureArgs),
@@ -194,8 +199,9 @@ public:
             mathopHelper_ = out_.importFunc("env", "mathop",
                 out_.type({wasm::ValType::I32, wasm::ValType::F64},
                           {wasm::ValType::F64}));
-            mathTableHelper_ = out_.importFunc("env", "mathtable",
-                out_.type({wasm::ValType::I32}, {wasm::ValType::I32}));
+            if (useMathTable)
+                mathTableHelper_ = out_.importFunc("env", "mathtable",
+                    out_.type({wasm::ValType::I32}, {wasm::ValType::I32}));
         }
         if (useLetterEq_) {
             letterEqHelper_ = out_.importFunc("env", "lettereq",
@@ -211,7 +217,7 @@ public:
         fuelGlobal_ = out_.addGlobalI32(maxWarpIterations(), true);
         statusGlobal_ = out_.addGlobalI32(0, true);
         asciiCacheGlobal_ = out_.addGlobalI32(0, true);
-        if (useMathop_) {
+        if (useMathTable) {
             mathLnTableGlobal_ = out_.addGlobalI32(0, true);
             mathExpTableGlobal_ = out_.addGlobalI32(0, true);
             mathPow10TableGlobal_ = out_.addGlobalI32(0, true);
@@ -5493,7 +5499,7 @@ NativeWasmLowered lowerNativeWasm(mlir::Module& source,
     Gen gen(source, *fn, scan.slotIds, scan.written, scan.listIds,
             scan.procedureArgCount, scan.procedureReporter,
             scan.usesDays2000, scan.usesMod, scan.usesMathop,
-            scan.usesLetterEq, scan.usesAsciiCache);
+            scan.usesMathTable, scan.usesLetterEq, scan.usesAsciiCache);
     return gen.run();
 }
 
