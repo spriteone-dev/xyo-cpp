@@ -123,6 +123,7 @@ jobs:
           PY
 
       - name: Upload parser benchmark results
+        if: always()
         uses: actions/upload-artifact@v5
         with:
           name: macos-number-parse-lab
