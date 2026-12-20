@@ -3755,6 +3755,84 @@ private:
 
     }
 
+    // Append directly only into the transaction-owned speculative vector.
+    // The vector length in the descriptor becomes the pending direct length;
+    // every host bridge entry and final commit first folds those bytes back
+    // into the vector with normal push_back calls. Growth itself remains a
+    // host operation, preserving list limits and rollback ownership exactly.
+    void emitListAppend(const Op& op, uint32_t binding) {
+        usesDirectListAccess_ = true;
+        const uint32_t flags = nextLocal(wasm::ValType::I32);
+        const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t items = nextLocal(wasm::ValType::I32);
+        const uint32_t capacity = nextLocal(wasm::ValType::I32);
+        const uint32_t possible = nextLocal(wasm::ValType::I32);
+        const uint32_t valueBits = nextLocal(wasm::ValType::I64);
+
+        emitTagged(op.operands[1]);
+        c().localSet(valueBits);
+        // Append mutates the length word, so never reuse a loop-invariant
+        // descriptor cache here even if a surrounding analysis missed the write.
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kFlagsWord));
+        c().localSet(flags);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kLengthWord));
+        c().localSet(length);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kItemsWord));
+        c().localSet(items);
+        c().localGet(0);
+        c().i32Load(2, directListByteOffset(
+            binding, wasm::list_direct::kCapacityWord));
+        c().localSet(capacity);
+
+        c().localGet(flags);
+        c().i32Const(static_cast<int32_t>(
+            wasm::list_direct::kFlagContiguous |
+            wasm::list_direct::kFlagSpeculative));
+        c().i32And();
+        c().i32Const(static_cast<int32_t>(
+            wasm::list_direct::kFlagContiguous |
+            wasm::list_direct::kFlagSpeculative));
+        c().i32Eq();
+        c().localGet(length);
+        c().localGet(capacity);
+        c().i32LtU();
+        c().i32And();
+        c().localSet(possible);
+
+        c().localGet(possible);
+        c().if_();
+        c().localGet(items);
+        c().localGet(length);
+        c().i32Const(3);
+        c().i32Shl();
+        c().i32Add();
+        c().localGet(valueBits);
+        c().i64Store(3, 0);
+        c().localGet(0);
+        c().localGet(length);
+        c().i32Const(1);
+        c().i32Add();
+        c().i64ExtendI32U();
+        c().i64Store(3, directListByteOffset(
+            binding, wasm::list_direct::kLengthWord));
+        c().else_();
+        // edit ABI: scratch[0] is the unused append index and scratch[1] the
+        // exact tagged Value. The host append also performs the growth path
+        // and republishes capacity for later direct writes.
+        c().localGet(0);
+        c().i64Const(0);
+        c().i64Store(3, scratchOffset());
+        storeScratchBits(1, valueBits);
+        hostCall(7, static_cast<int32_t>(binding));
+        c().end();
+    }
+
     bool emitListWrite(Op& op) {
         const std::string& n = op.name;
         if (n != "xyo.list.add" && n != "xyo.list.replace" &&
@@ -3799,6 +3877,16 @@ private:
         if (n == "xyo.list.replace" || n == "xyo.list.replace.i") {
             emitListReplace(op, binding);
             return true;
+        }
+        if (n == "xyo.list.add") {
+            static const bool directAppendEnabled = [] {
+                const char* value = std::getenv("XYO_WASM_DIRECT_APPEND");
+                return !value || value[0] != '0';
+            }();
+            if (directAppendEnabled) {
+                emitListAppend(op, binding);
+                return true;
+            }
         }
         // edit ABI: scratch[0]=tagged index / scratch[1]=tagged value。
         // append/deleteall は index 不使用だが ABI 語は 0 埋めする。
