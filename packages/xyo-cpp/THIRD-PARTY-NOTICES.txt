@@ -58,6 +58,11 @@ built-in text renderer.
 
 Other bundled dependencies
 --------------------------
+fast_float (third_party/fast_float/) provides correctly-rounded decimal
+number parsing used by the runtime. It is distributed under the Apache-2.0,
+Boost Software License 1.0, or MIT license at the recipient's option; see
+the LICENSE-* files in that directory.
+
 See the sources in third_party/ and the CMake configuration for the full
 list of embedded libraries (Dear ImGui, stb, nanosvg, fdlibm-derived math
 routines, and others); each carries its own license header.

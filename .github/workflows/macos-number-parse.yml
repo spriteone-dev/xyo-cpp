@@ -1,0 +1,133 @@
+name: macOS Number Parse Lab
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Baseline git ref checked out for comparison"
+        type: string
+        default: 8a98142405f1855490962af30945576519bbf205
+      rounds:
+        description: "Alternated measurement rounds per binary"
+        type: string
+        default: "8"
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-number-parse-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ROUNDS: ${{ inputs.rounds || '8' }}
+  BASE_REF: ${{ inputs.base_ref || '8a98142405f1855490962af30945576519bbf205' }}
+
+jobs:
+  number-parse:
+    name: macOS arm64 / jsnum::toNumber A/B
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@v5
+        with:
+          path: head
+
+      - name: Check out baseline source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.BASE_REF }}
+          path: base
+
+      - name: Build parser microbenchmarks
+        run: |
+          mkdir -p build-micro
+          for source in base head; do
+            c++ -w -std=c++20 -O3 -DNDEBUG -fno-exceptions -fno-rtti \
+              -I"$source/packages/xyo-cpp/src" \
+              -I"$source/packages/xyo-cpp/third_party/fast_float" \
+              head/packages/xyo-cpp/tools/bench_number_parse.cpp \
+              "$source/packages/xyo-cpp/src/core/jsnum.cpp" \
+              -o "build-micro/$source"
+          done
+          shasum -a 256 build-micro/base build-micro/head
+
+      - name: Measure alternated parser rounds
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import statistics
+          import subprocess
+          from pathlib import Path
+
+          rounds = int(__import__('os').environ['ROUNDS'])
+          if rounds < 1:
+              raise SystemExit('ROUNDS must be positive')
+          line_re = re.compile(r'number_parse calls=(\d+) ns_per_call=([0-9.]+) checksum=(\S+)')
+          samples = {'base': [], 'head': []}
+          checksums = {'base': set(), 'head': set()}
+
+          def measure(name):
+              out = subprocess.check_output(
+                  [f'build-micro/{name}', '--repeat', '500000'], text=True)
+              match = line_re.search(out)
+              if not match:
+                  raise RuntimeError(f'unexpected output from {name}: {out}')
+              ns = float(match.group(2))
+              samples[name].append(ns)
+              checksums[name].add(match.group(3))
+              return ns
+
+          pair_ratios = []
+          for round_index in range(rounds):
+              order = ('base', 'head') if round_index % 2 == 0 else ('head', 'base')
+              got = {}
+              for name in order:
+                  got[name] = measure(name)
+              ratio = got['base'] / got['head']
+              pair_ratios.append(ratio)
+              print(f'round {round_index + 1}: base={got["base"]:.3f}ns head={got["head"]:.3f}ns ratio={ratio:.3f}x')
+
+          if len(checksums['base']) != 1 or checksums['base'] != checksums['head']:
+              raise SystemExit(f'checksum mismatch: {checksums}')
+
+          def median(values):
+              return statistics.median(values)
+
+          result = {
+              'samples_ns_per_call': samples,
+              'pair_ratios_head_speedup': pair_ratios,
+              'median_ns_per_call': {name: median(values) for name, values in samples.items()},
+              'median_head_speedup': median(pair_ratios),
+              'min_head_speedup': min(pair_ratios),
+              'max_head_speedup': max(pair_ratios),
+              'checksum': next(iter(checksums['base'])),
+          }
+          Path('build-micro/number-parse.json').write_text(json.dumps(result, indent=2) + '\n')
+          md = f"""## macOS jsnum::toNumber comparison
+
+          | binary | median ns/call | samples |
+          | --- | ---: | ---: |
+          | base | {result['median_ns_per_call']['base']:.3f} | {len(samples['base'])} |
+          | head | {result['median_ns_per_call']['head']:.3f} | {len(samples['head'])} |
+
+          head speedup: **{result['median_head_speedup']:.3f}x** paired median
+          (min {result['min_head_speedup']:.3f}x, max {result['max_head_speedup']:.3f}x).
+          Checksums match: `{result['checksum']}`.
+          """
+          Path('build-micro/number-parse.md').write_text(md)
+          print(md)
+          with open(__import__('os').environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write(md)
+          PY
+
+      - name: Upload parser benchmark results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: macos-number-parse-lab
+          path: |
+            build-micro/number-parse.json
+            build-micro/number-parse.md
+          if-no-files-found: error

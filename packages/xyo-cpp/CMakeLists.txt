@@ -465,6 +465,7 @@ if(XYO_NUM_TO_STR_DRAGONBOX)
   endif()
 endif()
 target_include_directories(xyo PUBLIC src)
+target_include_directories(xyo PRIVATE third_party/fast_float)
 if(EMSCRIPTEN)
   # Embed the canonical WGSL source in the browser WebGPU executor without
   # checking in a second generated copy. Native compilation uses the stub half
