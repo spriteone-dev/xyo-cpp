@@ -11,11 +11,12 @@ inline constexpr uint32_t kWordsPerBinding = 4;
 inline constexpr uint32_t kBytesPerBinding = kWordsPerBinding * 8;
 
 // Each descriptor is four u64 words. Generated wasm32 modules read the low
-// 32 bits of every word (linear-memory addresses and lengths fit wasm32).
+// 32 bits of every word (linear-memory addresses, lengths and capacities fit
+// wasm32). Capacity is zero unless the speculative vector owns spare storage.
 inline constexpr uint32_t kFlagsWord = 0;
 inline constexpr uint32_t kLengthWord = 1;
 inline constexpr uint32_t kItemsWord = 2;
-inline constexpr uint32_t kEpochWord = 3;
+inline constexpr uint32_t kCapacityWord = 3;
 
 inline constexpr uint64_t kFlagContiguous = 1;
 inline constexpr uint64_t kFlagSpeculative = 2;

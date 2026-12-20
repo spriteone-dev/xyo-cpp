@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -127,6 +128,62 @@ int main(int argc, char** argv) {
     }
     assert(numeric->len == 2 && numeric->items[1].asNumberUnchecked() == 25);
     assert(numeric->numericOnly && numeric->monitorDirty);
+
+    // Direct append fast path: generated WASM may write into spare capacity
+    // and bump only the descriptor length. The next host read synchronizes
+    // those bytes into the speculative vector, and commit also catches a
+    // still-pending direct length. Rollback ownership therefore remains exact.
+    SList* direct = SList::create();
+    Gc::get().addRootProvider(&direct, [&direct](Gc& gc) { gc.markPtr(direct); });
+    Variable directVar;
+    directVar.type = Variable::kListType;
+    directVar.list = direct;
+    std::vector<Variable*> directBindings{&directVar};
+    {
+        wasm::NumericListTransaction txn(directBindings);
+        wasm::ScopedListBindings scope(txn);
+        uint64_t descriptor[wasm::list_direct::kWordsPerBinding] = {};
+        txn.attachDirectDescriptors(descriptor, 1);
+        double appendArgs[2] = {0.0, 20.0};
+        assert(wasm::editBoundNumericList(
+            appendArgs, 0, wasm::NumericListTransaction::Edit::Append));
+        assert(txn.stages[0].materialized);
+        assert(descriptor[wasm::list_direct::kLengthWord] == 1);
+        assert(descriptor[wasm::list_direct::kCapacityWord] >= 16);
+        auto* items = reinterpret_cast<Value*>(static_cast<uintptr_t>(
+            descriptor[wasm::list_direct::kItemsWord]));
+        const Value second = Value::num(42);
+        std::memcpy(items + 1, &second, sizeof(second));
+        descriptor[wasm::list_direct::kLengthWord] = 2;
+        assert(txn.stages[0].items.size() == 1);
+        double index = 2;
+        assert(wasm::loadBoundNumericListItem(&index, 0));
+        assert(index == 42.0);
+        assert(txn.stages[0].items.size() == 2);
+        const Value third = Value::num(43);
+        std::memcpy(items + 2, &third, sizeof(third));
+        descriptor[wasm::list_direct::kLengthWord] = 3;
+        // Fill the reserved spare capacity directly, then force one host
+        // append. That append must first synchronize the pending direct length;
+        // otherwise vector growth would overwrite the last direct slot.
+        for (uint32_t i = 3; i < 16; ++i) {
+            const Value filler = Value::num(100.0 + i);
+            std::memcpy(items + i, &filler, sizeof(filler));
+            descriptor[wasm::list_direct::kLengthWord] = i + 1;
+        }
+        double hostAppendArgs[2] = {0.0, 50.0};
+        assert(wasm::editBoundNumericList(
+            hostAppendArgs, 0, wasm::NumericListTransaction::Edit::Append));
+        assert(descriptor[wasm::list_direct::kLengthWord] == 17);
+        txn.commit();
+    }
+    assert(direct->len == 17);
+    assert(direct->items[0].asNumberUnchecked() == 20);
+    assert(direct->items[1].asNumberUnchecked() == 42);
+    assert(direct->items[2].asNumberUnchecked() == 43);
+    assert(direct->items[15].asNumberUnchecked() == 115);
+    assert(direct->items[16].asNumberUnchecked() == 50);
+
     // Sparse journal: a large numeric list must not be copied just to
     // append or replace one element. A delete materializes exactly once.
     SList* large = SList::create();
@@ -231,6 +288,7 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < reference.size(); ++i)
             assert(large->items[i].bits == reference[i]);
     }
+    Gc::get().removeRootProvider(&direct);
     Gc::get().removeRootProvider(&large);
     Gc::get().removeRootProvider(&numeric);
     Gc::get().removeRootProvider(&rooted);
