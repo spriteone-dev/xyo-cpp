@@ -35,6 +35,17 @@ static double strtodC(const char* s) {
 #endif
 }
 
+// Apple libc++ does not provide floating-point std::from_chars. Other
+// platforms keep their existing standard-library implementation.
+static auto parseDecimal(const char* first, const char* last, double& value) {
+#if defined(__APPLE__)
+    return fast_float::from_chars(
+        first, last, value, fast_float::chars_format::general);
+#else
+    return std::from_chars(first, last, value, std::chars_format::general);
+#endif
+}
+
 // --- ES String(x) ---
 
 #if defined(XYO_ASM_NUM_TO_STR)
@@ -371,8 +382,7 @@ double toNumber(std::u16string_view sv) {
             ascii[j] = static_cast<char>(sv[j]);
         }
         double result = 0;
-        auto parsed = fast_float::from_chars(
-            ascii, ascii + length, result, fast_float::chars_format::general);
+        auto parsed = parseDecimal(ascii, ascii + length, result);
         if (parsed.ptr == ascii + length) {
             if (parsed.ec == std::errc())
                 return neg ? -result : result;
@@ -418,8 +428,7 @@ double toNumber(std::u16string_view sv) {
     // ECMAScript grammar. Preserve strtod_l for out-of-range values,
     // including overflow to Infinity and underflow to signed zero.
     double v;
-    auto parsed = fast_float::from_chars(
-        dst, dst + n, v, fast_float::chars_format::general);
+    auto parsed = parseDecimal(dst, dst + n, v);
     if (parsed.ec != std::errc() || parsed.ptr != dst + n)
         v = strtodC(dst);
     return neg ? -v : v;
