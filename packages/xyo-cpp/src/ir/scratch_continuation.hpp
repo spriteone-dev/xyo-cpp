@@ -88,14 +88,10 @@ public:
             frame_.size() != NumericExecutionAbi::frameWords(
                 kernel.executable.ssa.definitions.size()))
             return false;
-        std::fill(frame_.begin(), frame_.end(), 0);
-        std::fill(stagedFrame_.begin(), stagedFrame_.end(), 0);
-        started_ = false;
-        completed_ = false;
-        lastTransition_ = NumericSliceTransition::None;
-        rollbackReason_ = NumericRollbackReason::None;
-        committedSlices_ = 0;
-        rolledBackSlices_ = 0;
+        // Validate every fallible input before erasing the old activation's
+        // execution history. In particular, a nonnumeric temporary value must
+        // not turn the guaranteed destruction of this session into an empty
+        // "abandoned before any slice" feedback sample.
         if (!slots_) {
             const std::vector<uint8_t> writable = numericWritableSlots(kernel);
             slots_ = std::make_unique<ScratchNumericSlots>(
@@ -104,7 +100,16 @@ public:
         } else if (owner_ != &target || !slots_->refresh()) {
             return false;
         }
-        return slots_ && slots_->valid();
+        if (!slots_ || !slots_->valid()) return false;
+        std::fill(frame_.begin(), frame_.end(), 0);
+        std::fill(stagedFrame_.begin(), stagedFrame_.end(), 0);
+        started_ = false;
+        completed_ = false;
+        lastTransition_ = NumericSliceTransition::None;
+        rollbackReason_ = NumericRollbackReason::None;
+        committedSlices_ = 0;
+        rolledBackSlices_ = 0;
+        return true;
     }
 
     // Scheduler may reject the next slice before invoking generated code,
