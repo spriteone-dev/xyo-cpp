@@ -98,6 +98,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/comparison"
           test "$ROUNDS" -ge 1
+          # The first suite process would otherwise include one-time binary
+          # page-in and Bun transpilation cost, biasing whichever configuration
+          # happens to run first. Warm those caches without measuring a run.
+          cat "$GITHUB_WORKSPACE/build/base/xyo" > /dev/null
+          cat "$GITHUB_WORKSPACE/build/head/xyo" > /dev/null
+          bun run bench --help > /dev/null 2>&1 || true
           run_bench() {
             name="$1"
             bin="$2"
