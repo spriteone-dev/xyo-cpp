@@ -63,6 +63,9 @@ extern "C" SStr* const* xyo_ascii_cache();
 
 struct JitEngine::Impl {
     std::unique_ptr<JitBackend> backend;
+    // AOT オブジェクトの形式が主バックエンドと違う場合の読み込み先。
+    std::unique_ptr<JitBackend> aotBackend;
+    int backendKind = 0;
     std::deque<std::string> aotStrings;
     std::vector<void**> aotSlots;
     std::vector<std::unique_ptr<AotLazyCachedSlot>> aotLazyCachedSlots;
@@ -145,7 +148,7 @@ struct JitEngine::Impl {
 };
 
 JitEngine::JitEngine() : impl_(std::make_unique<Impl>()) {
-    impl_->backend = createJitBackend();
+    impl_->backend = createJitBackend(-1, &impl_->backendKind);
 }
 
 namespace {
@@ -1533,10 +1536,18 @@ bool JitEngine::loadAot(Runtime& runtime, const void* object, size_t size,
 
     aot::reportProgress(progress, aot::ProgressStage::LoadObject);
     if (impl_->aotWorkerDiag) reportAotMallocState("before_object");
-    if (!impl_->backend->addObjectFile(object, size))
-        return fail("addObjectFile failed");
+    JitBackend* loader = impl_->backend.get();
+    if (!loader->addObjectFile(object, size)) {
+        // HotSpot の自動選択で主バックエンドと形式の違う AOT
+        // オブジェクトが来た場合は、もう一方のバックエンドで読み直す。
+        auto alt = createJitBackend(impl_->backendKind == 1 ? 0 : 1, nullptr);
+        if (!alt || !alt->addObjectFile(object, size))
+            return fail("addObjectFile failed");
+        impl_->aotBackend = std::move(alt);
+        loader = impl_->aotBackend.get();
+    }
     if (impl_->aotWorkerDiag) reportAotMallocState("after_object");
-    auto* metaSym = static_cast<const char*>(impl_->backend->lookupSymbol("xyo_aot_meta"));
+    auto* metaSym = static_cast<const char*>(loader->lookupSymbol("xyo_aot_meta"));
     if (!metaSym) return fail("xyo_aot_meta missing");
     // START-014: optional zero-copy yyjson view avoids thousands of
     // short-lived JsonValue object/map allocations during AOT loading.
@@ -1568,7 +1579,7 @@ bool JitEngine::loadAot(Runtime& runtime, const void* object, size_t size,
     void** packedBase = nullptr;
     if (packedSlots && !slotEntries.empty()) {
         packedBase = static_cast<void**>(
-            impl_->backend->lookupSymbol("xyo_aot_slots"));
+            loader->lookupSymbol("xyo_aot_slots"));
         if (!packedBase) return fail("AOT packed slots array missing");
     }
     std::vector<AotLazyCachedSlot*> lazyBySlot(
@@ -1588,7 +1599,7 @@ bool JitEngine::loadAot(Runtime& runtime, const void* object, size_t size,
             addr = packedBase + boundSlots;
         } else {
             const std::string g(sv.get("g").asString());
-            addr = static_cast<void**>(impl_->backend->lookupSymbol(g));
+            addr = static_cast<void**>(loader->lookupSymbol(g));
             if (!addr) return fail("AOT slot symbol missing");
         }
         void* p = nullptr;
@@ -1697,7 +1708,7 @@ bool JitEngine::loadAot(Runtime& runtime, const void* object, size_t size,
                                 ++scannedScripts, scriptEntries.size());
         };
         const std::string topId(sj.get("top").asString());
-        auto* es = impl_->backend->lookupSymbol(std::string(sj.get("entry").asString()));
+        auto* es = loader->lookupSymbol(std::string(sj.get("entry").asString()));
         if (!es) return fail("AOT script symbol missing");
         auto cs = std::make_unique<CompiledScript>();
         cs->entry = reinterpret_cast<ScriptFn>(es);
@@ -1729,7 +1740,7 @@ bool JitEngine::loadAot(Runtime& runtime, const void* object, size_t size,
             }
         }
         for (const AotMetaNode& pj : sj.get("procs").asArray()) {
-            auto* ps = impl_->backend->lookupSymbol(std::string(pj.at(1).asString()));
+            auto* ps = loader->lookupSymbol(std::string(pj.at(1).asString()));
             if (!ps) continue;
             cs->procedures[std::string(pj.at(0).asString())] = reinterpret_cast<ScriptFn>(ps);
         }

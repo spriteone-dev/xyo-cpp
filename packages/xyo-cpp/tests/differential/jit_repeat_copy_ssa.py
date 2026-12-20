@@ -79,7 +79,7 @@ def fixture(path: Path, warp: bool) -> list[str]:
 def run(binary: Path, sb3: Path, keys: list[str], mode: str,
         enabled: bool, extra_env: dict[str,str]|None=None) -> dict[str,str]:
     env = {k:v for k,v in os.environ.items() if not k.startswith('XYO_')}
-    env.update(XYO_DUMPVARS='json', XYO_GPU='0', XYO_PAR='0',
+    env.update(XYO_JIT_BACKEND='llvm', XYO_DUMPVARS='json', XYO_GPU='0', XYO_PAR='0',
                XYO_JIT_REPEAT_COPY_SSA='1' if enabled else '0')
     env.update(extra_env or {})
     proc = subprocess.run([str(binary), 'run', str(sb3), '--jit', mode,
