@@ -2177,14 +2177,16 @@ struct Promoter {
                 return intUnknown(false);
             IntVal a = evalIntValue(op->operands[0], iv, memo);
             if (!a.ok) return intUnknown(a.tainted);
+            // i32 輸送は -0.0 を表現できない。負の被除数が割り切れると
+            // runtime の fmod 経路は -0.0 を返すが、整数剰余は +0 に
+            // なるため、非負と証明できる入力だけを整数とみなす。
+            if (a.lo < 0) return intUnknown(a.tainted);
             int64_t m = 0;
             if (intConstValue(op->operands[1], &m)) {
                 if (m <= 0 || m > INT32_MAX)
                     return intUnknown(a.tainted);
-                // 正の除数: 非負なら [0, min(hi,m-1)]、負を含めば [0, m-1]。
-                if (a.lo >= 0)
-                    return intRange(0, std::min(a.hi, m - 1), a.tainted);
-                return intRange(-(m - 1), m - 1, a.tainted);
+                // 正の除数で被除数が非負なら [0, min(hi,m-1)]。
+                return intRange(0, std::min(a.hi, m - 1), a.tainted);
             }
             // ネイティブ lowering は正除数なら変数除数も srem+補正で i32
             // のまま計算できる（LLVM の mod.i は定数除数限定なので、
@@ -2194,10 +2196,7 @@ struct Promoter {
                 IntVal d = evalIntValue(op->operands[1], iv, memo);
                 if (!d.ok || d.lo <= 0 || d.hi > INT32_MAX)
                     return intUnknown(a.tainted || d.tainted);
-                if (a.lo >= 0)
-                    return intRange(0, std::min(a.hi, d.hi - 1),
-                                    a.tainted || d.tainted);
-                return intRange(-(d.hi - 1), d.hi - 1,
+                return intRange(0, std::min(a.hi, d.hi - 1),
                                 a.tainted || d.tainted);
             }
             return intUnknown(a.tainted);
