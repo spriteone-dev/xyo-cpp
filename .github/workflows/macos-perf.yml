@@ -103,7 +103,11 @@ jobs:
           # happens to run first. Warm those caches without measuring a run.
           cat "$GITHUB_WORKSPACE/build/base/xyo" > /dev/null
           cat "$GITHUB_WORKSPACE/build/head/xyo" > /dev/null
-          bun run bench --help > /dev/null 2>&1 || true
+          echo "=== warm-up run (discarded) ==="
+          XYO_JIT_CODEGEN_OPT=default XYO_BIN="$GITHUB_WORKSPACE/build/base/xyo" \
+            bun run bench --runtime xyo-cpp --suite performance \
+            --runs 1 --timeout 300 --no-variants --out results/warmup
+          rm -rf results/warmup
           run_bench() {
             name="$1"
             bin="$2"
