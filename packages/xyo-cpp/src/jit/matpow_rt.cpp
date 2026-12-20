@@ -330,6 +330,50 @@ int xyo_matpow(void* /*ctx*/, double n, const xyo::Value* const* vars,
         if (trip <= 0) return 2;
     }
 
+    // 代表的なカウントループ（全出力が算術で数値確定かつ定数加算）では、
+    // 型写像の冪乗も行列累乗も不要で、範囲証明と最終値だけを O(k) の
+    // 一時変数で計算できる。汎用経路は反復ごとに小さな vector を多数
+    // 確保するため、outer timing loop から毎回呼ばれると helper 本体より
+    // allocator が支配的になる。postSrc==-1 は反復後の型が初期値へ依存
+    // しない数値という意味なので、文字列コピー型の判定を省いてよい。
+    bool numericFinal = true;
+    for (int64_t i = 0; i < k; ++i) {
+        if (postSrc[i] != -1) {
+            numericFinal = false;
+            break;
+        }
+    }
+    if (constAdd && numericFinal) {
+        i128 Wmax = 1;
+        for (int64_t i = 0; i < k; ++i) {
+            const i128 end = x0[size_t(i)] + i128(trip) * step[size_t(i)];
+            const i128 a0 = x0[size_t(i)] < 0 ? -x0[size_t(i)] : x0[size_t(i)];
+            const i128 ae = end < 0 ? -end : end;
+            const i128 w = a0 > ae ? a0 : ae;
+            if (w > i128(kVarLim)) return rejectBound();
+            if (w > Wmax) Wmax = w;
+        }
+        const i128 bound = i128(stmtBound < 1 ? 1 : stmtBound) * Wmax;
+        if (bound > kExactLim) return rejectBound();
+        for (int64_t i = 0; i < k; ++i) {
+            const i128 end = x0[size_t(i)] + i128(trip) * step[size_t(i)];
+            if (end < -i128(int64_t(kVarLim)) ||
+                end > i128(int64_t(kVarLim)))
+                return rejectBound();
+            out[size_t(i)] = double(int64_t(end));
+        }
+        ++xyo_matpow_runs;
+        if (dbg) {
+            std::fprintf(stderr, "xyo-matpow: fast-constadd trip=%lld ->",
+                         (long long)trip);
+            for (int64_t i = 0; i < k; ++i)
+                std::fprintf(stderr, " %lld%s%g", (long long)i,
+                             writ[i] ? "=" : "(ro)=", out[size_t(i)]);
+            std::fprintf(stderr, "\n");
+        }
+        return 1;
+    }
+
     // --- pass 1b: 最終反復後の型が逐次と一致するか ------------------------
     // postSrc は 1 反復の型写像 T: T[v] = -1（算術で数値確定）または
     // 「v の新しい型は反復開始時の u の型」（u = T[v]）。T を trip 回

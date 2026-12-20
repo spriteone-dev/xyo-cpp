@@ -269,6 +269,13 @@ public:
     /// 同一関数内の外書きを入口ガードのカバー範囲とみなせる。
     /// broadcast/clone/key 等（多重起動し得る）は false のまま。
     bool singleSpawn = false;
+    /// true: この Module の生成コードは warp 実行を transaction として
+    /// 行い、成功した生成コード区間では他 Scratch thread と交錯しない。
+    /// generated WASM HotCode は budget/yield 境界をまたいで commit せず、
+    /// 完走できない場合は speculative slice 全体を rollback して interpreter
+    /// が exact にやり直すため、ループ外の書き込みは入口値へ影響しても
+    /// ループ実行中には交錯しない。resumable な WASM AOT では false のまま。
+    bool atomicLoopBackend = false;
     /// i32 昇格が証明できたループ op → そのループが運ぶ変数 id → 値の
     /// 区間。入れ子ループが外側の i32 変数を「ループ不変の整数」として
     /// 読めるよう、字句スコープ（祖先ループ）でだけ参照する。

@@ -76,6 +76,9 @@ public:
         // auto mode, headless execution and browser compilation unchanged.
 #if defined(__EMSCRIPTEN__)
         constexpr bool localOnly = false;
+        // Emscripten native HotCode is transactional: generated warp slices
+        // either complete without interleaving or roll back before commit.
+        m.atomicLoopBackend = true;
 #else
         const auto lazy = jitLazyMode();
         const bool localOnly = runtime.renderer &&
@@ -291,6 +294,8 @@ public:
 #else
         if (!thread.target || runtime.blockCountEnabled) return {};
         mlir::Module m;
+        // Same transactional guarantee for generated warp procedures.
+        m.atomicLoopBackend = true;
         mlir::computeIntEligibilityForBackend(runtime, thread.target, &blocks, m);
         mlir::BuildOptions buildOpts;
         buildOpts.coroMode = true;
@@ -335,6 +340,12 @@ public:
             pinned.strings.push_back(static_cast<SStr*>(s));
         native::NativeWasmLowered optimized =
             native::lowerNativeWasm(m, entryName);
+        if (!optimized.ok) {
+            if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
+                dbg && dbg[0] == '1')
+                std::fprintf(stderr, "[native-wasm-proc] optimized-fallback %s: %s\n",
+                             proccode.c_str(), optimized.error.c_str());
+        }
         native::NativeWasmLowered lowered =
             optimized.ok ? std::move(optimized) : std::move(unoptimized);
         if (!lowered.ok || lowered.bytes.empty()) {
