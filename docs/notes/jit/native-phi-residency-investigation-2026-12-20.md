@@ -148,3 +148,24 @@ math_round は分岐のない直線 fp ループなのに 2.4x 開いている�
   再開時に Variable から result スロットへ reload するため SSA
   スロットの途中正しさは不要。GC は f64 に無関係。deopt/OSR は
   x86 native に存在しない
+
+## 実装設計の最終形（callSym フック発見後）
+
+`callSym` は既に全 call の後で `xaReloadAll()` を呼ぶ（write-through
+スロットから復元）。これを利用する:
+
+1. f64 phi を `xmmAlloc` に常駐割付（`xaReloadAll`/ldD の既存経路が
+   そのまま効く）。xmm15 から逆順に取り computeXmmAlloc 側は使用中
+   レジスタを skip するよう調整
+2. `callSym` の call **前**に常駐 phi の xmm→slot spill を足す。
+   これで memory は常に正しく、既存の reload-after-call でxmm が
+   復元される。cold path のみコスト
+3. backedge の `edgeCopyPhis` で常駐 dst phi はメモリ write を skip
+   し、source を phi xmm へ直接 movsd。source が常駐 phi を読む
+   ケース（非 invariant pass-through）は並行代入が壊れるので常駐化
+   自体を bail
+4. `xyo.if` や cond→body copy で source が常駐 phi のときは xmm 経由
+   で読む（ldD と同様）
+5. ループ出口で xmm→slot を 1 回書き戻してから exit edge copy
+6. `emitCoroSuspend` でも同様に suspend 前 spill が必要（resume 後の
+   xaReloadAll は既存）
