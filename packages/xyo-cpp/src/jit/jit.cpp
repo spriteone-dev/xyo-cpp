@@ -625,6 +625,14 @@ void JitEngine::prefetchWarpBroadcasts(Runtime& runtime) {
     }
 }
 
+static bool wasmShortSyncEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("XYO_WASM_SHORT_SYNC");
+        return !env || env[0] != '0';
+    }();
+    return enabled;
+}
+
 void JitEngine::pollAsync() {
     if (!impl_) return;
     std::deque<Impl::Result> completed;
@@ -649,8 +657,11 @@ void JitEngine::pollAsync() {
             continue;
         }
         const auto it = profiles_.find(item.top);
+        const bool mainThreadDisallowsShortSync =
+            item.code->mainThread &&
+            (!item.code->wasm || !wasmShortSyncEnabled());
         item.code->shortSync =
-            !item.code->mayYield && !item.code->mainThread &&
+            !item.code->mayYield && !mainThreadDisallowsShortSync &&
             it != profiles_.end() && it->second.hasLoop == 1 &&
             it->second.nodeCount > 0 && it->second.nodeCount <= 8;
         cache_[item.top].code = std::move(item.code);
@@ -1492,7 +1503,14 @@ const CompiledScript* JitEngine::compile(Thread& thread, Runtime& runtime,
     if (profile.hasLoop == 0 && thread.blockContainer)
         profile.hasLoop = scanScriptLoop(*thread.blockContainer, top,
                                          &profile.nodeCount);
-    code->shortSync = !code->mayYield && !code->mainThread &&
+    // Browser native-WASM is marked mainThread because the JS VM cannot
+    // run it on workers, not because Scratch semantics require renderer or
+    // global ordering. It is already serialized on the sole VM thread, so a
+    // loop-free tiny receiver can still use the shortSync fast paths.
+    const bool mainThreadDisallowsShortSync =
+        code->mainThread &&
+        (!code->wasm || !wasmShortSyncEnabled());
+    code->shortSync = !code->mayYield && !mainThreadDisallowsShortSync &&
         profile.hasLoop == 1 && profile.nodeCount > 0 &&
         profile.nodeCount <= 8;
     entry.code = std::move(code);

@@ -555,14 +555,39 @@ void releaseJitCtx(JitCtx* c) {
 
 bool runPlainSyncEntry(Thread& thread, Runtime& runtime, Sequencer* seq) {
     const auto* compiled = static_cast<const CompiledScript*>(thread.compiled);
-    if (!compiled || !compiled->entry || compiled->mayYield ||
-        compiled->wasm || compiled->coroResume || compiled->aotSourceRevision ||
+    static const bool wasmShortEnabled = [] {
+        const char* env = std::getenv("XYO_WASM_SHORT_SYNC");
+        return !env || env[0] != '0';
+    }();
+    bool wasmShort = false;
+    if (compiled && compiled->wasm)
+        wasmShort = wasmShortEnabled &&
+            wasm::isSingleSegmentHotCode(*compiled->wasm);
+    if (!compiled || compiled->mayYield ||
+        compiled->coroResume || compiled->aotSourceRevision ||
+        (!compiled->entry && !compiled->wasm) ||
+        (compiled->wasm && !wasmShort) ||
         !thread.isCompiled || thread.jitCtx || thread.fiber ||
         thread.megaDispatch || thread.osrActive || thread.nestedOsrActive ||
         thread.interpreterStarted || thread.numericSession ||
         thread.isKilled || thread.status == STATUS_DONE)
         return false;
     thread.pendingShortBroadcast = false;
+#if defined(__EMSCRIPTEN__)
+    if (compiled->wasm) {
+        // A single-segment HotCode is atomic: either it commits the whole
+        // receiver or it leaves the exact pre-invocation state for the
+        // ordinary stepThread fallback below. No JitCtx/Fiber is needed.
+        if (wasm::executeHot(*compiled->wasm, thread) !=
+                wasm::HotResult::Completed)
+            return false;
+        thread.status = STATUS_DONE;
+        thread.stack.clear();
+        return true;
+    }
+#else
+    if (compiled->wasm) return false;
+#endif
     JitCtx* c = acquireJitCtx();
     c->thread = &thread;
     c->target = thread.target;

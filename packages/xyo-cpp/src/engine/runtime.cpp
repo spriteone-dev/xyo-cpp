@@ -585,6 +585,24 @@ struct ShortReceiverKeyHash {
 };
 using ShortReceiverMap =
     std::unordered_map<ShortReceiverKey, Thread*, ShortReceiverKeyHash>;
+
+// A tiny non-yielding receiver can reuse the short-thread machinery either
+// as a native x86 entry or as a single-segment browser WASM program. Keep
+// the WASM side deliberately narrower: loops/hybrid continuations, full-AOT
+// activations and procedure ABIs retain the generic Thread lifecycle.
+bool reusableShortBroadcastCode(const CompiledScript* code) {
+    static const bool wasmEnabled = [] {
+        const char* env = std::getenv("XYO_WASM_SHORT_SYNC");
+        return !env || env[0] != '0';
+    }();
+    if (!code || !code->shortSync || code->mayYield || code->coroResume ||
+        code->aotSourceRevision)
+        return false;
+    if (!code->wasm) return code->entry != nullptr;
+    if (!wasmEnabled) return false;
+    return wasm::isSingleSegmentHotCode(*code->wasm);
+}
+
 using ShortReceiverNodeList = std::vector<ShortReceiverMap::node_type>;
 thread_local ShortReceiverMap g_shortReceivers;
 thread_local ShortReceiverNodeList g_shortReceiverNodes;
@@ -770,12 +788,16 @@ void initializeThreadRoot(Thread& thread) {
     // non-main-thread native entries with no compiled procedure frames.
     // A native callback that needs a compatibility frame uses the lazy
     // materialization path; interpreter and suspending scripts are unchanged.
-    const bool nativeRootSafe = compiled && compiled->entry &&
-        !compiled->mayYield &&
-        (compiled->shortSync ||
-         (widerNativeRoot && !compiled->mainThread &&
-          !compiled->lazy && compiled->procedures.empty() &&
-          !compiled->wasm && !compiled->coroResume));
+    // A single-segment WASM program has the same root-only requirement: its
+    // host helpers never inspect StackFrame, while interpreter fallback can
+    // materialize the lazy root through the ordinary Thread accessors.
+    const bool nativeRootSafe = compiled &&
+        ((compiled->entry && !compiled->mayYield &&
+          (compiled->shortSync ||
+           (widerNativeRoot && !compiled->mainThread &&
+            !compiled->lazy && compiled->procedures.empty() &&
+            !compiled->wasm && !compiled->coroResume))) ||
+         (compiled->wasm && reusableShortBroadcastCode(compiled)));
     if (lazyRootFrame && nativeRootSafe)
         thread.stack.push_back(thread.topBlock);
     else
@@ -856,8 +878,7 @@ void xyo_release_joined_short_threads(Runtime& rt,
         if (t->status != STATUS_DONE || !t->stack.empty()) continue;
         if (rt.containsThread(t)) continue;
         const auto* code = static_cast<const CompiledScript*>(t->compiled);
-        if (!code->entry || !code->shortSync || code->mayYield || code->wasm ||
-            code->coroResume || code->aotSourceRevision)
+        if (!reusableShortBroadcastCode(code))
             continue;
         g_eagerShortThreads.push_back(EagerShortThread{&rt, t});
     }
@@ -871,8 +892,7 @@ void xyo_note_eager_short_thread(Runtime& rt, Thread* t) {
     if (!t->isCompiled || !t->compiled || !t->reusableBroadcastReceiver)
         return;
     const auto* code = static_cast<const CompiledScript*>(t->compiled);
-    if (!code->entry || !code->shortSync || code->mayYield || code->wasm ||
-        code->coroResume || code->aotSourceRevision)
+    if (!reusableShortBroadcastCode(code))
         return;
     g_eagerShortThreads.push_back(EagerShortThread{&rt, t});
 }
@@ -1644,9 +1664,8 @@ static std::vector<Thread*> startBroadcastAndWaitIndexed(
                     cachedBlocks = receiver.target->blocks;
                     const CompiledScript* ready =
                         rt.jit->readyScript(receiver.top, cachedBlocks);
-                    cachedReady = ready && ready->entry && ready->shortSync &&
-                        !ready->mayYield && !ready->wasm &&
-                        !ready->aotSourceRevision ? ready : nullptr;
+                    cachedReady = reusableShortBroadcastCode(ready)
+                        ? ready : nullptr;
                 }
                 if (cachedReady) {
                     thread = spawnCompiledBroadcastReceiver(
@@ -1924,9 +1943,7 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                         cachedBlocks = target->blocks;
                         const CompiledScript* ready =
                             jit->readyScript(receiver.top, cachedBlocks);
-                        cachedReady = ready && ready->entry &&
-                            ready->shortSync && !ready->mayYield &&
-                            !ready->wasm && !ready->aotSourceRevision
+                        cachedReady = reusableShortBroadcastCode(ready)
                             ? ready : nullptr;
                     }
                     if (cachedReady) {
@@ -1943,7 +1960,7 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
             const auto* native = next->isCompiled
                 ? static_cast<const CompiledScript*>(next->compiled) : nullptr;
             next->pendingShortBroadcast = lightweightBroadcastRestartEnabled() &&
-                native && native->entry && native->shortSync && !native->mayYield &&
+                reusableShortBroadcastCode(native) &&
                 next->status == STATUS_RUNNING && next->stack.size() == 1 &&
                 next->stackFrames.empty() && !next->fiber && !next->jitCtx;
             if (!next->isCompiled) interpreted.push_back(next);
