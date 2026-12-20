@@ -1493,7 +1493,7 @@ bool ScriptBuilder::emitStatement(Builder& b, const xyo::Block& blk) {
             auto mpOpt = matPowOn
                 ? jit::analyzeMatPow(blocks_, &blk, &mpWhy)
                 : std::optional<jit::MatPowPlan>{};
-            if (mpOpt && mpOpt->condKind != 0) {
+            if (mpOpt && (mpOpt->condKind == 1 || mpOpt->condKind == 2)) {
                 jit::MatPowPlan& plan = *mpOpt;
                 std::string varsAttr;
                 for (const xyo::BlockField* vf : plan.vars) {

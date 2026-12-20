@@ -204,7 +204,8 @@ void testDetect() {
         CHECK(plan.has_value());
         if (plan) { CHECK_EQ(plan->mat[0], 1); CHECK_EQ(plan->mat[1], 0); }
     }
-    // mod（非 affine）→ 拒否
+    // `set x to x % 7` はインタプリタ専用の mod 還元プラン（condKind == 4）
+    // になる。JIT 側（codegen/MLIR）はこの condKind を受理せず逐次へ回す。
     {
         Fixture f;
         f.buildIncr();
@@ -213,8 +214,13 @@ void testDetect() {
         f.addExpr("md", "operator_mod", "vx_r", "seven");
         f.blk("c")->opcode = "data_setvariableto";
         f.blk("c")->inputs.set("VALUE", BlockInput{"md", ""});
-        CHECK(!jit::analyzeMatPow(*f.sprite.blocks, f.blk("loop"), nullptr)
-                   .has_value());
+        auto plan = jit::analyzeMatPow(*f.sprite.blocks, f.blk("loop"), nullptr);
+        CHECK(plan.has_value());
+        if (plan) {
+            CHECK_EQ(plan->condKind, 4);
+            CHECK_EQ(plan->modBase, 7);
+            CHECK_EQ(plan->modTrip, 3);
+        }
     }
     // 制御構文（if）→ 拒否
     {

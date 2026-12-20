@@ -83,6 +83,28 @@ struct MatPowPlan {
     /// 行列モデルでは変数は「反復中に見える値 - 1」を表し、実行時は
     /// 初期値 0 を渡す（本体の読みは affine 式に +1 として織り込まれる）。
     int32_t forEachVar = -1;
+
+    // --- インタプリタ専用の事前計算（JIT は condKind == 4 を拒否する）-------
+    /// 4 = 定数 mod 還元付き affine repeat（`set v to v % M` を全書き込み変数
+    /// に適用する本体）。値は毎反復で [0,M) に還元されるので Z/MZ 上の線形
+    /// 漸化式として扱える。JIT 側（codegen/MLIR）はこの condKind を受理せず
+    /// 逐次へ回すこと。
+    int64_t modBase = 0;
+    /// 事前計算した反復数（実行時の TIMES と一致しなければ逐次へ）。
+    int64_t modTrip = 0;
+    /// 最終状態 x' = (modF·x + modC) mod M（kv×kv と kv、全て [0,M)）。
+    std::vector<int64_t> modF;
+    std::vector<int64_t> modC;
+
+    /// 定数回数 repeat の事前計算 affine 写像（condKind == 0 のとき）。
+    /// 全書き込み変数が十分な反復後は数値確定になる型写像を持ち、
+    /// 最終値 r = F·x + c と中間値上界 U = max_{e≤trip}|A|^e を計画時に
+    /// 求めておく。実行時は入力検査 + O(k²) 評価だけで済む。
+    bool fastAffine = false;
+    int64_t fastTrip = 0;
+    std::vector<int64_t> fastF;   // kv x kv
+    std::vector<int64_t> fastC;   // kv
+    std::vector<int64_t> fastU;   // (kv+1)x(kv+1)
 };
 
 /// `loop` が行列累乗できる `control_repeat` なら plan を返す。

@@ -708,7 +708,9 @@ struct Codegen {
                              blk->id.c_str(), why.c_str());
             return nullptr;
         }
-        if (planOpt->condKind == 0) return nullptr;
+        // condKind 3 (for_each) と 4 (mod 還元付き affine) はインタプリタ
+        // 専用プランなので、JIT の条件付き matpow では受理しない。
+        if (planOpt->condKind != 1 && planOpt->condKind != 2) return nullptr;
         if (std::getenv("XYO_MATPOW_DEBUG")) {
             std::fprintf(stderr, "xyo-jit: matpow cond k=%d post/writ:",
                          int(planOpt->postSrc.size()));
