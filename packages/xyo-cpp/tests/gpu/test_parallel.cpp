@@ -2,6 +2,7 @@
 // test_gpu.cpp の main から test_parallel_gpu() として呼ばれる
 // （独自 main は持たない）。
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

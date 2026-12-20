@@ -1,5 +1,6 @@
 // Read-only leaf list-read/toNumber memo: exact coercion, raw Values, and yield invalidation.
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

@@ -5,6 +5,7 @@
 //   - 拒否: 初期値が非整数・-0・範囲外のとき逐次へフォールバックし、
 //     結果が逐次実行と一致する
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>

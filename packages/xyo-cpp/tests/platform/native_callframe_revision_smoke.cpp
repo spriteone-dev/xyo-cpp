@@ -6,6 +6,7 @@
 #endif
 
 #include "../../src/jit/procedure_frame_state.hpp"
+#include "win_setenv_compat.hpp"
 #include "../../src/core/sstr.hpp"
 
 #include <cassert>

@@ -1,6 +1,7 @@
 // Native PLaMo Fiber GC safety: a suspended LLVM frame must postpone
 // explicit collections until it is retired by stopAll.
 #include "core/gc.hpp"
+#include "win_setenv_compat.hpp"
 #include "core/sstr.hpp"
 #include "engine/fiber.hpp"
 #include "engine/runtime.hpp"

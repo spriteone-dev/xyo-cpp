@@ -14,6 +14,7 @@
 //    呼び出し側を逐次ループへフォールバックさせる。
 //  * GC は領域中 collect を遅延する（ワーカーは alloc するが、書いた値は
 //    リストの slot から到達可能。領域終了後の通常 collect で回収される）。
+#include "jit_rt_abi.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -29,7 +30,7 @@
 
 namespace {
 
-using ParForBody = void (*)(xyo::JitCtx*, int64_t, double, void**, int64_t*);
+typedef void (*ParForBody)(xyo::JitCtx*, int64_t, double, void**, int64_t*) XYO_JIT_HELPER_ABI;
 
 bool parForEnabled() {
     static const bool on = [] {
@@ -101,7 +102,7 @@ int64_t xyo_parfor_iters = 0;
 
 /// リストを newLen まで伸ばし、増えた分を 0 で埋める。
 /// 並列領域の前に len/cap を確定させる用途（ワーカーは slot を書くだけ）。
-void xyo_list_reserve(void* listPtr, int64_t newLen) {
+XYO_JIT_HELPER_ABI void xyo_list_reserve(void* listPtr, int64_t newLen) {
     auto* l = static_cast<xyo::SList*>(listPtr);
     if (!l || newLen <= int64_t(l->len)) return;
     const uint32_t n = uint32_t(newLen);
@@ -136,7 +137,7 @@ static void reserveParForDestination(xyo::SList* list, int64_t newLen,
 }
 
 /// ワーカーから 1 スロットを書く（len は確保済み）。
-void xyo_par_slot(void* listPtr, int64_t idx, int64_t bits) {
+XYO_JIT_HELPER_ABI void xyo_par_slot(void* listPtr, int64_t idx, int64_t bits) {
     auto* l = static_cast<xyo::SList*>(listPtr);
     if (!l || idx < 0 || idx >= int64_t(l->len)) return;
     xyo::Value v;
@@ -149,7 +150,7 @@ void xyo_par_slot(void* listPtr, int64_t idx, int64_t bits) {
 
 /// 成功したら 1（リストは trip 個伸びて埋まっている）、
 /// 何もせず逐次ループへ戻すなら 0。
-int xyo_par_for(xyo::JitCtx* ctx, int64_t trip, double init, double delta,
+XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx* ctx, int64_t trip, double init, double delta,
                 void** lists, int64_t* bases, int64_t nl, ParForBody body) {
     if (trip <= 0) return 1;   // 0 回 = 何もしないで成功
     if (!ctx || !body || nl <= 0 || !lists || !bases) return 0;

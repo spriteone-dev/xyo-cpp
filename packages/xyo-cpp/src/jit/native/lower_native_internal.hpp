@@ -5,6 +5,7 @@
 // docs/notes/jit/native-plugin-arch-2026-12-16.md。
 #pragma once
 
+#include "../jit_rt_abi.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstddef>
@@ -55,119 +56,114 @@ std::pair<const char*, void*> const* rtSymbolsEnd();
 }
 
 extern "C" {
-void xyo_yield(xyo::JitCtx*);
-void xyo_wait_begin(xyo::JitCtx*, double);
-int32_t xyo_wait_poll(xyo::JitCtx*);
-void xyo_loop_yield(xyo::JitCtx*);
-int32_t xyo_warp_yield_due(xyo::JitCtx*);
-double xyo_to_num(uint64_t);
-uint64_t xyo_num(double);
-int32_t xyo_truthy(uint64_t);
-uint64_t xyo_join(uint64_t, uint64_t);
-uint64_t xyo_join_suffix(uint64_t, uint64_t);
-uint64_t xyo_letterof(uint64_t, uint64_t);
-int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);
-int32_t xyo_letter_eq_i(int32_t, uint64_t, int32_t);
-uint64_t xyo_strlen(uint64_t);
-xyo::SStr* const* xyo_ascii_cache();
-uint64_t xyo_strcontains(uint64_t, uint64_t);
-uint64_t xyo_add(uint64_t, uint64_t);
-uint64_t xyo_sub(uint64_t, uint64_t);
-uint64_t xyo_mul(uint64_t, uint64_t);
-uint64_t xyo_div(uint64_t, uint64_t);
-uint64_t xyo_mod(uint64_t, uint64_t);
-int32_t xyo_lt(uint64_t, uint64_t);
-int32_t xyo_gt(uint64_t, uint64_t);
-int32_t xyo_eq(uint64_t, uint64_t);
-double xyo_round(double);
-double xyo_math_abs(xyo::JitCtx*, double);
-double xyo_math_floor(xyo::JitCtx*, double);
-double xyo_math_ceil(xyo::JitCtx*, double);
-double xyo_math_sqrt(xyo::JitCtx*, double);
-double xyo_math_sin(xyo::JitCtx*, double);
-double xyo_math_cos(xyo::JitCtx*, double);
-double xyo_math_tan(xyo::JitCtx*, double);
-double xyo_math_asin(xyo::JitCtx*, double);
-double xyo_math_acos(xyo::JitCtx*, double);
-double xyo_math_atan(xyo::JitCtx*, double);
-double xyo_math_ln(xyo::JitCtx*, double);
-double xyo_math_log(xyo::JitCtx*, double);
-double xyo_math_exp(xyo::JitCtx*, double);
-double xyo_math_pow10(xyo::JitCtx*, double);
-const double* xyo_math_ln_table_data();
-const double* xyo_math_exp_table_data();
-const double* xyo_math_pow10_table_data();
-void xyo_varslot_init(xyo::JitCtx*, uint64_t, const char*, const char16_t*,
+XYO_JIT_HELPER_ABI void xyo_yield(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_wait_begin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI int32_t xyo_wait_poll(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_loop_yield(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI int32_t xyo_warp_yield_due(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI double xyo_to_num(uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_num(double);
+XYO_JIT_HELPER_ABI int32_t xyo_truthy(uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_join(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_join_suffix(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_letterof(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_letter_eq(uint64_t, uint64_t, int32_t);
+XYO_JIT_HELPER_ABI int32_t xyo_letter_eq_i(int32_t, uint64_t, int32_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_strlen(uint64_t);xyo::SStr* const* xyo_ascii_cache();
+XYO_JIT_HELPER_ABI uint64_t xyo_strcontains(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_add(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_sub(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_mul(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_div(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_mod(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_lt(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_gt(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_eq(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI double xyo_round(double);
+XYO_JIT_HELPER_ABI double xyo_math_abs(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_floor(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_ceil(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_sqrt(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_sin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_cos(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_tan(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_asin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_acos(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_atan(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_ln(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_log(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_exp(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI double xyo_math_pow10(xyo::JitCtx*, double);const double* xyo_math_ln_table_data();
+XYO_JIT_HELPER_ABI const double* xyo_math_exp_table_data();
+XYO_JIT_HELPER_ABI const double* xyo_math_pow10_table_data();void xyo_varslot_init(xyo::JitCtx*, uint64_t, const char*, const char16_t*,
                       int32_t);
 // 数値として完全に等価な表現（数値そのもの、または正準数値文字列）なら
 // boxed 数値 bits を返し、それ以外は入力をそのまま返す（native の
 // xyo.arg 数値正規化用）。
-uint64_t xyo_native_canonical_number(uint64_t);
-void xyo_stop_all_begin(xyo::JitCtx*);
-void xyo_var_monitor(xyo::JitCtx*, const char*, int32_t);
-void xyo_pen_setsize(xyo::JitCtx*, uint64_t);
-uint64_t xyo_snd_getvolume(xyo::JitCtx*);
-void xyo_snd_setvolume(xyo::JitCtx*, uint64_t);
-void xyo_snd_changevolume(xyo::JitCtx*, uint64_t);
-void xyo_stop_script_begin(xyo::JitCtx*);
-int32_t xyo_ctl_deleteclone_begin(xyo::JitCtx*);
-void xyo_empty_repeat_warp(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI uint64_t xyo_native_canonical_number(uint64_t);
+XYO_JIT_HELPER_ABI void xyo_stop_all_begin(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_var_monitor(xyo::JitCtx*, const char*, int32_t);
+XYO_JIT_HELPER_ABI void xyo_pen_setsize(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_snd_getvolume(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_snd_setvolume(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_snd_changevolume(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_stop_script_begin(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI int32_t xyo_ctl_deleteclone_begin(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_empty_repeat_warp(xyo::JitCtx*, double);
 // ---- リスト ----
-void xyo_list_add(xyo::JitCtx*, xyo::Variable*, uint64_t);
-void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
-void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
-void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
-void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
-void xyo_list_fill(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t,
+XYO_JIT_HELPER_ABI void xyo_list_add(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
+XYO_JIT_HELPER_ABI void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);void xyo_list_fill(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t,
                    uint64_t, uint64_t);
-uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_length(xyo::JitCtx*, xyo::Variable*);
-uint64_t xyo_list_contains(xyo::JitCtx*, xyo::Variable*, uint64_t);
-uint64_t xyo_list_contents(xyo::JitCtx*, xyo::Variable*);
-// ---- 待機系 ----
-int32_t xyo_wait_should_yield(xyo::JitCtx*);
-void xyo_bcastwait_begin_v(xyo::JitCtx*, uint64_t);
-int32_t xyo_bcastwait_step(xyo::JitCtx*);
-void xyo_empty_repeat_begin(xyo::JitCtx*, double);
-int32_t xyo_empty_repeat_step(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_length(xyo::JitCtx*, xyo::Variable*);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contains(xyo::JitCtx*, xyo::Variable*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_list_contents(xyo::JitCtx*, xyo::Variable*);// ---- 待機系 ----
+XYO_JIT_HELPER_ABI int32_t xyo_wait_should_yield(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_bcastwait_begin_v(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_bcastwait_step(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_empty_repeat_begin(xyo::JitCtx*, double);
+XYO_JIT_HELPER_ABI int32_t xyo_empty_repeat_step(xyo::JitCtx*);
 // ---- blocking direct helpers (Fiber-less begin / step / yield forms) ----
-void xyo_mot_glidebegin_xy(xyo::JitCtx*, uint64_t, uint64_t, uint64_t);
-void xyo_mot_glidebegin_to(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_mot_glidestep(xyo::JitCtx*);
-void xyo_looks_backdropbegin(xyo::JitCtx*, uint64_t);
-int32_t xyo_looks_backdropstep(xyo::JitCtx*);
-void xyo_looks_saybegin(xyo::JitCtx*, uint64_t, uint64_t);
-void xyo_looks_thinkbegin(xyo::JitCtx*, uint64_t, uint64_t);
-void xyo_sns_askbegin(xyo::JitCtx*, uint64_t);
-int32_t xyo_snd_playbegin(xyo::JitCtx*, uint64_t);
-int32_t xyo_music_playnote_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_music_playdrum_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_music_mididrum_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_music_rest_begin(xyo::JitCtx*, uint64_t);
-int32_t xyo_snd_seteffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_snd_changeeffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
-int32_t xyo_snd_setvolume_begin(xyo::JitCtx*, uint64_t);
-int32_t xyo_snd_changevolume_begin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_mot_glidebegin_xy(xyo::JitCtx*, uint64_t, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_mot_glidebegin_to(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_mot_glidestep(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_looks_backdropbegin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_looks_backdropstep(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI void xyo_looks_saybegin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_looks_thinkbegin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_sns_askbegin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_playbegin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_music_playnote_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_music_playdrum_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_music_mididrum_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_music_rest_begin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_seteffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_changeeffect_begin(xyo::JitCtx*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_setvolume_begin(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_snd_changevolume_begin(xyo::JitCtx*, uint64_t);
 // ---- compat / 手続き ----
-void xyo_rt_setarg(const void*, const char*, uint64_t);
-uint64_t xyo_rt_compat(xyo::JitCtx*, const void*);
-int32_t xyo_proc_push_ex(xyo::JitCtx*, const char*, const void*, int32_t,
+XYO_JIT_HELPER_ABI void xyo_rt_setarg(const void*, const char*, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_rt_compat(xyo::JitCtx*, const void*);
+XYO_JIT_HELPER_ABI int32_t xyo_proc_push_ex(xyo::JitCtx*, const char*, const void*, int32_t,
                          const char*, int32_t, int32_t, int32_t);
-void xyo_proc_pop(xyo::JitCtx*);
-int32_t xyo_recursion_yield_due(xyo::JitCtx*);
-double xyo_sns_dayssince2000_f64(xyo::JitCtx*);
-double xyo_timer(xyo::JitCtx*);
-int xyo_matpow(void*, double, const xyo::Value* const*, int64_t,
+XYO_JIT_HELPER_ABI void xyo_proc_pop(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI int32_t xyo_recursion_yield_due(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI double xyo_sns_dayssince2000_f64(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI double xyo_timer(xyo::JitCtx*);
+XYO_JIT_HELPER_ABI int xyo_matpow(void*, double, const xyo::Value* const*, int64_t,
                const int64_t*, int64_t, int64_t, double*, const int32_t*,
                const uint8_t*, int32_t, int32_t, int32_t, const int64_t*);
-int xyo_par_for(xyo::JitCtx*, int64_t trip, double init, double delta,
+XYO_JIT_HELPER_ABI int xyo_par_for(xyo::JitCtx*, int64_t trip, double init, double delta,
                 void** lists, int64_t* bases, int64_t nl,
                 void (*body)(xyo::JitCtx*, int64_t, double, void**, int64_t*));
 }
 
 namespace xyo::native_detail {
-int32_t intExactOk(uint64_t bits, int32_t nonNeg);
+XYO_JIT_HELPER_ABI int32_t intExactOk(uint64_t bits, int32_t nonNeg);
 } // namespace xyo::native_detail
 
 namespace xyo::native {
@@ -1376,8 +1372,7 @@ struct Lowerer {
                 e().movImm64(r, static_cast<int64_t>(bits));
                 return;
             }
-            const uint64_t nb = xyo_native_canonical_number(bits);
-            if (nb != bits) {
+            XYO_JIT_HELPER_ABI const uint64_t nb = xyo_native_canonical_number(bits);            if (nb != bits) {
                 e().movImm64(r, static_cast<int64_t>(nb));
                 return;
             }

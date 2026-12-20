@@ -1,5 +1,6 @@
 // xyo-cpp: native lowering — 変数アクセス（getvar/setvar・ストア転送）.
 // lower_native.cpp からの機械的分割（意味論は変更しない）。
+#include "../jit_rt_abi.hpp"
 #include <cstdlib>
 #include "lower_native_internal.hpp"
 #include "../../core/jsnum.hpp"
@@ -10,7 +11,7 @@ namespace xyo::native {
 // （最頻路・分岐のみ）。文字列は数値化でき、かつ Scratch の正準表記
 // （jsnum::toString16）と完全一致する場合だけ数値へ置き換える。この
 // とき型以外の Scratch 上の観測意味論（比較・算術・文字列化）は不変。
-extern "C" uint64_t xyo_native_canonical_number(uint64_t bits) {
+extern "C" XYO_JIT_HELPER_ABI uint64_t xyo_native_canonical_number(uint64_t bits) {
     Value v{bits};
     if (v.isNumber()) return bits;
     if (!v.isString()) return bits;

@@ -6,6 +6,7 @@
 //     = 変換後もコンパイルでき、if の then で return した後続文が消えない
 #include "scoped_env.hpp"
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdlib>
 #include <cstdio>
 #include <string>

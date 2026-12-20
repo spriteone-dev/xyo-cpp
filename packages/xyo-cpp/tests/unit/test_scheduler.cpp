@@ -1,5 +1,6 @@
 // Headless/mock-renderer scheduler integration and dispatch-and-join stress.
 #include <algorithm>
+#include "../platform/win_setenv_compat.hpp"
 #include <atomic>
 #include <chrono>
 #include <climits>

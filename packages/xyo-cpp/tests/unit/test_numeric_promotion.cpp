@@ -1,5 +1,6 @@
 // Numeric promotion and boolean lowering preserve Value identity and branch semantics.
 #include <cmath>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

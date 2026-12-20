@@ -1,4 +1,5 @@
 // xyo-cpp: ファイバ実装（POSIX mmap / Win32 VirtualAlloc + fiber_<arch>.S 切替）。
+#include "../jit/jit_rt_abi.hpp"
 #include "fiber.hpp"
 
 #ifdef _WIN32
@@ -205,7 +206,7 @@ void Fiber::yield() {
 // only when BOTH the native direct-yield mode and chain opt-out are active.
 // Keeping the ordinary xyo_yield_fast symbol unchanged preserves the
 // machine StackMap/yield-edge diagnostics and the default AOT ABI.
-extern "C" void xyo_yield_fast_direct(Fiber* f) {
+extern "C" XYO_JIT_HELPER_ABI void xyo_yield_fast_direct(Fiber* f) {
 #if defined(XYO_ASAN) || defined(__SANITIZE_ADDRESS__)
     f->yield();
 #else
@@ -213,7 +214,7 @@ extern "C" void xyo_yield_fast_direct(Fiber* f) {
 #endif
 }
 
-extern "C" void xyo_yield_fast(Fiber* f) {
+extern "C" XYO_JIT_HELPER_ABI void xyo_yield_fast(Fiber* f) {
 #if !defined(XYO_ASAN)
     static const bool directYieldNoChain = [] {
         const char* opt = std::getenv("XYO_FIBER_DIRECT_YIELD");

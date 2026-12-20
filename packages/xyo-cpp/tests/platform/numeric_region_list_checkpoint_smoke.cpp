@@ -7,6 +7,7 @@
 // storage is legal through public SList APIs; a fast raw read must recheck extra,
 // length and items after each handoff. numericOnly is NOT an item type proof.
 #include "core/cast.hpp"
+#include "win_setenv_compat.hpp"
 #include "core/slist.hpp"
 #include "engine/fiber.hpp"
 #include "engine/runtime.hpp"

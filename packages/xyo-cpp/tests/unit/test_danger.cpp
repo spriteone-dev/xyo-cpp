@@ -16,6 +16,7 @@
 // 1 ティック内に何度も再開する `step()` のループは使わない。
 #include "scoped_env.hpp"
 #include <atomic>
+#include "../platform/win_setenv_compat.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>

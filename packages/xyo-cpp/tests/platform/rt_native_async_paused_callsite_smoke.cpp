@@ -5,6 +5,7 @@
 #undef NDEBUG
 #endif
 #include "../../src/engine/runtime.hpp"
+#include "win_setenv_compat.hpp"
 #include "../../src/engine/thread.hpp"
 #include "../../src/engine/fiber.hpp"
 #include "../../src/engine/translate_service.hpp"

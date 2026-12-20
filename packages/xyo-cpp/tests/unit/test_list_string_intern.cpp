@@ -1,6 +1,7 @@
 // Black-box coverage of the per-load, bounded SB3 initial-list string interner.
 // No cache API: admission and scope are observed through live SStr pointers.
 #include <atomic>
+#include "../platform/win_setenv_compat.hpp"
 #include <thread>
 #include <cstdio>
 #include <cstdlib>

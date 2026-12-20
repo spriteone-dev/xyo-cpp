@@ -3,6 +3,7 @@
 // yield は xyo_yield による fiber switch（任意の呼び出し深さから可能）。
 #pragma once
 
+#include "jit_rt_abi.hpp"
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -183,12 +184,15 @@ inline bool jitFiberlessEnabled() {
 
 // --- JIT ABI ------------------------------------------------------------
 
-using ScriptFn = void (*)(struct JitCtx*);
+// native backend の生成コードは SysV 私有 ABI（Windows では sysv_abi 属性で
+// 橋渡し — jit_rt_abi.hpp 参照）。typedef 末尾の属性は pointed-to 関数型へ
+// 効く（MinGW GCC/Clang 検証済み）。
+typedef void (*ScriptFn)(struct JitCtx*) XYO_JIT_HELPER_ABI;
 
 // Runtime helpers for procedure coroutines (implemented in rt.cpp).
 class Gc;
-extern "C" void xyo_coro_clear_frames(struct JitCtx* c);
-extern "C" void xyo_coro_scan_frames(struct JitCtx* c, Gc& g);
+extern "C" XYO_JIT_HELPER_ABI void xyo_coro_clear_frames(struct JitCtx* c);
+extern "C" XYO_JIT_HELPER_ABI void xyo_coro_scan_frames(struct JitCtx* c, Gc& g);
 
 /// A suspended procedure-coroutine frame owned by the caller's coroutine
 /// ("yield from"): the callee stores its handle here so the caller can
@@ -357,7 +361,8 @@ struct JitCtx {
     uint64_t coroStageGeneration = 0;
     // Stored together with the heap frame so Thread retirement never
     // dereferences a possibly invalidated CompiledScript metadata pointer.
-    void (*coroDestroyFn)(void*) = nullptr;
+    typedef void (*CoroDestroyFn)(void*) XYO_JIT_HELPER_ABI;
+    CoroDestroyFn coroDestroyFn = nullptr;
 };
 
 /// Publish an entire execution slice with one atomic RMW, including when a
@@ -372,48 +377,48 @@ inline void flushJitBlockCount(JitCtx* c) {
 static_assert(std::is_trivially_copyable_v<JitCtx>);
 
 /// fiber switch（rt.cpp）。ヘルパ実装（rt_blocks.cpp 等）からも呼ぶ。
-extern "C" void xyo_yield(JitCtx* c);
+extern "C" XYO_JIT_HELPER_ABI void xyo_yield(JitCtx* c);
 
 /// id/name → Variable* 解決を Thread::jitVarCache にキャッシュする
 /// 共有ヘルパ（rt.cpp 実装、rt_blocks.cpp 等から使用）。
 /// list=true で lookupOrCreateList、false で lookupOrCreateVariable。
-extern "C" Variable* xyo_jitVar(JitCtx* c, const char* id,
+extern "C" XYO_JIT_HELPER_ABI Variable* xyo_jitVar(JitCtx* c, const char* id,
                                 const char16_t* name, int list);
 
 /// 変数スロット配列 [idx] に解決を書き込み、ctx->varSlotData を更新する
 /// （生成コードのエントリブロックからのみ呼ばれる）。
-extern "C" void xyo_varslot_init(JitCtx* c, uint64_t idx, const char* id,
+extern "C" XYO_JIT_HELPER_ABI void xyo_varslot_init(JitCtx* c, uint64_t idx, const char* id,
                                  const char16_t* name, int32_t isList);
 
 /// RT-001 opt-in native binding verification. Resolve against the live
 /// Target; optional FAST mode borrows the cache only while the complete
 /// local/stage binding stamp matches. A stale pointer is never read.
 /// The JIT must call this at EACH use and never hoist the return.
-extern "C" Variable* xyo_varslot_checked(JitCtx* c, uint64_t idx,
+extern "C" XYO_JIT_HELPER_ABI Variable* xyo_varslot_checked(JitCtx* c, uint64_t idx,
                                          const char* id,
                                          const char16_t* name,
                                          int32_t isList);
 // Serial-only, side-effecting owner verification for opt-in LLVM
 // inline generation guard. Returns null for stage targets.
-extern "C" const Target* xyo_varslot_guard_stage(JitCtx* c);
+extern "C" XYO_JIT_HELPER_ABI const Target* xyo_varslot_guard_stage(JitCtx* c);
 
 // Experimental cross-script mega dispatcher. The generated LLVM function
 // contains a switch(pc) and inlined bodies for several independent,
 // non-yielding Scratch scripts. Per-Thread JitCtx is still authoritative.
 struct MegaDispatchCode {
-    using Entry = void (*)(JitCtx*, uint32_t pc);
+    typedef void (*Entry)(JitCtx*, uint32_t pc) XYO_JIT_HELPER_ABI;
     // One call executes up to one ordinary Scratch repeat iteration.
     // pc is the next case to execute; UINT32_MAX denotes completion.
     // The bounded return-PC stack and depth belong to the Scratch Thread.
     // All pointers point into that Thread for the duration of this call.
-    using YieldEntry = void (*)(JitCtx*, uint32_t* pc, uint64_t* remaining,
-                                uint32_t* returnPcs, uint32_t* returnDepth,
-                                Variable** scalarBindings);
+    typedef void (*YieldEntry)(JitCtx*, uint32_t* pc, uint64_t* remaining,
+                               uint32_t* returnPcs, uint32_t* returnDepth,
+                               Variable** scalarBindings) XYO_JIT_HELPER_ABI;
     Entry entry = nullptr;
     YieldEntry yieldEntry = nullptr;
     // One native invocation for a consecutive, source-certified one-shot
     // scalar receiver run. Inputs are validated, numeric Variable* only.
-    using ScalarBatchEntry = void (*)(Variable** variables, uint64_t count);
+    typedef void (*ScalarBatchEntry)(Variable** variables, uint64_t count) XYO_JIT_HELPER_ABI;
     ScalarBatchEntry scalarBatchEntry = nullptr;
     // Optional source-certified single-item entries. These keep the same
     // Scratch scheduler turn semantics and require the same host proof.
@@ -575,8 +580,8 @@ struct CompiledScript {
     // Native LLVM switched-resume coroutine. Only published for scripts
     // with a verified direct-yield control flow and no suspending helpers.
     // ScriptFn entry initializes coroHandle and runs the first slice.
-    using CoroResume = void (*)(void*);
-    using CoroDone = bool (*)(void*);
+    typedef void (*CoroResume)(void*) XYO_JIT_HELPER_ABI;
+    typedef bool (*CoroDone)(void*) XYO_JIT_HELPER_ABI;
     CoroResume coroResume = nullptr;
     CoroDone coroDone = nullptr;
     CoroResume coroDestroy = nullptr;

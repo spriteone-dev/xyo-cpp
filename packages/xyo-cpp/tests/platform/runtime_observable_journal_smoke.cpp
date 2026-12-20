@@ -4,6 +4,7 @@
 #endif
 
 #include "../../src/blocks/core.hpp"
+#include "win_setenv_compat.hpp"
 #include "../../src/blocks/pen_api.hpp"
 #include "../../src/core/gc.hpp"
 #include "../../src/core/sstr.hpp"

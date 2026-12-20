@@ -32,21 +32,20 @@ namespace xyo::mlir {
 // 定数畳み込みが直接呼んでいたものと同一関数にフックすることで、
 // fold 結果と実行結果を bit 一致させる。
 extern "C" {
-uint64_t xyo_add(uint64_t, uint64_t);
-uint64_t xyo_sub(uint64_t, uint64_t);
-uint64_t xyo_mul(uint64_t, uint64_t);
-uint64_t xyo_div(uint64_t, uint64_t);
-uint64_t xyo_mod(uint64_t, uint64_t);
-int32_t xyo_lt(uint64_t, uint64_t);
-int32_t xyo_gt(uint64_t, uint64_t);
-int32_t xyo_eq(uint64_t, uint64_t);
-int32_t xyo_truthy(uint64_t);
-double xyo_to_num(uint64_t);
-int32_t xyo_int_exact_ok(uint64_t, int32_t);
-uint64_t xyo_num(double);
-double xyo_round(double);
-uint64_t xyo_join(uint64_t, uint64_t);
-}
+XYO_JIT_HELPER_ABI uint64_t xyo_add(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_sub(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_mul(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_div(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_mod(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_lt(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_gt(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_eq(uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_truthy(uint64_t);
+XYO_JIT_HELPER_ABI double xyo_to_num(uint64_t);
+XYO_JIT_HELPER_ABI int32_t xyo_int_exact_ok(uint64_t, int32_t);
+XYO_JIT_HELPER_ABI uint64_t xyo_num(double);
+XYO_JIT_HELPER_ABI double xyo_round(double);
+XYO_JIT_HELPER_ABI uint64_t xyo_join(uint64_t, uint64_t);}
 #endif
 
 namespace {
@@ -86,25 +85,51 @@ bool runtimeIntLiteralBits(uint64_t bits, int64_t* out) {
 
 } // namespace
 
+// Windows x64 native backend では xyo_* helper は sysv_abi でコンパイル
+// されている（XYO_JIT_HELPER_ABI。生成コードとの境界規約）。EvalHooks の
+// 関数ポインタ型はプレーン（ms_abi）なので、sysv 関数のアドレスを直接
+// 登録すると呼出し側が ms_abi で marshaling して ABI 不一致になる
+// （実害: コンパイル時畳み込みの join 等がゴミ値を埋め込む）。
+// mir 側を backend 依存にしたくないので、ここで ms_abi の転送 thunk を
+// 噛ませる。Linux 等ではマクロが空で thunk も素通しなので無影響。
+#if defined(XYO_JIT)
+static uint64_t hookAdd(uint64_t a, uint64_t b) { return xyo_add(a, b); }
+static uint64_t hookSub(uint64_t a, uint64_t b) { return xyo_sub(a, b); }
+static uint64_t hookMul(uint64_t a, uint64_t b) { return xyo_mul(a, b); }
+static uint64_t hookDiv(uint64_t a, uint64_t b) { return xyo_div(a, b); }
+static uint64_t hookMod(uint64_t a, uint64_t b) { return xyo_mod(a, b); }
+static int32_t hookLt(uint64_t a, uint64_t b) { return xyo_lt(a, b); }
+static int32_t hookGt(uint64_t a, uint64_t b) { return xyo_gt(a, b); }
+static int32_t hookEq(uint64_t a, uint64_t b) { return xyo_eq(a, b); }
+static int32_t hookTruthy(uint64_t a) { return xyo_truthy(a); }
+static double hookToNum(uint64_t a) { return xyo_to_num(a); }
+static int32_t hookIntExactOk(uint64_t a, int32_t nn) {
+    return xyo_int_exact_ok(a, nn);
+}
+static uint64_t hookNum(double d) { return xyo_num(d); }
+static double hookRound(double d) { return xyo_round(d); }
+static uint64_t hookJoin(uint64_t a, uint64_t b) { return xyo_join(a, b); }
+#endif
+
 void ensureRuntimeEvalHooks() {
     static std::once_flag once;
     std::call_once(once, [] {
 #if defined(XYO_JIT)
         xyo::mir::dialect::EvalHooks hooks;
-        hooks.add = &xyo_add;
-        hooks.sub = &xyo_sub;
-        hooks.mul = &xyo_mul;
-        hooks.div = &xyo_div;
-        hooks.mod = &xyo_mod;
-        hooks.lt = &xyo_lt;
-        hooks.gt = &xyo_gt;
-        hooks.eq = &xyo_eq;
-        hooks.truthy = &xyo_truthy;
-        hooks.to_num = &xyo_to_num;
-        hooks.int_exact_ok = &xyo_int_exact_ok;
-        hooks.num = &xyo_num;
-        hooks.round = &xyo_round;
-        hooks.join = &xyo_join;
+        hooks.add = &hookAdd;
+        hooks.sub = &hookSub;
+        hooks.mul = &hookMul;
+        hooks.div = &hookDiv;
+        hooks.mod = &hookMod;
+        hooks.lt = &hookLt;
+        hooks.gt = &hookGt;
+        hooks.eq = &hookEq;
+        hooks.truthy = &hookTruthy;
+        hooks.to_num = &hookToNum;
+        hooks.int_exact_ok = &hookIntExactOk;
+        hooks.num = &hookNum;
+        hooks.round = &hookRound;
+        hooks.join = &hookJoin;
         hooks.int_literal_bits = &runtimeIntLiteralBits;
         xyo::mir::dialect::setEvalHooks(hooks);
 #ifdef XYO_JIT_BACKEND_NATIVE

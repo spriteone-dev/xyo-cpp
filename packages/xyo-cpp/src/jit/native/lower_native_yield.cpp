@@ -7,9 +7,7 @@
 #include "../layq.hpp"
 #include "../../engine/event_wait_dependency.hpp"
 
-extern "C" void xyo_wait_event_yield(xyo::JitCtx*, uint64_t);
-extern "C" void xyo_wait_event_done(xyo::JitCtx*);
-
+extern "C" XYO_JIT_HELPER_ABI void xyo_wait_event_yield(xyo::JitCtx*, uint64_t);extern "C" XYO_JIT_HELPER_ABI void xyo_wait_event_done(xyo::JitCtx*);
 namespace xyo::native {
 
 // ---------------- yield 系 ----------------

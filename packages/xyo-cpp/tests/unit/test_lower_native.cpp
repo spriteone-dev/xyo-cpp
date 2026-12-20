@@ -3,6 +3,7 @@
 // 結果とレジスタ保存を検証する。
 #include "scoped_env.hpp"
 #include <cstdint>
+#include "../platform/win_setenv_compat.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

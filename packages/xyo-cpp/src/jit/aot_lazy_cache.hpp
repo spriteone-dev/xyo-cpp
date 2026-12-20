@@ -5,6 +5,8 @@
 #include <mutex>
 #include <string>
 
+#include "jit_rt_abi.hpp"
+
 namespace xyo {
 struct Blocks;
 struct BlockCached;
@@ -23,4 +25,4 @@ struct AotLazyCachedSlot {
 };
 } // namespace xyo
 
-extern "C" const xyo::BlockCached* xyo_rt_aot_cached(void* descriptor);
+extern "C" XYO_JIT_HELPER_ABI const xyo::BlockCached* xyo_rt_aot_cached(void* descriptor);

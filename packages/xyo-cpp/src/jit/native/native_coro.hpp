@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include "../jit_rt_abi.hpp"
 
 namespace xyo {
 struct JitCtx;
@@ -46,11 +47,11 @@ extern "C" {
 /// bit 0 = entry/root frame: publish JitCtx::coroHandle/coroFrame/
 /// coroFrameSize; otherwise register the frame in JitCtx::coroFrames so GC
 /// scans it while suspended.  Returns null on allocation failure.
-void* xyo_native_coro_create(xyo::JitCtx* c, uint32_t totalBytes,
+XYO_JIT_HELPER_ABI void* xyo_native_coro_create(xyo::JitCtx* c, uint32_t totalBytes,
                              uint32_t frameBytes, uint32_t flags);
 /// Destroy a coroutine handle: unlink it from JitCtx::coroFrames when it is
 /// a registered child frame, clear the owning JitCtx root fields when it is
 /// the root handle, then free the allocation.  Safe to call on handles
 /// whose list node was already removed.
-void xyo_native_coro_destroy(void* handle);
+XYO_JIT_HELPER_ABI void xyo_native_coro_destroy(void* handle);
 }
