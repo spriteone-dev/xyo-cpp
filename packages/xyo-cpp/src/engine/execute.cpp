@@ -843,6 +843,11 @@ bool prepareFastLoopExecution(
         prepared.broadcastsResolved &&
         prepared.broadcastGeneration == runtime.broadcastIndexGeneration)
         return true;
+    // A failed re-resolution must not leave an older successful broadcast
+    // proof behind: numeric generations can become current again while the
+    // Stage broadcast variable is absent or points at a replacement.
+    prepared.broadcastsResolved = false;
+    prepared.broadcastGeneration = 0;
     prepared.broadcasts.assign(program.statements.size(), nullptr);
     for (size_t i = 0; i < program.statements.size(); ++i) {
         const FastLoopStatement& statement = program.statements[i];
