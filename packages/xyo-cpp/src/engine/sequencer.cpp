@@ -3336,6 +3336,21 @@ void Sequencer::stepThreadBound(Thread& thread, size_t minDepth,
             retireThread(thread);
         } else {
             if (minDepth == 0) thread.interpreterStarted = true;
+            if (minDepth == 0 && stepping) {
+                const FastSchedulerLoopStep fastLoop =
+                    stepFastSchedulerLoop(*this, thread);
+                if (fastLoop != FastSchedulerLoopStep::NotApplicable)
+                    thread.blockGlowInFrame = currentBlockId;
+                if (fastLoop == FastSchedulerLoopStep::Yield) {
+                    if (countBlocks) ++blockCounter.n;
+                    if (yielded) *yielded = true;
+                    return;
+                }
+                if (fastLoop == FastSchedulerLoopStep::Continue) {
+                    if (countBlocks) ++blockCounter.n;
+                    continue;
+                }
+            }
             thread.nestedWasmEligible =
                 nestedJit_ && countBlocks && thread.stack.size() > 1 &&
                 !thread.isKilled &&

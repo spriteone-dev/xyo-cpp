@@ -16,6 +16,7 @@
 #include "../rt/runtime_helpers.hpp"
 #include "../wasm/full_aot.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -533,6 +534,361 @@ bool executeFastNumericLoopBody(
     return true;
 }
 
+bool fastSchedulerLoopDebugEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("XYO_FAST_SCHED_LOOP_DEBUG");
+        return env && env[0] == '1';
+    }();
+    return enabled;
+}
+
+enum class FastLoopStatementKind : uint8_t {
+    Numeric, Broadcast, BroadcastWait
+};
+
+struct FastLoopStatement {
+    FastLoopStatementKind kind = FastLoopStatementKind::Numeric;
+    size_t numericIndex = 0;
+    std::string blockId;
+    std::string broadcastId;
+    std::u16string broadcastName;
+};
+
+struct FastSchedulerLoopProgram {
+    FastNumericProgram condition;
+    FastNumericLoopProgram numeric;
+    std::vector<FastLoopStatement> statements;
+    int waitIndex = -1;
+    bool whileLoop = false;
+    bool hasBroadcast = false;
+};
+
+bool staticBroadcastInput(Blocks& blocks, const Block* block,
+                          std::string& id, std::u16string& name) {
+    BlockCached* cached = blocks.getCachedExecute(block->id);
+    const IdName* broadcast = cached
+        ? cached->argValues.getObj("BROADCAST_OPTION") : nullptr;
+    if (!broadcast || (broadcast->id.empty() && broadcast->name.empty()))
+        return false;
+    id = broadcast->id;
+    name = broadcast->name;
+    return true;
+}
+
+FastSchedulerLoopProgram* fastSchedulerLoopProgram(
+        BlockCached& cached, Blocks& blocks, const Block* loopBlock) {
+    uint8_t state = cached.fastSchedulerLoopState.load(std::memory_order_acquire);
+    if (state == 1) return nullptr;
+    if (state == 2)
+        return static_cast<FastSchedulerLoopProgram*>(
+            cached.fastSchedulerLoopProgram.get());
+
+    static std::mutex compileMutex;
+    std::lock_guard<std::mutex> lock(compileMutex);
+    state = cached.fastSchedulerLoopState.load(std::memory_order_relaxed);
+    if (state == 1) return nullptr;
+    if (state == 2)
+        return static_cast<FastSchedulerLoopProgram*>(
+            cached.fastSchedulerLoopProgram.get());
+
+    auto program = std::make_shared<FastSchedulerLoopProgram>();
+    bool valid = loopBlock &&
+        (loopBlock->opcode == "control_repeat_until" ||
+         loopBlock->opcode == "control_while");
+    if (valid) {
+        program->whileLoop = loopBlock->opcode == "control_while";
+        const BlockInput* conditionInput = loopBlock->inputs.find("CONDITION");
+        const Block* conditionRoot = conditionInput
+            ? fastInputBlock(blocks, *conditionInput) : nullptr;
+        valid = compileFastNumericNode(
+            blocks, conditionRoot, program->condition);
+    }
+    if (valid) {
+        const BlockInput* bodyInput = loopBlock->inputs.find("SUBSTACK");
+        const Block* body = bodyInput
+            ? fastInputBlock(blocks, *bodyInput) : nullptr;
+        for (; valid && body && program->statements.size() < 16;) {
+            FastLoopStatement statement;
+            statement.blockId = body->id;
+            if (body->opcode == "event_broadcast" ||
+                body->opcode == "event_broadcastandwait") {
+                statement.kind = body->opcode == "event_broadcast"
+                    ? FastLoopStatementKind::Broadcast
+                    : FastLoopStatementKind::BroadcastWait;
+                if (statement.kind == FastLoopStatementKind::BroadcastWait) {
+                    if (program->waitIndex >= 0) {
+                        valid = false;
+                        break;
+                    }
+                    program->waitIndex =
+                        static_cast<int>(program->statements.size());
+                }
+                valid = staticBroadcastInput(
+                    blocks, body, statement.broadcastId,
+                    statement.broadcastName);
+            } else {
+                FastNumericLoopStatement numeric;
+                if (!compileFastNumericLoopStatement(blocks, body, numeric)) {
+                    valid = false;
+                    break;
+                }
+                statement.kind = FastLoopStatementKind::Numeric;
+                statement.numericIndex = program->numeric.statements.size();
+                program->numeric.statements.push_back(std::move(numeric));
+            }
+            if (!valid) break;
+            program->statements.push_back(std::move(statement));
+            body = body->next.empty()
+                ? nullptr : blocks.getBlock(body->next);
+        }
+        valid = valid && !body && !program->statements.empty();
+        program->hasBroadcast = std::any_of(
+            program->statements.begin(), program->statements.end(),
+            [](const FastLoopStatement& statement) {
+                return statement.kind != FastLoopStatementKind::Numeric;
+            });
+    }
+    if (valid) cached.fastSchedulerLoopProgram = std::move(program);
+    cached.fastSchedulerLoopState.store(valid ? 2 : 1,
+                                        std::memory_order_release);
+    if (fastSchedulerLoopDebugEnabled())
+        std::fprintf(stderr, "[fast-sched-loop] compile id=%s valid=%d\n",
+            cached.id.c_str(), int(valid));
+    return valid
+        ? static_cast<FastSchedulerLoopProgram*>(
+              cached.fastSchedulerLoopProgram.get())
+        : nullptr;
+}
+
+uint32_t fastNumericLoopBurstValue() {
+    static const uint32_t burst = [] {
+        const char* env = std::getenv("XYO_FAST_NUMERIC_LOOP_BURST");
+        if (env && *env) {
+            const unsigned long value = std::strtoul(env, nullptr, 10);
+            return value > 256 ? 256u : static_cast<uint32_t>(value);
+        }
+        // Coalescing scheduler turns is a Mega-profile optimization, just
+        // like the LLVM repeat burst. Interactive/play semantics keep one
+        // Scratch loop turn per scheduler yield unless explicitly enabled.
+        const char* mega = std::getenv("XYO_JIT_MEGA_REPEAT_BURST");
+        return mega && mega[0] == '1' ? 64u : 0u;
+    }();
+    return burst;
+}
+
+bool waitWakeRegistryEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("XYO_WAIT_WAKE_REGISTRY");
+        return env && env[0] == '1';
+    }();
+    return enabled;
+}
+
+bool fastSchedulerLoopEnabled() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("XYO_FAST_SCHED_LOOP");
+        return !env || env[0] != '0';
+    }();
+    return enabled;
+}
+
+struct FastBroadcastTarget {
+    Variable* variable = nullptr;
+    bool selfReceiver = false;
+};
+
+FastBroadcastTarget resolveFastBroadcastTarget(
+    Runtime& runtime, Thread& thread,
+    const std::string& id, const std::u16string& name) {
+    FastBroadcastTarget result;
+    Target* stage = runtime.getTargetForStage();
+    if (!stage) return result;
+    result.variable = stage->lookupBroadcastMsg(id, name);
+    if (!result.variable) return result;
+    const auto receivers = runtime.broadcastReceivers(result.variable->name);
+    if (!receivers) return result;
+    for (const Runtime::BroadcastReceiver& receiver : *receivers)
+        if (receiver.target == thread.target &&
+            receiver.blockId == thread.topBlock) {
+            result.selfReceiver = true;
+            break;
+        }
+    return result;
+}
+
+struct BroadcastWaitScan {
+    bool waiting = false;
+    bool allWaiting = true;
+};
+
+BroadcastWaitScan scanBroadcastWait(Runtime& runtime, ExecContext& context) {
+    BroadcastWaitScan scan;
+    for (Thread* receiver : context.startedThreads) {
+        if (!runtime.containsThread(receiver)) continue;
+        scan.waiting = true;
+        if (receiver->status != STATUS_PROMISE_WAIT &&
+            receiver->status != STATUS_YIELD_TICK &&
+            !receiver->stack.empty() && receiver->status != STATUS_DONE)
+            scan.allWaiting = false;
+    }
+    return scan;
+}
+
+struct PreparedFastLoop {
+    ResolvedFastNumericLoop numeric;
+    std::vector<Variable*> broadcasts;
+    const void* program = nullptr;
+    const void* blocks = nullptr;
+    uint64_t sourceRevision = 0;
+    const Target* target = nullptr;
+    const Target* stage = nullptr;
+    uint64_t localGeneration = 0;
+    uint64_t stageGeneration = 0;
+    bool resolved = false;
+};
+
+PreparedFastLoop& preparedFastLoop(StackFrame& frame) {
+    if (!frame.executionContext)
+        frame.executionContext = std::make_unique<ExecContext>();
+    if (!frame.executionContext->fastLoopState)
+        frame.executionContext->fastLoopState =
+            std::make_shared<PreparedFastLoop>();
+    return *static_cast<PreparedFastLoop*>(
+        frame.executionContext->fastLoopState.get());
+}
+
+bool prepareFastLoopResolution(
+    Thread& thread, const FastSchedulerLoopProgram& program,
+    PreparedFastLoop& prepared) {
+    const auto stamp = thread.target->variableBindingStamp();
+    const bool resolutionCurrent = prepared.resolved &&
+        prepared.program == &program &&
+        prepared.blocks == thread.blockContainer &&
+        prepared.sourceRevision == thread.blockContainer->revision() &&
+        prepared.target == thread.target &&
+        prepared.stage == stamp.stage &&
+        prepared.localGeneration == stamp.localGeneration &&
+        prepared.stageGeneration == stamp.stageGeneration;
+    if (!resolutionCurrent) {
+        prepared.numeric.values.resize(program.numeric.statements.size());
+        prepared.numeric.targets.resize(program.numeric.statements.size());
+        if (!resolveFastNumericVariables(
+                program.condition, *thread.target,
+                prepared.numeric.condition))
+            return false;
+        for (size_t i = 0; i < program.numeric.statements.size(); ++i) {
+            const FastNumericLoopStatement& statement =
+                program.numeric.statements[i];
+            if (!resolveFastNumericVariables(
+                    statement.value, *thread.target,
+                    prepared.numeric.values[i]))
+                return false;
+            Variable* variable = lookupExistingFastNumericVariable(
+                *thread.target, statement.target);
+            if (!variable) return false;
+            prepared.numeric.targets[i] = variable;
+        }
+        prepared.program = &program;
+        prepared.blocks = thread.blockContainer;
+        prepared.sourceRevision = thread.blockContainer->revision();
+        prepared.target = thread.target;
+        prepared.stage = stamp.stage;
+        prepared.localGeneration = stamp.localGeneration;
+        prepared.stageGeneration = stamp.stageGeneration;
+        prepared.resolved = true;
+    }
+    return true;
+}
+
+bool prepareFastLoopExecution(
+    Runtime& runtime, Thread& thread,
+    const FastSchedulerLoopProgram& program,
+    PreparedFastLoop& prepared) {
+    if (!prepareFastLoopResolution(thread, program, prepared))
+        return false;
+    prepared.broadcasts.assign(program.statements.size(), nullptr);
+    for (size_t i = 0; i < program.statements.size(); ++i) {
+        const FastLoopStatement& statement = program.statements[i];
+        if (statement.kind == FastLoopStatementKind::Numeric) continue;
+        const FastBroadcastTarget target = resolveFastBroadcastTarget(
+            runtime, thread, statement.broadcastId, statement.broadcastName);
+        if (target.selfReceiver) return false;
+        prepared.broadcasts[i] = target.variable;
+    }
+    return true;
+}
+
+bool executeFastLoopNumericStatement(
+    const FastNumericLoopStatement& statement,
+    Variable* variable, const std::vector<Variable*>& valueVariables,
+    Target& target, Runtime& runtime) {
+    if (!variable) return false;
+    const auto value = evalFastNumericProgram(
+        statement.value, target, &valueVariables);
+    if (!value) return false;
+    if (statement.change) {
+        variable->value = Value::num(
+            cast::toNumber(variable->value) + cast::toNumber(*value));
+    } else {
+        variable->value = *value;
+    }
+    runtime.notifyWaitVariableWrite(*variable);
+    if (jitMode() == JitMode::HotSpot)
+        variable->observeValueType(variable->value);
+    return true;
+}
+
+bool executeFastLoopStatements(
+    Runtime& runtime, Thread& thread, Blocks& blocks,
+    const FastSchedulerLoopProgram& program,
+    const PreparedFastLoop& prepared, size_t first) {
+    for (size_t i = first; i < program.statements.size(); ++i) {
+        const FastLoopStatement& statement = program.statements[i];
+        if (statement.kind == FastLoopStatementKind::Numeric) {
+            const size_t n = statement.numericIndex;
+            if (n >= program.numeric.statements.size() ||
+                n >= prepared.numeric.targets.size() ||
+                n >= prepared.numeric.values.size() ||
+                !executeFastLoopNumericStatement(
+                    program.numeric.statements[n],
+                    prepared.numeric.targets[n], prepared.numeric.values[n],
+                    *thread.target, runtime))
+                return false;
+            continue;
+        }
+        Variable* broadcast = prepared.broadcasts[i];
+        if (!broadcast) continue;
+        if (statement.kind == FastLoopStatementKind::Broadcast) {
+            runtime.startBroadcast(broadcast->name);
+            continue;
+        }
+
+        thread.pushStack(statement.blockId);
+        StackFrame* broadcastFrame = thread.peekStackFrame();
+        if (!broadcastFrame) return false;
+        broadcastFrame->currentBlock =
+            blocks.getCachedExecute(statement.blockId);
+        broadcastFrame->op = broadcastFrame->currentBlock;
+        if (!broadcastFrame->executionContext)
+            broadcastFrame->executionContext = std::make_unique<ExecContext>();
+        ExecContext& context = *broadcastFrame->executionContext;
+        context.broadcastVar = broadcast;
+        context.hasStartedThreads = true;
+        context.startedThreads =
+            runtime.startBroadcastAndWait(broadcast->name);
+        const BroadcastWaitScan scan = scanBroadcastWait(runtime, context);
+        if (scan.waiting) {
+            thread.status = scan.allWaiting
+                ? STATUS_YIELD_TICK : STATUS_RUNNING;
+            return true;
+        }
+        thread.popStack();
+        thread.recycleTrashFrames();
+        thread.status = STATUS_RUNNING;
+    }
+    return true;
+}
+
 } // namespace
 
 /// JS truthiness（`if (v)` / `!v`）。Scratch キャストではなく JS の意味。
@@ -633,6 +989,136 @@ static void resolveThreadOps(Value resolvedValue, Sequencer& seq, Thread& thread
     }
 }
 
+FastSchedulerLoopStep stepFastSchedulerLoop(
+    Sequencer& sequencer, Thread& thread) {
+    if (!fastSchedulerLoopEnabled() || thread.stack.empty() ||
+        !thread.target || !thread.blockContainer || thread.stackClick ||
+        thread.updateMonitor || thread.numericSession || thread.jitCtx ||
+        thread.fiber || thread.wasmLoopPhase != 0 ||
+        thread.isKilled || thread.status == STATUS_DONE)
+        return FastSchedulerLoopStep::NotApplicable;
+    Runtime& runtime = sequencer.runtime;
+    if (runtime.blockCountEnabled || runtime.observableJournal)
+        return FastSchedulerLoopStep::NotApplicable;
+    StackFrame* currentFrame = thread.peekStackFrame();
+    if (!currentFrame || currentFrame->warpMode ||
+        currentFrame->hasReported || currentFrame->waitingReporter)
+        return FastSchedulerLoopStep::NotApplicable;
+
+    Blocks* blocks = thread.blockContainer;
+    const std::string currentId = thread.peekStack();
+    const Block* currentBlock = blocks->getBlock(currentId);
+    if (!currentBlock) return FastSchedulerLoopStep::NotApplicable;
+
+    const auto programForLoop = [&](const std::string& loopId,
+                                    const Block*& loopBlock)
+        -> FastSchedulerLoopProgram* {
+        loopBlock = blocks->getBlock(loopId);
+        BlockCached* loopCached = loopBlock
+            ? blocks->getCachedExecute(loopId) : nullptr;
+        return loopCached
+            ? fastSchedulerLoopProgram(*loopCached, *blocks, loopBlock)
+            : nullptr;
+    };
+
+    // Completion poll for a broadcast-and-wait frame. The frame layout is
+    // deliberately the same one the ordinary interpreter would have while
+    // the receiver join is pending.
+    if (currentBlock->opcode == "event_broadcastandwait" &&
+        thread.stack.size() >= 2) {
+        const Block* loopBlock = nullptr;
+        FastSchedulerLoopProgram* program = programForLoop(
+            thread.stack[thread.stack.size() - 2], loopBlock);
+        if (program && program->waitIndex >= 0 &&
+            program->statements[program->waitIndex].blockId == currentId) {
+            ExecContext* context = currentFrame->executionContext.get();
+            if (!context || !context->hasStartedThreads)
+                return FastSchedulerLoopStep::NotApplicable;
+            const BroadcastWaitScan scan = scanBroadcastWait(runtime, *context);
+            if (scan.waiting) {
+                // evBroadcastAndWait uses yield() normally and yieldTick()
+                // only when every surviving receiver is itself parked. The
+                // ordinary interpreter immediately normalizes STATUS_YIELD
+                // back to RUNNING when returning to the scheduler.
+                thread.status = scan.allWaiting
+                    ? STATUS_YIELD_TICK : STATUS_RUNNING;
+                return FastSchedulerLoopStep::Yield;
+            }
+
+            // Resolve suffix inputs before committing to the fast completion
+            // path. A failure leaves the broadcast frame untouched so the
+            // ordinary primitive can resume at exactly the same point.
+            if (thread.stackFrames.size() < 2)
+                return FastSchedulerLoopStep::NotApplicable;
+            PreparedFastLoop& prepared = preparedFastLoop(
+                *thread.stackFrames[thread.stackFrames.size() - 2]);
+            if (!prepareFastLoopExecution(
+                    runtime, thread, *program, prepared))
+                return FastSchedulerLoopStep::NotApplicable;
+            thread.popStack();
+            thread.recycleTrashFrames();
+            thread.status = STATUS_RUNNING;
+            if (!executeFastLoopStatements(
+                    runtime, thread, *blocks, *program, prepared,
+                    size_t(program->waitIndex) + 1))
+                return FastSchedulerLoopStep::NotApplicable;
+            // The body is complete; a nonwarp loop always yields once at
+            // its backedge before the condition is evaluated again.
+            return FastSchedulerLoopStep::Yield;
+        }
+    }
+
+    if (currentBlock->opcode != "control_repeat_until" &&
+        currentBlock->opcode != "control_while")
+        return FastSchedulerLoopStep::NotApplicable;
+    const Block* loopBlock = currentBlock;
+    FastSchedulerLoopProgram* program = programForLoop(
+        currentId, loopBlock);
+    if (!program) return FastSchedulerLoopStep::NotApplicable;
+    currentFrame->currentBlock = blocks->getCachedExecute(currentId);
+    currentFrame->op = currentFrame->currentBlock;
+    const bool hasBroadcast = program->hasBroadcast;
+    PreparedFastLoop& prepared = preparedFastLoop(*currentFrame);
+    if (!prepareFastLoopResolution(thread, *program, prepared))
+        return FastSchedulerLoopStep::NotApplicable;
+    const auto condition = evalFastNumericProgram(
+        program->condition, *thread.target, &prepared.numeric.condition);
+    if (!condition) return FastSchedulerLoopStep::NotApplicable;
+    const bool truthy = cast::toBoolean(*condition);
+    const bool continues = program->whileLoop ? truthy : !truthy;
+    // Mega's numeric burst already coalesces scalar-only loop turns when
+    // its isolation proof applies. Leave those loops to the stronger
+    // scheduler optimization; use this exact one-turn path for broadcast
+    // bodies and for scalar loops where the burst proof is unavailable.
+    if (continues && !hasBroadcast && fastNumericLoopBurstValue() > 1 &&
+        runtime.waitQueue.empty() && !runtime.renderer &&
+        !runtime.observableJournal && !waitWakeRegistryEnabled() &&
+        !ir001TraceInterpreterWritesEnabled() &&
+        numericBurstThreadsIsolated(
+            runtime, thread, prepared.numeric.targets))
+        return FastSchedulerLoopStep::NotApplicable;
+    if (!continues) {
+        // This is the exact control-flow result of the ordinary primitive:
+        // no branch is entered and the loop header advances to its successor
+        // in the same scheduler turn.
+        thread.goToNextBlock();
+        return FastSchedulerLoopStep::Continue;
+    }
+
+    // Resolve every variable/broadcast target before the first effect. The
+    // fast path is atomic with respect to fallback: either the whole body is
+    // representable and executes in source order, or the ordinary interpreter
+    // starts the body without any partial fast-path writes.
+    if (!prepareFastLoopExecution(
+            runtime, thread, *program, prepared))
+        return FastSchedulerLoopStep::NotApplicable;
+    currentFrame->isLoop = true;
+    if (!executeFastLoopStatements(
+            runtime, thread, *blocks, *program, prepared, 0))
+        return FastSchedulerLoopStep::NotApplicable;
+    return FastSchedulerLoopStep::Yield;
+}
+
 bool execute(Sequencer& sequencer, Thread& thread) {
     if (wasm::fullAotActive() && !thread.updateMonitor) {
         std::fprintf(stderr, "xyo-full-aot: interpreter entry forbidden for %s\n", thread.topBlock.c_str());
@@ -698,22 +1184,8 @@ bool execute(Sequencer& sequencer, Thread& thread) {
         const char* env = std::getenv("XYO_FAST_NUMERIC_CONDITION");
         return !env || env[0] != '0';
     }();
-    static const uint32_t fastNumericLoopBurst = [] {
-        const char* env = std::getenv("XYO_FAST_NUMERIC_LOOP_BURST");
-        if (env && *env) {
-            const unsigned long value = std::strtoul(env, nullptr, 10);
-            return value > 256 ? 256u : static_cast<uint32_t>(value);
-        }
-        // Coalescing scheduler turns is a Mega-profile optimization, just
-        // like the LLVM repeat burst. Interactive/play semantics keep one
-        // Scratch loop turn per scheduler yield unless explicitly enabled.
-        const char* mega = std::getenv("XYO_JIT_MEGA_REPEAT_BURST");
-        return mega && mega[0] == '1' ? 64u : 0u;
-    }();
-    static const bool waitWakeRegistry = [] {
-        const char* env = std::getenv("XYO_WAIT_WAKE_REGISTRY");
-        return env && env[0] == '1';
-    }();
+    const uint32_t fastNumericLoopBurst = fastNumericLoopBurstValue();
+    const bool waitWakeRegistry = waitWakeRegistryEnabled();
     if (fastNumericConditions && !runtime.blockCountEnabled && length > 1 &&
         ops.back() == blockCached && thread.target &&
         (blockCached->opcode == "control_repeat_until" ||
