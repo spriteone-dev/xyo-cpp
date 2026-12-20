@@ -17,6 +17,7 @@ type ResultFile = {
 type ConfigData = {
   runs: number
   values: Record<string, number[]>
+  roundValues: Record<number, Record<string, number[]>>
   checksums: Record<string, Set<string>>
 }
 
@@ -62,7 +63,8 @@ export async function main(args: string[]) {
   for (const file of (await readdir(options.dir)).filter((name) => name.endsWith('.json')).sort()) {
     const match = /^(.+)-r(\d+)\.json$/.exec(file)
     if (!match) continue
-    const [, config] = match
+    const [, config, roundText] = match
+    const round = Number(roundText)
     const result = JSON.parse(await readFile(join(options.dir, file), 'utf8')) as ResultFile
     const hash = result.suite?.source_hash
     if (!hash) throw new Error(`${file}: missing suite.source_hash`)
@@ -71,7 +73,7 @@ export async function main(args: string[]) {
     host ??= result.host ?? null
     let entry = configs.get(config)
     if (!entry) {
-      entry = { runs: 0, values: {}, checksums: {} }
+      entry = { runs: 0, values: {}, roundValues: {}, checksums: {} }
       configs.set(config, entry)
     }
     for (const run of result.runs ?? []) {
@@ -81,6 +83,8 @@ export async function main(args: string[]) {
         const row = run.data[bench.id]
         if (!row || !(row.ops_per_ms > 0)) throw new Error(`${file}: missing ${bench.id}`)
         ;(entry.values[bench.id] ??= []).push(row.ops_per_ms)
+        const roundEntry = (entry.roundValues[round] ??= {})
+        ;(roundEntry[bench.id] ??= []).push(row.ops_per_ms)
         if (bench.category !== 'scheduler' && row.checksum)
           (entry.checksums[bench.id] ??= new Set()).add(row.checksum)
       }
@@ -90,11 +94,22 @@ export async function main(args: string[]) {
 
   const medians: Record<string, Record<string, number | null>> = {}
   const scores: Record<string, ReturnType<typeof scoreRuntime>> = {}
+  const roundScores: Record<string, Record<number, ReturnType<typeof scoreRuntime>>> = {}
   for (const [config, entry] of configs) {
     medians[config] = Object.fromEntries(
       BENCHMARKS.map((bench) => [bench.id, median(entry.values[bench.id] ?? [])]),
     )
     scores[config] = scoreRuntime(medians[config])
+    roundScores[config] = Object.fromEntries(
+      Object.entries(entry.roundValues).map(([round, values]) => [
+        Number(round),
+        scoreRuntime(
+          Object.fromEntries(
+            BENCHMARKS.map((bench) => [bench.id, median(values[bench.id] ?? [])]),
+          ),
+        ),
+      ]),
+    )
   }
 
   const names = [...configs.keys()]
@@ -119,6 +134,14 @@ export async function main(args: string[]) {
 
   const pairReports = pairs.map(({ base, candidate }) => {
     const totalRatio = (scores[candidate].total ?? NaN) / (scores[base].total ?? NaN)
+    const roundTotalRatios = Object.keys(roundScores[base] ?? {})
+      .map(Number)
+      .filter((round) => roundScores[candidate]?.[round]?.total && roundScores[base][round].total)
+      .sort((a, b) => a - b)
+      .map(
+        (round) =>
+          (roundScores[candidate][round].total ?? NaN) / (roundScores[base][round].total ?? NaN),
+      )
     const categories = Object.fromEntries(
       CATEGORY_IDS.map((category) => [
         category,
@@ -137,8 +160,16 @@ export async function main(args: string[]) {
         ratio: before && after ? after / before : null,
       }
     })
-    return { base, candidate, totalRatio, categories, items }
+    return { base, candidate, totalRatio, roundTotalRatios, categories, items }
   })
+
+  const pairedTotalText = (report: (typeof pairReports)[number]) => {
+    if (report.roundTotalRatios.length < 2) return ratioText(report.totalRatio)
+    const center = median(report.roundTotalRatios)
+    const low = Math.min(...report.roundTotalRatios)
+    const high = Math.max(...report.roundTotalRatios)
+    return `${ratioText(center)} [${ratioText(low)}..${ratioText(high)}]`
+  }
 
   const lines = [
     '## macOS scratch-bench comparison',
@@ -159,7 +190,7 @@ export async function main(args: string[]) {
     `| --- | ---: | ${CATEGORY_IDS.map(() => '---:').join(' | ')} |`,
     ...pairReports.map(
       (report) =>
-        `| ${report.base} → ${report.candidate} | ${ratioText(report.totalRatio)} | ${CATEGORY_IDS.map(
+        `| ${report.base} → ${report.candidate} | ${pairedTotalText(report)} | ${CATEGORY_IDS.map(
           (category) => ratioText(report.categories[category]),
         ).join(' | ')} |`,
     ),

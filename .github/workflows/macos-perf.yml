@@ -6,7 +6,7 @@ on:
       base_ref:
         description: "Baseline git ref checked out for the portable baseline build"
         type: string
-        default: main
+        default: 8a98142405f1855490962af30945576519bbf205
       rounds:
         description: "Interleaved scratch-bench rounds per configuration"
         type: string
@@ -15,11 +15,6 @@ on:
         description: "Apple Silicon baseline CPU for the tuned build"
         type: string
         default: apple-m1
-  # Temporary validation trigger for this workflow's initial implementation.
-  push:
-    branches:
-      - devin/1797733212-macos-actions-perf
-
 permissions:
   contents: read
 
@@ -30,7 +25,7 @@ concurrency:
 env:
   SCRATCH_BENCH_REF: 4099437b264c56844ded45c612202815ea025a16
   ROUNDS: ${{ inputs.rounds || '2' }}
-  BASE_REF: ${{ inputs.base_ref || 'main' }}
+  BASE_REF: ${{ inputs.base_ref || '8a98142405f1855490962af30945576519bbf205' }}
   TARGET_CPU: ${{ inputs.target_cpu || 'apple-m1' }}
 
 jobs:
