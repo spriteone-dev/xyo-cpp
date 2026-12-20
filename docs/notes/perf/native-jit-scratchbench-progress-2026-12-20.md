@@ -581,3 +581,64 @@ slot からロードする。matmul で 1 反復 2 リスト読み → 4 回の�
    `intvalued` なら NaN heal も省略可。ただし利得は限定的の見込み。
 3. **bounds check 除去**: index 範囲が証明できるループで `(idx-1)<len` を
    畳む。データフロー解析が必要で複雑。
+
+## Algorithms — 実装アプローチ精緻化 (round 16)
+
+### intvalued/numeric attr は LLVM の優位ではない（確認）
+`lower_llvm.cpp` L5329-5336: `skipNan=false` 固定 — **intvalued の
+NaN→0 省略は LLVM でも無効化済み**（host/runtime mutation で非安全、
+Scratch の数値 coercion として NaN heal は必須）。`numeric`/`intvalued`
+attr は LLVM lowering で読まれるが速度には寄与しない。native が読ま
+ないのは問題ではない。**結論: attr 系の小改善は全て非該当。**
+
+### LLVM の真の優位 = list-header PHI（再確認）
+`lower_llvm.cpp` L5303-5307: `lh->itemsPhi ? itemsPhi : load(itemsSlot)`。
+`flatListStore_`+`pushLoopScope`+mem2reg で items/len が loop 中
+**レジスタ保持**。native は frame slot のまま → アクセス毎に len/items
+を slot load。これが 0.44-0.74x の主因で、他に小さな差は無い。
+
+### 精緻化した実装設計（`.h` variant 方式）
+元計画（0661a64）の「header を operand に取る op」案を具体化:
+
+**新規 MIR op（4種）**:
+- `xyo.list.items(ptr)` → items ポインタ（i64 SSA 値）
+- `xyo.list.len(ptr)` → len（i32 SSA 値）※ `xyo.list.length` が既存だが
+  boxed Value を返すので i32 生値が欲しければ新設も可
+- `xyo.list.item.h(ptr, idx, items_v, len_v)` — header を operand に取る
+  読み variant（`.item.i`/`.item.num.i` 相当）
+- `xyo.list.replace.h(ptr, idx, val, items_v, len_v)` — 同上の書き
+
+**MIR pass（dialect_passes.cpp、編集可）**:
+1. call-free（`xyoLoopHasHotCall` 相当の MIR 版）かつ warp の loop を検出
+2. loop 内の `.item.i`/`.item.num.i`/`.replace.i`/`.replace` を list.ptr
+   ごとに集計し、最頻出 list を選ぶ
+3. その list に structural op（add/insert/delete/clear/deleteall/fill）
+   や call/yield が loop 内に無いことを確認（LLVM の structMutatedLists
+   相当）
+4. preheader に `items_v=xyo.list.items(ptr)` `len_v=xyo.list.len(ptr)`
+   を emit（loop-invariant 純粋 load → LSA/gprAlloc が自動で register 化）
+5. 対象 op を `.h` variant へ rewrite（items_v/len_v を operand 追加）
+
+**native lowering（lower_native_list.cpp）**:
+- `xyo.list.items`/`len`: Variable*→SList*→items/len を load（SSA 値）
+- `.h` variant: operand[2]=items_v, operand[3]=len_v を gprAlloc/LSA の
+  register から直接使い、bounds check + items[idx-1] load のみ emit
+  （slot load を完全に省略）
+
+**LLVM lowering（lower_llvm.cpp）**:
+- `.h` variant は既存 `.item.i`/`.num.i`/`.replace.i` と同じ lowering
+  （items_v/len_v operand は無視 or PHI に統合）。LLVM は既に速いので
+  正しさだけ担保すればよい。
+
+**backend 波及の回避**: `runStandardPipeline` は backend 非依存で
+native/llvm/aot/wasm 全てが使う。新 op を出す pass を **native JIT のみ**
+で有効化するには Module に backend フラグを足すか、pass を backend_native
+側で別途呼ぶ。あるいは全 backend に `.h` lowering を書く（LLVM は既存
+流用、aot/wasm は未対応なら emit しないよう pass を gate）。
+
+**期待効果**: sort/sieve/matmul/life/raycast の list アクセスで
+frame-slot 2-3 load/回 → register 参照。概算 list アクセス 15-30% 高速化
+→ algo geomean 0.81→0.9+ の可能性。
+
+**リスク**: 大規模（~500行、3ファイル+）。共有ツリーで段階的に。
+検証: xcheck 45/45（LLVM lowering 必須）+ algo checksum + A/B 計測。
