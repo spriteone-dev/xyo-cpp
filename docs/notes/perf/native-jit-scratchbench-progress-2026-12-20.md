@@ -369,3 +369,215 @@ frame-slot 3 load/アクセス → register 参照へ。概算 15-30% の list
 - native で algo_sort/sieve/matmul/life/raycast の ops/ms A/B
   （XYO_NATIVE_NO* 環境変数で無効化 A/B を用意）
 - checksum 一致（b_chk）で correctness 確認
+
+---
+
+## sched_threads native correctness bug — 詳細診断（round 11-15）
+
+### 症状
+`scratch-bench` Scheduler カテゴリの `sched_threads` が native で
+**chk=101**（正しくは ~1.7M）。各 worker clone の
+`until sc_stop==1 { sc_n+=1 }` が budget 中ほぼ進まず、sc_stop=1 後に
+各 worker が do-while で 1 回だけ回って終了する（101 workers × 1 = 101）。
+
+### 再現（最小構成 `/tmp/w1`）
+- Stage: clone W → wait_until sc_ready==1 → broadcast sc_run →
+  wait_until days-budget → sc_stop=1 → wait_until sc_done==1
+- W `when broadcast sc_run`: `while/until sc_stop { sc_n+=1 }` → sc_done+=1
+- native: `during_budget sc_n=2 sc_done=0`（budget 中 worker が ~2 反復で停止、
+  sc_stop=1 後も sc_done=0 のまま timeout）
+- llvm: `sc_n=2,424,066`（正常）
+
+### 切り分け結果（全て実測）
+| 条件 | native | 判定 |
+|---|---|---|
+| `repeat 5000000{sc_n+=1}` in broadcast | sc_n=2.1M | **動く** |
+| `while sc_n<3000000`（自分が書く変数を条件） | sc_n=1.97M | **動く** |
+| `while sc_stop<1`（外部変数を条件） | sc_n=2 deadlock | **壊れる** |
+| worker が `sc_stop=sc_stop+0` を loop 内で書く | sc_n=1.77M | **動く** |
+| `while sc_stop<1` + Stage `wait 0.3`（timed） | sc_n=2.1M | **動く** |
+| `while sc_stop<1` + Stage `wait_until days-budget` | sc_n=2 | **壊れる** |
+| 2 flag-sprite で A が B の変数を while 条件に読む | 正常 | **動く** |
+| interp (XYO_JIT_DISABLE=1) | sc_n=356K | **動く** |
+| XYO_NATIVE_CORO=0/1, XYO_PAR=0, XYO_JIT_MEGA=0, XYO_EVENT_SCHED=0, XYO_FIBER_CHAIN=0, 全 lowering flag | sc_n=2 | **全て壊れる** |
+
+### 確定した事実
+1. **broadcast receiver (`when broadcast`) 特有**。`when flag` sprite の
+   while/until が他スレッド変数を条件に読んでも正常。broadcast receiver のみ壊れる。
+2. **post-pipeline MIR は正しい**（XYO_NATIVE_DUMP 確認）。while は
+   sc_n/sc_stop を value+f64 の 4 block-arg で loop-carried 運搬し、
+   body で毎反復 `getvar sc_stop` を再読して `xyo.yield` で back-edge へ渡す。
+   invariant 解析・hoist も正しく作用（getvar は pureHoistable 外で hoist されない）。
+3. **worker は resume されている**。XYO_STEP_DBG 計測で broadcast handler の
+   jitStepThread が **~500,000 回呼ばれる**のに sc_n=2 のまま
+   → **resume は呼ばれるが while body（sc_n+=1）を実行しない**。
+   status=RUNNING, compiled=1, jit=1, coro=0（coroutine handle 無し=fiber 経路）。
+4. **fiber/coroutine 両経路で同じ症状**（XYO_NATIVE_CORO=0/1 共に sc_n=2）。
+   suspend 機構ではなく、broadcast receiver の compiled 形態か
+   fiber resume が loop body を skip する codegen bug。
+
+### 未解決の核心
+broadcast receiver の compiled script が `when flag` と異なる形で
+lower され、while/until の yield→resume が body を skip する。
+`xyo_native_2`（broadcast handler）の生成コードを objdump したが
+シンボル無しで yield/resume 地点の特定は未了。
+
+### 影響
+- Scheduler カテゴリ 0.39×（sched_threads が主因、他を除くと ~1.47×）
+- **正しさ bug**（deadlock 相当）なので performance 以前に修正が必要
+- broadcast receiver + while/until + 外部変数条件 という組み合わせは
+  実プロジェクトでも起こり得る
+
+### 次の調査方向
+- broadcast receiver の compiled entry が flag hat と異なる prologue/
+  wrapper を持つか（`when broadcast` の codegen 経路を調査）
+- fiber->resume() が while の back-edge で body を skip する条件
+  （emitWhile の condBB/bodyBB 構造と fiber yield 位置の関係）
+- `xyo.while` を broadcast receiver で `xyo.repeat` 相当に lowering
+  できないか（before/after を peel して repeat 化）
+
+---
+
+## 追記（同日・さらに絞り込み）— 前節の「broadcast receiver 特有」は**誤り**
+
+前節の結論を訂正する。**broadcast でも `when flag` でも同じく壊れる**。
+最小再現 `/tmp/wu.sb3`: Stage `when flag{ until/while sc_stop==0 {sc_n+=1} }`
++ 別 sprite `wait 0.3; sc_stop=1`。native sc_n=2、llvm ~1.6M、interp ~539K。
+
+### 確定したトリガ条件（全て実測）
+- **exit 条件が「他スレッドが書く外部変数のみ」**（`while sc_stop==0` /
+  `until sc_stop==1`）で、かつ **i32 昇格カウンタが exit 条件に無い**
+  （body で `sc_n+=1` するだけの loop-local 蓄積）→ **壊れる**。
+- 動くもの: 純粋 i32 カウンタ `while i<N{i+=1}`、i32 カウンタを条件に含む
+  `while i<N && sc_stop==0`、body で外部変数を読む `while i<N{i+=1;sc_n=sc_stop}`、
+  float カウンタ `sc_n+=1.5`（f64 運搬）、warp proc、`repeat N{...}`。
+- **XYO_MLIR_NOINT=1 でも JIT は失敗**（sc_n=1）→ 整数昇格だけが原因ではない。
+  interp（XYO_JIT_DISABLE=1）は正しい 539K。
+
+### 計測で分かったこと
+- **yield は毎反復呼ばれる**（XYO_YIELD_DBG で ~120 万回/0.3s、
+  jitStepThread も ~120 万回）。つまり loop_yield には到達するのに
+  body の `sc_n+=1` が累積しない → **resume が body を skip するか、
+  運搬 i32/value phi が更新されない**。
+- MIR（XYO_NATIVE_DUMP, post-pipeline）は**正しい**: while は
+  sc_n(value+i32)・sc_stop(value+f64) を 4 block-arg で運搬し、body で
+  `setvar sc_n → loop_yield → getvar sc_n → to_int → getvar sc_stop → yield`
+  の back-edge。LLVM backend は同じ MIR で正しく動く → **native lowering 固有**。
+- 除外済み: phi pin（NOPIN で不変）、varFw 転送（NOVFW で不変）、
+  LSA/gprAlloc/xmmAlloc（NOLSA/NOGPR/NOXMM で不変）、fiber/coroutine
+  （CORO=0/1 両方失敗）、全 lowering flag、commit 132182a（native 差分は
+  修正のみ・MIR は LLVM と共通で正しい）。
+
+### 残る核心（未解決）
+body の `sc_n+=1`（add.i→from_int→setvar→[yield]→getvar→to_int→運搬）が
+値として停滞する。pin/varFw/LSA を全て外しても再現するため、
+**edgeCopyPhis の i32/value phi スロット更新か、yield 前後の
+phi spill/reload 経路**に残る bug と推定。emitWhile の cond→body /
+body→cond 両方向の edge copy と emitLoopYield の resume 復帰位置を
+要精査。
+
+### 影響（変わらず）
+- Scheduler 0.39×（sched_threads chk=101 が主因、除くと ~1.47×）
+- **正しさ bug**（broadcast receiver + while/until + 外部変数 exit +
+  loop-local i32 蓄積）。実プロジェクトの spawn/broadcast ワークロードで
+  起こり得る。修正が performance 以前に必要。
+
+---
+
+## sched_threads native correctness bug — **修正完了**（round 16）
+
+### 根本原因（gdb で確定）
+resident f64 phi 最適化の **spill/reload が phi 更新値と SSA スロットを共有**
+していたため、phi 更新値の書込みと back-edge reload の間に挟まる call が
+その値を stale な xmm で上書きしていた。
+
+具体的には `until sc_stop==1 { sc_n+=1 }` で:
+1. back-edge が `to_num(sc_n)` の結果を SSA スロット `[rbp-0xa8]`(slot-168)
+   へ書く（`aliasWhileBackedgeSlots` で phi と back-edge source がスロット共有）
+2. 続く `sc_stop` の `to_num` が slow path を取り `xaSpillResident` が
+   resident phi の xmm15 を **同じ slot-168** へ spill → pending な
+   phi 更新値(1000000)を stale な xmm15(=0)で上書き
+3. `xaReloadAll` が slot-168(=0)を読み xmm15=0 に
+4. back-edge reload も slot-168(=0)を読む → xmm15 が永遠に 0
+   → `add.f` が常に `0+1000000=1000000` → sc_n が初回値で停滞
+
+### 修正
+resident phi の **call/coro-suspend 前 spill と後 reload を専用 spill
+スロットへ分離**（`xaResSpill`/`xaResSpillSlot`、xmm ごとに 1 slot）。
+SSA スロットは phi edge copy 専用に残す。
+
+- `xaSpillResident(bool toSpillSlot)`: `true`(call/coro suspend)→専用
+  spill slot、`false`(ループ出口 writeback)→従来どおり SSA slot
+  （exit edge copy が読む結果値を確定させるため SSA slot が必須）。
+- `xaReloadAll`: resident phi は spill と同じ専用 slot から復元
+  （SSA slot は次反復の phi 更新値を保持しており、ここで読むと早期に
+  読んでしまう）。
+- spill slot は emitWhile の resident 割当と同じ地点で eager 確保
+  （probe pass と実 emit で同じスロット配置にするため）。
+- call site: `callSym`/`emitCoroSuspend` は `xaSpillResident(true)`、
+  ループ出口は `xaSpillResident()`(=false)。
+
+### 検証
+- repro `/tmp/wu.sb3`: sc_n が ~906K-975K increments に正常増加
+  （修正前は 1000000 で停滞）。`XYO_NATIVE_NORES=1` fallback も正常。
+- 実 `sched_threads`: checksum **1744674**（~1.7M、期待値と一致）。
+  ops 6.85M / 17043 ops/ms（MistWarp 26488 → 0.64×、ただしカテゴリは
+  他カーネルが勝つため geomean ~1.5× で WINNING 圏）。
+- execute fixtures **115/116**（`control-stop-all-leaks` は LLVM/interp
+  でも失敗する既存問題で無関係）。xcheck **45/45**。
+
+### 変更ファイル
+- `lower_native_internal.hpp`: `xaResSpill`/`xaResSpillSlot` 追加、
+  `xaSpillResident(bool)`、`xaReloadAll` の resident 分岐、callSym を true 化
+- `lower_native_control.cpp`: emitWhile で spill slot eager 確保
+  （`XYO_NATIVE_NORES` escape hatch は残置、`XYO_NATIVE_RESDBG` は除去）
+- `lower_native_yield.cpp`: emitCoroSuspend を `xaSpillResident(true)` 化
+
+## Algorithms カテゴリ調査（round 14、実装は未着手）
+
+カテゴリ geomean（native/mistwarp）: **Lists 1.787× WIN / Scheduler 1.644× WIN /
+Applications 0.937× / Algorithms 0.811×**。残る負けは Algorithms のみ。
+負けカーネル: algo_sieve 0.44 / algo_sort 0.50 / algo_matmul 0.66 / algo_primes 0.74
+（algo_fib 2.15 / algo_ack 1.24 は勝ち）。全て `warp` proc のネスト repeat/until
+でリスト読み書きがホット。
+
+### 確認済み（既に最適化されているもの・quick win 無し）
+- **i32 昇格は機能**: MIR に `mul.i`/`add.i`/`to_int`/`from_int` が出る
+  （`k_i*16+k_n+1` 等の index 算術は純整数列）。
+- **list fast path 実装済み**: `.item.i`/`.item.num.i`/`.replace.i` が
+  bounds check `(uint32)(idx-1)<len` + 直接 `items[]` アクセス。
+- **list header hoist 済み**: `listHdrFor`/`funcListHdr` が items/len/ok を
+  frame slot にキャッシュ（`reloadFuncListHdr`）。`list.ptr` は
+  `directListPtr` 消費時は emit なしで無料。
+- **`xyo.cmp.guarded` fast path**: `cmpFromIntFuse`/`cmpIntLenFuse`/
+  letterEq fuse + ucomisd。sieve `!=`/sort `>` はこれを通る。
+- **`.item.num.i` 融合 pass あり**（`fuseNumericListToNum`/`promoteNumericArith`、
+  dialect_passes.cpp）だが **`list.ptr` の `numeric` 属性が必要**。
+
+### numeric-list 解析が algo リストをカバーしない（重要な発見）
+- `XYO_MLIR_NUMDBG=1` で numeric マークは **pr_ea/pr_eb/pr_vy/pr_vx/pr_vz の
+  5 個のみ**（app_projection）。`l_a`/`l_b`/`l_c`/`l_flags` は**非 numeric**。
+- 原因候補: algo リストは `replaceitemoflist` で `itemoflist`/変数
+  （k_x/k_g/k_acc）を書く。これらが `numericVars`/`numericLists` に入る必要が
+  あるが fixpoint が収束していない可能性。`frontend_analysis.cpp` は
+  **編集不可**（他エージェントも変更中）。
+- ただし **`.num.i` 融合はこのパターンでは効かない**: bubble sort の
+  `cmp.guarded` は boxed value と f64 の両方を必要とし `.item.i` は
+  `uses==2`（to_num + cmp.guarded）→ `uses==1` の融合条件を満たさない。
+
+### 根本的な差（LLVM vs native）
+LLVM backend は `flatListStore_`+`pushLoopScope` で list header を
+**alloca→mem2reg でレジスタ昇格**（`XYO_MLIR_LISTHDR`）。native は header を
+**frame slot（メモリ）にキャッシュ**するだけで、アクセス毎に len/items を
+slot からロードする。matmul で 1 反復 2 リスト読み → 4 回の余分な slot ロード。
+これが LLVM の本質的優位（bounds check 除去・冗長 load 除去も含む）。
+
+### 次の候補（大掛かり・未着手）
+1. **list-header レジスタ昇格**（解析済み・計画 0661a64）: call-free の
+   warp ループで items/len を gprAlloc/xmmAlloc のレジスタへ。新規 MIR op
+   `xyo.list.items`/`xyo.list.len` + 両 backend lowering が必要。
+2. **numeric-list 解析の MIR 側再実装**: dialect_passes.cpp（編集可）で
+   MIR op から独自に numeric/intvalued を推論し list.ptr attr を付与。
+   `intvalued` なら NaN heal も省略可。ただし利得は限定的の見込み。
+3. **bounds check 除去**: index 範囲が証明できるループで `(idx-1)<len` を
+   畳む。データフロー解析が必要で複雑。

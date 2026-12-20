@@ -665,7 +665,11 @@ void Lowerer::emitWhile(mlir::Op& op) {
         //    回避）。invariant（self pass-through）はコピー自体が
         //    skip されるため許可
         //  - f64 型で pin されていない before arg
-        if (!xyoLoopHasHotCall(op, sh)) {
+        static const bool noRes = [] {
+            const char* v = std::getenv("XYO_NATIVE_NORES");
+            return v && v[0] == '1';
+        }();
+        if (!noRes && !xyoLoopHasHotCall(op, sh)) {
             mlir::Op* bt = body->lastOp();
             if (bt && bt->name == "xyo.yield") {
                 static const Xmm kResPool[4] = {Xmm::xmm15, Xmm::xmm14,
@@ -711,6 +715,13 @@ void Lowerer::emitWhile(mlir::Op& op) {
                         }
                     }
                 }
+            }
+            // 常駐 phi の spill/reload 専用スロットをここで確保する。
+            // probe pass と実 emit で同じスロット配置になるよう、lazy
+            // 確保ではなく resident 割当と同じ地点で確定させる。
+            for (const Key& rk : xaResident) {
+                auto it = xmmAlloc.find(rk);
+                if (it != xmmAlloc.end()) xaResSpillSlot(it->second);
             }
         }
         unifyXaSlots();
