@@ -4262,11 +4262,24 @@ std::unique_ptr<JitBackend> createNativeBackend();
 
 std::unique_ptr<JitBackend> createJitBackend() {
     // XYO_JIT_BACKEND=native で LLVM 非依存の x86-64 直接 lowering へ
-    // 切り替える（既定は従来通り。native が扱えないスクリプトは
-    // compile が nullptr を返し、interpreter へフォールバックする）。
-    if (const char* backend = std::getenv("XYO_JIT_BACKEND");
-        backend && std::strcmp(backend, "native") == 0)
+    // 切り替える（native が扱えないスクリプトは compile が nullptr を
+    // 返し、interpreter へフォールバックする）。
+    if (const char* backend = std::getenv("XYO_JIT_BACKEND")) {
+        if (std::strcmp(backend, "native") == 0)
+            return createNativeBackend();
+        return std::make_unique<LLVMBackend>();
+    }
+    // バックエンド未指定時は HotSpot（既定モード）のコンパイルを
+    // native lowering で行う。巨大なスクリプトに対する LLVM の
+    // 同期コンパイルは実測で数百秒かかる（scratch-bench の
+    // performance.sb3 で 523 秒）一方、native は即時に終わる。
+    // Eager（テスト/ベンチ用）は従来通り LLVM を使う。LLVM が
+    // 必要な場合は XYO_JIT_BACKEND=llvm と明示する。
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || \
+    defined(_M_ARM64) || (defined(__arm__) && defined(__ARM_ARCH_7A__))
+    if (jitMode() == JitMode::HotSpot)
         return createNativeBackend();
+#endif
     return std::make_unique<LLVMBackend>();
 }
 } // namespace xyo
