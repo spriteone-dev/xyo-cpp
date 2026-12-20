@@ -5,7 +5,7 @@ import {
   CATEGORIES,
   CATEGORY_IDS,
 } from '../scratch-bench/site/shared/benchmarks.ts'
-import { scoreRuntime } from '../scratch-bench/site/shared/scoring.ts'
+import { geometricMean, scoreRuntime } from '../scratch-bench/site/shared/scoring.ts'
 
 type PerfRow = { ops_per_ms: number; checksum?: string }
 type ResultFile = {
@@ -57,6 +57,14 @@ const ratioText = (ratio: number | null) => (ratio === null ? '—' : `${ratio.t
 const numberText = (value: number | null) =>
   value === null ? '—' : value >= 1000 ? Math.round(value).toLocaleString('en-US') : value.toFixed(1)
 
+const coreScore = (score: ReturnType<typeof scoreRuntime>) =>
+  geometricMean(
+    CATEGORY_IDS.filter((category) => category !== 'scheduler').flatMap((category) => {
+      const value = score.categories[category].score
+      return value === null ? [] : [{ value, weight: CATEGORIES[category].weight }]
+    }),
+  )
+
 export async function main(args: string[]) {
   const options = parseArgs(args)
   const configs = new Map<string, ConfigData>()
@@ -101,21 +109,26 @@ export async function main(args: string[]) {
 
   const medians: Record<string, Record<string, number | null>> = {}
   const scores: Record<string, ReturnType<typeof scoreRuntime>> = {}
+  const coreScores: Record<string, number | null> = {}
   const roundScores: Record<string, Record<number, ReturnType<typeof scoreRuntime>>> = {}
+  const roundCoreScores: Record<string, Record<number, number | null>> = {}
   for (const [config, entry] of configs) {
     medians[config] = Object.fromEntries(
       BENCHMARKS.map((bench) => [bench.id, median(entry.values[bench.id] ?? [])]),
     )
     scores[config] = scoreRuntime(medians[config])
+    coreScores[config] = coreScore(scores[config])
     roundScores[config] = Object.fromEntries(
-      Object.entries(entry.roundValues).map(([round, values]) => [
-        Number(round),
-        scoreRuntime(
+      Object.entries(entry.roundValues).map(([round, values]) => {
+        const score = scoreRuntime(
           Object.fromEntries(
             BENCHMARKS.map((bench) => [bench.id, median(values[bench.id] ?? [])]),
           ),
-        ),
-      ]),
+        )
+        roundCoreScores[config] ??= {}
+        roundCoreScores[config][Number(round)] = coreScore(score)
+        return [Number(round), score]
+      }),
     )
   }
 
@@ -141,6 +154,7 @@ export async function main(args: string[]) {
 
   const pairReports = pairs.map(({ base, candidate }) => {
     const totalRatio = (scores[candidate].total ?? NaN) / (scores[base].total ?? NaN)
+    const coreTotalRatio = (coreScores[candidate] ?? NaN) / (coreScores[base] ?? NaN)
     const roundTotalRatios = Object.keys(roundScores[base] ?? {})
       .map(Number)
       .filter((round) => roundScores[candidate]?.[round]?.total && roundScores[base][round].total)
@@ -148,6 +162,14 @@ export async function main(args: string[]) {
       .map(
         (round) =>
           (roundScores[candidate][round].total ?? NaN) / (roundScores[base][round].total ?? NaN),
+      )
+    const roundCoreTotalRatios = Object.keys(roundCoreScores[base] ?? {})
+      .map(Number)
+      .filter((round) => roundCoreScores[candidate]?.[round] && roundCoreScores[base][round])
+      .sort((a, b) => a - b)
+      .map(
+        (round) =>
+          (roundCoreScores[candidate][round] ?? NaN) / (roundCoreScores[base][round] ?? NaN),
       )
     const categories = Object.fromEntries(
       CATEGORY_IDS.map((category) => [
@@ -167,14 +189,14 @@ export async function main(args: string[]) {
         ratio: before && after ? after / before : null,
       }
     })
-    return { base, candidate, totalRatio, roundTotalRatios, categories, items }
+    return { base, candidate, totalRatio, coreTotalRatio, roundTotalRatios, roundCoreTotalRatios, categories, items }
   })
 
-  const pairedTotalText = (report: (typeof pairReports)[number]) => {
-    if (report.roundTotalRatios.length < 2) return ratioText(report.totalRatio)
-    const center = median(report.roundTotalRatios)
-    const low = Math.min(...report.roundTotalRatios)
-    const high = Math.max(...report.roundTotalRatios)
+  const pairedTotalText = (values: number[], totalRatio: number) => {
+    if (values.length < 2) return ratioText(totalRatio)
+    const center = median(values)
+    const low = Math.min(...values)
+    const high = Math.max(...values)
     return `${ratioText(center)} [${ratioText(low)}..${ratioText(high)}]`
   }
 
@@ -198,11 +220,11 @@ export async function main(args: string[]) {
     '',
     '### Pairwise category ratios',
     '',
-    `| comparison | total | ${CATEGORY_IDS.join(' | ')} |`,
-    `| --- | ---: | ${CATEGORY_IDS.map(() => '---:').join(' | ')} |`,
+    `| comparison | official total | compute total | ${CATEGORY_IDS.join(' | ')} |`,
+    `| --- | ---: | ---: | ${CATEGORY_IDS.map(() => '---:').join(' | ')} |`,
     ...pairReports.map(
       (report) =>
-        `| ${report.base} → ${report.candidate} | ${pairedTotalText(report)} | ${CATEGORY_IDS.map(
+        `| ${report.base} → ${report.candidate} | ${pairedTotalText(report.roundTotalRatios, report.totalRatio)} | ${pairedTotalText(report.roundCoreTotalRatios, report.coreTotalRatio)} | ${CATEGORY_IDS.map(
           (category) => ratioText(report.categories[category]),
         ).join(' | ')} |`,
     ),
