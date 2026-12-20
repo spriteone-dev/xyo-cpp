@@ -42,6 +42,8 @@ bool JitEngine::prepareAotWorker(const CompiledScript&) const {
     return false; // No native AOT worker execution without JIT support.
 }
 void JitEngine::invalidate() {}
+bool JitEngine::swapCompiledScript(const Block*, bool) { return false; }
+size_t JitEngine::retiredScriptCount() const { return 0; }
 bool JitEngine::ok() const { return false; }
 // Mega dispatch / broadcast receivers are LLVM-only. Keep the no-JIT and
 // Emscripten builds linkable when the scheduler WIP calls them.
