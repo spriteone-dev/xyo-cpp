@@ -168,11 +168,36 @@ def branch_tail_fixture(gen):
     ])
 
 
+def dynamic_broadcast(gen, parent, wait=False):
+    block = gen.new("event_broadcastandwait" if wait else "event_broadcast",
+                    parent=parent)
+    variable_input = gen.emit_value(var("msg"), block)
+    gen.blocks[block]["inputs"]["BROADCAST_INPUT"] = [
+        3, variable_input[1], [11, "go", "b1"]]
+    return block
+
+
+def dynamic_broadcast_fixture(gen):
+    sender = gen.script([])
+    loop = loop_block(
+        gen, sender, "control_repeat_until", ge(var("x"), num(2)),
+        lambda parent: [dynamic_broadcast(gen, parent, wait=True),
+                        set_var(gen, parent, "msg", text("other")),
+                        change_var(gen, parent, "x", num(1))])
+    gen.blocks[sender]["next"] = loop
+    done = set_var(gen, loop, "done", num(1))
+    gen.blocks[loop]["next"] = done
+    receiver(gen, [S_change("got", num(1))], x=260, y=0)
+    receiver(gen, [S_change("other", num(1))], x=260, y=120,
+             broadcast="other", broadcast_id="b2")
+
+
 def fixture(directory, kind):
     variables = {
         "fire_order": ["x", "done", "order"],
         "wait_suffix": ["x", "done", "c"],
         "slow_receiver": ["x", "done", "y"],
+        "dynamic_broadcast": ["x", "done", "msg", "got", "other"],
     }.get(kind, ["x", "done"])
     gen = Gen(variables, [])
     if kind == "until":
@@ -191,9 +216,13 @@ def fixture(directory, kind):
         procedure_fixture(gen)
     elif kind == "branch_tail":
         branch_tail_fixture(gen)
+    elif kind == "dynamic_broadcast":
+        dynamic_broadcast_fixture(gen)
     else:
         raise ValueError(kind)
     project = make_project(list(gen.vars.keys()), list(gen.lists.keys()), gen)
+    if kind == "dynamic_broadcast":
+        project["targets"][1]["variables"][gen.vars["msg"]][1] = "go"
     project["targets"][0]["broadcasts"]["b1"] = "go"
     project["targets"][0]["broadcasts"]["b2"] = "other"
     file = directory / f"{kind}.sb3"
@@ -218,6 +247,7 @@ def main():
         "wait_suffix": '{"c": "4", "done": "4", "x": "4"}',
         "slow_receiver": '{"done": "1", "x": "4", "y": "8"}',
         "branch_tail": '{"done": "1", "x": "4"}',
+        "dynamic_broadcast": '{"done": "1", "got": "1", "msg": "other", "other": "1", "x": "2"}',
     }
     should_compile = {"until", "while", "numeric", "fire_order", "procedure", "wait_suffix", "slow_receiver", "branch_tail"}
     with tempfile.TemporaryDirectory(prefix="fast-bcast-loop-", dir=args.out) as tmp:

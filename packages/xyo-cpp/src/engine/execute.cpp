@@ -565,14 +565,20 @@ struct FastSchedulerLoopProgram {
 
 bool staticBroadcastInput(Blocks& blocks, const Block* block,
                           std::string& id, std::u16string& name) {
-    BlockCached* cached = blocks.getCachedExecute(block->id);
-    const IdName* broadcast = cached
-        ? cached->argValues.getObj("BROADCAST_OPTION") : nullptr;
-    if (!broadcast || (broadcast->id.empty() && broadcast->name.empty()))
+    // Only a still-shadowed BROADCAST_INPUT is static. ArgValues cannot prove
+    // that: dynamic reporter evaluation rewrites the same slot at runtime.
+    const BlockInput* input = block->inputs.find("BROADCAST_INPUT");
+    if (!input || input->block.empty() || input->shadow.empty() ||
+        input->block != input->shadow)
         return false;
-    id = broadcast->id;
-    name = broadcast->name;
-    return true;
+    const Block* shadow = blocks.getBlock(input->shadow);
+    if (!shadow) return false;
+    const auto field = shadow->fields.find("BROADCAST_OPTION");
+    if (field == shadow->fields.end()) return false;
+    id = field->second.id;
+    SStr* value = cast::toString(field->second.value);
+    name = value->view();
+    return !id.empty() || !name.empty();
 }
 
 FastSchedulerLoopProgram* fastSchedulerLoopProgram(
