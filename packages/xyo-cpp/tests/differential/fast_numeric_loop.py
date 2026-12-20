@@ -88,7 +88,11 @@ def build_project():
 
 def run(binary, project, burst):
     env = dict(os.environ)
-    env['XYO_FAST_NUMERIC_LOOP_BURST'] = str(burst)
+    if burst:
+        env.pop('XYO_FAST_NUMERIC_LOOP_BURST', None)
+        env['XYO_JIT_MEGA_REPEAT_BURST'] = '1'
+    else:
+        env['XYO_FAST_NUMERIC_LOOP_BURST'] = '0'
     result = subprocess.run(
         [str(binary), 'run', str(project), '--jit=off', '--print-list', 'output',
          '--fps', '30', '--list-limit', '200000'],

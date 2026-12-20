@@ -637,9 +637,15 @@ bool execute(Sequencer& sequencer, Thread& thread) {
     }();
     static const uint32_t fastNumericLoopBurst = [] {
         const char* env = std::getenv("XYO_FAST_NUMERIC_LOOP_BURST");
-        if (!env || !*env) return 64u;
-        const unsigned long value = std::strtoul(env, nullptr, 10);
-        return value > 256 ? 256u : static_cast<uint32_t>(value);
+        if (env && *env) {
+            const unsigned long value = std::strtoul(env, nullptr, 10);
+            return value > 256 ? 256u : static_cast<uint32_t>(value);
+        }
+        // Coalescing scheduler turns is a Mega-profile optimization, just
+        // like the LLVM repeat burst. Interactive/play semantics keep one
+        // Scratch loop turn per scheduler yield unless explicitly enabled.
+        const char* mega = std::getenv("XYO_JIT_MEGA_REPEAT_BURST");
+        return mega && mega[0] == '1' ? 64u : 0u;
     }();
     static const bool waitWakeRegistry = [] {
         const char* env = std::getenv("XYO_WAIT_WAKE_REGISTRY");
