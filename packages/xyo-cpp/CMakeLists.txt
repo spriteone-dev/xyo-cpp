@@ -64,6 +64,29 @@ option(XYO_NUM_TO_STR_DRAGONBOX "Use V8 Dragonbox number-to-string conversion" O
 # ASCII straight into the GC-owned UTF-16 string. May be toggled for A/B.
 option(XYO_NUM_TO_STR_DIRECT_BUFFER "Avoid intermediate std::string in Dragonbox numeric casts" ON)
 option(XYO_FULL_BUILD "Require all supported native rendering and JIT features (CI/release)" OFF)
+option(XYO_ENABLE_LTO "Enable interprocedural optimization for xyo targets" OFF)
+set(XYO_TARGET_CPU "" CACHE STRING
+    "Optional first-party target CPU (-mcpu on AArch64, -march elsewhere); empty keeps the portable default")
+
+if(XYO_ENABLE_LTO)
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT XYO_IPO_SUPPORTED OUTPUT XYO_IPO_ERROR)
+  if(NOT XYO_IPO_SUPPORTED)
+    message(FATAL_ERROR "XYO_ENABLE_LTO=ON but IPO/LTO is not supported: ${XYO_IPO_ERROR}")
+  endif()
+  set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+  message(STATUS "LTO: enabled for first-party targets")
+endif()
+if(XYO_TARGET_CPU)
+  if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    add_compile_options("-mcpu=${XYO_TARGET_CPU}")
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    add_compile_options("-march=${XYO_TARGET_CPU}")
+  else()
+    message(FATAL_ERROR "XYO_TARGET_CPU requires Clang or GNU on this platform")
+  endif()
+  message(STATUS "target CPU for first-party code: ${XYO_TARGET_CPU}")
+endif()
 
 # Factorial experiment toggles for string/cons optimization. These are private
 # compile-time switches so each variant has a fixed runtime and JIT path.
@@ -465,6 +488,7 @@ if(XYO_NUM_TO_STR_DRAGONBOX)
   endif()
 endif()
 target_include_directories(xyo PUBLIC src)
+target_include_directories(xyo PRIVATE third_party/fast_float)
 if(EMSCRIPTEN)
   # Embed the canonical WGSL source in the browser WebGPU executor without
   # checking in a second generated copy. Native compilation uses the stub half

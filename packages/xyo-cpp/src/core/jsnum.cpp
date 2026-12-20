@@ -5,6 +5,8 @@
 #include "v8_decimal.hpp"
 #endif
 
+#include <fast_float/fast_float.h>
+
 #include <bit>
 #include <cstdint>
 #include <charconv>
@@ -352,16 +354,14 @@ double toNumber(std::u16string_view sv) {
         }
     }
 
-#if !defined(__APPLE__)
-    // Apple libc++ (including Xcode 16.4) does not provide floating-point
-    // std::from_chars. On macOS, use the existing validated, correctly
-    // rounded C-locale strtod_l path below instead.
-    // Most decimal strings in Scratch are short. From_chars is a full
+    // Most decimal strings in Scratch are short. fast_float is a full
     // consumer of the decimal grammar once the leading sign is removed;
     // require complete consumption and an ASCII numeric starting character
     // to reject extensions such as "nan", "inf", or trailing junk. This
-    // avoids the separate UTF-16 grammar scan for typical decimals.
-    // Overflow/underflow are delegated to the existing C-locale fallback.
+    // avoids the separate UTF-16 grammar scan for typical decimals. It also
+    // gives macOS the correctly-rounded fast parser missing from Apple
+    // libc++'s floating-point std::from_chars support. Overflow/underflow
+    // are delegated to the existing C-locale fallback.
     if (sv.size() < 64 && (isDigit(sv[0]) || sv[0] == u'.')) {
         char ascii[64];
         const size_t length = sv.size();
@@ -371,8 +371,8 @@ double toNumber(std::u16string_view sv) {
             ascii[j] = static_cast<char>(sv[j]);
         }
         double result = 0;
-        auto parsed = std::from_chars(
-            ascii, ascii + length, result, std::chars_format::general);
+        auto parsed = fast_float::from_chars(
+            ascii, ascii + length, result, fast_float::chars_format::general);
         if (parsed.ptr == ascii + length) {
             if (parsed.ec == std::errc())
                 return neg ? -result : result;
@@ -384,7 +384,6 @@ double toNumber(std::u16string_view sv) {
         }
         return std::numeric_limits<double>::quiet_NaN();
     }
-#endif
 
     // Long decimal literals use the existing full grammar validation.
     // 10 進リテラルの形状検証: [0-9]* (. [0-9]*)? ([eE][+-]?[0-9]+)? で少なくとも1桁
@@ -419,14 +418,10 @@ double toNumber(std::u16string_view sv) {
     // ECMAScript grammar. Preserve strtod_l for out-of-range values,
     // including overflow to Infinity and underflow to signed zero.
     double v;
-#if defined(__APPLE__)
-    v = strtodC(dst);
-#else
-    auto parsed = std::from_chars(dst, dst + n, v,
-                                  std::chars_format::general);
+    auto parsed = fast_float::from_chars(
+        dst, dst + n, v, fast_float::chars_format::general);
     if (parsed.ec != std::errc() || parsed.ptr != dst + n)
         v = strtodC(dst);
-#endif
     return neg ? -v : v;
 }
 

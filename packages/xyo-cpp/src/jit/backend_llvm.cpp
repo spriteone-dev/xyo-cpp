@@ -1623,6 +1623,8 @@ static void configureExperimentalCodegen(Builder& builder, const char* engine) {
             opt = llvmc::codeGenOptLess();
         else if (std::strcmp(level, "none") == 0)
             opt = llvmc::codeGenOptNone();
+        else if (std::strcmp(level, "aggressive") == 0)
+            opt = llvmc::codeGenOptAggressive();
         host->setCodeGenOptLevel(opt);
     }
     if (useLarge)

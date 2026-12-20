@@ -1,0 +1,176 @@
+name: macOS Performance Lab
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Baseline git ref checked out for the portable baseline build"
+        type: string
+        default: main
+      rounds:
+        description: "Interleaved scratch-bench rounds per configuration"
+        type: string
+        default: "2"
+      target_cpu:
+        description: "Apple Silicon baseline CPU for the tuned build"
+        type: string
+        default: apple-m1
+  # Temporary validation trigger for this workflow's initial implementation.
+  push:
+    branches:
+      - devin/1797733212-macos-actions-perf
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-perf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SCRATCH_BENCH_REF: 4099437b264c56844ded45c612202815ea025a16
+  ROUNDS: ${{ inputs.rounds || '2' }}
+  BASE_REF: ${{ inputs.base_ref || 'main' }}
+  TARGET_CPU: ${{ inputs.target_cpu || 'apple-m1' }}
+
+jobs:
+  compare:
+    name: macOS arm64 / portable vs tuned
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@v5
+        with:
+          path: head
+
+      - name: Check out baseline source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.BASE_REF }}
+          path: base
+
+      - name: Check out scratch-bench (pinned)
+        uses: actions/checkout@v5
+        with:
+          repository: gradylink/scratch-bench
+          ref: ${{ env.SCRATCH_BENCH_REF }}
+          path: head/packages/xyo-cpp/scratch-bench
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: brew install cmake llvm ninja
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Install scratch-bench dependencies
+        working-directory: head/packages/xyo-cpp/scratch-bench
+        run: |
+          test -d performance/project
+          bun install --frozen-lockfile
+
+      - name: Build baseline (portable)
+        run: |
+          cmake -S base/packages/xyo-cpp -B build/base -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_LLVM_MODE=llvm-config \
+            -DLLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config" \
+            -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm \
+            -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
+            -DXYO_BINARYEN_C_API=OFF
+          cmake --build build/base --target xyo-cli --parallel 2
+
+      - name: Build candidate (portable)
+        run: |
+          cmake -S head/packages/xyo-cpp -B build/head-portable -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_LLVM_MODE=llvm-config \
+            -DLLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config" \
+            -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm \
+            -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
+            -DXYO_BINARYEN_C_API=OFF
+          cmake --build build/head-portable --target xyo-cli --parallel 2
+
+      - name: Build candidate (tuned)
+        run: |
+          cmake -S head/packages/xyo-cpp -B build/head-tuned -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DXYO_LLVM_MODE=llvm-config \
+            -DLLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config" \
+            -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm \
+            -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
+            -DXYO_BINARYEN_C_API=OFF \
+            -DXYO_ENABLE_LTO=ON \
+            "-DXYO_TARGET_CPU=${TARGET_CPU}"
+          cmake --build build/head-tuned --target xyo-cli --parallel 2
+
+      - name: Smoke built binaries
+        run: |
+          build/base/xyo run head/packages/xyo-cpp/examples/optimize_fib.sb3 --print-list output | tail -2
+          build/head-portable/xyo run head/packages/xyo-cpp/examples/optimize_fib.sb3 --print-list output | tail -2
+          build/head-tuned/xyo run head/packages/xyo-cpp/examples/optimize_fib.sb3 --print-list output | tail -2
+          shasum -a 256 build/base/xyo build/head-portable/xyo build/head-tuned/xyo
+
+      - name: Measure interleaved scratch-bench rounds
+        working-directory: head/packages/xyo-cpp/scratch-bench
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/comparison"
+          test "$ROUNDS" -ge 1
+          run_bench() {
+            name="$1"
+            bin="$2"
+            round="$3"
+            jit_opt="$4"
+            out="results/${name}-r${round}"
+            rm -rf "$out"
+            if [ "$jit_opt" = default ]; then
+              (unset XYO_JIT_CODEGEN_OPT; XYO_BIN="$GITHUB_WORKSPACE/$bin" \
+                bun run bench --runtime xyo-cpp --suite performance \
+                --runs 1 --timeout 300 --no-variants --out "$out")
+            else
+              XYO_JIT_CODEGEN_OPT="$jit_opt" XYO_BIN="$GITHUB_WORKSPACE/$bin" \
+                bun run bench --runtime xyo-cpp --suite performance \
+                --runs 1 --timeout 300 --no-variants --out "$out"
+            fi
+            cp "$out/performance-xyo-cpp.json" "$GITHUB_WORKSPACE/comparison/${name}-r${round}.json"
+          }
+          for round in $(seq 1 "$ROUNDS"); do
+            if [ $((round % 2)) -eq 1 ]; then
+              order="base head-portable head-tuned head-tuned-aggressive"
+            else
+              order="head-tuned-aggressive head-tuned head-portable base"
+            fi
+            for name in $order; do
+              case "$name" in
+                base) bin=build/base/xyo; jit=default ;;
+                head-portable) bin=build/head-portable/xyo; jit=default ;;
+                head-tuned) bin=build/head-tuned/xyo; jit=default ;;
+                head-tuned-aggressive) bin=build/head-tuned/xyo; jit=aggressive ;;
+              esac
+              echo "=== round ${round}/${ROUNDS}: ${name} (${jit}) ==="
+              run_bench "$name" "$bin" "$round" "$jit"
+            done
+          done
+
+      - name: Compare and summarize
+        working-directory: head/packages/xyo-cpp
+        run: |
+          bun tools/scratchbench-rounds.ts \
+            --dir "$GITHUB_WORKSPACE/comparison" \
+            --out-md "$GITHUB_WORKSPACE/comparison/summary.md" \
+            --out-json "$GITHUB_WORKSPACE/comparison/summary.json" \
+            --pairs base:head-portable,head-portable:head-tuned,head-tuned:head-tuned-aggressive
+          cat "$GITHUB_WORKSPACE/comparison/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v5
+        with:
+          name: macos-performance-lab
+          path: |
+            comparison/
+            head/packages/xyo-cpp/scratch-bench/results/
+          if-no-files-found: error

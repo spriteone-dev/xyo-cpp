@@ -108,5 +108,12 @@ inline auto codeGenOptDefault() {
     return llvm::CodeGenOptLevel::Default;
 #endif
 }
+inline auto codeGenOptAggressive() {
+#if LLVM_VERSION_MAJOR <= 17
+    return llvm::CodeGenOpt::Aggressive;
+#else
+    return llvm::CodeGenOptLevel::Aggressive;
+#endif
+}
 
 } // namespace xyo::llvmc
