@@ -1238,6 +1238,7 @@ bool execute(Sequencer& sequencer, Thread& thread) {
              blockCached->opcode == "control_while") &&
             runtime.waitQueue.empty() &&
             !thread.peekStackFrame()->warpMode &&
+            (runtime.turboMode || !runtime.redrawRequested) &&
             !runtime.renderer && !runtime.observableJournal &&
             !waitWakeRegistry && !ir001TraceInterpreterWritesEnabled()) {
             // BlockCached deliberately filters SUBSTACK out of executable
