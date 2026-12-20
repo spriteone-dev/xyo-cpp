@@ -114,7 +114,6 @@ asm(R"(
 .fpu vfpv3-d16
 .arm
 .globl invokeAndCheckRegs
-.type invokeAndCheckRegs,%function
 invokeAndCheckRegs:
     push {r4-r11, lr}
     sub sp, sp, #4
@@ -176,7 +175,6 @@ invokeAndCheckRegs:
     add sp, sp, #4
     pop {r4-r11, lr}
     bx lr
-.size invokeAndCheckRegs, . - invokeAndCheckRegs
 )");
 #elif defined(__aarch64__) || defined(_M_ARM64)
 asm(".text\n.p2align 2\n" CHECK_REGS_LABEL R"(
