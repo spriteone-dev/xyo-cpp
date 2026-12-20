@@ -65,14 +65,25 @@ bool invokeSegment(const HotCode& code, int handle, Thread& thread,
     if (!thread.target || handle < 0 || code.slotIds.size() > 4096)
         return false;
 
-    // Resolve variables anew each time, as another Scratch thread may mutate
-    // a variable between non-warp loop iterations. Storage is reused but
-    // variable pointers are refreshed to avoid stale map references.
-    // Stage resolution and clone
-    // target ownership are handled by Target::lookupVariableById.
+    // Variable values are re-read on every invocation, so writes by other
+    // Scratch threads remain visible. Only the non-owning Variable* binding
+    // is cached. Entries are keyed by a copy of the exact Scratch variable ID
+    // and are valid only while the complete target/stage structural
+    // generation matches; erase/recreate and stage shadowing therefore force
+    // Target::lookupVariableById again. A tiny linear cache is enough for the
+    // straight-line receiver scripts this path specializes in.
+    static const bool slotBindingCache = [] {
+        const char* env = std::getenv("XYO_WASM_SLOT_BINDING_CACHE");
+        return !env || env[0] != '0';
+    }();
     auto& variables = thread.jitVarSlots;
     variables.clear();
     variables.reserve(code.slotIds.size());
+    const bool useSlotCache = slotBindingCache &&
+        code.slotIds.size() <= 8;
+    const auto slotBindingStamp = useSlotCache
+        ? thread.target->variableBindingStamp()
+        : Target::VariableBindingStamp{};
     // One spare slot is used by the prefix to publish the repeat's rounded
     // count. It is NOT a Scratch variable and is never committed to Target.
     auto& slots = thread.wasmSlotBits;
@@ -95,7 +106,30 @@ bool invokeSegment(const HotCode& code, int handle, Thread& thread,
             slots[code.slotIds.size() + 3 + i] = (*procedureArgs)[i].bits;
     }
     for (size_t i = 0; i < code.slotIds.size(); ++i) {
-        Variable* var = thread.target->lookupVariableById(code.slotIds[i]);
+        Variable* var = nullptr;
+        bool bindingCacheHit = false;
+        size_t bindingEntryIndex = thread.wasmVarBindings.size();
+        if (useSlotCache) {
+            for (size_t entryIndex = 0;
+                 entryIndex < thread.wasmVarBindings.size(); ++entryIndex) {
+                const auto& entry = thread.wasmVarBindings[entryIndex];
+                if (entry.target != thread.target ||
+                    entry.id != code.slotIds[i])
+                    continue;
+                bindingEntryIndex = entryIndex;
+                if (entry.variable && entry.stage == slotBindingStamp.stage &&
+                    entry.localGeneration ==
+                        slotBindingStamp.localGeneration &&
+                    entry.stageGeneration ==
+                        slotBindingStamp.stageGeneration) {
+                    var = entry.variable;
+                    bindingCacheHit = true;
+                }
+                break;
+            }
+        }
+        if (!var)
+            var = thread.target->lookupVariableById(code.slotIds[i]);
         // Heap strings may be converted by the host ToNumber helper while
         // still rooted through the authoritative Target::Variable. Other
         // dynamic values remain in the interpreter until their ABI is
@@ -106,6 +140,22 @@ bool invokeSegment(const HotCode& code, int handle, Thread& thread,
                     "xyo-wasm-hot: nonnumeric variable bailout id=%s\n",
                     code.slotIds[i].c_str());
             return false;
+        }
+        if (useSlotCache && !bindingCacheHit) {
+            constexpr size_t kMaxCachedSlotBindings = 16;
+            if (bindingEntryIndex < thread.wasmVarBindings.size()) {
+                auto& entry = thread.wasmVarBindings[bindingEntryIndex];
+                entry.variable = var;
+                entry.stage = slotBindingStamp.stage;
+                entry.localGeneration = slotBindingStamp.localGeneration;
+                entry.stageGeneration = slotBindingStamp.stageGeneration;
+            } else if (thread.wasmVarBindings.size() < kMaxCachedSlotBindings) {
+                thread.wasmVarBindings.push_back({
+                    code.slotIds[i], var, thread.target,
+                    slotBindingStamp.stage,
+                    slotBindingStamp.localGeneration,
+                    slotBindingStamp.stageGeneration});
+            }
         }
         variables.push_back(var);
         slots[i] = var->value.bits;
