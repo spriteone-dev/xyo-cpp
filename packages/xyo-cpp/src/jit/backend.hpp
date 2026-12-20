@@ -24,8 +24,14 @@ namespace wasm { struct HotCode; }
 // Callable shared-CFG numeric kernel. The backend owns executable code for
 // the JitEngine lifetime; a thread owns only its independent continuation.
 struct NumericJitCode {
+    using DirectGeneratedRun = uint64_t (*)(int, int);
     std::shared_ptr<const ir::ScratchNumericKernel> kernel;
     std::function<uint64_t(uint64_t*, uint64_t*)> run;
+    // Browser WASM may register the generated i64 entry in the host funcref
+    // table. This pointer is the table-index calling convention, not a raw
+    // native code address; it remains valid while the module owner in `run`
+    // is alive.
+    DirectGeneratedRun directGeneratedRun = nullptr;
     std::shared_ptr<ir::NumericFeedback> feedback;
 };
 

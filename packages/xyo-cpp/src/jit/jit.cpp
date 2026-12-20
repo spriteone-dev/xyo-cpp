@@ -749,7 +749,7 @@ bool JitEngine::tryAttachNumeric(Thread& thread, const Block* top) {
     // points into backend-owned executable code (same contract as normal JIT).
     const bool attached = ir::attachNumericThread(
         thread, cached->second->kernel, cached->second->run, false,
-        cached->second->feedback);
+        cached->second->feedback, cached->second->directGeneratedRun);
     if (!attached && JitCompileTelemetry::enabled())
         impl_->telemetry.noteRefusal(JitRefusalReason::NumericAttachFailure);
     return attached;

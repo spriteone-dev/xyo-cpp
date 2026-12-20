@@ -697,7 +697,10 @@ Sequencer::ParFlush Sequencer::dispatchReadyThread(
         // This is diagnostic only and never changes the scheduler decision.
         const bool notifiedAtResume = auditWaitNotifications && wasEventWait &&
             runtime.waitNotificationPending(*activeThread);
+        auto* const numericSessionBefore = activeThread->numericSession.get();
         stepThread(*activeThread);
+        const bool numericYieldedPurely = numericSessionBefore &&
+            activeThread->numericSession.get() == numericSessionBefore;
         if (auditWaitNotifications && wasEventWait) {
             const WaitResumeState before{true, oldWaitSite, oldWaitExit};
             const WaitResumeState after{
@@ -719,11 +722,12 @@ Sequencer::ParFlush Sequencer::dispatchReadyThread(
         // Self-rebroadcast can replace the active thread in the
         // list while its current block continues to completion.
         // Its next scheduling turn is now unreachable.
-        // A normally completed thread (already DONE, stack cleared and no
-        // live JIT context) only needs the ordinary end-of-pass compaction;
-        // retiring it again here duplicated clears/status writes for every
-        // short broadcast receiver.
-        if (!runtime.isActiveThread(activeThread) &&
+        // A still-attached numeric continuation cannot have executed a
+        // broadcast, clone, stop or interpreter fallback in this turn, so
+        // the post-step identity scan cannot observe a new removal. A
+        // normally completed thread only needs the ordinary end-of-pass
+        // compaction; retiring it again duplicated clears/status writes.
+        if (!numericYieldedPurely && !runtime.isActiveThread(activeThread) &&
             (activeThread->status != STATUS_DONE ||
              activeThread->jitCtx || activeThread->fiber ||
              !activeThread->stack.empty()))
@@ -3420,7 +3424,7 @@ void Sequencer::numericStepThread(Thread& thread) {
         thread.warpTimer.start();
     }
     auto run = [&](uint64_t* slots, uint64_t* frame) -> uint64_t {
-        return session->run(slots, frame);
+        return session->invokeGenerated(slots, frame);
     };
     const bool sourceChanged = !session->sourceUnchanged(thread);
     if (sourceChanged)
@@ -3430,7 +3434,7 @@ void Sequencer::numericStepThread(Thread& thread) {
         ? ir::NumericSliceResult::Failed : ir::driveNumericKernel(
         *thread.target, *session->kernel, session->continuation,
         session->warp, run,
-        [&] { return warpBudgetExhausted(thread); });
+        [&] { return warpBudgetExhausted(thread); }, true);
     if (result == ir::NumericSliceResult::Completed) {
         if (std::getenv("XYO_JIT_VERBOSE"))
             std::fprintf(stderr, "xyo-common-cfg: completed script=%s result=%.17g\n",

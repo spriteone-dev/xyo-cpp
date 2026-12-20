@@ -23,7 +23,7 @@ bool hasHostOptimizer();
 enum class InstantiateEntryKind : int {
     Unknown = 0,
     Hot = 1,     // f(ctx) -> i32
-    Numeric = 2, // f(slots, frame) -> i32
+    Numeric = 2, // f(slots, frame) -> i32; fn is the direct i64 entry
 };
 int instantiate(const void* bytes, int len, bool optimizeWithHost = false,
                 InstantiateEntryKind entryKind = InstantiateEntryKind::Unknown);
@@ -33,6 +33,7 @@ int invoke(int handle, int ctxPtr);
 // Execute a shared CFG function f(slotsPtr, framePtr) -> i64 status.
 // Returns UINT64_MAX on a JS trap/invalid handle, never a valid status.
 uint64_t invokeNumeric(int handle, int slotsPtr, int framePtr);
+int numericTableIndex(int handle);
 void release(int handle);
 
 } // namespace xyo::wasm

@@ -47,6 +47,7 @@ struct NumericThreadSession {
     std::shared_ptr<const ScratchNumericKernel> kernel;
     NumericContinuation continuation;
     Runner run;
+    uint64_t (*directGeneratedRun)(int, int) = nullptr;
     NumericLoopPaths loopAncestors;
     bool warp = false;
     bool progressed = false;
@@ -70,9 +71,19 @@ struct NumericThreadSession {
 
     NumericThreadSession(std::shared_ptr<const ScratchNumericKernel> kernel_,
                          Runner runner, bool warp_,
-                         std::shared_ptr<NumericFeedback> feedback_ = {})
+                         std::shared_ptr<NumericFeedback> feedback_ = {},
+                         uint64_t (*directRun)(int, int) = nullptr)
         : kernel(std::move(kernel_)), continuation(*kernel),
-          run(std::move(runner)), feedback(std::move(feedback_)), warp(warp_) {}
+          run(std::move(runner)), directGeneratedRun(directRun),
+          feedback(std::move(feedback_)), warp(warp_) {}
+
+    uint64_t invokeGenerated(uint64_t* slots, uint64_t* frame) const {
+        if (directGeneratedRun)
+            return directGeneratedRun(
+                static_cast<int>(reinterpret_cast<uintptr_t>(slots)),
+                static_cast<int>(reinterpret_cast<uintptr_t>(frame)));
+        return run(slots, frame);
+    }
 
     // Compare the executable contract produced from the current live script
     // to the one held by the compiled machine-code runner. This prevents
@@ -267,13 +278,15 @@ struct NumericThreadSession {
 inline bool attachNumericThread(
     Thread& thread, std::shared_ptr<const ScratchNumericKernel> kernel,
     NumericThreadSession::Runner runner, bool warp = false,
-    std::shared_ptr<NumericFeedback> feedback = {}) {
+    std::shared_ptr<NumericFeedback> feedback = {},
+    uint64_t (*directGeneratedRun)(int, int) = nullptr) {
     NumericLoopPaths paths;
     if (!kernel || !runner || thread.numericSession ||
         !NumericThreadSession::safeToAttach(thread, *kernel, &paths))
         return false;
     thread.numericSession = std::make_unique<NumericThreadSession>(
-        std::move(kernel), std::move(runner), warp, std::move(feedback));
+        std::move(kernel), std::move(runner), warp, std::move(feedback),
+        directGeneratedRun);
     thread.numericSession->loopAncestors = std::move(paths);
     thread.numericSession->sourceBlocks = thread.blockContainer;
     thread.numericSession->sourceRevision = thread.blockContainer->revision();

@@ -159,6 +159,37 @@ public:
         return true;
     }
 
+    // Faster commit for the scheduler's trusted generated numeric runner.
+    // refresh() immediately precedes a synchronous, side-effect-free slice;
+    // no Scratch binding or scalar value can change in between. External
+    // mutations are still observed by the next refresh(). The strict commit
+    // above remains the generic transactional API and detects even hostile
+    // test callbacks that mutate a Variable while the slice is in flight.
+    bool commitTrustedNumeric() {
+        if (!valid_ || committed_) return false;
+        for (size_t i = 0; i < variables_.size(); ++i) {
+            if (!Value{staged_[i]}.isNumber()) return false;
+            const bool dirty = !trackWrites_ ||
+                staged_[logicalSize_ + i] != 0 ||
+                staged_[i] != inputNumeric_[i];
+            if (!dirty && staged_[i] != inputNumeric_[i]) return false;
+            if (!writable_[i] && dirty) return false;
+        }
+        for (size_t i = 0; i < variables_.size(); ++i) {
+            const bool dirty = !trackWrites_ ||
+                staged_[logicalSize_ + i] != 0 ||
+                staged_[i] != inputNumeric_[i];
+            if (!writable_[i] || !dirty) continue;
+            auto* variable = variables_[i];
+            const Value candidate{staged_[i]};
+            variable->value = Value::numCanonical(
+                candidate.asNumberUnchecked());
+            variable->observeValueType(variable->value);
+        }
+        committed_ = true;
+        return true;
+    }
+
 private:
     static std::vector<Variable*> resolve(
             Target& owner, const std::vector<std::string>& slotIds) {

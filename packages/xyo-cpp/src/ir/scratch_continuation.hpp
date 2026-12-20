@@ -91,7 +91,8 @@ public:
 private:
     template <typename Runner>
     friend NumericSliceResult resumeNumericKernel(
-        Target&, const ScratchNumericKernel&, NumericContinuation&, Runner&&);
+        Target&, const ScratchNumericKernel&, NumericContinuation&, Runner&&,
+        bool);
 
     std::vector<uint64_t> frame_;
     // Allocated once per thread. The staged frame is never exposed on a
@@ -114,7 +115,8 @@ private:
 template <typename Runner>
 NumericSliceResult resumeNumericKernel(
     Target& target, const ScratchNumericKernel& kernel,
-    NumericContinuation& continuation, Runner&& runner) {
+    NumericContinuation& continuation, Runner&& runner,
+    bool trustedNumericRunner) {
     const Executable& program = kernel.executable;
     const auto rollback = [&](NumericRollbackReason reason) {
         continuation.rejectUnrunSlice(reason);
@@ -207,7 +209,9 @@ NumericSliceResult resumeNumericKernel(
                 return rollback(NumericRollbackReason::InvalidContinuation);
         }
     }
-    if (!staged.commit())
+    const bool committed = trustedNumericRunner
+        ? staged.commitTrustedNumeric() : staged.commit();
+    if (!committed)
         return rollback(NumericRollbackReason::CommitConflict);
 
     continuation.frame_.swap(nextFrame);
@@ -221,6 +225,14 @@ NumericSliceResult resumeNumericKernel(
                      : NumericSliceResult::Yielded;
 }
 
+template <typename Runner>
+NumericSliceResult resumeNumericKernel(
+    Target& target, const ScratchNumericKernel& kernel,
+    NumericContinuation& continuation, Runner&& runner) {
+    return resumeNumericKernel(target, kernel, continuation,
+        std::forward<Runner>(runner), false);
+}
+
 // Called from the host scheduler after selecting a runnable Scratch thread.
 // A regular thread returns to the scheduler on every loop checkpoint. Warp
 // mode immediately executes the next slice unless the caller-supplied
@@ -230,10 +242,11 @@ template <typename Runner, typename WarpDeadlineDue>
 NumericSliceResult driveNumericKernel(
     Target& target, const ScratchNumericKernel& kernel,
     NumericContinuation& continuation, bool warpMode,
-    Runner&& runner, WarpDeadlineDue&& warpDeadlineDue) {
+    Runner&& runner, WarpDeadlineDue&& warpDeadlineDue,
+    bool trustedNumericRunner = false) {
     for (;;) {
         const NumericSliceResult result = resumeNumericKernel(
-            target, kernel, continuation, runner);
+            target, kernel, continuation, runner, trustedNumericRunner);
         if (result != NumericSliceResult::Yielded) return result;
         if (!warpMode || std::forward<WarpDeadlineDue>(warpDeadlineDue)())
             return result;
