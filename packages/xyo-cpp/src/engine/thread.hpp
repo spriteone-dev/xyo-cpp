@@ -527,6 +527,19 @@ public:
     std::vector<uint64_t> fullAotLiterals;
     std::shared_ptr<void> fullAotState;
     bool fullAotExecuting = false;
+    // Small exact Variable* binding cache used by generated WASM short
+    // receiver entries. IDs are copied so no HotCode/string storage lifetime
+    // is part of the proof; target and structural generations are checked
+    // before any cached pointer is dereferenced.
+    struct WasmVarBindingEntry {
+        std::string id;
+        Variable* variable = nullptr;
+        const Target* target = nullptr;
+        const Target* stage = nullptr;
+        uint64_t localGeneration = 0;
+        uint64_t stageGeneration = 0;
+    };
+    std::vector<WasmVarBindingEntry> wasmVarBindings;
     static std::string getIdFromTargetAndBlock(const Target* target,
                                              const std::string& topBlock);
     /// target.id&topBlock — target セット後は不変なので遅延キャッシュ

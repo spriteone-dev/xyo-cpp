@@ -159,6 +159,7 @@ void Thread::releaseFinished() {
     nativeVarInlineTraceHits = 0;
     nativeVarLocalGenerationAddress = nullptr;
     nativeVarStageGenerationAddress = nullptr;
+    wasmVarBindings.clear();
 }
 
 void Thread::releaseFinishedShortWasm() {
