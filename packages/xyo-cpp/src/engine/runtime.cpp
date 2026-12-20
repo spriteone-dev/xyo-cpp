@@ -1032,7 +1032,15 @@ Thread* Runtime::restartThread(Thread* thread, const Block* topHint) {
     if (translationService) translationService->cancelThread(thread);
     static const bool reuseRestartStorage = [] {
         const char* env = std::getenv("XYO_RESTART_THREAD_REUSE");
+#if defined(__EMSCRIPTEN__)
+        // Thread/vector allocation and destruction cross an especially
+        // expensive allocator path in browser WASM. Reuse is sound for the
+        // same retention closure as ordinary thread startup, and broadcast
+        // scheduler workloads benefit much more than on native x86.
+        return !env || env[0] != '0';
+#else
         return env && env[0] == '1';
+#endif
     }();
     // The replaced Thread itself is NOT recycled here: a waiting sender or
     // the current scheduler pass can still hold its address. Borrow only
