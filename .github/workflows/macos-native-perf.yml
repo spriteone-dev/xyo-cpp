@@ -1,6 +1,11 @@
 name: macOS Native JIT Performance Lab
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-native-perf.yml'
+      - 'packages/xyo-cpp/src/jit/native/**'
+      - 'packages/xyo-mir/**'
   workflow_dispatch:
     inputs:
       base_ref:
