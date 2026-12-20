@@ -689,3 +689,50 @@ header operands）** が主。`.num.i`/`.replace.i` も同様に `.h` 化。
 2. LLVM lowering に同 op の fallback 追加（base 流用）
 3. dialect_passes.cpp に MIR pass 追加（env gate 既定 OFF）
 4. native で gate ON → A/B 計測 → xcheck/fixtures/algo checksum 検証
+
+---
+
+## Round 18: list-header 昇格の yield 無効化を発見 — SSA 設計は warp で不正
+
+### 実施したこと
+- `xyo.list.header(ptr)→[i64 items,i64 len]` と `xyo.list.item.h`
+  (boxed read with header operands) の **native lowering を実装・build
+  成功**（lower_native_list.cpp、+62行、dormant — emit する pass 無し）。
+  header-load ロジック（loadListData→items/len 抽出）は再利用可能。
+
+### 致命的な設計上の誤りを発見（重要）
+上記「loop-invariant hoisting で preheader へ SSA 値として hoist」は
+**warp loop では不正**:
+- `emitWarpYield`（lower_native_yield.cpp L221）は loop back-edge の
+  counter ベース op で、64 反復毎に `xyo_yield` handoff → **handoff 経路
+  L389 で `reloadFuncListHdr()` が呼ばれ slot header を再読込**。
+- handoff 中に他スレッドが共有 list を変更し得るため、items/len は
+  batch(64反復)毎に変わり得る。SSA 値は immutable で reload 不可 →
+  preheader hoist した header は最初の yield 後に **stale → 誤読/クラッシュ**。
+- loop 内配置は毎反復 reload で利得ゼロ。yield-free loop は稀。
+
+### 正しい方向（次ラウンド以降）
+- **register 予約 + batch 毎 reload**: `reloadFuncListHdr` を拡張して
+  items/len を予約 register にも書き、fast path が slot でなく register
+  を読む。reload 点は既存と同じ（yield/call/loop 境界）で正しい。
+- 難点: 空き register が無い（rbx=ctx,rbp=frame,rsp,r12-15=pin/gpr pool,
+  rsi/rdi/r8/r9=gpr pool 全て使用中）。pool から 2 本予約すると SSA
+  spill 増 → **register pressure とのトレードオフで効果不確実**。
+- xmm6-15(callee-saved)も xa/LSA f64 pool が使用。
+
+### 現実的な評価（ROI 再考）
+- Algorithms の負けカーネルは list-heavy（sieve 0.44/sort 0.50/
+  matmul 0.66/primes 0.74）。fib/ack（list 無し）は 2.15/1.24 で勝ち
+  → **list アクセス overhead が主因**で確定。
+- しかし header slot load は `.item.i` fast path ~8命令中 2命令(~25%)。
+  全除去しても ~15-20% 改善 → sieve 0.44→~0.55 程度で **まだ負け**。
+- LLVM の優位は header register 化だけでなく **bounds-check 除去・
+  冗長 load 除去・dataflow 最適化の積み重ね**。header 昇格単独では
+  Algorithms のギャップ(1.4-2.3×必要)を埋められない可能性が高い。
+- **結論**: header 昇格は必要だが十分でない。複数の最適化の組合せか、
+  別の高レバレッジ手法（例: numericOnly 証明の強化で to_num/cmp 経路
+  を短絡、等）の検討が要る。frontend_analysis.cpp は OFF-LIMITS。
+
+### 状態
+- lowering は dormant で保持（正しい・再利用可能・害なし）。
+- goal は active のまま。Algorithms は依然唯一の明確な loser。

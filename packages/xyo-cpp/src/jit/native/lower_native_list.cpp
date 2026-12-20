@@ -166,6 +166,37 @@ void Lowerer::emitListOp(mlir::Op& op) {
         return;
     }
 
+    // xyo.list.header: list の items ポインタと len を値として返す
+    // （結果 [i64 items, i64 len]）。.item.h/.replace.h が slot load を
+    // 省いて header を register から読むための供給 op。null list は
+    // items=0,len=0。operands: [ptr]。
+    // 注意: warp loop の preheader へ hoist する配置は yield 無効化で
+    // 不正（batch 毎 reload が必要）。yield-free loop または batch 毎
+    // 再配置でのみ有効。現状 emit する pass は無い（dormant）。
+    if (n == "xyo.list.header" && op.operands.size() >= 1 &&
+        op.resultTypes.size() >= 2) {
+        constexpr int32_t kLenOff =
+            static_cast<int32_t>(offsetof(xyo::SList, len));
+        constexpr int32_t kItemsOff =
+            static_cast<int32_t>(offsetof(xyo::SList, items));
+        Emitter::Label slow = e().newLabel();
+        Emitter::Label done = e().newLabel();
+        loadListData(op.operands[0], Reg::rsi);   // SList* → rsi
+        e().testRR(Reg::rsi, Reg::rsi);
+        e().jcc(Cond::z, slow);
+        e().movMR(Reg::rax, Reg::rsi, kItemsOff);  // items ptr → rax
+        stI(op.result(0), Reg::rax);
+        e().movMR32(Reg::rax, Reg::rsi, kLenOff);  // len u32→u64 → rax
+        stI(op.result(1), Reg::rax);
+        e().jmp(done);
+        e().bind(slow);
+        e().movImm64(Reg::rax, 0);
+        stI(op.result(0), Reg::rax);
+        stI(op.result(1), Reg::rax);
+        e().bind(done);
+        return;
+    }
+
     // ---- i32 索引の読み書き inline fast path（lower_llvm.cpp と同型）----
     // fast: list!=null && extra==null && (uint)(idx-1)<len → items[idx-1] 直接。
     // slow では索引を boxed double 化して helper へ（helper が toNumber で
@@ -175,6 +206,43 @@ void Lowerer::emitListOp(mlir::Op& op) {
         op.operands.size() >= 2 &&
         (op.operands[1].type == mlir::Type::i32() ||
          op.operands[1].type == mlir::Type::i64());
+    // xyo.list.item.h: header (items,len) を operand から読む boxed 読み
+    // fast path。operands: [ptr, idx, items(i64), len(i64)]。ptr は slow
+    // path（helper）用。header operand が register 常駐なら itemsSlot/
+    // lenSlot の slot load を省く。
+    // 注意: header を loop preheader の SSA 値として hoist する配置は
+    // warp loop では不正 — warp_yield(64反復毎)の handoff で他スレッドが
+    // 共有 list を変更し得るため、funcListHdr 同様に batch 毎 reload が
+    // 必要。正しい配置は yield-aware（register 予約+reloadFuncListHdr 拡張）
+    // で、現状この op を emit する pass は無い（dormant）。
+    if (n == "xyo.list.item.h" && op.operands.size() >= 4 && typedIdx) {
+        loadIntNorm(op.operands[1], Reg::rax);   // idx → rax
+        Emitter::Label slow = e().newLabel();
+        Emitter::Label done = e().newLabel();
+        // (uint32)(idx-1) < len（idx<=0 は巨大 unsigned → 範囲外）
+        e().movRR(Reg::rcx, Reg::rax);
+        e().subImm(Reg::rcx, 1);
+        ldI(op.operands[3], Reg::rdx);           // len → rdx
+        e().cmpRR(Reg::rcx, Reg::rdx);
+        e().jcc(Cond::ae, slow);
+        ldI(op.operands[2], Reg::rdx);           // items ptr → rdx
+        e().movMRIdx(Reg::rax, Reg::rdx, Reg::rcx, 0);  // items[idx-1] → rax
+        e().jmp(done);
+        e().bind(slow);
+        {
+            // helper 経路: .item.i と同じ（boxed bits を返す）。
+            loadIntNorm(op.operands[1], Reg::rcx);
+            e().cvtsi2sd(Xmm::xmm0, Reg::rcx);
+            e().movqFromXmm(Reg::rdx, Xmm::xmm0);
+            e().movRR(Reg::rdi, Reg::rbx);
+            loadListPtr(op.operands[0], Reg::rsi);
+            callSym((void*)&xyo_list_item);
+            // rax = boxed bits
+        }
+        e().bind(done);
+        stI(op.result(0), Reg::rax);
+        return;
+    }
     if ((n == "xyo.list.item.num.i" || n == "xyo.list.item.i") && typedIdx) {
         constexpr int32_t kVarListOff =
             static_cast<int32_t>(offsetof(xyo::Variable, list));
