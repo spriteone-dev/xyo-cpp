@@ -328,6 +328,7 @@ private:
     uint32_t tmpLocal_ = 0;
     uint32_t strPtrLocal_ = 0;
     uint32_t strStateLocal_ = 0;
+    uint32_t cmpOperandLocal_ = 0;
     uint32_t fuelGlobal_ = 0;
     uint32_t statusGlobal_ = 0;
     std::vector<FuncInfo> funcs_;
@@ -509,6 +510,7 @@ private:
         clockElapsedLocal_ = 0;
         strPtrLocal_ = 0;
         strStateLocal_ = 0;
+        cmpOperandLocal_ = 0;
         nextLocalIndex_ = 1 + info.argCount;
         bitsLocal_ = nextLocal(wasm::ValType::I64);
         numLocal_ = nextLocal(wasm::ValType::F64);
@@ -698,6 +700,10 @@ private:
 
     // bitsLocal_ の tagged value を Scratch ToNumber する。heap string は
     // 正確さのため env.h id=5 のホスト UTF-16 parser を使う。
+    void ensureStringCacheLocals() {
+        ensureStringCacheLocals();
+    }
+
     void emitImmediateToNumber() {
         // Hot Scratch arithmetic is numeric. Test the NaN-boxed numeric
         // representation before the long string/bool/color cascade.
@@ -1531,6 +1537,56 @@ private:
         c().localGet(bitsLocal);
         c().i64Const(static_cast<int64_t>(val::kNan));
         c().i64LeS();
+    }
+
+    // cast::numericCompareOperand の runtime 判定。cmp.guarded では paired
+    // numeric operand が先に評価済みなので、heap string の numState は
+    // 通常すでに host parser か direct cache read で確定している。未確定
+    // (state 0) や lexical zero (state 3) は false で exact host compare へ
+    // 落とす。boolean は Scratch compare では 0/1 の numeric operand。
+    void emitNumericCompareOperandPossible(uint32_t bitsLocal) {
+        ensureStringCacheLocals();
+        if (!cmpOperandLocal_)
+            cmpOperandLocal_ = nextLocal(wasm::ValType::I32);
+        emitIsNumberBits(bitsLocal);
+        c().localSet(cmpOperandLocal_);
+        c().localGet(bitsLocal);
+        c().i64Const(static_cast<int64_t>(val::kTrue));
+        c().i64Eq();
+        c().localGet(bitsLocal);
+        c().i64Const(static_cast<int64_t>(val::kFalse));
+        c().i64Eq();
+        c().i32Or();
+        c().localGet(cmpOperandLocal_);
+        c().i32Or();
+        c().localSet(cmpOperandLocal_);
+
+        c().localGet(bitsLocal);
+        c().i64Const(48);
+        c().i64ShrU();
+        c().i64Const(0x7FF9);
+        c().i64Eq();
+        c().if_();
+        c().localGet(bitsLocal);
+        c().i64Const(static_cast<int64_t>(val::kPtrMask));
+        c().i64And();
+        c().i32WrapI64();
+        c().localSet(strPtrLocal_);
+        c().localGet(strPtrLocal_);
+        c().i32Load(2, uint32_t(offsetof(SStr, numState)));
+        c().localSet(strStateLocal_);
+        c().localGet(strStateLocal_);
+        c().i32Const(1);
+        c().i32Eq();
+        c().localGet(strStateLocal_);
+        c().i32Const(4);
+        c().i32Eq();
+        c().i32Or();
+        c().localGet(cmpOperandLocal_);
+        c().i32Or();
+        c().localSet(cmpOperandLocal_);
+        c().end();
+        c().localGet(cmpOperandLocal_);
     }
 
     // Runtime haystack + short constant ASCII needle. Use the immutable
@@ -2683,9 +2739,9 @@ private:
             havePossible = true;
         };
         if (!leftKnownNumeric)
-            andPossible([&] { emitIsNumberBits(leftBits); });
+            andPossible([&] { emitNumericCompareOperandPossible(leftBits); });
         if (!rightKnownNumeric)
-            andPossible([&] { emitIsNumberBits(rightBits); });
+            andPossible([&] { emitNumericCompareOperandPossible(rightBits); });
         andPossible([&] {
             c().localGet(leftNum);
             c().localGet(leftNum);
