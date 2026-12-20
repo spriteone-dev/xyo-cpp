@@ -12,12 +12,14 @@ type ResultFile = {
   suite?: { source_hash?: string }
   host?: unknown
   runs?: { ok: boolean; data?: Record<string, PerfRow> }[]
+  stats?: Record<string, { median?: number | null } | null>
 }
 
 type ConfigData = {
   runs: number
   values: Record<string, number[]>
   roundValues: Record<number, Record<string, number[]>>
+  processStats: Record<string, number[]>
   checksums: Record<string, Set<string>>
 }
 
@@ -73,7 +75,7 @@ export async function main(args: string[]) {
     host ??= result.host ?? null
     let entry = configs.get(config)
     if (!entry) {
-      entry = { runs: 0, values: {}, roundValues: {}, checksums: {} }
+      entry = { runs: 0, values: {}, roundValues: {}, processStats: {}, checksums: {} }
       configs.set(config, entry)
     }
     for (const run of result.runs ?? []) {
@@ -88,6 +90,11 @@ export async function main(args: string[]) {
         if (bench.category !== 'scheduler' && row.checksum)
           (entry.checksums[bench.id] ??= new Set()).add(row.checksum)
       }
+    }
+    for (const metric of ['startup_ms', 'run_ms', 'wall_ms', 'peak_rss_mb']) {
+      const value = result.stats?.[metric]?.median
+      if (typeof value === 'number' && Number.isFinite(value))
+        (entry.processStats[metric] ??= []).push(value)
     }
   }
   if (!configs.size) throw new Error(`No <config>-r<round>.json files in ${options.dir}`)
@@ -171,17 +178,22 @@ export async function main(args: string[]) {
     return `${ratioText(center)} [${ratioText(low)}..${ratioText(high)}]`
   }
 
+  const processMetric = (name: string, metric: string) => {
+    const value = median(configs.get(name)!.processStats[metric] ?? [])
+    return value === null ? '—' : numberText(value)
+  }
+
   const lines = [
     '## macOS scratch-bench comparison',
     '',
     `suite hash: \`${sourceHash}\` · configurations: ${names.map((name) => `\`${name}\``).join(', ')}`,
     '',
-    '| configuration | runs | official score | vs base |',
-    '| --- | ---: | ---: | ---: |',
+    '| configuration | runs | official score | startup ms | wall ms | peak RSS MB | vs base |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...names.map((name) => {
       const score = scores[name].total
       const ratio = score && scores[baseline].total ? score / scores[baseline].total : null
-      return `| ${name} | ${configs.get(name)!.runs} | ${numberText(score)} | ${name === baseline ? '—' : ratioText(ratio)} |`
+      return `| ${name} | ${configs.get(name)!.runs} | ${numberText(score)} | ${processMetric(name, 'startup_ms')} | ${processMetric(name, 'wall_ms')} | ${processMetric(name, 'peak_rss_mb')} | ${name === baseline ? '—' : ratioText(ratio)} |`
     }),
     '',
     '### Pairwise category ratios',
@@ -224,6 +236,12 @@ export async function main(args: string[]) {
         {
           runs: configs.get(name)!.runs,
           medians: medians[name],
+          processStats: Object.fromEntries(
+            Object.entries(configs.get(name)!.processStats).map(([metric, values]) => [
+              metric,
+              median(values),
+            ]),
+          ),
           score: scores[name],
         },
       ]),
