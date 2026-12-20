@@ -33,6 +33,14 @@ def letter(index, value):
     return op("operator_letter_of", LETTER=index, STRING=value)
 
 
+def sub(a, b):
+    return op("operator_subtract", NUM1=a, NUM2=b)
+
+
+def mod(a, b):
+    return op("operator_mod", NUM1=a, NUM2=b)
+
+
 def fixture(directory: Path, kind: str) -> Path:
     lists = ["items"] if kind == "list_mixed_guard" else []
     g = Gen(["x", "y", "z", "flag"], lists)
@@ -96,6 +104,22 @@ def fixture(directory: Path, kind: str) -> Path:
                 ]),
                 S_set("y", join(var("y"), var("z"))),
             ])
+        g.define("run", [], statements, warp=True)
+        g.script([S_repeat(num(5), [S_call("run")])])
+    elif kind == "letter_index_edges":
+        # Integer-promoted loop arithmetic must keep exact Scratch fallback
+        # semantics for zero, negative, and out-of-range letter indices.
+        statements = [
+            S_set("x", text("abc")),
+            S_set("z", num(0)),
+            S_set("y", num(0)),
+            S_repeat(num(1000), [
+                S_change("z", num(1)),
+                S_if(eq(letter(sub(mod(var("z"), num(4)), num(2)),
+                               var("x")), text("a")),
+                     [S_change("y", num(1))]),
+            ]),
+        ]
         g.define("run", [], statements, warp=True)
         g.script([S_repeat(num(5), [S_call("run")])])
     elif kind == "string_boolean":
@@ -174,7 +198,8 @@ def main() -> int:
 
     for kind in (
         "simple_join", "nested_unicode_join", "contains", "letter",
-        "compare", "letter_case_compare", "string_boolean", "join_mixed_bool",
+        "compare", "letter_case_compare", "letter_index_edges",
+        "string_boolean", "join_mixed_bool",
         "list_mixed_guard", "join_rollback",
     ):
         path = fixture(args.out, kind)
