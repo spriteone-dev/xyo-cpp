@@ -3,9 +3,11 @@ name: Release
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths: ['.github/workflows/release.yml']
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   # リリースは Ubuntu 同梱の LLVM 18（静的アーカイブ付き）で静的リンクする。
@@ -16,6 +18,9 @@ jobs:
     name: Linux / JIT + SDL2 + librsvg + Qt
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: packages/xyo-cpp
     steps:
       - uses: actions/checkout@v5
 
@@ -31,7 +36,7 @@ jobs:
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DXYO_BUILD_TESTS=OFF \
-            -DXYO_LLVM_MODE=llvm-config \
+            -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON \
             -DXYO_STATIC_LLVM=ON \
@@ -64,7 +69,7 @@ jobs:
         run: |
           mkdir -p dist/pkg dist/pkg/lib
           cp build/xyo dist/pkg/
-          cp LICENSE THIRD-PARTY-NOTICES.txt dist/pkg/
+          cp ../../LICENSE THIRD-PARTY-NOTICES.txt dist/pkg/
           cp RUNNING.md dist/pkg/RUNNING.txt
           bash tools/ci/bundle_linux_libs.sh build/xyo dist/pkg/lib
           echo "--- rpath points at bundled lib (DT_RPATH so transitive deps resolve too) ---"
@@ -90,13 +95,16 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: linux-dist
-          path: dist/xyo-linux-x86_64.tar.gz
+          path: packages/xyo-cpp/dist/xyo-linux-x86_64.tar.gz
           if-no-files-found: error
 
   linux-static:
     name: Linux / 完全静的（headless）
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: packages/xyo-cpp
     steps:
       - uses: actions/checkout@v5
 
@@ -109,7 +117,7 @@ jobs:
       - name: Configure and build (static / no SDL2)
         run: |
           cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_LLVM_MODE=llvm-config \
+            -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
             -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
             -DXYO_SDL2=OFF -DXYO_BUILD_TESTS=OFF
@@ -123,7 +131,7 @@ jobs:
         run: |
           mkdir -p dist/pkg
           cp build-static/xyo dist/pkg/
-          cp LICENSE THIRD-PARTY-NOTICES.txt dist/pkg/
+          cp ../../LICENSE THIRD-PARTY-NOTICES.txt dist/pkg/
           cp RUNNING.md dist/pkg/RUNNING.txt
           tar -C dist/pkg -czf dist/xyo-linux-x86_64-static.tar.gz \
             xyo LICENSE THIRD-PARTY-NOTICES.txt RUNNING.txt
@@ -133,7 +141,7 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: linux-static-dist
-          path: dist/xyo-linux-x86_64-static.tar.gz
+          path: packages/xyo-cpp/dist/xyo-linux-x86_64-static.tar.gz
           if-no-files-found: error
 
   # Qt Quick ランチャーは LGPL のため Qt6*.dll との動的リンクが必須。
@@ -146,6 +154,7 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
+        working-directory: packages/xyo-cpp
     steps:
       - uses: actions/checkout@v5
 
@@ -172,7 +181,7 @@ jobs:
       - name: Configure and build (JIT / static LLVM / dynamic Qt + SDL2)
         run: |
           cmake -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_JIT=ON -DXYO_LLVM_MODE=llvm-config \
+            -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
             -DXYO_STATIC_LLVM=ON \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON \
             -DXYO_BUILD_TESTS=OFF
@@ -195,7 +204,7 @@ jobs:
       - name: Configure and build headless (fully static / no Qt)
         run: |
           cmake -B build-win-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_JIT=ON -DXYO_LLVM_MODE=llvm-config \
+            -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
             -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON \
             -DXYO_BUILD_TESTS=OFF
@@ -216,7 +225,7 @@ jobs:
           mkdir -p dist/pkg
           cp build-win/xyo.exe dist/pkg/
           cp build-win-static/xyo.exe dist/pkg/xyo-headless.exe
-          cp LICENSE THIRD-PARTY-NOTICES.txt dist/pkg/
+          cp ../../LICENSE THIRD-PARTY-NOTICES.txt dist/pkg/
           cp RUNNING.md dist/pkg/RUNNING.txt
           # windeployqt が Qt6*.dll・QML モジュール・プラグインを集める。
           # 残り（SDL2 等の MSYS2 DLL）は ldd で拾って同じフォルダへ。
@@ -255,13 +264,16 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: windows-dist
-          path: dist/xyo-windows-x86_64.zip
+          path: packages/xyo-cpp/dist/xyo-windows-x86_64.zip
           if-no-files-found: error
 
   macos:
     name: macOS / ${{ matrix.arch }} / LLVM JIT + SDL2 + Qt（.app 同梱）
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: packages/xyo-cpp
     strategy:
       fail-fast: false
       matrix:
@@ -288,7 +300,7 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_LLVM_MODE=llvm-config \
+            -DXYO_JIT_BACKEND=llvm -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="$(brew --prefix llvm)/bin/llvm-config" \
             -DXYO_STATIC_LLVM=ON \
             -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix qt)" \
@@ -315,14 +327,18 @@ jobs:
       - name: Package (self-contained xyo.app)
         run: |
           ver="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            ver=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build-macos/CMakeCache.txt)
+            test -n "$ver"
+          fi
           bash tools/ci/bundle_macos_app.sh \
             build-macos/xyo dist/xyo.app ../plus/src/qml "$ver"
           # CLI も xyo.app/Contents/MacOS/xyo で実行する（Frameworks の
           # 同梱 dylib を @rpath で解決するので自己完結）。brew 絶対パスを
           # 参照したままのビルド直後バイナリは同梱しない。
           mkdir -p dist/pkg/docs/platform
-          cp LICENSE THIRD-PARTY-NOTICES.txt RUNNING.md dist/pkg/
-          cp docs/platform/macos.md dist/pkg/docs/platform/
+          cp ../../LICENSE THIRD-PARTY-NOTICES.txt RUNNING.md dist/pkg/
+          cp ../../docs/platform/macos.md dist/pkg/docs/platform/
           mv dist/pkg/RUNNING.md dist/pkg/RUNNING.txt
           mv dist/xyo.app dist/pkg/
           # シンボリックリンク（framework 内）を保持して固める。
@@ -395,10 +411,13 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: macos-${{ matrix.arch }}-dist
-          path: dist/xyo-macos-${{ matrix.arch }}.tar.gz
+          path: packages/xyo-cpp/dist/xyo-macos-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
   release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     name: GitHub Release
     needs: [linux, linux-static, windows, macos]
     runs-on: ubuntu-24.04
