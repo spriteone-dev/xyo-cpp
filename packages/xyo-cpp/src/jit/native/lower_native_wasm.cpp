@@ -2832,6 +2832,17 @@ private:
         return allocate(copyTempsI64_, type);
     }
 
+    uint32_t copySourceLocal(const Value& v) {
+        if (v.isBlockArg() && current_ && !current_->entry &&
+            v.block == current_->ir->body) {
+            const uint32_t base = current_->reporter ? 2 : 1;
+            if (v.argIndex >= base &&
+                v.argIndex - base < current_->argCount)
+                return 1 + (v.argIndex - base);
+        }
+        return localFor(v);
+    }
+
     void parallelCopy(const std::vector<Value>& srcs,
                       const std::vector<Value>& dsts) {
         const size_t n = std::min(srcs.size(), dsts.size());
@@ -2841,6 +2852,39 @@ private:
                 return;
             }
         }
+
+        // Loop phi forwarding is overwhelmingly identity or acyclic. Avoid the
+        // blanket temporary round-trip in that case; WASM engines can usually
+        // coalesce direct local copies, while long temp chains obscure the
+        // underlying dataflow. If any destination is also an input (for
+        // example a genuine swap), keep the fully conservative parallel-copy
+        // implementation below.
+        bool conflict = false;
+        bool anyCopy = false;
+        std::vector<uint32_t> srcLocal(n), dstLocal(n);
+        for (size_t i = 0; i < n; ++i) {
+            srcLocal[i] = copySourceLocal(srcs[i]);
+            dstLocal[i] = localFor(dsts[i]);
+            if (srcLocal[i] != dstLocal[i]) anyCopy = true;
+        }
+        for (size_t i = 0; i < n && !conflict; ++i) {
+            if (srcLocal[i] == dstLocal[i]) continue;
+            for (size_t j = 0; j < n; ++j) {
+                if (i != j && dstLocal[i] == srcLocal[j]) {
+                    conflict = true;
+                    break;
+                }
+            }
+        }
+        if (!conflict) {
+            for (size_t i = 0; i < n; ++i) {
+                if (srcLocal[i] == dstLocal[i]) continue;
+                c().localGet(srcLocal[i]);
+                c().localSet(dstLocal[i]);
+            }
+            return;
+        }
+
         for (size_t i = 0; i < n; ++i) {
             emitValue(srcs[i]);
             c().localSet(copyTemp(localType(srcs[i]), i));
