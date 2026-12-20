@@ -677,11 +677,20 @@ uint32_t fastNumericLoopBurstValue() {
             const unsigned long value = std::strtoul(env, nullptr, 10);
             return value > 256 ? 256u : static_cast<uint32_t>(value);
         }
-        // Coalescing scheduler turns is a Mega-profile optimization, just
-        // like the LLVM repeat burst. Interactive/play semantics keep one
-        // Scratch loop turn per scheduler yield unless explicitly enabled.
+#if defined(__EMSCRIPTEN__)
+        // Browser WASM has no compiled non-warp continuation tier that can
+        // keep a scalar loop near native speed. The burst proof still falls
+        // back whenever a renderer, wait registry, observer thread, journal,
+        // or non-isolated waiter could observe the coalesced turns.
+        return 64u;
+#else
+        // Coalescing scheduler turns is a Mega-profile optimization on native
+        // targets, just like the LLVM repeat burst. Interactive/play semantics
+        // keep one Scratch loop turn per scheduler yield unless explicitly
+        // enabled.
         const char* mega = std::getenv("XYO_JIT_MEGA_REPEAT_BURST");
         return mega && mega[0] == '1' ? 64u : 0u;
+#endif
     }();
     return burst;
 }
