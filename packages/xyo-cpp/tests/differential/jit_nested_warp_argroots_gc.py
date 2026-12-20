@@ -59,6 +59,7 @@ def execute(
         "SDL_VIDEODRIVER": "offscreen",
         "SDL_AUDIODRIVER": "dummy",
         "XYO_JIT_MODE": tier,
+        "XYO_JIT_BACKEND": "llvm",
         "XYO_JIT_ASYNC": "1",
         "XYO_JIT_OSR": "1",
         "XYO_JIT_OSR_NESTED": "1",
