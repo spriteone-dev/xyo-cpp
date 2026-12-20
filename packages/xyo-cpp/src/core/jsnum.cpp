@@ -5,7 +5,9 @@
 #include "v8_decimal.hpp"
 #endif
 
+#if defined(__APPLE__)
 #include <fast_float/fast_float.h>
+#endif
 
 #include <bit>
 #include <cstdint>
@@ -365,14 +367,11 @@ double toNumber(std::u16string_view sv) {
         }
     }
 
-    // Most decimal strings in Scratch are short. fast_float is a full
-    // consumer of the decimal grammar once the leading sign is removed;
-    // require complete consumption and an ASCII numeric starting character
-    // to reject extensions such as "nan", "inf", or trailing junk. This
-    // avoids the separate UTF-16 grammar scan for typical decimals. It also
-    // gives macOS the correctly-rounded fast parser missing from Apple
-    // libc++'s floating-point std::from_chars support. Overflow/underflow
-    // are delegated to the existing C-locale fallback.
+    // Most decimal strings in Scratch are short. The active correctly-rounded
+    // parser consumes the full decimal grammar once the leading sign is
+    // removed. Require complete consumption and an ASCII numeric starting
+    // character to reject extensions such as "nan", "inf", or trailing junk.
+    // Overflow/underflow are delegated to the existing C-locale fallback.
     if (sv.size() < 64 && (isDigit(sv[0]) || sv[0] == u'.')) {
         char ascii[64];
         const size_t length = sv.size();
