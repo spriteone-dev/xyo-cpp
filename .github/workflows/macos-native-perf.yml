@@ -11,7 +11,7 @@ on:
       base_ref:
         description: "Baseline git ref checked out for the baseline build"
         type: string
-        default: 0041f3cebbed6537ca05b72d3a7a3df01f134cab
+        default: main
       rounds:
         description: "Interleaved scratch-bench rounds per configuration"
         type: string
@@ -27,17 +27,29 @@ concurrency:
 env:
   SCRATCH_BENCH_REF: 4099437b264c56844ded45c612202815ea025a16
   ROUNDS: ${{ inputs.rounds || '3' }}
-  BASE_REF: ${{ inputs.base_ref || '0041f3cebbed6537ca05b72d3a7a3df01f134cab' }}
+  BASE_REF: ${{ inputs.base_ref || github.event.pull_request.base.sha || 'main' }}
 
 jobs:
   compare:
-    name: macOS x86_64 / JIT_BACKEND=native comparison
-    runs-on: macos-15-intel
+    name: macOS ${{ matrix.arch }} / JIT_BACKEND=native comparison
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
     steps:
       - name: Check out candidate source
+        # pull_request の github.sha は base へ PR を仮 merge した commit。
+        # BASE_REF に pull_request.base.sha を使うことで、main 側の進行
+        # （AArch64/native lowering の変更）を差し引いた PR 差分だけを測る。
         uses: actions/checkout@v5
         with:
+          ref: ${{ github.sha }}
           path: head
 
       - name: Check out baseline source
@@ -115,10 +127,7 @@ jobs:
           cat "$GITHUB_WORKSPACE/build/base/xyo" > /dev/null
           cat "$GITHUB_WORKSPACE/build/head/xyo" > /dev/null
           echo "=== warm-up run (discarded) ==="
-          # The baseline's numeric-promotion/resident-phi combination does not
-          # finish the suite. Use the correct non-promoted native baseline; the
-          # candidate validation above covers the promoted candidate path.
-          XYO_MLIR_NOPROMOTE=1 XYO_BIN="$GITHUB_WORKSPACE/build/base/xyo" \
+          XYO_BIN="$GITHUB_WORKSPACE/build/base/xyo" \
             bun run bench --runtime xyo-cpp --suite performance \
             --runs 1 --timeout 120 --no-variants --out results/warmup
           rm -rf results/warmup
@@ -128,15 +137,9 @@ jobs:
             round="$3"
             out="results/${name}-r${round}"
             rm -rf "$out"
-            if [ "$name" = base ]; then
-              XYO_MLIR_NOPROMOTE=1 XYO_BIN="$GITHUB_WORKSPACE/$bin" \
-                bun run bench --runtime xyo-cpp --suite performance \
-                --runs 1 --timeout 120 --no-variants --out "$out"
-            else
-              XYO_BIN="$GITHUB_WORKSPACE/$bin" \
-                bun run bench --runtime xyo-cpp --suite performance \
-                --runs 1 --timeout 120 --no-variants --out "$out"
-            fi
+            XYO_BIN="$GITHUB_WORKSPACE/$bin" \
+              bun run bench --runtime xyo-cpp --suite performance \
+              --runs 1 --timeout 120 --no-variants --out "$out"
             cp "$out/performance-xyo-cpp.json" "$GITHUB_WORKSPACE/comparison/${name}-r${round}.json"
           }
           for round in $(seq 1 "$ROUNDS"); do
@@ -169,7 +172,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: macos-native-performance-lab
+          name: macos-native-performance-lab-${{ matrix.arch }}
           path: |
             comparison/
             head/packages/xyo-cpp/scratch-bench/results/

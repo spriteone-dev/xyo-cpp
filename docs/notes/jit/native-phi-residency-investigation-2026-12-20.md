@@ -217,3 +217,20 @@ macOS x86-64 の interleaved rounds で確認する。
 を使う別ブランチの same-slot reload 修正を当てても raycast の停滞は
 解消しなかったため、既定再有効化にはさらなる修正と checksum/性能の
 両面検証が必要。
+
+## ARM 対応マージ後の再評価（2026-12-20、MACOS-002）
+
+main の AArch64/native lowering 統合（`d93762d`）には phi edge ごとの
+選択的 reload（`xaReloadPhisOnEdge`）が入り、同じ x86-64 環境では
+resident phi 有効のまま scratch-bench performance 47/47 が完了する
+ようになった。したがって上記の「既定無効化が correctness 修正」という
+判断は現行 main にはそのまま適用できない。
+
+同一バイナリで `XYO_NATIVE_RESIDENT_PHI=1`（on）と無効（off）を
+interleaved 3 rounds で比較すると、off は `math_mandel` +68.5%、
+`math_collatz` +39.4% だった一方、loops/variables/applications が広く
+低下し、scheduler を除く compute total は on→off で 0.903×
+（round range 0.835×..1.112×）だった。checksum は非 scheduler 47/47 で
+一致した。現時点では resident phi の全面的な既定無効化は性能回帰なので
+採用しない。macOS arm64/x86_64 で別傾向が出るかだけを CI で確認し、
+採用する場合はアーキテクチャまたはループ形状で限定する。
