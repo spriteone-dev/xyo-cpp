@@ -605,6 +605,23 @@ lowerNumericF64Script(
         TerminatorKind::Return, 0, 0, 0, result
     };
     kernel.resultVariable = lastVariable;
+    // Deopt reconstructs nonwarp procedure frames from the exact argument
+    // values observed when the call began. Those values may be dead to the
+    // generated CFG after a checkpoint, but they are still continuation
+    // state and must be preserved in the frame.
+    for (const auto& [_, variants] : kernel.procedureArguments) {
+        (void)_;
+        for (const auto& variant : variants) {
+            for (const auto& [name, value] : variant.numbers) {
+                (void)name;
+                program.preservedValues.push_back(value);
+            }
+            for (const auto& [name, value] : variant.booleans) {
+                (void)name;
+                program.preservedValues.push_back(value);
+            }
+        }
+    }
     if (!verifyExecutable(program)) return std::nullopt;
     return kernel;
 }

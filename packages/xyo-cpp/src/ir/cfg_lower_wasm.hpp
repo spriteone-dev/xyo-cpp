@@ -63,9 +63,14 @@ public:
                 phiDestinations_[definition.block][definition.phiIndex] = id;
         }
         if (resumable_) {
-            // Rehydrate SSA locals from the persistent caller-owned frame.
+            framePreserve_ = executableFramePreserveSet(program);
+            // Rehydrate only SSA values that can be observed after a
+            // scheduler checkpoint. Most arithmetic temporaries are
+            // recomputed in every slice and never need frame traffic.
             // frame = [pc, returnBits, value0, value1, ...].
             for (ValueId id = 0; id < locals_.size(); ++id) {
+                if (id >= framePreserve_.size() || !framePreserve_[id])
+                    continue;
                 code_.localGet(1);
                 code_.i64Load(3, NumericExecutionAbi::byteOffset(NumericExecutionAbi::valueWord(id)));
                 switch (program.ssa.definitions[id].type) {
@@ -299,6 +304,7 @@ public:
     }
 private:
     void saveFrameValue(ValueId id) {
+        if (id >= framePreserve_.size() || !framePreserve_[id]) return;
         code_.localGet(1);
         code_.localGet(locals_[id]);
         switch (program_->ssa.definitions[id].type) {
@@ -418,6 +424,7 @@ private:
     std::vector<uint32_t> slots_;
     std::vector<std::vector<uint32_t>> temps_;
     std::vector<std::vector<ValueId>> phiDestinations_;
+    std::vector<uint8_t> framePreserve_;
     uint32_t bitsTemp_ = 0;
     uint32_t f64Temp_ = 0;
     uint32_t roundedTemp_ = 0;
