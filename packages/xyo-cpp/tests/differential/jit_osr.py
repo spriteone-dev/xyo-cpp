@@ -122,6 +122,7 @@ def run(binary, project, tier, async_mode, osr_mode,
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("XYO_")}
     env.update(
+        XYO_JIT_BACKEND="llvm",
         XYO_JIT_ASYNC="1" if async_mode else "0",
         XYO_JIT_OSR="1" if osr_mode else "0",
         XYO_JIT_OSR_CONDITIONAL="1" if conditional else "0",

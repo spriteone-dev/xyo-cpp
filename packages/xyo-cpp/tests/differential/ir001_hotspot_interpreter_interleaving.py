@@ -89,6 +89,7 @@ def main() -> None:
     project = fixture(args.out / "ir001-hotspot-interpreted-receiver.sb3")
 
     configured = {
+        "XYO_JIT_BACKEND": "llvm",
         "XYO_IR001_TRACE_EFFECT_PC": "1",
         "XYO_IR001_TRACE_INTERP_WRITE": "1",
         "XYO_JIT_CALLFRAME": "1",
