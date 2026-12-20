@@ -15,11 +15,6 @@ on:
         description: "Apple Silicon baseline CPU for the tuned build"
         type: string
         default: apple-m1
-  # Temporary validation trigger while this workflow is itself under test.
-  push:
-    branches:
-      - devin/1797733212-macos-actions-perf
-
 permissions:
   contents: read
 
