@@ -8996,6 +8996,134 @@ uint64_t foldConstantRepeatLoops(Module& m) {
     return folded;
 }
 
+
+/// transactional backend 向けの小さい LICM: ループ内でリストを書かず、
+/// needle も loop invariant と証明できる list search を直前へ移す。
+/// scratch-bench の `contains(list, 1001)` のような不変 full scan が
+/// inner repeat の反復ごとに走るのを防ぐ。search 自体は副作用を持たない
+/// ため 0-trip への移動は観測できないが、他 thread による書き込みと
+/// 交錯しないことは atomic loop backend の契約に依存する。
+uint64_t hoistInvariantListSearch(Module& m) {
+    if (!m.atomicLoopBackend) return 0;
+
+    auto isLoop = [](const std::string& n) {
+        return n == "xyo.repeat" || n == "xyo.while" ||
+               n == "xyo.repeat_until" || n == "xyo.until" ||
+               n == "xyo.for_each";
+    };
+    auto isSearch = [](const std::string& n) {
+        return n == "xyo.list.contains" || n == "xyo.list.itemnum" ||
+               n == "xyo.list.itemnum.i";
+    };
+    auto isWrite = [](const std::string& n) {
+        return n == "xyo.list.replace" || n == "xyo.list.replace.i" ||
+               n == "xyo.list.add" || n == "xyo.list.insert" ||
+               n == "xyo.list.delete" || n == "xyo.list.deleteall";
+    };
+    auto listId = [](const Value& v) -> std::string {
+        if (!v.op || v.op->name != "xyo.list.ptr") return std::string();
+        return std::string(v.op->attrStr("id")) + "\x1f" +
+               std::string(v.op->attrStr("name"));
+    };
+
+    std::vector<Op*> loops;
+    walkBlocks(m, [&](Block& b) {
+        for (Op* op : b.ops)
+            if (isLoop(op->name)) loops.push_back(op);
+    });
+
+    uint64_t hoisted = 0;
+    // walkBlocks は outer → inner の順なので、逆順にすると innermost から
+    // outer へ段階的に出せる。
+    for (auto li = loops.rbegin(); li != loops.rend(); ++li) {
+        Op* loop = *li;
+        Block* parent = loop->parent;
+        if (!parent) continue;
+
+        std::unordered_set<Op*> inside;
+        std::vector<Op*> searches;
+        std::unordered_set<std::string> writtenLists;
+        bool unknownListWrite = false;
+        bool unknownEffect = false;
+        std::function<void(Block&)> scan = [&](Block& blk) {
+            for (Op* op : blk.ops) {
+                inside.insert(op);
+                const std::string& n = op->name;
+                if (isSearch(n) && op->operands.size() >= 2 &&
+                    op->resultTypes.size() == 1)
+                    searches.push_back(op);
+                if (isWrite(n)) {
+                    if (!op->operands.empty()) {
+                        const std::string id = listId(op->operands[0]);
+                        if (id.empty()) unknownListWrite = true;
+                        else writtenLists.insert(id);
+                    } else {
+                        unknownListWrite = true;
+                    }
+                }
+                // 手続き・host escape はリストを書き得るため保守的に止める。
+                if (n == "xyo.call" || n == "xyo.compat.call" ||
+                    n == "xyo.compat.get" || n == "xyo.direct" ||
+                    n == "xyo.direct.get" || n == "xyo.parfor.try")
+                    unknownEffect = true;
+                for (auto& r : op->regions)
+                    if (r)
+                        for (auto& child : r->blocks) scan(*child);
+            }
+        };
+        for (auto& r : loop->regions)
+            if (r)
+                for (auto& child : r->blocks) scan(*child);
+        if (unknownEffect || unknownListWrite || searches.empty()) continue;
+
+        auto loopIndex = [&] {
+            auto it = std::find(parent->ops.begin(), parent->ops.end(), loop);
+            return size_t(it - parent->ops.begin());
+        };
+        std::unordered_map<Op*, Value> remat;
+        std::function<Value(const Value&)> materialize =
+            [&](const Value& v) -> Value {
+                if (!v.op) return Value{};
+                if (!inside.count(v.op)) return v;
+                if (auto it = remat.find(v.op); it != remat.end())
+                    return it->second;
+                const std::string& n = v.op->name;
+                const bool cloneable =
+                    n == "xyo.list.ptr" || cseEligible(*v.op) ||
+                    n == "xyo.cmp.f" || n == "xyo.cmp.guarded" ||
+                    n == "xyo.box.f";
+                if (!cloneable || !v.op->regions.empty()) return Value{};
+                std::vector<Value> operands;
+                operands.reserve(v.op->operands.size());
+                for (const Value& operand : v.op->operands) {
+                    Value rv = materialize(operand);
+                    if (!rv) return Value{};
+                    operands.push_back(rv);
+                }
+                Op* cloned = m.create(n, operands, v.op->resultTypes,
+                                      v.op->attrs);
+                insertBefore(m, *parent, loopIndex(), cloned);
+                Value out = cloned->result(v.index);
+                remat[v.op] = out;
+                return out;
+            };
+
+        for (Op* search : searches) {
+            if (writtenLists.count(listId(search->operands[0]))) continue;
+            Value ptr = materialize(search->operands[0]);
+            Value needle = materialize(search->operands[1]);
+            if (!ptr || !needle) continue;
+            Op* clone = m.create(search->name, {ptr, needle},
+                                 search->resultTypes, search->attrs);
+            insertBefore(m, *parent, loopIndex(), clone);
+            replaceAllUses(m, search, 0, clone->result(0));
+            if (search->parent) eraseFromBlock(*search->parent, search);
+            ++hoisted;
+        }
+    }
+    return hoisted;
+}
+
 /// `to_num(list.item.i(ptr, idx))` が数値リストの読みなら、数値として直接
 /// 読む `xyo.list.item.num.i` に融合する（タグ検査を消し、読みを 1 回にする）。
 uint64_t fuseNumericListToNum(Module& m) {
@@ -9276,6 +9404,7 @@ void runStandardPipeline(Module& m, PassStats* stats) {
         promoteNumericLoopVars(m, stats);
     fuseNumericListToNum(m);
     promoteNumericArith(m);
+    hoistInvariantListSearch(m);
     // if 領域内の重複純粋式を親へ統合（昇格で生じた重複読み・再計算の除去）。
     // XYO_MLIR_NOHOIST=1 で無効化（A/B 用）。
     static const bool noHoist = [] {
