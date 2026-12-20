@@ -77,3 +77,45 @@ body phi を cond phi とスロット共有する実装を試した。共有は�
 2. cmp.guarded の bits 型チェックを loop-invariant として扱うには
    multi-versioning（入口で 1 回チェックして最適化 loop へ分岐）が必要で、
    これも構造的な変更になる
+
+## 決定的な計測（2026-12-20、pinned docker、merged-main）
+
+| bench | native avg ops/ms | LLVM avg ops/ms | 比 |
+|---|---|---|---|
+| math_collatz | ~104k | ~559k | 5.4x |
+| math_round | ~135k | ~318k | 2.4x |
+| math_expsqrt | ~57k | ~71k | 1.2x |
+
+math_round は分岐のない直線 fp ループなのに 2.4x 開いている。
+**def ごとの write-through store と use ごとの load というメモリ往復が
+全 fp ループ共通の baseline コスト**で、phi レジスタ常駐はこの成分を
+消す本命として正しい。collatz の残り ~2x は cmp.guarded/mod/分岐構造。
+
+## 実装設計（xmm 常駐 f64 phi）
+
+前提の確認済み事実:
+- x86 native backend に deopt/OSR は存在しない
+- warp_yield の handoff は operand を ldD/ldI 経由で Variable へ spill
+  し、再開時に Variable から result スロットへ reload する。SSA スロット
+  がループ中にメモリ正しさを要求される場面は無い（ldD/stD が位置を
+  抽象化している）
+- f64 phi は heap pointer を含まないので GC 走査の対象外
+- xmm は全て caller-saved。call をまたぐ値は全て clobber される
+- 既存機構: `xaReloadAll`（call 後の reload）、`loopHasHotCall` 判定、
+  write-through な xa 割付の ldD/stD 経路は既に register-aware
+
+設計:
+1. hot path に無条件 call が無いループ（`!loopHasHotCall`）で、f64 の
+   block-arg phi に専用 xmm（xmm8-15 から）を常駐割付する
+2. stD/stI は常駐 phi へのメモリ write を skip（xmm のみ更新）
+3. cold path を含むループ内の全 call サイトで、call 前に常駐 phi を
+   スロットへ spill、call 後に reload（cold path でのみ実行されるので
+   hot path コストゼロ、既存 xaReloadAll の枠組みに spill を足す形）
+4. warp_yield の pass-through コピーと backedge の edgeCopyPhis は
+   スロット経由ではなく xmm 直接の movsd にする（要: parallelCopySlots /
+   edge copy 経路の register-aware 化）
+5. ループ出口で xmm → スロットへ書き戻す（後続がスロットを読むため）
+
+リスク: emitter の正しさに広く関わる。cold path の洗い出しが網羅的で
+ないと破綻するため、まず 1 ループ形（xyo.while warp 内、cond/body が
+入れ子 region を持たないか if のみ）に限定して検証する。
