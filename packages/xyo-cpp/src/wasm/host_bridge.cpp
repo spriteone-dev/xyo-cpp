@@ -95,8 +95,15 @@ EM_JS(int, xyo___invoke, (int handle, int ctx), {
   try {
     var mods = Module['xyoModules'];
     var inst = mods && mods[handle];
-    if (!inst || !inst.exports || typeof inst.exports.f !== 'function') return -1;
-    return (inst.exports.f(ctx) | 0);
+    if (!inst) return -1;
+    var fns = Module['xyoHotFns'] || (Module['xyoHotFns'] = []);
+    var fn = fns[handle];
+    if (!fn) {
+      if (!inst.exports || typeof inst.exports.f !== 'function') return -1;
+      fn = inst.exports.f;
+      fns[handle] = fn;
+    }
+    return (fn(ctx) | 0);
   } catch (e) {
     if (Module['printErr'])
       Module['printErr']('xyo: wasm invocation failed: ' + e);
@@ -132,6 +139,8 @@ EM_JS(void, xyo___release, (int handle), {
     mods[handle] = null;
     var fns = Module['xyoNumericFns'];
     if (fns) fns[handle] = null;
+    var hotFns = Module['xyoHotFns'];
+    if (hotFns) hotFns[handle] = null;
     var free = Module['xyoFreeModules'] || (Module['xyoFreeModules'] = []);
     free.push(handle);
   }
