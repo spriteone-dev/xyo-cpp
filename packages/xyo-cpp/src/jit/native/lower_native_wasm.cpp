@@ -65,6 +65,7 @@ struct Scan {
     bool usesDays2000 = false;
     bool usesMod = false;
     bool usesMathop = false;
+    bool usesMathTable = false;
     bool usesLetterEq = false;
     bool usesAsciiCache = false;
 
@@ -129,8 +130,11 @@ struct Scan {
                 usesDays2000 = true;
             else if (op->name == "xyo.mod" || op->name == "xyo.mod.f")
                 usesMod = true;
-            else if (op->name == "xyo.mathop" || op->name == "xyo.mathop.f")
+            else if (op->name == "xyo.mathop" || op->name == "xyo.mathop.f") {
                 usesMathop = true;
+                const int64_t fn = op->attrInt("op", -1);
+                if (fn == 10 || fn == 12 || fn == 13) usesMathTable = true;
+            }
             else if (op->name == "xyo.cmp.guarded")
                 usesLetterEq = true;
             else if (op->name == "xyo.letterof")
@@ -161,7 +165,8 @@ public:
         std::vector<std::string> slots, const std::set<uint32_t>& written,
         std::vector<std::string> lists,
         uint32_t procedureArgs, bool procedureReporter, bool useDaysNow,
-        bool useMod, bool useMathop, bool useLetterEq, bool useAsciiCache)
+        bool useMod, bool useMathop, bool useMathTable,
+        bool useLetterEq, bool useAsciiCache)
         : source_(source), fn_(fn), slotIds_(std::move(slots)),
           listIds_(std::move(lists)),
           procedureArgCount_(procedureArgs),
@@ -194,6 +199,9 @@ public:
             mathopHelper_ = out_.importFunc("env", "mathop",
                 out_.type({wasm::ValType::I32, wasm::ValType::F64},
                           {wasm::ValType::F64}));
+            if (useMathTable)
+                mathTableHelper_ = out_.importFunc("env", "mathtable",
+                    out_.type({wasm::ValType::I32}, {wasm::ValType::I32}));
         }
         if (useLetterEq_) {
             letterEqHelper_ = out_.importFunc("env", "lettereq",
@@ -209,6 +217,11 @@ public:
         fuelGlobal_ = out_.addGlobalI32(maxWarpIterations(), true);
         statusGlobal_ = out_.addGlobalI32(0, true);
         asciiCacheGlobal_ = out_.addGlobalI32(0, true);
+        if (useMathTable) {
+            mathLnTableGlobal_ = out_.addGlobalI32(0, true);
+            mathExpTableGlobal_ = out_.addGlobalI32(0, true);
+            mathPow10TableGlobal_ = out_.addGlobalI32(0, true);
+        }
         if (useDaysNow_) {
             clockBatchGlobal_ = out_.addGlobalI32(1, true);
             clockRemainingGlobal_ = out_.addGlobalI32(0, true);
@@ -312,9 +325,13 @@ private:
     uint32_t nowHelper_ = 0;
     uint32_t modHelper_ = 0;
     uint32_t mathopHelper_ = 0;
+    uint32_t mathTableHelper_ = 0;
     uint32_t letterEqHelper_ = 0;
     uint32_t asciiCacheHelper_ = 0;
     uint32_t asciiCacheGlobal_ = 0;
+    uint32_t mathLnTableGlobal_ = 0;
+    uint32_t mathExpTableGlobal_ = 0;
+    uint32_t mathPow10TableGlobal_ = 0;
     uint32_t clockBatchGlobal_ = 0;
     uint32_t clockRemainingGlobal_ = 0;
     uint32_t clockCachedGlobal_ = 0;
@@ -355,6 +372,10 @@ private:
     std::vector<uint32_t> copyTempsF64_;
     std::vector<uint32_t> copyTempsI32_;
     std::set<Op*> lazyNumericBoxes_;
+    std::set<const Op*> fusedLetterEq_;
+    std::set<const Op*> elidedLetterOf_;
+    std::set<const Op*> elidedLetterShadows_;
+    std::set<const Op*> elidedLetterFromInts_;
     std::string error_;
     bool usedHost_ = false;
     bool usesDirectListAccess_ = false;
@@ -536,6 +557,7 @@ private:
             // transactional bailout とする。
             consumeFuel();
         }
+        planLetterEqFusions();
         lowerBlock(*info.ir->body);
         if (!error_.empty()) return;
         if (info.entry) {
@@ -577,6 +599,112 @@ private:
         if (v.op && v.index < v.op->resultTypes.size())
             return v.op->resultTypes[v.index];
         return v.type;
+    }
+
+    static bool oneCharConstant(const Value& v, int32_t* ch) {
+        uint64_t bits = 0;
+        if (!v.op || v.op->name != "xyo.const") return false;
+        const mlir::Attr* a = v.op->attr("bits");
+        if (!a || !a->isInt()) return false;
+        bits = static_cast<uint64_t>(a->i);
+        const xyo::Value constant{bits};
+        if (!constant.isString()) return false;
+        double numeric = 0.0;
+        if (cast::numericCompareOperand(constant, numeric)) return false;
+        const SStr* str = constant.asStrPtr();
+        if (!str || str->len != 1) return false;
+        *ch = static_cast<int32_t>(str->unitAt(0));
+        return true;
+    }
+
+    // `letterof(i,s) == <ASCII 1文字>` では、x86 native と同じく letterof
+    // 自体を emission 対象から外し、比較側で index/string を直接読む。
+    // letterof は純粋なので、単一使用で値そのものが残らないなら省略できる。
+    void planLetterEqFusions() {
+        fusedLetterEq_.clear();
+        elidedLetterOf_.clear();
+        elidedLetterShadows_.clear();
+        elidedLetterFromInts_.clear();
+        std::map<const Op*, uint32_t> uses;
+        std::function<void(Block*)> countBlock = [&](Block* block) {
+            if (!block) return;
+            for (Op* op : block->ops) {
+                for (const Value& operand : op->operands)
+                    if (operand.op) ++uses[operand.op];
+                for (const auto& region : op->regions)
+                    if (region)
+                        for (const auto& nested : region->blocks)
+                            countBlock(nested.get());
+            }
+        };
+        countBlock(current_->ir->body);
+
+        std::function<void(Block*)> scanBlock = [&](Block* block) {
+            if (!block) return;
+            for (Op* op : block->ops) {
+                const bool simpleEq =
+                    op->name == "xyo.eq" && op->operands.size() == 2;
+                const bool guardedEq =
+                    op->name == "xyo.cmp.guarded" &&
+                    op->operands.size() >= 4 && op->attrInt("pred") == 4;
+                if (simpleEq || guardedEq) {
+                    for (int side = 0; side < 2; ++side) {
+                        const Value& letterResult = op->operands[side];
+                        const Value& constant = op->operands[1 - side];
+                        if (!letterResult.op ||
+                            letterResult.op->name != "xyo.letterof" ||
+                            letterResult.op->operands.size() != 2)
+                            continue;
+                        int32_t ch = 0;
+                        if (!oneCharConstant(constant, &ch) ||
+                            ch < 0 || ch >= 128)
+                            continue;
+                        uint32_t accountedUses = 0;
+                        for (const Value& operand : op->operands)
+                            if (operand.op == letterResult.op)
+                                ++accountedUses;
+                        std::vector<Op*> shadows;
+                        bool shadowMismatch = false;
+                        if (guardedEq) {
+                            for (int shadowSide = 0; shadowSide < 2; ++shadowSide) {
+                                const Value& shadow = op->operands[2 + shadowSide];
+                                if (!shadow.op ||
+                                    (shadow.op->name != "xyo.to_num" &&
+                                     shadow.op->name != "xyo.to_num.d") ||
+                                    shadow.op->operands.size() != 1 ||
+                                    shadow.op->operands[0].op != letterResult.op)
+                                    continue;
+                                if (uses[shadow.op] != 1) {
+                                    shadowMismatch = true;
+                                    break;
+                                }
+                                ++accountedUses;
+                                shadows.push_back(shadow.op);
+                            }
+                        }
+                        if (shadowMismatch ||
+                            uses[letterResult.op] != accountedUses)
+                            continue;
+                        fusedLetterEq_.insert(op);
+                        elidedLetterOf_.insert(letterResult.op);
+                        for (Op* shadow : shadows)
+                            elidedLetterShadows_.insert(shadow);
+                        const Value& index = letterResult.op->operands[0];
+                        if (index.op && index.op->name == "xyo.from_int" &&
+                            index.op->operands.size() == 1 &&
+                            typeOf(index.op->operands[0]) == Type::i32() &&
+                            uses[index.op] == 1)
+                            elidedLetterFromInts_.insert(index.op);
+                        break;
+                    }
+                }
+                for (const auto& region : op->regions)
+                    if (region)
+                        for (const auto& nested : region->blocks)
+                            scanBlock(nested.get());
+            }
+        };
+        scanBlock(current_->ir->body);
     }
 
     uint32_t localFor(const Value& v) {
@@ -1454,6 +1582,7 @@ private:
             return;
         }
         const uint32_t input = nextLocal(wasm::ValType::F64);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
         emitNumber(op.operands[0]);
         c().localSet(input);
         // abs/floor/ceil/sqrt are exact IEEE operations shared with the x86
@@ -1464,11 +1593,81 @@ private:
             else if (fn == 1) c().f64Floor();
             else if (fn == 2) c().f64Ceil();
             else c().f64Sqrt();
+            c().localSet(result);
+        } else if (fn == 10 || fn == 12 || fn == 13) {
+            // x86 native の table fast path と同じ格子判定。table 自体は
+            // fallback と同じ runtime helper で初期化される immutable な
+            // f64 配列なので、hit 時の bit 結果は host call と一致する。
+            const double lo = fn == 10 ? 1.0 : 0.0;
+            const double hi = fn == 10 ? 8192.0 : fn == 12 ? 5.0 : 2.5;
+            const double scale = fn == 10 ? 1.0 : fn == 12 ? 10.0 : 20.0;
+            const uint32_t tableGlobal = fn == 10 ? mathLnTableGlobal_ :
+                fn == 12 ? mathExpTableGlobal_ : mathPow10TableGlobal_;
+            const uint32_t scaled = nextLocal(wasm::ValType::F64);
+            const uint32_t lattice = nextLocal(wasm::ValType::F64);
+            const uint32_t index = nextLocal(wasm::ValType::I32);
+            auto hostMath = [&] {
+                c().i32Const(static_cast<int32_t>(fn));
+                c().localGet(input);
+                c().call(mathopHelper_);
+                c().localSet(result);
+            };
+
+            c().localGet(input);
+            c().f64Const(lo);
+            c().f64Ge();
+            c().localGet(input);
+            c().f64Const(hi);
+            c().f64Le();
+            c().i32And();
+            c().if_();
+            c().localGet(input);
+            if (scale != 1.0) {
+                c().f64Const(scale);
+                c().f64Mul();
+            }
+            c().localSet(scaled);
+            c().localGet(scaled);
+            c().i32TruncF64U();
+            c().localSet(index);
+            c().localGet(index);
+            c().f64ConvertI32U();
+            if (scale != 1.0) {
+                c().f64Const(scale);
+                c().f64Div();
+            }
+            c().localSet(lattice);
+            c().localGet(input);
+            c().localGet(lattice);
+            c().f64Eq();
+            c().if_();
+            c().globalGet(tableGlobal);
+            c().i32Eqz();
+            c().if_();
+            c().i32Const(static_cast<int32_t>(fn));
+            c().call(mathTableHelper_);
+            c().globalSet(tableGlobal);
+            c().end();
+            c().globalGet(tableGlobal);
+            c().localGet(index);
+            c().i32Const(3);
+            c().i32Shl();
+            c().i32Add();
+            c().f64Load(3, 0);
+            c().localSet(result);
+            c().else_();
+            hostMath();
+            c().end();
+            c().else_();
+            hostMath();
+            c().end();
         } else {
             c().i32Const(static_cast<int32_t>(fn));
             c().localGet(input);
             c().call(mathopHelper_);
+            c().localSet(result);
         }
+        c().localGet(result);
         if (boxed) canonicalBoxedFromF64();
     }
 
@@ -2166,6 +2365,19 @@ private:
             c().i32Const(0);
             return;
         }
+        if (mode == 2 && fusedLetterEq_.count(&op)) {
+            for (int side = 0; side < 2; ++side) {
+                const Value& letterResult = op.operands[side];
+                const Value& constant = op.operands[1 - side];
+                int32_t ch = 0;
+                if (!letterResult.op || !oneCharConstant(constant, &ch) ||
+                    ch < 0 || ch >= 128)
+                    continue;
+                emitLetterEqFast(letterResult.op->operands[0],
+                                 letterResult.op->operands[1], ch, constant);
+                return;
+            }
+        }
         const uint32_t leftBits = nextLocal(wasm::ValType::I64);
         const uint32_t rightBits = nextLocal(wasm::ValType::I64);
         const uint32_t leftNum = nextLocal(wasm::ValType::F64);
@@ -2447,25 +2659,54 @@ private:
         c().localGet(clockOutLocal_);
     }
 
+    const Value* directI32Value(const Value& v) const {
+        if (typeOf(v) == Type::i32()) return &v;
+        if (!v.op || v.op->name != "xyo.from_int" ||
+            v.op->operands.size() != 1)
+            return nullptr;
+        const Value& inner = v.op->operands[0];
+        return typeOf(inner) == Type::i32() ? &inner : nullptr;
+    }
+
+    void boxI32IndexBits(uint32_t index, uint32_t bits) {
+        // xyo.from_int never produces NaN, so the IEEE bits of the converted
+        // integer are already exact tagged number bits.
+        c().localGet(index);
+        c().f64ConvertI32S();
+        c().i64ReinterpretF64();
+        c().localSet(bits);
+    }
+
     void emitLetterOf(const Op& op) {
         constexpr uint32_t kStrFlagsOffset = 28;
-        constexpr uint32_t kStrBodyOffset = 48;
+        constexpr uint32_t kStrBodyPtrOffset = 40;
+        constexpr uint32_t kStrInlineBodyOffset = 48;
         constexpr uint32_t kCompositeMask =
             SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
         const uint32_t indexBits = nextLocal(wasm::ValType::I64);
         const uint32_t stringBits = nextLocal(wasm::ValType::I64);
         const uint32_t ptr = nextLocal(wasm::ValType::I32);
         const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t dataPtr = nextLocal(wasm::ValType::I32);
+        const uint32_t cachedBody = nextLocal(wasm::ValType::I32);
         const uint32_t unitIndex = nextLocal(wasm::ValType::I32);
         const uint32_t unit = nextLocal(wasm::ValType::I32);
         const uint32_t possible = nextLocal(wasm::ValType::I32);
         const uint32_t resultBits = nextLocal(wasm::ValType::I64);
-        emitTagged(op.operands[0]);
-        c().localSet(indexBits);
+        const uint32_t indexI32 = nextLocal(wasm::ValType::I32);
+        const Value* directIndex = directI32Value(op.operands[0]);
+        if (directIndex) {
+            emitValue(*directIndex);
+            c().localSet(indexI32);
+        } else {
+            emitTagged(op.operands[0]);
+            c().localSet(indexBits);
+        }
         emitTagged(op.operands[1]);
         c().localSet(stringBits);
 
         auto hostLetter = [&] {
+            if (directIndex) boxI32IndexBits(indexI32, indexBits);
             storeScratchBits(0, indexBits);
             storeScratchBits(1, stringBits);
             hostCall(19);
@@ -2488,43 +2729,84 @@ private:
         c().i32Load(2, 0);
         c().localSet(length);
 
-        emitIsNumberBits(indexBits);
+        if (directIndex) c().i32Const(1);
+        else emitIsNumberBits(indexBits);
+        c().localSet(possible);
         c().localGet(ptr);
         c().i32Load(2, kStrFlagsOffset);
         c().i32Const(static_cast<int32_t>(kCompositeMask));
         c().i32And();
         c().i32Eqz();
-        c().i32And();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Const(static_cast<int32_t>(kStrInlineBodyOffset));
+        c().i32Add();
+        c().localSet(dataPtr);
+        c().else_();
+        // Repeated letter access usually follows one exact host access. That
+        // access materializes deep ropes, so reuse the published immutable
+        // UTF-16 body instead of crossing into the host for every character.
+        c().localGet(ptr);
+        c().i32Load(2, kStrBodyPtrOffset);
+        c().localSet(cachedBody);
+        c().localGet(cachedBody);
+        c().if_();
+        c().localGet(cachedBody);
+        c().localSet(dataPtr);
+        c().else_();
+        c().i32Const(0);
         c().localSet(possible);
+        c().end();
+        c().end();
 
-        c().localGet(indexBits);
-        c().f64ReinterpretI64();
-        c().f64Const(1.0);
-        c().f64Sub();
-        c().localSet(numLocal_);
-        c().localGet(possible);
-        c().localGet(numLocal_);
-        c().f64Const(0.0);
-        c().f64Ge();
-        c().i32And();
-        c().localGet(numLocal_);
-        c().localGet(length);
-        c().f64ConvertI32U();
-        c().f64Lt();
-        c().i32And();
-        c().localSet(possible);
+        if (directIndex) {
+            c().localGet(possible);
+            c().localGet(indexI32);
+            c().i32Const(1);
+            c().i32GeS();
+            c().i32And();
+            c().localGet(indexI32);
+            c().localGet(length);
+            c().i32LeS();
+            c().i32And();
+            c().localSet(possible);
+        } else {
+            c().localGet(indexBits);
+            c().f64ReinterpretI64();
+            c().f64Const(1.0);
+            c().f64Sub();
+            c().localSet(numLocal_);
+            c().localGet(possible);
+            c().localGet(numLocal_);
+            c().f64Const(0.0);
+            c().f64Ge();
+            c().i32And();
+            c().localGet(numLocal_);
+            c().localGet(length);
+            c().f64ConvertI32U();
+            c().f64Lt();
+            c().i32And();
+            c().localSet(possible);
+        }
 
         c().localGet(possible);
         c().if_();
-        c().localGet(numLocal_);
-        c().i32TruncF64U();
-        c().localSet(unitIndex);
-        c().localGet(ptr);
+        if (directIndex) {
+            c().localGet(indexI32);
+            c().i32Const(1);
+            c().i32Sub();
+            c().localSet(unitIndex);
+        } else {
+            c().localGet(numLocal_);
+            c().i32TruncF64U();
+            c().localSet(unitIndex);
+        }
+        c().localGet(dataPtr);
         c().localGet(unitIndex);
         c().i32Const(1);
         c().i32Shl();
         c().i32Add();
-        c().i32Load16U(1, kStrBodyOffset);
+        c().i32Load16U(1, 0);
         c().localSet(unit);
         c().localGet(unit);
         c().i32Const(128);
@@ -2560,39 +2842,65 @@ private:
         c().localGet(resultBits);
     }
 
-    // Inline the hot flat-string case of letterof(idx, str) == ch.
-    // wasm32 SStr layout is fixed by the target ABI; rare cons/latin1 or
-    // nonnumeric-index cases use the exact typed host helper below. Pointer
-    // dereferences stay inside the heap-string tag branch so non-string
+    // Inline the hot contiguous-string case of letterof(idx, str) == ch.
+    // wasm32 SStr layout is fixed by the target ABI; rare uncached rope,
+    // non-ASCII Unicode, or nonnumeric-index cases use exact host operations.
+    // Pointer dereferences stay inside the heap-string tag branch so non-string
     // bit patterns can never become speculative memory addresses.
-    static bool caseInvariantAscii(int32_t ch) {
-        return ch >= 0 && ch < 128 &&
-            !(ch >= 'A' && ch <= 'Z') && !(ch >= 'a' && ch <= 'z');
+    static bool asciiCompareConstant(int32_t ch) {
+        return ch >= 0 && ch < 128;
     }
 
     void emitLetterEqFast(const Value& indexValue, const Value& stringValue,
-                          int32_t ch) {
+                          int32_t ch, const Value& constantValue) {
         constexpr uint32_t kStrFlagsOffset = 28;
-        constexpr uint32_t kStrBodyOffset = 48;
+        constexpr uint32_t kStrBodyPtrOffset = 40;
+        constexpr uint32_t kStrInlineBodyOffset = 48;
         constexpr uint32_t kCompositeMask =
             SStr::kConsFlag | SStr::kAppendFlag | SStr::kLatin1Flag;
         const uint32_t indexBits = nextLocal(wasm::ValType::I64);
         const uint32_t stringBits = nextLocal(wasm::ValType::I64);
         const uint32_t ptr = nextLocal(wasm::ValType::I32);
         const uint32_t length = nextLocal(wasm::ValType::I32);
+        const uint32_t dataPtr = nextLocal(wasm::ValType::I32);
+        const uint32_t cachedBody = nextLocal(wasm::ValType::I32);
         const uint32_t unitIndex = nextLocal(wasm::ValType::I32);
+        const uint32_t unit = nextLocal(wasm::ValType::I32);
+        const uint32_t letterBits = nextLocal(wasm::ValType::I64);
+        const uint32_t constantBits = nextLocal(wasm::ValType::I64);
         const uint32_t possible = nextLocal(wasm::ValType::I32);
         const uint32_t result = nextLocal(wasm::ValType::I32);
-        emitTagged(indexValue);
-        c().localSet(indexBits);
+        const uint32_t indexI32 = nextLocal(wasm::ValType::I32);
+        const Value* directIndex = directI32Value(indexValue);
+        if (directIndex) {
+            emitValue(*directIndex);
+            c().localSet(indexI32);
+        } else {
+            emitTagged(indexValue);
+            c().localSet(indexBits);
+        }
         emitTagged(stringValue);
         c().localSet(stringBits);
 
+        // Rare edge cases recompute letterof and use the exact generic Scratch
+        // string comparison. The typed letterEq helper is only an exact-unit
+        // shortcut, so it is not sufficient for ASCII letter constants whose
+        // Unicode-aware comparison may involve non-ASCII input characters.
         auto hostCompare = [&] {
-            c().localGet(indexBits);
-            c().localGet(stringBits);
-            c().i32Const(ch);
-            c().call(letterEqHelper_);
+            if (directIndex) boxI32IndexBits(indexI32, indexBits);
+            storeScratchBits(0, indexBits);
+            storeScratchBits(1, stringBits);
+            hostCall(19);
+            loadScratchI64();
+            c().localSet(letterBits);
+            emitTagged(constantValue);
+            c().localSet(constantBits);
+            storeScratchBits(0, letterBits);
+            storeScratchBits(1, constantBits);
+            hostCall(17, 2);
+            loadScratchF64();
+            c().f64Const(0.0);
+            c().f64Ne();
             c().localSet(result);
         };
 
@@ -2602,8 +2910,11 @@ private:
         c().i64Const(0x7FF9);
         c().i64Eq();
         c().if_();
-        // ptr = stringBits & 48-bit pointer mask; flat non-composite strings
-        // store len at +0 and inline char16 units immediately after SStr.
+        // ptr = stringBits & 48-bit pointer mask. Flat strings use the inline
+        // char16 body; immutable rope/append/Latin-1 values may already have a
+        // published materialized UTF-16 body. Reusing that cache avoids a host
+        // crossing on every repeated letter comparison without changing the
+        // uncached slow path.
         c().localGet(stringBits);
         c().i64Const(static_cast<int64_t>(val::kPtrMask));
         c().i64And();
@@ -2613,48 +2924,108 @@ private:
         c().i32Load(2, 0);
         c().localSet(length);
 
-        emitIsNumberBits(indexBits);
+        if (directIndex) c().i32Const(1);
+        else emitIsNumberBits(indexBits);
+        c().localSet(possible);
         c().localGet(ptr);
         c().i32Load(2, kStrFlagsOffset);
         c().i32Const(static_cast<int32_t>(kCompositeMask));
         c().i32And();
         c().i32Eqz();
-        c().i32And();
+        c().if_();
+        c().localGet(ptr);
+        c().i32Const(static_cast<int32_t>(kStrInlineBodyOffset));
+        c().i32Add();
+        c().localSet(dataPtr);
+        c().else_();
+        c().localGet(ptr);
+        c().i32Load(2, kStrBodyPtrOffset);
+        c().localSet(cachedBody);
+        c().localGet(cachedBody);
+        c().if_();
+        c().localGet(cachedBody);
+        c().localSet(dataPtr);
+        c().else_();
+        c().i32Const(0);
         c().localSet(possible);
+        c().end();
+        c().end();
 
         // unit index = trunc((number(index)-1)) after the exact half-open
         // range check. NaN/negative/overflow indices all fail the range test.
-        c().localGet(indexBits);
-        c().f64ReinterpretI64();
-        c().f64Const(1.0);
-        c().f64Sub();
-        c().localSet(numLocal_);
-        c().localGet(possible);
-        c().localGet(numLocal_);
-        c().f64Const(0.0);
-        c().f64Ge();
-        c().i32And();
-        c().localGet(numLocal_);
-        c().localGet(length);
-        c().f64ConvertI32U();
-        c().f64Lt();
-        c().i32And();
-        c().localSet(possible);
+        if (directIndex) {
+            c().localGet(possible);
+            c().localGet(indexI32);
+            c().i32Const(1);
+            c().i32GeS();
+            c().i32And();
+            c().localGet(indexI32);
+            c().localGet(length);
+            c().i32LeS();
+            c().i32And();
+            c().localSet(possible);
+        } else {
+            c().localGet(indexBits);
+            c().f64ReinterpretI64();
+            c().f64Const(1.0);
+            c().f64Sub();
+            c().localSet(numLocal_);
+            c().localGet(possible);
+            c().localGet(numLocal_);
+            c().f64Const(0.0);
+            c().f64Ge();
+            c().i32And();
+            c().localGet(numLocal_);
+            c().localGet(length);
+            c().f64ConvertI32U();
+            c().f64Lt();
+            c().i32And();
+            c().localSet(possible);
+        }
 
         c().localGet(possible);
         c().if_();
-        c().localGet(numLocal_);
-        c().i32TruncF64U();
-        c().localSet(unitIndex);
-        c().localGet(ptr);
+        if (directIndex) {
+            c().localGet(indexI32);
+            c().i32Const(1);
+            c().i32Sub();
+            c().localSet(unitIndex);
+        } else {
+            c().localGet(numLocal_);
+            c().i32TruncF64U();
+            c().localSet(unitIndex);
+        }
+        c().localGet(dataPtr);
         c().localGet(unitIndex);
         c().i32Const(1);
         c().i32Shl();
         c().i32Add();
-        c().i32Load16U(1, kStrBodyOffset);
-        c().i32Const(ch);
+        c().i32Load16U(1, 0);
+        c().localSet(unit);
+        c().localGet(unit);
+        c().i32Const(128);
+        c().i32LtU();
+        c().if_();
+        c().localGet(unit);
+        c().i32Const('A');
+        c().i32GeU();
+        c().localGet(unit);
+        c().i32Const('Z');
+        c().i32LeU();
+        c().i32And();
+        c().if_();
+        c().localGet(unit);
+        c().i32Const(32);
+        c().i32Add();
+        c().localSet(unit);
+        c().end();
+        c().localGet(unit);
+        c().i32Const(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
         c().i32Eq();
         c().localSet(result);
+        c().else_();
+        hostCompare();
+        c().end();
         c().else_();
         hostCompare();
         c().end();
@@ -2690,7 +3061,7 @@ private:
             *ch = static_cast<int32_t>(str->unitAt(0));
             return true;
         };
-        if (pred == 4) {
+        if (pred == 4 && fusedLetterEq_.count(&op)) {
             bool emitted = false;
             for (int side = 0; side < 2 && !emitted; ++side) {
                 const Value& letterResult = op.operands[side];
@@ -2700,9 +3071,9 @@ private:
                     letterResult.op->operands.size() != 2)
                     continue;
                 int32_t ch = 0;
-                if (!oneChar(constant, &ch) || !caseInvariantAscii(ch)) continue;
+                if (!oneChar(constant, &ch) || !asciiCompareConstant(ch)) continue;
                 emitLetterEqFast(letterResult.op->operands[0],
-                                 letterResult.op->operands[1], ch);
+                                 letterResult.op->operands[1], ch, constant);
                 emitted = true;
             }
             if (emitted) return;
@@ -4940,6 +5311,7 @@ private:
             return;
         }
         if (n == "xyo.from_int") {
+            if (elidedLetterFromInts_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "from_int needs one operand");
                 c().f64Const(0.0);
@@ -5055,6 +5427,7 @@ private:
             return;
         }
         if (n == "xyo.to_num" || n == "xyo.to_num.d") {
+            if (elidedLetterShadows_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "to_num needs one operand");
                 c().f64Const(0.0);
@@ -5193,6 +5566,7 @@ private:
             return;
         }
         if (n == "xyo.letterof") {
+            if (elidedLetterOf_.count(&op)) return;
             emitLetterOf(op);
             storeResult(op.result(0));
             return;
@@ -5411,7 +5785,7 @@ NativeWasmLowered lowerNativeWasm(mlir::Module& source,
     Gen gen(source, *fn, scan.slotIds, scan.written, scan.listIds,
             scan.procedureArgCount, scan.procedureReporter,
             scan.usesDays2000, scan.usesMod, scan.usesMathop,
-            scan.usesLetterEq, scan.usesAsciiCache);
+            scan.usesMathTable, scan.usesLetterEq, scan.usesAsciiCache);
     return gen.run();
 }
 
