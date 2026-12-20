@@ -8,10 +8,6 @@ on:
       - 'packages/xyo-mir/**'
   workflow_dispatch:
     inputs:
-      base_ref:
-        description: "Baseline git ref checked out for the baseline build"
-        type: string
-        default: main
       rounds:
         description: "Interleaved scratch-bench rounds per configuration"
         type: string
@@ -27,7 +23,6 @@ concurrency:
 env:
   SCRATCH_BENCH_REF: 4099437b264c56844ded45c612202815ea025a16
   ROUNDS: ${{ inputs.rounds || '3' }}
-  BASE_REF: ${{ inputs.base_ref || github.event.pull_request.base.sha || 'main' }}
 
 jobs:
   compare:
@@ -45,18 +40,13 @@ jobs:
     steps:
       - name: Check out candidate source
         # pull_request の github.sha は base へ PR を仮 merge した commit。
-        # BASE_REF に pull_request.base.sha を使うことで、main 側の進行
-        # （AArch64/native lowering の変更）を差し引いた PR 差分だけを測る。
+        # resident phi は環境変数で切り替えられるため、base 側を別ビルド
+        # せず同一バイナリを interleave して測る。コード配置差や base 側
+        # main のプラットフォーム build break を結果に混ぜない。
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           path: head
-
-      - name: Check out baseline source
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ env.BASE_REF }}
-          path: base
 
       - name: Check out scratch-bench (pinned)
         uses: actions/checkout@v5
@@ -82,34 +72,21 @@ jobs:
           test -d performance/project
           bun install --frozen-lockfile
 
-      - name: Build baseline (JIT_BACKEND=native)
-        # base 側の main には Xcode libc++ で SAIKYO がビルドできない
-        # リビジョンが含まれ得る。resident phi の比較対象は native lowering
-        # なので、修正が main に入るまでは両側とも SAIKYO を外して揃える。
-        run: |
-          cmake -S base/packages/xyo-cpp -B build/base -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DXYO_JIT=ON -DXYO_JIT_BACKEND=native \
-            -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
-            -DXYO_BINARYEN_C_API=OFF -DXYO_SAIKYO=OFF
-          cmake --build build/base --target xyo-cli --parallel 2
-
       - name: Build candidate (JIT_BACKEND=native)
         run: |
           cmake -S head/packages/xyo-cpp -B build/head -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=native \
             -DXYO_SDL2=OFF -DXYO_QT=OFF -DXYO_BUILD_TESTS=OFF \
-            -DXYO_BINARYEN_C_API=OFF -DXYO_SAIKYO=OFF
+            -DXYO_BINARYEN_C_API=OFF
           cmake --build build/head --target xyo-cli --parallel 2
 
       - name: Smoke built binaries
         run: |
-          build/base/xyo run head/packages/xyo-cpp/examples/optimize_demo.sb3 --fps 30 >/dev/null
           build/head/xyo run head/packages/xyo-cpp/examples/optimize_demo.sb3 --fps 30 >/dev/null
           echo "optimize_demo smoke passed"
-          shasum -a 256 build/base/xyo build/head/xyo
-          file build/base/xyo build/head/xyo
+          shasum -a 256 build/head/xyo
+          file build/head/xyo
 
       - name: Validate candidate on the complete suite
         working-directory: head/packages/xyo-cpp/scratch-bench
@@ -127,37 +104,36 @@ jobs:
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/comparison"
           test "$ROUNDS" -ge 1
-          cat "$GITHUB_WORKSPACE/build/base/xyo" > /dev/null
-          cat "$GITHUB_WORKSPACE/build/head/xyo" > /dev/null
           echo "=== warm-up run (discarded) ==="
-          XYO_BIN="$GITHUB_WORKSPACE/build/base/xyo" \
+          XYO_NATIVE_RESIDENT_PHI=0 XYO_BIN="$GITHUB_WORKSPACE/build/head/xyo" \
             bun run bench --runtime xyo-cpp --suite performance \
             --runs 1 --timeout 120 --no-variants --out results/warmup
           rm -rf results/warmup
           run_bench() {
             name="$1"
-            bin="$2"
+            resident="$2"
             round="$3"
             out="results/${name}-r${round}"
             rm -rf "$out"
-            XYO_BIN="$GITHUB_WORKSPACE/$bin" \
+            XYO_NATIVE_RESIDENT_PHI="$resident" \
+              XYO_BIN="$GITHUB_WORKSPACE/build/head/xyo" \
               bun run bench --runtime xyo-cpp --suite performance \
               --runs 1 --timeout 120 --no-variants --out "$out"
             cp "$out/performance-xyo-cpp.json" "$GITHUB_WORKSPACE/comparison/${name}-r${round}.json"
           }
           for round in $(seq 1 "$ROUNDS"); do
             if [ $((round % 2)) -eq 1 ]; then
-              order="base head"
+              order="off on"
             else
-              order="head base"
+              order="on off"
             fi
             for name in $order; do
               case "$name" in
-                base) bin=build/base/xyo ;;
-                head) bin=build/head/xyo ;;
+                off) resident=0 ;;
+                on) resident=1 ;;
               esac
-              echo "=== round ${round}/${ROUNDS}: ${name} ==="
-              run_bench "$name" "$bin" "$round"
+              echo "=== round ${round}/${ROUNDS}: resident phi ${name} ==="
+              run_bench "$name" "$resident" "$round"
             done
           done
 
@@ -168,7 +144,7 @@ jobs:
             --dir "$GITHUB_WORKSPACE/comparison" \
             --out-md "$GITHUB_WORKSPACE/comparison/summary.md" \
             --out-json "$GITHUB_WORKSPACE/comparison/summary.json" \
-            --pairs base:head
+            --pairs off:on
           cat "$GITHUB_WORKSPACE/comparison/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload benchmark results
