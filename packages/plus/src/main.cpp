@@ -2103,8 +2103,27 @@ static int playLoaded(Runtime& rt, const std::string& title, int scale,
         }
         if (!rt.turboMode && fps > 0) {
             auto dt = clock::now() - t0;
+#if defined(__EMSCRIPTEN__) && defined(XYO_WASM_BROWSER)
+            // std::this_thread::sleep_for は Emscripten 単一スレッド構成で
+            // nanosleep のビジーループにコンパイルされ、ブラウザへ制御を
+            // 返さない（入力イベントも描画更新も止まる）。SDL_Delay は
+            // Asyncify 経由の emscripten_sleep なのでブラウザへ制御が
+            // 戻り、slack 中に入力を受け付けられる。分解能は ms なので
+            // 切り上げで送らせず切り捨て（早め復帰で次フレームを回す）。
+            if (dt < kFrame) {
+                const auto slackMs =
+                    std::chrono::duration<double, std::milli>(kFrame - dt)
+                        .count();
+                SDL_Delay(slackMs >= 1.0 ? static_cast<Uint32>(slackMs) : 0u);
+            } else {
+                // Asyncify must return to the browser for paint/input even
+                // when consecutive slow frames exhaust the frame budget.
+                SDL_Delay(1);
+            }
+#else
             if (dt < kFrame)
                 std::this_thread::sleep_for(kFrame - dt);
+#endif
         }
     }
 done:
