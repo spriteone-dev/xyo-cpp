@@ -77,7 +77,41 @@ public:
     NumericSliceTransition lastTransition() const { return lastTransition_; }
     NumericRollbackReason rollbackReason() const { return rollbackReason_; }
     uint64_t committedSlices() const { return committedSlices_; }
+    uint64_t lifetimeCommittedSlices() const { return lifetimeCommittedSlices_; }
     uint64_t rolledBackSlices() const { return rolledBackSlices_; }
+
+    // Restart semantics discard the entire previous activation. Reuse the
+    // continuation/frame allocation while re-reading the current Scratch
+    // scalar values; no partial PC or speculative state may survive.
+    bool restartForNewActivation(
+        Target& target, const ScratchNumericKernel& kernel) {
+        if (!verified_ || program_ != &kernel.executable ||
+            frame_.size() != NumericExecutionAbi::frameWords(
+                kernel.executable.ssa.definitions.size()))
+            return false;
+        // Validate every fallible input before erasing the old activation's
+        // execution history. In particular, a nonnumeric temporary value must
+        // not turn the guaranteed destruction of this session into an empty
+        // "abandoned before any slice" feedback sample.
+        if (!slots_) {
+            const std::vector<uint8_t> writable = numericWritableSlots(kernel);
+            slots_ = std::make_unique<ScratchNumericSlots>(
+                target, kernel.slotIds, &writable);
+            owner_ = &target;
+        } else if (owner_ != &target || !slots_->refresh()) {
+            return false;
+        }
+        if (!slots_ || !slots_->valid()) return false;
+        std::fill(frame_.begin(), frame_.end(), 0);
+        std::fill(stagedFrame_.begin(), stagedFrame_.end(), 0);
+        started_ = false;
+        completed_ = false;
+        lastTransition_ = NumericSliceTransition::None;
+        rollbackReason_ = NumericRollbackReason::None;
+        committedSlices_ = 0;
+        rolledBackSlices_ = 0;
+        return true;
+    }
 
     // Scheduler may reject the next slice before invoking generated code,
     // for example after the Scratch block structure changes at a yield.
@@ -110,6 +144,9 @@ private:
     NumericSliceTransition lastTransition_ = NumericSliceTransition::None;
     NumericRollbackReason rollbackReason_ = NumericRollbackReason::None;
     uint64_t committedSlices_ = 0;
+    // Unlike the per-activation counter above, this survives broadcast
+    // restart so attach-cost feedback sees the work amortized by reuse.
+    uint64_t lifetimeCommittedSlices_ = 0;
     uint64_t rolledBackSlices_ = 0;
 };
 
@@ -222,6 +259,7 @@ NumericSliceResult resumeNumericKernel(
         ? NumericSliceTransition::Completed : NumericSliceTransition::YieldCommitted;
     continuation.rollbackReason_ = NumericRollbackReason::None;
     ++continuation.committedSlices_;
+    ++continuation.lifetimeCommittedSlices_;
     return code == NumericExecutionAbi::status(NumericRunStatus::Completed) ? NumericSliceResult::Completed
                      : NumericSliceResult::Yielded;
 }

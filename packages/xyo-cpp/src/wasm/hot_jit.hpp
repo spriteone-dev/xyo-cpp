@@ -40,6 +40,16 @@ struct HotCode {
     bool nestedWarpReturnStack = false;
     bool nestedWarpPcStack = false;
     uint32_t nestedFrameWords = 0;
+    // Extra invocation-local scratch words after the scalar/result/helper
+    // area. Unlike recursion frames these are not a shared ABI structure;
+    // specialized generated code may use them for transaction-local inputs
+    // or validation flags.
+    uint32_t extraScratchWords = 0;
+    // Optional pre-commit validation slot. After a successful generated
+    // return, a nonzero/non-number value aborts before any Scratch write is
+    // published. This lets generated code prove a time/input invariant while
+    // preserving transactional fallback.
+    int32_t precommitZeroSlot = -1;
     // Host-reserved bounded recursion frames (AtomicWarpExecutionAbi layout)
     // for whole-script/hybrid programs that emit WarpReturnPcStack. The
     // generated code writes CallFrameAbi frames after the scalar slots and
@@ -97,6 +107,10 @@ HotResult executeHot(const HotCode& code, Thread& thread);
 // Execute one pure compiled region of a hybrid script; the caller owns
 // interpreter handoff, continuation and frame state.
 HotResult executeHybridRegion(const HotCode& region, Thread& thread);
+// Execute a single compiled segment and read its invocation-local captured
+// slot. The caller owns the meaning of that capture and all scheduler state.
+bool executeHotSegmentWithCapture(const HotCode& region, Thread& thread,
+                                  double& captured);
 // Interpreter-owned nested body fast path for scalar numeric statements.
 // Uses private scratch slots, then publishes only after all guards succeed.
 HotResult executeNestedNumeric(const HotCode& region, Thread& thread);

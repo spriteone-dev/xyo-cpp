@@ -15,6 +15,7 @@
 #include "../jit/jit.hpp"
 #include "../rt/runtime_helpers.hpp"
 #include "../wasm/full_aot.hpp"
+#include "../wasm/numeric_loop_batch.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -101,6 +102,10 @@ struct FastNumericLoopStatement {
 struct FastNumericLoopProgram {
     FastNumericProgram condition;
     std::vector<FastNumericLoopStatement> statements;
+    std::shared_ptr<wasm::NumericLoopBatch> batch;
+    bool batchCompileAttempted = false;
+    uint32_t batchWarmups = 0;
+    uint32_t batchFailures = 0;
 };
 
 const Block* fastInputBlock(const Blocks& blocks, const BlockInput& input) {
@@ -683,11 +688,20 @@ uint32_t fastNumericLoopBurstValue() {
             const unsigned long value = std::strtoul(env, nullptr, 10);
             return value > 256 ? 256u : static_cast<uint32_t>(value);
         }
-        // Coalescing scheduler turns is a Mega-profile optimization, just
-        // like the LLVM repeat burst. Interactive/play semantics keep one
-        // Scratch loop turn per scheduler yield unless explicitly enabled.
+#if defined(__EMSCRIPTEN__)
+        // Browser WASM has no compiled non-warp continuation tier that can
+        // keep a scalar loop near native speed. The burst proof still falls
+        // back whenever a renderer, wait registry, observer thread, journal,
+        // or non-isolated waiter could observe the coalesced turns.
+        return 256u;
+#else
+        // Coalescing scheduler turns is a Mega-profile optimization on native
+        // targets, just like the LLVM repeat burst. Interactive/play semantics
+        // keep one Scratch loop turn per scheduler yield unless explicitly
+        // enabled.
         const char* mega = std::getenv("XYO_JIT_MEGA_REPEAT_BURST");
         return mega && mega[0] == '1' ? 64u : 0u;
+#endif
     }();
     return burst;
 }
@@ -1286,6 +1300,7 @@ bool execute(Sequencer& sequencer, Thread& thread) {
              blockCached->opcode == "control_while") &&
             runtime.waitQueue.empty() &&
             !thread.peekStackFrame()->warpMode &&
+            (runtime.turboMode || !runtime.redrawRequested) &&
             !runtime.renderer && !runtime.observableJournal &&
             !waitWakeRegistry && !ir001TraceInterpreterWritesEnabled()) {
             // BlockCached deliberately filters SUBSTACK out of executable
@@ -1315,19 +1330,72 @@ bool execute(Sequencer& sequencer, Thread& thread) {
                         ? cast::toBoolean(*initial) : !cast::toBoolean(*initial);
                     Value conditionValue = *initial;
                     if (continues) {
-                        for (uint32_t turn = 1; turn < fastNumericLoopBurst; ++turn) {
-                            if (!executeFastNumericLoopBody(
-                                    *program, resolved, *thread.target, runtime))
-                                break;
-                            const auto condition = evalFastNumericProgram(
-                                program->condition, *thread.target,
-                                &resolved.condition);
-                            if (!condition) break;
-                            conditionValue = *condition;
-                            continues = whileLoop
-                                ? cast::toBoolean(*condition)
-                                : !cast::toBoolean(*condition);
-                            if (!continues) break;
+                        bool interpretedTurns = true;
+#if defined(__EMSCRIPTEN__)
+                        if (jitEnabled() &&
+                            !program->batch && !program->batchCompileAttempted) {
+                            if (program->batchWarmups < 3) {
+                                ++program->batchWarmups;
+                            } else {
+                                program->batchCompileAttempted = true;
+                                program->batch = wasm::compileNumericLoopBatch(
+                                    *blockContainer, *sourceBlock,
+                                    fastNumericLoopBurst - 1);
+                            }
+                        }
+                        if (jitEnabled() && program->batch) {
+                            double batchTurns = 0.0;
+                            if (wasm::executeNumericLoopBatch(
+                                    *program->batch, thread, batchTurns)) {
+                                program->batchFailures = 0;
+                                interpretedTurns = false;
+                                if (batchTurns < program->batch->maxTurns) {
+                                    // The generated loop stopped before its
+                                    // cap only because the original condition
+                                    // became terminal after the last committed
+                                    // body. Re-evaluating the clock here would
+                                    // not be the same value as inside the batch.
+                                    continues = false;
+                                    conditionValue = Value::boolean(!whileLoop);
+                                } else {
+                                    const auto condition = evalFastNumericProgram(
+                                        program->condition, *thread.target,
+                                        &resolved.condition);
+                                    if (condition) {
+                                        conditionValue = *condition;
+                                        continues = whileLoop
+                                            ? cast::toBoolean(*condition)
+                                            : !cast::toBoolean(*condition);
+                                    }
+                                }
+                            } else {
+                                // A type guard, clock-boundary validation or
+                                // host-helper bailout has already rolled the
+                                // whole speculative batch back. One fallback is
+                                // exact, but repeated failures mean the batch is
+                                // doing wasted speculative work (for example a
+                                // clock loop whose conversions take >1ms).
+                                ++program->batchFailures;
+                                if (program->batchFailures >= 2)
+                                    program->batch.reset();
+                            }
+                        }
+#endif
+                        if (interpretedTurns) {
+                            for (uint32_t turn = 1; turn < fastNumericLoopBurst; ++turn) {
+                                if (!executeFastNumericLoopBody(
+                                        *program, resolved, *thread.target, runtime))
+                                    break;
+                                const auto condition = evalFastNumericProgram(
+                                    program->condition, *thread.target,
+                                    &resolved.condition);
+                                if (!condition) break;
+                                conditionValue = *condition;
+                                continues = whileLoop
+                                    ? cast::toBoolean(*condition)
+                                    : !cast::toBoolean(*condition);
+                                if (!continues) break;
+                            }
                         }
                     }
                     blockCached->argValues.ref("CONDITION") = conditionValue;
