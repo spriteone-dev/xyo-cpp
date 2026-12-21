@@ -215,6 +215,8 @@ public:
             originalBits_.push_back(alloc(wasm::ValType::I64));
             validated_.push_back(alloc(wasm::ValType::I64));
         }
+        for (uint32_t i = 0; i < plan_.arity; ++i)
+            tailArgs_.push_back(alloc(wasm::ValType::I64));
     }
 
     bool emit() {
@@ -229,17 +231,6 @@ public:
         // generic procedure ABI. In particular, depth zero must not reset it:
         // repeated kernel entries in one atomic wasm invocation have to remain
         // inside the same bounded work budget.
-        c_.globalGet(fuelGlobal_);
-        c_.localTee(fuelTmp_);
-        c_.i32Eqz();
-        c_.if_();
-        emitFailure();
-        c_.end();
-        c_.localGet(fuelTmp_);
-        c_.i32Const(1);
-        c_.i32Sub();
-        c_.globalSet(fuelGlobal_);
-
         // Only the outer activation accepts tagged values. It validates all
         // inputs before writing anything, then normalizes the private scalar
         // slots to raw integers for the duration of the recursive kernel.
@@ -265,7 +256,19 @@ public:
         c_.localSet(loadedFlag_);
         c_.end();
 
-        if (!emitBlock(*plan_.fn->body, 0)) return false;
+        c_.loop();
+        c_.globalGet(fuelGlobal_);
+        c_.localTee(fuelTmp_);
+        c_.i32Eqz();
+        c_.if_();
+        emitFailure();
+        c_.end();
+        c_.localGet(fuelTmp_);
+        c_.i32Const(1);
+        c_.i32Sub();
+        c_.globalSet(fuelGlobal_);
+        if (!emitBlock(*plan_.fn->body, 0, true)) return false;
+        c_.end();
 
         // Only the outer activation publishes tagged Scratch numbers. Inner
         // activations keep the private slots in raw integer form.
@@ -415,7 +418,23 @@ private:
         }
         return false;
     }
-    bool emitCall(Op& op) {
+    bool emitCall(Op& op, unsigned depth, bool tail) {
+        if (tail) {
+            // A tail self-call can reuse this activation. Evaluate all actuals
+            // before overwriting the parameter locals, then restart the loop.
+            // Branching to a wasm loop label jumps to its header, where the
+            // shared warp fuel is charged for the new activation.
+            for (size_t i = 0; i < op.operands.size(); ++i) {
+                if (!emitOperand(op.operands[i])) return false;
+                c_.localSet(tailArgs_[i]);
+            }
+            for (size_t i = 0; i < op.operands.size(); ++i) {
+                c_.localGet(tailArgs_[i]);
+                c_.localSet(1 + i);
+            }
+            c_.br(depth);
+            return true;
+        }
         c_.localGet(0);
         for (const mlir::Value& operand : op.operands)
             if (!emitOperand(operand)) return false;
@@ -431,11 +450,12 @@ private:
         c_.end();
         return true;
     }
-    bool emitBlock(Block& block, unsigned depth) {
+    bool emitBlock(Block& block, unsigned depth, bool tail) {
         if (depth > 8) return false;
         for (size_t i = 0; i < block.ops.size(); ++i) {
             Op& op = *block.ops[i];
             const std::string& n = op.name;
+            const bool tailPosition = tail && i + 2 == block.ops.size();
             if (n == "xyo.yield" || n == "func.return")
                 return i + 1 == block.ops.size();
             if (emitExpressionOp(op)) continue;
@@ -449,16 +469,16 @@ private:
                 continue;
             }
             if (n == "xyo.call") {
-                if (!emitCall(op)) return false;
+                if (!emitCall(op, depth, tailPosition)) return false;
                 continue;
             }
             if (n == "xyo.if") {
                 c_.localGet(existingLocal(op.operands[0].op));
                 if (failed_) return false;
                 c_.if_();
-                if (!emitBlock(*op.region(0)->entry(), depth + 1)) return false;
+                if (!emitBlock(*op.region(0)->entry(), depth + 1, tailPosition)) return false;
                 c_.else_();
-                if (!emitBlock(*op.region(1)->entry(), depth + 1)) return false;
+                if (!emitBlock(*op.region(1)->entry(), depth + 1, tailPosition)) return false;
                 c_.end();
                 continue;
             }
@@ -480,6 +500,7 @@ private:
     uint32_t loadedFlag_ = 0;
     std::vector<uint32_t> originalBits_;
     std::vector<uint32_t> validated_;
+    std::vector<uint32_t> tailArgs_;
     std::unordered_map<Op*, uint32_t> locals_;
     bool failed_ = false;
 };
