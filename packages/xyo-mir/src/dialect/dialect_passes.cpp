@@ -8354,9 +8354,14 @@ bool staticallyWarpLoop(const Op& op) {
     return false;
 }
 
+using VarWriteMap = std::unordered_map<std::string, std::string>;
+
 /// 本体の読み書きを集める。解釈不能なら false。
+/// writes は id から表示名への対応も保持する。実行時の変数解決は
+/// id 不明時に名前へフォールバックするため、書き戻しで name=id と
+/// みなすと古い id を持つ変数を別変数へ書き込んでしまう。
 bool scanInterpBody(Block& b, std::unordered_set<std::string>* reads,
-                    std::unordered_set<std::string>* writes, int depth = 0) {
+                    VarWriteMap* writes, int depth = 0) {
     if (depth > 4) return false;
     for (Op* op : b.ops) {
         // 入れ子の定数ループ・if は再帰的に解釈できる。
@@ -8385,7 +8390,11 @@ bool scanInterpBody(Block& b, std::unordered_set<std::string>* reads,
             reads->insert(std::string(op->attrStr("id")));
         else if (op->name == "xyo.setvar") {
             if (op->operands.empty()) return false;
-            writes->insert(std::string(op->attrStr("id")));
+            const std::string id(op->attrStr("id"));
+            std::string name(op->attrStr("name"));
+            if (name.empty()) name = id;
+            auto [it, inserted] = writes->emplace(id, name);
+            if (!inserted && it->second != name) return false;
         }
     }
     return true;
@@ -8753,7 +8762,8 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                     ifop->operands.size() >= 1 &&
                     ifop->operands[0].op == op;
                 if (el && thenEmpty && consumesTry) {
-                    std::unordered_set<std::string> wreads, writes;
+                    std::unordered_set<std::string> wreads;
+                    VarWriteMap writes;
                     if (scanInterpBody(*el, &wreads, &writes)) {
                         bool allKnown = true;
                         for (const std::string& id : wreads)
@@ -8768,7 +8778,8 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                             win.runBlock(*el, &wbudget);
                             bool emitOk = win.ok;
                             if (emitOk) {
-                                for (const std::string& id : writes) {
+                                for (const auto& write : writes) {
+                                    const std::string& id = write.first;
                                     auto it = win.vars.find(id);
                                     if (it == win.vars.end()) continue;
                                     const uint64_t vb = it->second;
@@ -8782,7 +8793,8 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                             }
                             if (emitOk) {
                                 std::vector<Op*> repl;
-                                for (const std::string& id : writes) {
+                                for (const auto& write : writes) {
+                                    const std::string& id = write.first;
                                     auto it = win.vars.find(id);
                                     if (it == win.vars.end()) continue;
                                     const uint64_t cvb = it->second;
@@ -8796,7 +8808,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                                     Op* st = m.create(
                                         "xyo.setvar", {c->result(0)}, {},
                                         {{"id", Attr::str(id)},
-                                         {"name", Attr::str(id)}});
+                                         {"name", Attr::str(write.second)}});
                                     st->parent = &top;
                                     repl.push_back(c);
                                     repl.push_back(st);
@@ -8848,15 +8860,21 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 ++i;
                 continue;
             }
-            std::unordered_set<std::string> reads, writes;
-            const bool scanOk = scanInterpBody(*body, &reads, &writes);
+            std::unordered_set<std::string> reads;
+            VarWriteMap writes;
+            bool scanOk = scanInterpBody(*body, &reads, &writes);
             // for_each の添字変数は各反復で値が決まるので既知扱いにする。
             // 本体で明示代入されなくてもループ自体が書く変数なので、畳んだ
             // 最終状態として必ず書き戻し対象へ入れる。
             if (op->name == "xyo.for_each") {
                 const std::string indexId(op->attrStr("id"));
                 reads.erase(indexId);
-                if (!indexId.empty()) writes.insert(indexId);
+                if (!indexId.empty()) {
+                    std::string indexName(op->attrStr("name"));
+                    if (indexName.empty()) indexName = indexId;
+                    auto [it, inserted] = writes.emplace(indexId, indexName);
+                    if (!inserted && it->second != indexName) scanOk = false;
+                }
             }
             if (std::getenv("XYO_MLIR_FOLDDBG"))
                 std::fprintf(stderr,
@@ -8965,7 +8983,8 @@ uint64_t foldConstantRepeatLoops(Module& m) {
             }
             if (std::getenv("XYO_MLIR_FOLDDBG")) {
                 std::string vals;
-                for (const std::string& id : writes) {
+                for (const auto& write : writes) {
+                    const std::string& id = write.first;
                     auto it = in.vars.find(id);
                     vals += id + "=" +
                             (it == in.vars.end()
@@ -8983,7 +9002,8 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 continue;
             }
             bool emitOk = true;
-            for (const std::string& id : writes) {
+            for (const auto& write : writes) {
+                const std::string& id = write.first;
                 auto it = in.vars.find(id);
                 if (it == in.vars.end()) continue;
                 const uint64_t vb = it->second;
@@ -8999,7 +9019,8 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 continue;
             }
             std::vector<Op*> repl;
-            for (const std::string& id : writes) {
+            for (const auto& write : writes) {
+                const std::string& id = write.first;
                 auto it = in.vars.find(id);
                 if (it == in.vars.end()) continue;
                 const uint64_t cvb = it->second;
@@ -9011,7 +9032,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 c->parent = &top;
                 Op* st = m.create("xyo.setvar", {c->result(0)}, {},
                                   {{"id", Attr::str(id)},
-                                   {"name", Attr::str(id)}});
+                                   {"name", Attr::str(write.second)}});
                 st->parent = &top;
                 repl.push_back(c);
                 repl.push_back(st);

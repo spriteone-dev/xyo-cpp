@@ -53,10 +53,11 @@ mlir::Value makeConst(mlir::Module& m, mlir::Builder& b, double d) {
 }
 
 mlir::Op* addForEachLoop(mlir::Module& m, mlir::Builder& b, double count,
-                         bool warp) {
+                         bool warp, const std::string& id = "i",
+                         const std::string& name = "i") {
     mlir::Value n = makeConst(m, b, count);
-    mlir::AttrMap attrs{{"id", mlir::Attr::str("i")},
-                        {"name", mlir::Attr::str("i")}};
+    mlir::AttrMap attrs{{"id", mlir::Attr::str(id)},
+                        {"name", mlir::Attr::str(name)}};
     // scratch_build は for_each に warp 属性を付けず、warp 付き
     // loop_yield だけを出す。その実際の IR 形状を再現する。
     mlir::Op* loop = b.create("xyo.for_each", {n}, {}, attrs);
@@ -76,10 +77,11 @@ mlir::Op* addForEachLoop(mlir::Module& m, mlir::Builder& b, double count,
 }
 
 bool hasConstSet(mlir::Module::Function* fn, const std::string& id,
-                 double value) {
+                 double value, const std::string& name = "") {
     const uint64_t want = Value::numCanonical(value).bits;
     for (mlir::Op* op : fn->body->ops) {
         if (op->name != "xyo.setvar" || op->attrStr("id") != id ||
+            (!name.empty() && op->attrStr("name") != name) ||
             op->operands.empty() || !op->operands[0].op ||
             op->operands[0].op->name != "xyo.const")
             continue;
@@ -109,6 +111,21 @@ void testConstLoopSemantics() {
               "folded for_each writes final index variable");
         check(hasConstSet(fn, "s", 328.0),
               "folded for_each writes accumulated variable");
+    }
+    {
+        mlir::Module m;
+        auto* fn = m.createFunction("warp_foreach_named", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("old-id", "counter", makeConst(m, b, -87.0));
+        b.setVar("s", "s", makeConst(m, b, 0.0));
+        mlir::Op* loop = addForEachLoop(m, b, 82.0, true, "old-id", "counter");
+        b.createTerminator("func.return", {loop->operands[0]});
+        check(mlir::verify(m), "named warp for_each fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "named warp for_each module verifies");
+        check(hasConstSet(fn, "old-id", 82.0, "counter"),
+              "folded for_each preserves index variable name");
     }
     {
         mlir::Module m;
