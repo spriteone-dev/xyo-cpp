@@ -1,9 +1,9 @@
 // xyo-cpp: lowerNativeWasm が生成したモジュールを実 WASM runtime で検証。
-// Usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <round.wasm> <mathop.wasm> <int.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm>
+// Usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <round.wasm> <mathop.wasm> <int.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <icall.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm>
 import { readFileSync } from 'node:fs';
 
-if (process.argv.length !== 29) {
-  console.error('usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <modpow2.wasm> <round.wasm> <mathop.wasm> <int.wasm> <intdiv.wasm> <sharedremat.wasm> <whilezero.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm>');
+if (process.argv.length !== 30) {
+  console.error('usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <modpow2.wasm> <round.wasm> <mathop.wasm> <int.wasm> <intdiv.wasm> <sharedremat.wasm> <whilezero.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <icall.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm>');
   process.exit(2);
 }
 
@@ -240,9 +240,22 @@ function host(id, address, mode) {
   return -1;
 }
 
+let icallIntCalls = 0;
+function icallInt(bits) {
+  ++icallIntCalls;
+  bits = BigInt(bits);
+  if (bits === 0x8000000000000000n) return -1n;
+  const value = bitsToF64(bits);
+  if (!Number.isFinite(value) || Math.trunc(value) !== value ||
+      value < 0 || value > 2147483647)
+    return -1n;
+  return BigInt(value);
+}
+
 async function instantiate(path) {
   const bytes = readFileSync(path);
-  const { instance } = await WebAssembly.instantiate(bytes, {
+  const module = new WebAssembly.Module(bytes);
+  const instance = new WebAssembly.Instance(module, {
     env: {
       memory,
       h: host,
@@ -258,9 +271,10 @@ async function instantiate(path) {
       mathtable: () => 0,
       lettereq: () => 0,
       asciicache: () => 0,
+      icallint: icallInt,
     },
   });
-  return { instance, bytes };
+  return { instance, bytes, module };
 }
 
 function invoke(instance, initialBits) {
@@ -287,7 +301,7 @@ function expectRun(name, instance, initial, expectedStatus, expectedNumber) {
         `got ${result.number}`);
 }
 
-const [addPath, ifPath, modPath, modPow2Path, roundPath, mathopPath, intPath, intdivPath, sharedRematPath, whileZeroPath, stringPath, letterPath, containsPath, timerPath, daysPath, optimizedRepeatPath, repeatPath, repeatBailPath, procedurePath, procedureDefaultPath, divzeroPath, foreachPath, listSearchPath, listSearchDynamicPath, listReplacePath, parforPath, procedureEarlyPath] = process.argv.slice(2);
+const [addPath, ifPath, modPath, modPow2Path, roundPath, mathopPath, intPath, intdivPath, sharedRematPath, whileZeroPath, stringPath, letterPath, containsPath, timerPath, daysPath, optimizedRepeatPath, repeatPath, repeatBailPath, procedurePath, procedureDefaultPath, icallPath, divzeroPath, foreachPath, listSearchPath, listSearchDynamicPath, listReplacePath, parforPath, procedureEarlyPath] = process.argv.slice(2);
 
 const add = await instantiate(addPath);
 expectRun('add negative scalar', add.instance, -2.5, 0, 0);
@@ -426,6 +440,57 @@ const procedureDefault = await instantiate(procedureDefaultPath);
   check('default procedure return status', status === 0, `status=${status}`);
   check('default procedure return is empty string', readBits(0) === K_EMPTY,
     `bits=${readBits(0).toString(16)}`);
+}
+
+const icall = await instantiate(icallPath);
+check('integer recursive kernel import emitted',
+  WebAssembly.Module.imports(icall.module).some(
+    entry => entry.module === 'env' && entry.name === 'icallint'),
+  JSON.stringify(WebAssembly.Module.imports(icall.module)));
+function runIcall(input, initialAccumulator) {
+  writeBits(0, f64Bits(initialAccumulator));
+  writeBits(4, f64Bits(input));
+  return icall.instance.exports.f(SLOT_BASE) | 0;
+}
+const icallKernel = icall.instance.exports.icall_icall_fn_p0;
+check('integer recursive kernel export present', typeof icallKernel === 'function',
+  Object.keys(icall.instance.exports).join(','));
+if (typeof icallKernel === 'function') {
+  writeBits(0, f64Bits(0));
+  const status = icallKernel(SLOT_BASE, f64Bits(5), 0) | 0;
+  check('integer recursive kernel direct status', status === 1,
+    `status=${status}`);
+  check('integer recursive kernel direct fib sum', readF64(0) === 5,
+    `result=${readF64(0)}`);
+  writeBits(0, f64Bits(2147483647));
+  const overflowStatus = icallKernel(SLOT_BASE, f64Bits(1), 0) | 0;
+  check('integer recursive kernel overflow rejects', overflowStatus === 0,
+    `status=${overflowStatus}`);
+  check('integer recursive kernel overflow restores before fallback',
+    readF64(0) === 2147483647, `result=${readF64(0)}`);
+}
+icallIntCalls = 0;
+{
+  const status = runIcall(5, 0);
+  check('integer recursive kernel status', status === 0, `status=${status}`);
+  check('integer recursive kernel fib sum', readF64(0) === 5,
+    `result=${readF64(0)}`);
+  check('integer recursive kernel validation entered', icallIntCalls > 0,
+    `calls=${icallIntCalls}`);
+}
+{
+  const status = runIcall(2.5, 0);
+  check('integer recursive fraction fallback status', status === 0,
+    `status=${status}`);
+  check('integer recursive fraction fallback exact', readF64(0) === 2,
+    `result=${readF64(0)}`);
+}
+{
+  const status = runIcall(1, 2147483647);
+  check('integer recursive overflow fallback status', status === 0,
+    `status=${status}`);
+  check('integer recursive overflow fallback restores original accumulator',
+    readF64(0) === 2147483648, `result=${readF64(0)}`);
 }
 
 const divzero = await instantiate(divzeroPath);

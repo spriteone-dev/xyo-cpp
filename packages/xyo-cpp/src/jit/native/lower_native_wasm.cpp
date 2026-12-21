@@ -9,6 +9,7 @@
 // すべての変数書き込みは private slots への書き込みなので、bail した
 // 場合はホスト側トランザクションが自動的に破棄する。
 #include "lower_native_wasm.hpp"
+#include "lower_native_wasm_icall.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -44,6 +45,16 @@ int32_t maxWarpIterations() {
         return parsed > INT32_MAX ? INT32_MAX : static_cast<int32_t>(parsed);
     }();
     return value;
+}
+
+bool integerCallsEnabled() {
+    static const bool enabled = [] {
+        const char* wasmEnv = std::getenv("XYO_NATIVE_WASM_INTEGER_CALLS");
+        if (wasmEnv && wasmEnv[0] == '0' && wasmEnv[1] == '\0') return false;
+        const char* nativeEnv = std::getenv("XYO_NATIVE_INTEGER_CALLS");
+        return !(nativeEnv && nativeEnv[0] == '0' && nativeEnv[1] == '\0');
+    }();
+    return enabled;
 }
 
 using mlir::Block;
@@ -188,6 +199,25 @@ public:
         for (uint32_t slot : written)
             if (slot < writableSlots_.size()) writableSlots_[slot] = 2;
 
+        // x86 native integerCall と同じ適格形状の自己再帰 command は、
+        // tagged generic ABI とは別に raw integer checked kernel を作る。
+        // kernel は失敗時に変数を publish しないので、呼出し側は generic
+        // procedure へそのまま fallback できる。
+        for (auto& f : source.functions()) {
+            if (!f.op || f.op->attrInt("proc") == 0) continue;
+            if (!integerCallsEnabled()) break;
+            if (auto plan = wasm_icall::analyze(f, slotIndex_)) {
+                if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
+                    dbg && dbg[0] == '1')
+                    std::fprintf(stderr,
+                                 "[native-wasm-icall] plan %s arity=%u vars=%zu\n",
+                                 f.name.c_str(), plan->arity,
+                                 plan->variableIds.size());
+                integerCallIndex_[f.name] = integerCalls_.size();
+                integerCalls_.push_back(std::move(*plan));
+            }
+        }
+
         const uint32_t helperType = out_.type(
             {wasm::ValType::I32, wasm::ValType::I32, wasm::ValType::I32},
             {wasm::ValType::I32});
@@ -227,10 +257,16 @@ public:
             asciiCacheHelper_ = out_.importFunc("env", "asciicache",
                 out_.type({}, {wasm::ValType::I32}));
         }
+        if (!integerCalls_.empty()) {
+            icallIntHelper_ = out_.importFunc("env", "icallint",
+                out_.type({wasm::ValType::I64}, {wasm::ValType::I64}));
+        }
         // loop/recursion fuel は全関数で共有する。個別関数 local だと
         // 再帰呼出しごとに上限が復活し、atomic warp の boundedness が失われる。
         fuelGlobal_ = out_.addGlobalI32(maxWarpIterations(), true);
         statusGlobal_ = out_.addGlobalI32(0, true);
+        if (!integerCalls_.empty())
+            icallFuelGlobal_ = out_.addGlobalI32(wasm_icall::kMaxVisits, true);
         asciiCacheGlobal_ = out_.addGlobalI32(0, true);
         if (useMathTable) {
             mathLnTableGlobal_ = out_.addGlobalI32(0, true);
@@ -277,6 +313,19 @@ public:
             }
             funcs_.push_back(info);
             funcIndex_[f.name] = funcs_.size() - 1;
+        }
+        for (auto& plan : integerCalls_) {
+            std::vector<wasm::ValType> params{wasm::ValType::I32};
+            for (uint32_t i = 0; i < plan.arity; ++i)
+                params.push_back(wasm::ValType::I64);
+            params.push_back(wasm::ValType::I32); // depth
+            const uint32_t type = out_.type(params, {wasm::ValType::I32});
+            plan.wasmIndex = out_.addFunc(type);
+            // Optional export lets the small differential harness distinguish
+            // checked-kernel success from a correct generic fallback without
+            // exposing the internal ABI in normal runtime modules.
+            if (std::getenv("XYO_NATIVE_WASM_ICALL_EXPORT"))
+                out_.exportFunc("icall_" + plan.fn->name, plan.wasmIndex);
         }
         if (!entryFunc_) error_ = "entry function was not registered";
 
@@ -331,6 +380,15 @@ public:
                 if (!error_.empty()) break;
             }
         }
+        if (error_.empty()) {
+            for (auto& plan : integerCalls_) {
+                if (!wasm_icall::compile(plan, out_.code(plan.wasmIndex),
+                                         icallIntHelper_, icallFuelGlobal_)) {
+                    error_ = "integer recursive kernel lowering failed";
+                    break;
+                }
+            }
+        }
         if (!error_.empty()) {
             out.error = std::move(error_);
             return out;
@@ -365,6 +423,8 @@ private:
     uint32_t mathTableHelper_ = 0;
     uint32_t letterEqHelper_ = 0;
     uint32_t asciiCacheHelper_ = 0;
+    uint32_t icallIntHelper_ = UINT32_MAX;
+    uint32_t icallFuelGlobal_ = UINT32_MAX;
     uint32_t asciiCacheGlobal_ = 0;
     uint32_t mathLnTableGlobal_ = 0;
     uint32_t mathExpTableGlobal_ = 0;
@@ -388,6 +448,8 @@ private:
     uint32_t statusGlobal_ = 0;
     std::vector<FuncInfo> funcs_;
     std::unordered_map<std::string, size_t> funcIndex_;
+    std::vector<wasm_icall::Plan> integerCalls_;
+    std::unordered_map<std::string, size_t> integerCallIndex_;
     FuncInfo* current_ = nullptr;
     uint32_t procedureArgCount_ = 0;
     bool procedureReporter_ = false;
@@ -5043,17 +5105,38 @@ private:
             emitTagged(op.operands[i]);
             c().localSet(temps[i]);
         }
-        c().localGet(0);
-        for (uint32_t temp : temps) c().localGet(temp);
-        c().call(callee.wasmIndex);
-
         const bool wantsValue = !op.resultTypes.empty();
         uint32_t retTemp = 0;
-        if (callee.reporter) {
+        if (callee.reporter)
             retTemp = nextLocal(wasm::ValType::I64);
-            c().localSet(retTemp);
+        auto emitGenericCall = [&] {
+            c().localGet(0);
+            for (uint32_t temp : temps) c().localGet(temp);
+            c().call(callee.wasmIndex);
+            if (callee.reporter)
+                c().localSet(retTemp);
+            propagateCallBail();
+        };
+
+        const auto specIt = integerCallIndex_.find(calleeName);
+        const bool useIntegerKernel =
+            !callee.reporter && specIt != integerCallIndex_.end() &&
+            current_ && current_->ir && current_->ir->name != calleeName;
+        if (useIntegerKernel) {
+            wasm_icall::Plan& spec = integerCalls_[specIt->second];
+            c().localGet(0);
+            for (uint32_t temp : temps) c().localGet(temp);
+            c().i32Const(0);
+            c().call(spec.wasmIndex);
+            // The checked kernel returns only a status. Validation failure
+            // restores anything it normalized, so falling back is precise.
+            c().i32Eqz();
+            c().if_();
+            emitGenericCall();
+            c().end();
+        } else {
+            emitGenericCall();
         }
-        propagateCallBail();
         if (callee.reporter) {
             if (wantsValue) {
                 c().localGet(retTemp);

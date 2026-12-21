@@ -218,6 +218,7 @@ public:
     void i64Ne() { op(0x52); }
     void i64LtS() { op(0x53); }
     void i64GtS() { op(0x55); }
+    void i64GtU() { op(0x56); }
     void i64LeS() { op(0x57); }
     void i64GeS() { op(0x59); }
     // --- f64 比較 ---

@@ -2,6 +2,7 @@
 // Operand buffers live in the Emscripten linear memory.
 #include "../rt/runtime_helpers.hpp"
 #include "../ir/host_effect_abi.hpp"
+#include "../mlir/ir.hpp"
 #include "string_number_bridge.hpp"
 #include "list_host_bridge.hpp"
 #include "string_host_bridge.hpp"
@@ -75,7 +76,19 @@ extern "C" XYO_JIT_HELPER_ABI xyo::SStr* const* xyo_ascii_cache();extern "C" uin
     return static_cast<uint32_t>(
         reinterpret_cast<uintptr_t>(xyo_ascii_cache()));
 }
-extern "C" XYO_JIT_HELPER_ABI int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg);extern "C" int xyo_matpow(void*, double n, const xyo::Value* const* vars,
+extern "C" XYO_JIT_HELPER_ABI int32_t xyo_int_exact_ok(uint64_t bits, int32_t nonneg);
+// Exact versioning input for the checked recursive integer kernel. Numeric
+// bits and canonical integer strings are accepted; -0, fractions, negative
+// values, non-canonical strings and non-numbers all request the generic
+// tagged fallback. Returning -1 makes the result unambiguous because zero is
+// a valid input.
+extern "C" int64_t xyo_wasm_icall_int(uint64_t bits) {
+    if (bits == xyo::Value::num(-0.0).bits) return -1;
+    int64_t value = 0;
+    if (!xyo::mlir::intLiteralBits(bits, &value) || value < 0) return -1;
+    return value;
+}
+extern "C" int xyo_matpow(void*, double n, const xyo::Value* const* vars,
                           int64_t k, const int64_t* mat, int64_t dim,
                           int64_t stmtBound, double* out,
                           const int32_t* postSrc, const uint8_t* writ,
