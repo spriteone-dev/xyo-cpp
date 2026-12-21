@@ -392,6 +392,7 @@ private:
     std::vector<uint32_t> copyTempsI32_;
     std::set<Op*> lazyNumericBoxes_;
     std::set<Op*> numericOnlyIntBoxes_;
+    std::set<const Op*> hoistedConstants_;
     std::set<const Op*> fusedLetterEq_;
     std::set<const Op*> elidedLetterOf_;
     std::set<const Op*> elidedLetterShadows_;
@@ -550,6 +551,7 @@ private:
         copyTempsI64_.clear();
         copyTempsF64_.clear();
         copyTempsI32_.clear();
+        hoistedConstants_.clear();
         clockOutLocal_ = 0;
         clockElapsedLocal_ = 0;
         strPtrLocal_ = 0;
@@ -1687,20 +1689,24 @@ private:
                                                 : op.resultTypes[0]);
             return;
         }
-        const uint32_t input = nextLocal(wasm::ValType::F64);
-        const uint32_t result = nextLocal(wasm::ValType::F64);
-        emitNumber(op.operands[0]);
-        c().localSet(input);
         // abs/floor/ceil/sqrt are exact IEEE operations shared with the x86
-        // intrinsic lowering. Keep libm/domain-special functions on the host.
+        // intrinsic lowering. They need no temporary input/result locals;
+        // keeping them off the generated stack machine matters for the
+        // baseline wasm tier used for short-lived hot modules.
         if (fn >= 0 && fn <= 3) {
-            c().localGet(input);
+            emitNumber(op.operands[0]);
             if (fn == 0) c().f64Abs();
             else if (fn == 1) c().f64Floor();
             else if (fn == 2) c().f64Ceil();
             else c().f64Sqrt();
-            c().localSet(result);
-        } else if (fn == 10 || fn == 12 || fn == 13) {
+            if (boxed) canonicalBoxedFromF64();
+            return;
+        }
+        const uint32_t input = nextLocal(wasm::ValType::F64);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+        emitNumber(op.operands[0]);
+        c().localSet(input);
+        if (fn == 10 || fn == 12 || fn == 13) {
             // x86 native の table fast path と同じ格子判定。table 自体は
             // fallback と同じ runtime helper で初期化される immutable な
             // f64 配列なので、hit 時の bit 結果は host call と一致する。
@@ -4542,6 +4548,32 @@ private:
         c().end();
     }
 
+    void hoistLoopConstants(const std::vector<Block*>& blocks) {
+        std::vector<Op*> constants;
+        std::function<void(Block*)> scan = [&](Block* block) {
+            if (!block) return;
+            for (Op* op : block->ops) {
+                if (op->name == "xyo.const" ||
+                    op->name == "xyo.const.i" ||
+                    op->name == "xyo.const.f64")
+                    constants.push_back(op);
+                for (const auto& region : op->regions)
+                    if (region)
+                        for (const auto& nested : region->blocks)
+                            scan(nested.get());
+            }
+        };
+        for (Block* block : blocks) scan(block);
+        for (Op* op : constants) {
+            if (hoistedConstants_.count(op)) continue;
+            // Constants are pure and have no operands, so emitting them once
+            // before the loop cannot change observable state. Liftoff-style
+            // baseline wasm otherwise pays a local write on every iteration.
+            emitOp(*op);
+            hoistedConstants_.insert(op);
+        }
+    }
+
     void emitRepeat(Op& op) {
         if (op.operands.empty() || op.regions.size() != 1 ||
             !op.region(0)->entry()) {
@@ -4576,6 +4608,7 @@ private:
         for (size_t i = 1; i < op.operands.size(); ++i)
             initial.push_back(op.operands[i]);
         parallelCopy(initial, body->args);
+        hoistLoopConstants({body});
         const bool varCache = installLoopVarCache({body});
 
         c().block();
@@ -5151,6 +5184,7 @@ private:
         }
 
         parallelCopy(op.operands, before->args);
+        hoistLoopConstants({before, body});
         const bool varCache = installLoopVarCache({before, body});
         const uint32_t fuelCountdown = nextLocal(wasm::ValType::I32);
         c().i32Const(0);
@@ -5364,6 +5398,7 @@ private:
 
     void emitOp(Op& op) {
         if (elidedListDelete_.count(&op)) return;
+        if (hoistedConstants_.count(&op)) return;
         const std::string& n = op.name;
         if (n == "xyo.const") {
             const mlir::Attr* bits = op.attr("bits");
