@@ -1940,8 +1940,8 @@ private:
     // wasm signed division truncates toward zero, so negative nonzero
     // remainders need one downward adjustment. n>0 makes division traps
     // impossible (including INT_MIN/-1).
-    void emitFloorDivPartsI32(const Value& x, int32_t divisor,
-                              uint32_t qLocal, uint32_t rLocal) {
+    uint32_t emitFloorDivPartsI32(const Value& x, int32_t divisor,
+                                  uint32_t qLocal, uint32_t rLocal) {
         const uint32_t xLocal = nextLocal(wasm::ValType::I32);
         emitValue(x);
         c().localSet(xLocal);
@@ -1977,6 +1977,33 @@ private:
         c().i32Mul();
         c().i32Sub();
         c().localSet(rLocal);
+        return xLocal;
+    }
+
+    bool integerDivFusionUser(const Op& user) const {
+        if (user.name == "xyo.round" || user.name == "xyo.round.f")
+            return true;
+        return (user.name == "xyo.mathop" || user.name == "xyo.mathop.f") &&
+               user.attrInt("op", -1) == 1;
+    }
+
+    bool integerDivisionFullyFused(const Op& op) const {
+        Value integerInput;
+        int32_t divisor = 0;
+        if (op.operands.size() != 2 ||
+            !integerNumericInput(op.operands[0], integerInput) ||
+            !positiveI32Constant(op.operands[1], divisor))
+            return false;
+        bool any = false;
+        bool allFused = true;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands) {
+                if (operand.op != &op) continue;
+                any = true;
+                if (!integerDivFusionUser(user)) allFused = false;
+            }
+        });
+        return any && allFused;
     }
 
     // Exactness note: the input is already a proven i32, so i/n is a small
@@ -1992,7 +2019,7 @@ private:
             return false;
         const uint32_t q = nextLocal(wasm::ValType::I32);
         const uint32_t r = nextLocal(wasm::ValType::I32);
-        emitFloorDivPartsI32(integerInput, divisor, q, r);
+        const uint32_t x = emitFloorDivPartsI32(integerInput, divisor, q, r);
         c().localGet(q);
         if (round) {
             // round(i/n)=floor(i/n+1/2)=q+[2r>=n].  Avoid overflow by
@@ -2003,11 +2030,12 @@ private:
             c().i32Add();
             c().f64ConvertI32S();
             // JS Math.round keeps -0 for quotients in [-0.5, 0). The integer
-            // result is otherwise sign-correct because n>0, so copying the
-            // quotient sign only changes that zero case. The quotient is
-            // already materialized as the operand's SSA value, making this a
-            // local load rather than another integer-to-float conversion.
-            emitNumber(op.operands[0]);
+            // result is otherwise sign-correct because n>0. The dividend has
+            // the same sign as the quotient (including the zero case), which
+            // also lets the original floating division be eliminated when it
+            // has no non-fused use.
+            c().localGet(x);
+            c().f64ConvertI32S();
             c().f64Copysign();
         } else {
             c().f64ConvertI32S();
@@ -5821,6 +5849,7 @@ private:
         if (elidedListDelete_.count(&op)) return;
         if (hoistedConstants_.count(&op)) return;
         const std::string& n = op.name;
+        if (n == "xyo.div.f" && integerDivisionFullyFused(op)) return;
         if (n == "xyo.const") {
             const mlir::Attr* bits = op.attr("bits");
             if (!bits || !bits->isInt()) {
