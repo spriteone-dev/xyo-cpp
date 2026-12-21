@@ -2,8 +2,8 @@
 // Usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <round.wasm> <mathop.wasm> <int.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm>
 import { readFileSync } from 'node:fs';
 
-if (process.argv.length !== 28) {
-  console.error('usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <round.wasm> <mathop.wasm> <int.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm> <intdiv.wasm> <sharedremat.wasm> <whilezero.wasm>');
+if (process.argv.length !== 29) {
+  console.error('usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <modpow2.wasm> <round.wasm> <mathop.wasm> <int.wasm> <intdiv.wasm> <sharedremat.wasm> <whilezero.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm>');
   process.exit(2);
 }
 
@@ -287,7 +287,7 @@ function expectRun(name, instance, initial, expectedStatus, expectedNumber) {
         `got ${result.number}`);
 }
 
-const [addPath, ifPath, modPath, roundPath, mathopPath, intPath, intdivPath, sharedRematPath, whileZeroPath, stringPath, letterPath, containsPath, timerPath, daysPath, optimizedRepeatPath, repeatPath, repeatBailPath, procedurePath, procedureDefaultPath, divzeroPath, foreachPath, listSearchPath, listSearchDynamicPath, listReplacePath, parforPath, procedureEarlyPath] = process.argv.slice(2);
+const [addPath, ifPath, modPath, modPow2Path, roundPath, mathopPath, intPath, intdivPath, sharedRematPath, whileZeroPath, stringPath, letterPath, containsPath, timerPath, daysPath, optimizedRepeatPath, repeatPath, repeatBailPath, procedurePath, procedureDefaultPath, divzeroPath, foreachPath, listSearchPath, listSearchDynamicPath, listReplacePath, parforPath, procedureEarlyPath] = process.argv.slice(2);
 
 const add = await instantiate(addPath);
 expectRun('add negative scalar', add.instance, -2.5, 0, 0);
@@ -299,8 +299,19 @@ expectRun('if then arm', branch.instance, 3, 0, 10);
 
 const mod = await instantiate(modPath);
 expectRun('scratch modulo', mod.instance, -7, 0, 3);
+expectRun('scratch modulo positive nonmultiple', mod.instance, 7, 0, 2);
+expectRun('scratch modulo positive large', mod.instance, 2147483646, 0, 1);
 expectRun('scratch modulo negative zero', mod.instance, -10, 0, -0);
 expectRun('scratch modulo positive zero', mod.instance, 10, 0, 0);
+
+const modPow2 = await instantiate(modPow2Path);
+expectRun('scratch modulo pow2 negative', modPow2.instance, -17, 0, 7);
+expectRun('scratch modulo pow2 negative zero', modPow2.instance, -16, 0, -0);
+expectRun('scratch modulo pow2 positive zero', modPow2.instance, 16, 0, 0);
+expectRun('scratch modulo pow2 negative tail', modPow2.instance, -1, 0, 7);
+expectRun('scratch modulo pow2 i64 positive', modPow2.instance, 8589934595, 0, 3);
+expectRun('scratch modulo pow2 i64 negative', modPow2.instance, -8589934595, 0, 5);
+expectRun('scratch modulo pow2 i64 negative zero', modPow2.instance, -8589934592, 0, -0);
 
 const round = await instantiate(roundPath);
 expectRun('round positive half', round.instance, 2.5, 0, 3);

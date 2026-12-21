@@ -62,6 +62,16 @@ void buildModModule(mlir::Module& m) {
     b.createTerminator("func.return", {});
 }
 
+void buildModPow2Module(mlir::Module& m) {
+    auto* fn = m.createFunction("modpow2_fn", {mlir::Type::ctx()});
+    mlir::Builder b(m);
+    b.setBlock(fn->body);
+    mlir::Value cur = b.getVar("vx", "x");
+    mlir::Value mod = b.mod(cur, b.cstNum(8.0));
+    b.setVar("vx", "x", mod);
+    b.createTerminator("func.return", {});
+}
+
 
 void buildDivZeroModule(mlir::Module& m) {
     auto* fn = m.createFunction("divzero_fn", {mlir::Type::ctx()});
@@ -621,6 +631,7 @@ int main(int argc, char** argv) {
     ok = emitOne(dir, "add_fn", buildAddModule) && ok;
     ok = emitOne(dir, "if_fn", buildIfModule) && ok;
     ok = emitOne(dir, "mod_fn", buildModModule) && ok;
+    ok = emitOne(dir, "modpow2_fn", buildModPow2Module) && ok;
     ok = emitOne(dir, "divzero_fn", buildDivZeroModule) && ok;
     ok = emitOne(dir, "round_fn", buildRoundModule) && ok;
     ok = emitOne(dir, "mathop_fn", buildMathOpModule) && ok;

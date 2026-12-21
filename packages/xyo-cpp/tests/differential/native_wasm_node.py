@@ -31,6 +31,7 @@ def main() -> int:
         str(out / "add_fn.wasm"),
         str(out / "if_fn.wasm"),
         str(out / "mod_fn.wasm"),
+        str(out / "modpow2_fn.wasm"),
         str(out / "round_fn.wasm"),
         str(out / "mathop_fn.wasm"),
         str(out / "int_fn.wasm"),
