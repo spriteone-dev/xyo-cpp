@@ -229,7 +229,7 @@ jobs:
         # （MLIR 自体は tests/mlir/xcheck.py と differential で検証している）。
         run: |
           XYO_MLIR=0 ctest --test-dir build --output-on-failure \
-            -j"$(nproc)" -I "${{ matrix.shard }},,4" \
+            -j2 --timeout 360 -I "${{ matrix.shard }},,4" \
             -E '^(xyo-nested-warp-|xyo-native-simple-deopt-parity$)'
 
       - name: Upload test log on failure
