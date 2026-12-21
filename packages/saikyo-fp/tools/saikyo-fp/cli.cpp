@@ -461,6 +461,13 @@ static const UsageEntry kUsage[] = {
     {"expr", "optimize",
      "usage: saikyo-fp expr optimize --expr EXPR (--grid ... | --int ...)\n"
      "       [--budget N] [--passes N] [--sat-budget N] [--json] [--time]\n"},
+    {"expr", "superopt",
+     "usage: saikyo-fp expr superopt --expr EXPR --int ...\n"
+     "       [--max-cost N] [--samples N] [--nodes N] [--pair-budget N]\n"
+     "       [--passes N] [--sat-budget N] [--negative-one]\n"
+     "       [--stochastic --iterations N --seed N --temperature X --mutation-depth N\n"
+     "        --target-cost N]\n"
+     "       [--json] [--time]\n"},
     {"expr", "guard",
      "usage: saikyo-fp expr guard --lhs EXPR --rhs EXPR --int ...\n"
      "       [--max-regions N] [--depth N] [--residue-bits N] [--sat-budget N]\n"
@@ -497,6 +504,7 @@ static const char* kGlobalHelp = R"(usage: saikyo-fp <group> <command> [options]
 commands:
   expr prove      式の等価性を証明する
   expr optimize   式の書き換え候補を探索し証明する
+  expr superopt   列挙/確率探索で低コスト相当式を探索し証明する
   expr guard      実行時ガードを推論する
   expr classify   dyadic grid を SAFE/BAD に分類する
   expr emit       証明済み式の C++ ガード/本体を出力する
@@ -571,6 +579,7 @@ int run_cli(const std::vector<std::string>& args) {
     if (group == "expr") {
         if (command == "prove") return cmd_expr_prove(rest);
         if (command == "optimize") return cmd_expr_optimize(rest);
+        if (command == "superopt") return cmd_expr_superopt(rest);
         if (command == "guard") return cmd_expr_guard(rest);
         if (command == "classify") return cmd_expr_classify(rest);
         if (command == "emit") return cmd_expr_emit(rest);

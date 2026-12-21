@@ -35,6 +35,7 @@ saikyo-fp version
 | --------- | ----------- | ---------------------------------------------------- |
 | `expr`    | `prove`     | `engine::prove` / `analysis::prove` / `fp::prove`    |
 | `expr`    | `optimize`  | `engine::optimize` / `analysis::optimize`            |
+| `expr`    | `superopt`  | `superopt::optimize`                                 |
 | `expr`    | `guard`     | `saturation::infer_guard`                            |
 | `expr`    | `classify`  | `engine::classify`                                   |
 | `expr`    | `emit`      | `codegen::emit`                                      |
@@ -192,10 +193,41 @@ saikyo-fp expr optimize --expr EXPR (--grid ... | --int ...)
 - 出力: `status`（`improved` / `no_improvement`）、`original`, `optimized`, `cost_before`,
   `cost_after`。`--grid` 版は `explored`, `accepted` も出力する。
 - 終了コード: improved=0 / no_improvement=3。
-- v1 の `--int` は `analysis::optimize` を使う。e-graph の `saturation::Session` は
-  将来 `expr saturate` として追加する。
 
-### 4.3 `expr guard`
+### 4.3 `expr superopt`
+
+```text
+saikyo-fp expr superopt --expr EXPR --int ...
+                        [--max-cost N] [--samples N] [--nodes N] [--pair-budget N]
+                        [--passes N] [--sat-budget N] [--negative-one]
+                        [--stochastic --iterations N --seed N --temperature X
+                         --mutation-depth N --target-cost N]
+```
+
+- `superopt::optimize(a, request, Limits)`。整数ドメイン専用のスーパーオプティマイザ。
+  既定は列挙型、`--stochastic` で確率探索型になる。
+- 列挙型は、元の式に現れる変数・整数定数に `0,1,2` を加えた葉から、`+ - *` の式 DAG を
+  コスト（共有後の非葉ノード数）順に自動列挙する。`--negative-one` で `-1` も葉に加える。
+- 確率探索型は、葉置換・部分式生成・演算子変更・包装・局所代数書き換えによる mutation を行い、
+  fingerprint の一致度と DAG コストをエネルギーとした焼きなまし風受容で探索する。
+  fingerprint が一致した候補には greedy な exact-neighborhood descent も試す。
+  `--iterations`（20000）、`--seed`、`--temperature`（8.0）、`--mutation-depth`（3）を調整できる。
+  `--target-cost` に達した証明済み候補で早期終了する（既定 0）。
+- 各候補は決定的な入力サンプル上の binary64 bit fingerprint で事前に絞り込み、
+  通過した候補だけを reduced-product 証明（必要なら `--sat-budget` のフォールバック）で検証する。
+  fingerprint は証明の代替ではなく、最終採用は必ず証明済みである。
+- `--max-cost` の既定は「元の式のコスト - 1」。つまり既定では改善だけを探索/採用する。
+  `--samples`（19）、`--nodes`（4096）、`--pair-budget`（200000）は資源上限。
+- 出力: `status`（`improved` / `optimal` / `incomplete`）、`original`, `optimized`,
+  `cost_before`, `cost_after`, `optimal`, `truncated`, `generated`, `activated`,
+  `pair_checks`, `fingerprint_matches`, `proofs`, `rejected_proofs`。確率探索ではさらに
+  `iterations`, `accepted`, `restarts` を出し、`optimal` は常に false（探索は完全ではない）。
+- `optimal: true` は列挙型で「同じ葉集合と `+ - *`、指定コスト範囲、無制限に完了した探索」の
+  範囲での最小性であり、任意の浮動小数点命令集合での最小性ではない。path assumptions
+  がある場合は fingerprint だけでは完全な前処理にならないため `optimal` を立てない。
+- 終了コード: `improved` または `optimal` なら 0、`incomplete` なら 3。
+
+### 4.4 `expr guard`
 
 ```text
 saikyo-fp expr guard --lhs EXPR --rhs EXPR --int ...
@@ -208,7 +240,7 @@ saikyo-fp expr guard --lhs EXPR --rhs EXPR --int ...
   `x/y/z/w` の範囲・合同式（`unknown` 領域は件数と要求の要約）。
 - 終了コード: `complete && !safe.empty()` なら 0、それ以外は 3。
 
-### 4.4 `expr classify`
+### 4.5 `expr classify`
 
 ```text
 saikyo-fp expr classify --lhs EXPR --rhs EXPR --grid ...
@@ -220,7 +252,7 @@ saikyo-fp expr classify --lhs EXPR --rhs EXPR --grid ...
 - 整数ドメインの低ビット分類（`analysis::classify` の残差クラス）は v1 では
   `expr guard` で代替し、専用 `expr residues` は拡張候補とする。
 
-### 4.5 `expr emit`
+### 4.6 `expr emit`
 
 ```text
 saikyo-fp expr emit --lhs EXPR --rhs EXPR --grid ... [--output FILE]
@@ -232,7 +264,7 @@ saikyo-fp expr emit --lhs EXPR --rhs EXPR --grid ... [--output FILE]
 - 出力は C++ ソースそのもの。`--json` は受け付けない。
 - 証明できない場合は終了コード 3、入出力・構文エラーは 2。
 
-### 4.6 `program prove` / `program classify`
+### 4.7 `program prove` / `program classify`
 
 ```text
 saikyo-fp program prove --lhs-file A.sai --rhs-file B.sai --grid ... [options]
@@ -247,7 +279,7 @@ saikyo-fp program classify --lhs-file A.sai --rhs-file B.sai --grid ...
 - `program prove` の終了コードは proved=0 / disproved=1 / unknown=3。
 - `program classify` の終了コードは BAD>0 なら 1、BAD=0・UNKNOWN>0 なら 3、全て SAFE なら 0。
 
-### 4.7 `loop analyze`
+### 4.8 `loop analyze`
 
 ```text
 saikyo-fp loop analyze FILE|SOURCE
@@ -285,7 +317,7 @@ saikyo-fp loop analyze FILE|SOURCE
 - 終了コード: proved=0 / unknown=3。closed/recurrence/polynomial/piecewise は
   反例を返さないため、このコマンドでは 1 を使わない。
 
-### 4.8 `loop partition`
+### 4.9 `loop partition`
 
 ```text
 saikyo-fp loop partition FILE|SOURCE --int ...

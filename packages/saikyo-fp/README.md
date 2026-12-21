@@ -18,9 +18,10 @@ xyo-cpp の `third_party/saikyo` に vendored されていたヘッダのうち�
   完全 binary64 証明
 - `cdcl.hpp`, `hybrid.hpp`: 非負整数部分集合の CDCL/CEGAR 証明
 - `analysis.hpp`, `flow.hpp`, `recurrence.hpp`, `closed.hpp`,
-  `invariants.hpp`, `piecewise.hpp`, `saturation.hpp`:
+  `invariants.hpp`, `piecewise.hpp`, `saturation.hpp`, `superopt.hpp`:
   縮約積解析、簡単な副作用なしプログラム言語、漸化式・閉形式・
-  多項式不変式・区分多項式・等式飽和による最適化候補の証明
+  多項式不変式・区分多項式・等式飽和・自動列挙スーパーオプティマイザによる
+  最適化候補の証明
 - `word.hpp`, `lut.hpp`: 上記の SAT 回路・ビットブローストが使う
   汎用の語回路・LUT 基盤
 - `codegen.hpp`: 実行時ドメインガードと検証済み式の C++ 生成
@@ -76,6 +77,9 @@ ctest --test-dir build --output-on-failure
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
 ./build/saikyo-fp expr prove --lhs 'x+x' --rhs '2*x' --grid x=-100:100:0
+./build/saikyo-fp expr superopt --expr 'x*x+2*x+1' --int x=1:20
+./build/saikyo-fp expr superopt --expr 'x*x+2*x+1' --int x=1:20 \
+  --stochastic --iterations 5000
 ./build/saikyo-fp loop analyze 'for i in 0..w { x=x+y; y=y+z; z=z+1; } return x;' \
   --method closed --grid w=0:1000:0
 ```
