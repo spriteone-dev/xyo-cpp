@@ -1,0 +1,70 @@
+name: testsb3 Conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      testsb3_ref:
+        description: 'spriteone-dev/testsb3 ref (branch, tag, or SHA)'
+        type: string
+        default: 'main'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testsb3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm:
+    name: testsb3 / wasm (scratch2wasm)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Check out testsb3
+        uses: actions/checkout@v5
+        with:
+          repository: spriteone-dev/testsb3
+          ref: ${{ inputs.testsb3_ref || 'main' }}
+          path: testsb3
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Install testsb3 dependencies
+        working-directory: testsb3
+        run: bun install --frozen-lockfile
+
+      - name: Install packages/wasm dependencies
+        working-directory: packages/wasm
+        run: bun install --frozen-lockfile
+
+      - name: Run testsb3 conformance suite (wasm)
+        working-directory: packages/wasm
+        env:
+          TESTSB3_DIR: ${{ github.workspace }}/testsb3
+        run: |
+          set -o pipefail
+          bun run test:sb3 2>&1 | tee testsb3-wasm.log
+
+      - name: Publish summary
+        if: always()
+        working-directory: packages/wasm
+        run: |
+          if [ -f testsb3-wasm.log ]; then
+            {
+              echo '## testsb3 Conformance — `wasm` (`packages/wasm`)'
+              echo '```text'
+              cat testsb3-wasm.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
