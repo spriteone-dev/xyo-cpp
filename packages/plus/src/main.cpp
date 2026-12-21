@@ -80,6 +80,7 @@
 #include "aot/progress_text.hpp"
 #endif
 #include "wasm/host_bridge.hpp"
+#include "wasm/native_wasm_export.hpp"
 #if defined(__EMSCRIPTEN__) && defined(XYO_JIT)
 #include "wasm/web_aot.hpp"
 #endif
@@ -170,6 +171,12 @@ static int usage() {
         "  xyo wasm <project.sb3> -o <out.wasm> [--script ID]\n"
         "           [--backend binaryen|builtin] [--opt 0|1|2|3]\n"
         "           生成 WASM は env.memory をインポートする (f(i32)->i32)\n"
+        "  xyo html <project.sb3> -o <outdir> [--runtime <dir>] [--no-progress] [--single]\n"
+        "      native バックエンドの直接 WASM lowering でスクリプトを事前生成し、\n"
+        "      index.html + 付属ファイル群のブラウザアプリを書き出す。\n"
+        "      --single: 全アセットを埋め込んだ単一 index.html（サーバー不要・直接開ける）\n"
+        "      ブラウザランタイムは xyo に同梱（--runtime か XYO_WEB_RUNTIME で\n"
+        "      別ディレクトリの browser.js/browser.wasm/player.js/index.html を指定可）。\n"
         "  xyo aot <project.sb3> (-o <out> | --obj <file>)  "
         "事前コンパイル（実験的; 進捗は stderr）\n"
         "  --no-progress  AOT 進捗ログを無効化 (XYO_AOT_PROGRESS=0)\n"
@@ -2103,8 +2110,27 @@ static int playLoaded(Runtime& rt, const std::string& title, int scale,
         }
         if (!rt.turboMode && fps > 0) {
             auto dt = clock::now() - t0;
+#if defined(__EMSCRIPTEN__) && defined(XYO_WASM_BROWSER)
+            // std::this_thread::sleep_for は Emscripten 単一スレッド構成で
+            // nanosleep のビジーループにコンパイルされ、ブラウザへ制御を
+            // 返さない（入力イベントも描画更新も止まる）。SDL_Delay は
+            // Asyncify 経由の emscripten_sleep なのでブラウザへ制御が
+            // 戻り、slack 中に入力を受け付けられる。分解能は ms なので
+            // 切り上げで送らせず切り捨て（早め復帰で次フレームを回す）。
+            if (dt < kFrame) {
+                const auto slackMs =
+                    std::chrono::duration<double, std::milli>(kFrame - dt)
+                        .count();
+                SDL_Delay(slackMs >= 1.0 ? static_cast<Uint32>(slackMs) : 0u);
+            } else {
+                // Asyncify must return to the browser for paint/input even
+                // when consecutive slow frames exhaust the frame budget.
+                SDL_Delay(1);
+            }
+#else
             if (dt < kFrame)
                 std::this_thread::sleep_for(kFrame - dt);
+#endif
         }
     }
 done:
@@ -2718,6 +2744,27 @@ int main(int argc, char** argv) {
 #endif
     if (std::strcmp(cmd, "wasm") == 0)
         return cmdWasm(argc, argv);
+    if (std::strcmp(cmd, "html") == 0) {
+        const char* out = nullptr;
+        bool progress = true;
+        bool singleFile = false;
+        const char* runtime = std::getenv("XYO_WEB_RUNTIME");
+        for (int i = 3; i < argc; ++i) {
+            if ((std::strcmp(argv[i], "-o") == 0 ||
+                 std::strcmp(argv[i], "--output") == 0) && i + 1 < argc)
+                out = argv[++i];
+            else if (std::strcmp(argv[i], "--runtime") == 0 && i + 1 < argc)
+                runtime = argv[++i];
+            else if (std::strcmp(argv[i], "--no-progress") == 0)
+                progress = false;
+            else if (std::strcmp(argv[i], "--single") == 0)
+                singleFile = true;
+            else
+                return usage();
+        }
+        if (!out) return usage();
+        return xyo::wasm::exportNativeHtml(argv[2], out, runtime, progress, singleFile);
+    }
     if (std::strcmp(cmd, "run") == 0 || std::strcmp(cmd, "play") == 0) {
         if (windowMode)
             return cmdPlay(argv[2], scale > 0 ? scale : 2, turbo, fps,

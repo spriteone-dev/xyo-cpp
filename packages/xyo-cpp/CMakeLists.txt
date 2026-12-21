@@ -918,6 +918,47 @@ else()
   message(STATUS "font: bundled fonts missing — using system fonts")
 endif()
 
+# --- 同梱ブラウザランタイム（`xyo html`）---
+# runtime/native-html/ の browser.js / browser.wasm.z / player.js / index.html
+# を xyo 実行ファイルへ埋め込み、--runtime 省略時の既定ランタイムにする。
+option(XYO_EMBED_NATIVE_HTML_RUNTIME
+       "Embed the browser runtime used by 'xyo html'" ON)
+set(XYO_NATIVE_HTML_RUNTIME_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/native-html" CACHE PATH
+    "Directory with bundled browser runtime assets")
+if(XYO_EMBED_NATIVE_HTML_RUNTIME AND NOT EMSCRIPTEN)
+  set(_xyo_native_html_js ${XYO_NATIVE_HTML_RUNTIME_DIR}/browser.js)
+  set(_xyo_native_html_wasm ${XYO_NATIVE_HTML_RUNTIME_DIR}/browser.wasm.z)
+  set(_xyo_native_html_player ${XYO_NATIVE_HTML_RUNTIME_DIR}/player.js)
+  set(_xyo_native_html_index ${XYO_NATIVE_HTML_RUNTIME_DIR}/index.html)
+  foreach(_f ${_xyo_native_html_js} ${_xyo_native_html_wasm}
+             ${_xyo_native_html_player} ${_xyo_native_html_index})
+    if(NOT EXISTS "${_f}")
+      message(FATAL_ERROR
+        "xyo html runtime asset missing: ${_f} "
+        "(set XYO_NATIVE_HTML_RUNTIME_DIR or -DXYO_EMBED_NATIVE_HTML_RUNTIME=OFF)")
+    endif()
+  endforeach()
+  set(XYO_NATIVE_HTML_INC_DIR ${CMAKE_CURRENT_BINARY_DIR}/native_html_runtime)
+  file(MAKE_DIRECTORY ${XYO_NATIVE_HTML_INC_DIR})
+  add_custom_command(
+    OUTPUT ${XYO_NATIVE_HTML_INC_DIR}/native_html_runtime.inc
+    COMMAND ${CMAKE_COMMAND}
+            "-DXYO_EMBED_OUT=${XYO_NATIVE_HTML_INC_DIR}/native_html_runtime.inc"
+            "-DXYO_EMBED_ARGS=xyoNativeHtmlBrowserJs;${_xyo_native_html_js};xyoNativeHtmlBrowserWasmZ;${_xyo_native_html_wasm};xyoNativeHtmlPlayerJs;${_xyo_native_html_player};xyoNativeHtmlIndexHtml;${_xyo_native_html_index}"
+            -P ${XYO_EMBED_SCRIPT}
+    DEPENDS ${_xyo_native_html_js} ${_xyo_native_html_wasm}
+            ${_xyo_native_html_player} ${_xyo_native_html_index}
+            ${XYO_EMBED_SCRIPT}
+    VERBATIM)
+  target_sources(xyo PRIVATE ${XYO_NATIVE_HTML_INC_DIR}/native_html_runtime.inc)
+  target_include_directories(xyo PRIVATE ${XYO_NATIVE_HTML_INC_DIR})
+  target_compile_definitions(xyo PRIVATE XYO_HAVE_EMBEDDED_NATIVE_HTML_RUNTIME=1)
+  message(STATUS "xyo html: bundled browser runtime embedded (${XYO_NATIVE_HTML_RUNTIME_DIR})")
+elseif(NOT EMSCRIPTEN)
+  message(STATUS "xyo html: bundled browser runtime disabled")
+endif()
+
 # --- シェル（`xyo` コマンド本体は packages/plus へ独立移行）---
 if(XYO_BUILD_SHELL AND NOT TARGET xyo-cli)
   set(XYO_PLUS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../plus" CACHE PATH

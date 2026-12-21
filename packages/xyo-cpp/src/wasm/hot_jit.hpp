@@ -62,6 +62,8 @@ struct HotCode {
     bool procedureReporter = false;
     bool fullAot = false;
     JsonValue fullRecord;
+    // Decoded immutable metadata shared across broadcast activations.
+    std::shared_ptr<const void> fullMetadata;
     struct Loop {
         enum class Kind : uint8_t { Repeat, Until, While, Forever, ForEach };
         Kind kind = Kind::Repeat;

@@ -66,6 +66,15 @@ struct Writer {
             b.push_back(x);
         }
     }
+    /// Fixed-width signed LEB128 (10 bytes).  Valid for every int64 value;
+    /// callers patch the result in place with another 10-byte encoding.
+    void slebFixed10(int64_t v) {
+        for (int i = 0; i < 9; ++i) {
+            b.push_back(uint8_t(v & 0x7f) | 0x80);
+            v >>= 7;
+        }
+        b.push_back(uint8_t(v & 0x7f));
+    }
     void f64(double d) {
         uint64_t u;
         std::memcpy(&u, &d, 8);
@@ -124,6 +133,10 @@ class Code {
 public:
     std::vector<std::pair<uint32_t, ValType>> locals;   // (count, type)
     Writer w;
+    // Offsets (within w.b) of fixed-width i64.const immediates that the
+    // exporter will patch with runtime-resolved tagged values.  The immediate
+    // is always the opcode byte followed by 10 padded SLEB128 bytes.
+    std::vector<size_t> constRelocOffsets;
 
     /// ローカル変数を n 個追加（エントリで宣言）。
     void local(ValType t, uint32_t n = 1) {
@@ -197,6 +210,14 @@ public:
     // --- 定数 ---
     void i32Const(int32_t v) { op(0x41); w.sleb(v); }
     void i64Const(int64_t v) { op(0x42); w.sleb(v); }
+    /// Emit a 10-byte padded signed LEB128 constant whose immediate can be
+    /// replaced later without changing the module length.  Used only by the
+    /// native HTML exporter's relocatable string literals.
+    void i64ConstReloc(int64_t placeholder) {
+        op(0x42);
+        constRelocOffsets.push_back(w.size());
+        w.slebFixed10(placeholder);
+    }
     void f32Const(float v) { op(0x43); w.f32(v); }
     void f64Const(double v) { op(0x44); w.f64(v); }
 
@@ -360,8 +381,9 @@ public:
         exports_.push_back(ExportEntry{name, 0x00, funcIdx});
     }
 
-    /// .wasm バイト列を生成。
-    std::vector<uint8_t> finish() const {
+    /// .wasm バイト列を生成。relocOffsets が非 null なら、i64ConstReloc の
+    /// 即値開始位置を生成モジュール内の絶対バイトオフセットで返す。
+    std::vector<uint8_t> finish(std::vector<uint32_t>* relocOffsets = nullptr) const {
         Writer out;
         // magic + version
         const uint8_t hdr[8] = {0x00, 0x61, 0x73, 0x6d,
@@ -441,6 +463,7 @@ public:
         }
 
         // --- 10: code ---
+        std::vector<uint32_t> relativeRelocs;
         if (!codes_.empty()) {
             Writer s;
             s.uleb(codes_.size());
@@ -451,11 +474,25 @@ public:
                     body.uleb(n);
                     body.u8(uint8_t(t));
                 }
+                const size_t localPrefix = body.size();
                 body.raw(c.w.b.data(), c.w.b.size());
+                const size_t bodyStart = s.size();
+                const size_t bodyLengthBytes = ulebSize(body.size());
                 s.uleb(body.size());
+                for (size_t offset : c.constRelocOffsets)
+                    relativeRelocs.push_back(uint32_t(
+                        bodyStart + bodyLengthBytes + localPrefix + offset));
                 s.raw(body.b.data(), body.b.size());
             }
+            if (relocOffsets) {
+                relocOffsets->clear();
+                const size_t bodyBase = out.size() + 1 + ulebSize(s.size());
+                for (uint32_t relative : relativeRelocs)
+                    relocOffsets->push_back(uint32_t(bodyBase + relative));
+            }
             section(out, 10, s.b);
+        } else if (relocOffsets) {
+            relocOffsets->clear();
         }
         return out.b;
     }
@@ -465,6 +502,11 @@ public:
     }
 
 private:
+    static size_t ulebSize(uint64_t v) {
+        size_t n = 1;
+        while (v >= 0x80) { v >>= 7; ++n; }
+        return n;
+    }
     static void section(Writer& out, uint8_t id,
                         const std::vector<uint8_t>& body) {
         out.u8(id);

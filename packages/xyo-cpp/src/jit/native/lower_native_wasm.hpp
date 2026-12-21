@@ -23,6 +23,12 @@ struct NativeWasmLowered {
     std::vector<uint8_t> writableSlots;
     bool usesStringHost = false;
     bool usesDirectListAccess = false;
+    // Opt-in relocatable string constants (native HTML export).  The module
+    // contains padded i64.const placeholders at stringRelocs; each immediate's
+    // placeholder is an index into stringLiterals.  The browser loader resolves
+    // them to its own SStr pointers and patches the immediate in place.
+    std::vector<std::u16string> stringLiterals;
+    std::vector<uint32_t> stringRelocs;
     // procedure-level entry ABI。0 のときは通常の script entry。
     uint32_t procedureArgCount = 0;
     bool procedureReporter = false;
@@ -36,6 +42,7 @@ struct NativeWasmLowered {
 /// list op。非 warp loop、手続き呼出し、effect/compat op は未対応で
 /// ok=false（呼び出し側が interpreter fallback へ戻す）。
 NativeWasmLowered lowerNativeWasm(mlir::Module& source,
-                                  const std::string& entryName);
+                                  const std::string& entryName,
+                                  bool relocatableStrings = false);
 
 } // namespace xyo::native

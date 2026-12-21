@@ -10,9 +10,13 @@
 #include "../jit/jit.hpp"
 #include "../model/target.hpp"
 #include "../core/cast.hpp"
+#include "../core/gc.hpp"
 #include "../core/jsnum.hpp"
 #include "../core/sstr.hpp"
 #include "../rt/runtime_helpers.hpp"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -130,24 +134,48 @@ bool fullAotActive() {
 }
 #if defined(__EMSCRIPTEN__) && defined(XYO_JIT)
 namespace {
-struct VariableBinding { std::string id; std::u16string name; bool list; };
-struct CallFrame { uint32_t resume, result, entry, controlDepth; int32_t warp; };
+static_assert(offsetof(SList, monitorDirty) == kFullListDirty &&
+              offsetof(SList, numericOnly) == kFullListNumeric && sizeof(bool) == 1);
+static_assert(offsetof(SList, len) == kFullListLen && offsetof(SList, items) == kFullListItems &&
+              offsetof(SList, extra) == kFullListExtra && sizeof(Value) == 8);
+struct VariableBinding { std::string id; std::u16string name; bool list; Variable* cached = nullptr; Target::VariableBindingStamp stamp{}; };
+struct CallFrame { uint32_t resume, result, entry, controlDepth; int32_t warp; bool saved; };
+struct CallSite {
+    uint32_t entry, resume, result, depth;
+    bool warp;
+    std::vector<uint32_t> args, params;
+};
+struct FullMetadata {
+    std::vector<CallSite> sites;
+    std::vector<VariableBinding> bindings;
+    // Never keep GC pointers in this cache: strings are rooted per thread.
+    struct Literal { bool text; uint64_t bits; std::u16string units; };
+    std::vector<Literal> literals;
+};
 struct FullState {
+    std::shared_ptr<const FullMetadata> metadata;
+    std::vector<int8_t> mathOps;
     std::shared_ptr<HotCode> code;
     std::vector<VariableBinding> variables;
     std::vector<CallFrame> callers;
     JitCtx context{};
     size_t words = 0;
+    bool fastSlots = false;
+    Target::VariableBindingStamp slotStamp{};
+    void refreshSlots() {
+        if (!fastSlots) return;
+        auto stamp = context.target->variableBindingStamp();
+        if (stamp == slotStamp) return;
+        auto* slots = context.thread->wasmSlotBits.data() + words + kFullSlots;
+        std::fill_n(slots, variables.size(), uint64_t(0));
+        slotStamp = stamp;
+    }
     bool done = false;
     bool forceYield = false;
     uint32_t currentEntry = 0;
     ~FullState() { delete context.coroJoinRefs; }
 };
 thread_local FullState* current = nullptr;
-uint64_t reg(const JsonValue& index, const FullState& state) {
-    if (!integer(index, double(state.words - 1))) fail("invalid register index");
-    return state.context.thread->wasmSlotBits[size_t(index.asNumber())];
-}
 uint64_t parseBits(const std::string& text) {
     if (text.empty() || text.size() > 16) fail("invalid constant bits");
     uint64_t result = 0;
@@ -179,7 +207,10 @@ std::shared_ptr<HotCode> restoreFullAot(const JsonValue& record) {
         }
         bytes.push_back(v);
     }
-    int handle = instantiate(bytes.data(), int(bytes.size()));
+    // Asyncify wraps exported functions in JavaScript. This synchronous
+    // helper never sleeps; import the native table entry instead.
+    EM_ASM({ Module['xyoFullHelper'] = wasmTable.get($0); }, &xyo_full_aot_g);
+    int handle = instantiate(bytes.data(), int(bytes.size()), false, InstantiateEntryKind::Hot);
     if (handle < 0) return {};
     auto code = std::make_shared<HotCode>(handle, std::vector<std::string>{});
     code->fullAot = true;
@@ -199,29 +230,61 @@ static void driveFullAot(Thread& thread, Runtime& runtime, bool hatOnly) {
         // lives immediately after the register file, still inside this
         // vector, so the guest can reach it from the same ctx pointer and
         // the GC traces it like any other register word.
-        thread.wasmSlotBits.assign(state->words+4, Value::undefined().bits);
+        state->fastSlots = record.get("fastSlots").asBool();
+        const size_t tail = state->fastSlots ? kFullSlots + record.get("variables").size() : 4;
+        thread.wasmSlotBits.assign(state->words + tail, 0);
+        std::fill_n(thread.wasmSlotBits.data(), state->words, Value::undefined().bits);
         // The guest module addresses registers through wasmSlotBits.data()
         // for the entire activation, so that base must be stable: caller
         // frames go to wasmSlotStack instead of growing this vector.
         thread.wasmSlotStack.clear();
         thread.wasmSlotBits[0] = uint64_t(record.get("entry").asNumber());
         state->currentEntry = uint32_t(record.get("entry").asNumber());
-        for (const auto& v : record.get("variables").asArray()) {
-            if (!v.get("id").isString() || !v.get("list").isBool()) fail("invalid variable binding");
-            state->variables.push_back({v.get("id").asString(), utf16(v.get("name")),v.get("list").asBool()});
+        if (!state->code->fullMetadata) {
+            auto meta = std::make_shared<FullMetadata>();
+            for (const auto& v : record.get("variables").asArray()) {
+                if (!v.get("id").isString() || !v.get("list").isBool()) fail("invalid variable binding");
+                meta->bindings.push_back({v.get("id").asString(), utf16(v.get("name")),v.get("list").asBool()});
+            }
+            // Validate and decode immutable call metadata outside hot loops.
+            for (const auto& call : record.get("calls").asArray()) {
+                const auto& depth = call.get("depth");
+                if (!integer(call.get("entry"), UINT32_MAX) || !integer(call.get("resume"), UINT32_MAX) ||
+                    !integer(call.get("result"), double(state->words-1)) ||
+                    (!depth.isNull() && !integer(depth, UINT32_MAX)) ||
+                    !call.get("args").isArray() || !call.get("params").isArray() ||
+                    call.get("args").size() != call.get("params").size()) fail("invalid compiled call");
+                CallSite site{uint32_t(call.get("entry").asNumber()), uint32_t(call.get("resume").asNumber()),
+                              uint32_t(call.get("result").asNumber()), uint32_t(depth.asNumber()),
+                              call.get("warp").asBool(), {}, {}};
+                for (const auto& arg : call.get("args").asArray()) {
+                    if (!integer(arg, double(state->words-1))) fail("invalid argument register");
+                    site.args.push_back(uint32_t(arg.asNumber()));
+                }
+                for (const auto& param : call.get("params").asArray()) {
+                    if (!integer(param, double(state->words-1)) || param.asNumber()==0) fail("invalid parameter register");
+                    site.params.push_back(uint32_t(param.asNumber()));
+                }
+                meta->sites.push_back(std::move(site));
+            }
+            for (const auto& v : record.get("literals").asArray()) {
+                if (v.get("bits").isString())
+                    meta->literals.push_back({false, parseBits(v.get("bits").asString()), {}});
+                else if (v.get("text").isArray())
+                    meta->literals.push_back({true, 0, utf16(v.get("text"))});
+                else fail("invalid literal");
+            }
+            state->code->fullMetadata = std::move(meta);
         }
-        // Intern every literal once per activation: hot loops evaluate the
-        // same constants many times, and creating a fresh SStr per hit is
-        // pure GC churn (Chirpy Reverie / Tetris AI profiling).
+        state->metadata = std::static_pointer_cast<const FullMetadata>(state->code->fullMetadata);
+        state->variables = state->metadata->bindings;
         thread.fullAotLiterals.clear();
-        for (const auto& v : record.get("literals").asArray()) {
-            if (v.get("bits").isString())
-                thread.fullAotLiterals.push_back(parseBits(v.get("bits").asString()));
-            else if (v.get("text").isArray())
-                thread.fullAotLiterals.push_back(
-                    Value::string(SStr::create(utf16(v.get("text")))).bits);
-            else fail("invalid literal");
-        }
+        thread.fullAotLiterals.reserve(state->metadata->literals.size());
+        state->mathOps.assign(state->metadata->literals.size(), -2);
+        for (const auto& v : state->metadata->literals)
+            thread.fullAotLiterals.push_back(v.text ? Value::string(SStr::create(v.units)).bits : v.bits);
+        if (state->fastSlots)
+            thread.wasmSlotBits[state->words+kFullLiteralBase] = reinterpret_cast<uintptr_t>(thread.fullAotLiterals.data());
         state->context.thread = &thread;
         state->context.target = thread.target;
         state->context.runtime = &runtime;
@@ -233,6 +296,7 @@ static void driveFullAot(Thread& thread, Runtime& runtime, bool hatOnly) {
     // release the owning Thread's continuation while a host call is active.
     struct Scope { FullState* previous; Scope(FullState* s):previous(current){current=s;} ~Scope(){current=previous;} } scope(state.get());
     auto started = std::chrono::steady_clock::now();
+    unsigned budgetChecks = 0;
     for (;;) {
         if (thread.isKilled || thread.status == STATUS_DONE || state->done) {
             thread.status = STATUS_DONE;
@@ -242,8 +306,17 @@ static void driveFullAot(Thread& thread, Runtime& runtime, bool hatOnly) {
         if (thread.status == STATUS_PROMISE_WAIT) return;
         auto& registers = thread.wasmSlotBits;
         if (registers.size() < state->words) fail("lost activation registers");
+        state->refreshSlots();
+        if (state->fastSlots) registers[state->words+kFullWarp] = state->context.isWarp != 0;
         thread.fullAotExecuting = true;
-        int status = invoke(state->code->handle, int(reinterpret_cast<uintptr_t>(registers.data())));
+        // WASM locals (e.g. a freshly formatted number inside join) are
+        // invisible to conservative stack scans. Collect only after the
+        // bounded guest segment publishes all values to traced registers.
+        int status;
+        {
+            Gc::DeferCollect defer;
+            status = invoke(state->code->handle, int(reinterpret_cast<uintptr_t>(registers.data())));
+        }
         thread.fullAotExecuting = false;
         if (state->context.isWarp)
             runtime.warpClockObserved = true;
@@ -260,6 +333,9 @@ static void driveFullAot(Thread& thread, Runtime& runtime, bool hatOnly) {
             if (thread.status != STATUS_YIELD_TICK) thread.status = STATUS_RUNNING;
             return;
         }
+        // A fast invocation may already contain 32 bounded segments.
+        if (!state->fastSlots && ++budgetChecks % 32 != 0) continue;
+        if (!scope.previous) Gc::get().collectIfNeeded();
         if (!runtime.dangerMode &&
             std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count() >= runtime.warpTimeMs) {
             thread.status = STATUS_RUNNING;
@@ -323,8 +399,29 @@ extern "C" int32_t xyo_full_aot_g(int32_t context, int32_t mailbox) {
     const auto var = [&]() -> Variable* {
         if (binding < 0 || size_t(binding) >= s->variables.size())
             fail("invalid variable slot");
-        const auto& v = s->variables[size_t(binding)];
-        return v.list ? c->target->lookupOrCreateList(v.id,v.name) : c->target->lookupOrCreateVariable(v.id,v.name);
+        auto& v = s->variables[size_t(binding)];
+        if (!v.cached || v.stamp != c->target->variableBindingStamp()) {
+            v.cached = v.list ? c->target->lookupOrCreateList(v.id,v.name) : c->target->lookupOrCreateVariable(v.id,v.name);
+            v.stamp = c->target->variableBindingStamp();
+            s->refreshSlots(); // a new binding can invalidate earlier slots
+        }
+        // Writes must still notify registered waiters when enabled.
+        static const bool notify = [] {
+            const char* env = std::getenv("XYO_WAIT_WAKE_REGISTRY");
+            return env && env[0] == '1';
+        }();
+        if (s->fastSlots) {
+            auto& slot = t.wasmSlotBits[s->words+kFullSlots+binding];
+            // Cache &list, not its backing buffer: another script can grow
+            // or replace the list between two accesses. Adaptive reads must
+            // still feed the runtime's storage heuristics.
+            if (v.list && xyo_list_storage_mode == 0 && v.cached->list) {
+                slot = reinterpret_cast<uintptr_t>(&v.cached->list);
+                if (!ir::listContentEpochEnabled()) slot |= uint64_t(1) << 32;
+            } else if (!v.list && !notify)
+                slot = reinterpret_cast<uintptr_t>(&v.cached->value);
+        }
+        return v.cached;
     };
     using H = FullHelper;
     switch (H(helper)) {
@@ -343,11 +440,15 @@ extern "C" int32_t xyo_full_aot_g(int32_t context, int32_t mailbox) {
     case H::Modulo:return R(boxed(rt::mod(number(a),number(b))));
     case H::Round:return R(boxed(jsnum::jsRound(number(a))));
     case H::Math:{
-        const auto& literal=s->code->fullRecord.get("literals").at(size_t(binding));
-        const auto name=utf16(literal.get("text"));
-        const char16_t* names[]={u"abs",u"floor",u"ceiling",u"sqrt",u"sin",u"cos",u"tan",u"asin",u"acos",u"atan",u"ln",u"log",u"e ^",u"10 ^"};
-        for(int i=0;i<14;++i)if(name==names[i])return R(boxed(xyo_mathop(c,i,number(a))));
-        return R(boxed(0));
+        if (size_t(binding) >= s->mathOps.size()) fail("invalid math binding");
+        auto& op = s->mathOps[binding];
+        if (op == -2) {
+            const auto name = utf16(s->code->fullRecord.get("literals").at(binding).get("text"));
+            static const char16_t* names[]={u"abs",u"floor",u"ceiling",u"sqrt",u"sin",u"cos",u"tan",u"asin",u"acos",u"atan",u"ln",u"log",u"e ^",u"10 ^"};
+            op = -1;
+            for (int i=0;i<14;++i) if (name==names[i]) { op=int8_t(i); break; }
+        }
+        return R(boxed(op < 0 ? 0 : xyo_mathop(c,op,number(a))));
     }
     case H::Less:return R(boolean(rt::compareLessThan(Value{a},Value{b})));
     case H::Greater:return R(boolean(rt::compareGreaterThan(Value{a},Value{b})));
@@ -360,7 +461,19 @@ extern "C" int32_t xyo_full_aot_g(int32_t context, int32_t mailbox) {
     case H::Letter:return R(rt::letterOf(Value{a},Value{b}).bits);
     case H::Length:return R(boxed(rt::strLength(Value{a})));
     case H::Contains:return R(boolean(rt::strContains(Value{a},Value{b})));
-    case H::ListAdd:xyo_list_add(c,var(),a);break;
+    case H::ListAdd: {
+        // A stored line assembled by nested joins can otherwise retain a
+        // whole rope of temporary numbers and fragments for the life of a
+        // large model. Bound copying so long persistent prefixes stay cheap.
+        Value item{a};
+        if (item.isString()) {
+            auto* text = item.asStrPtr();
+            if (text && text->isCons() && text->len <= 256)
+                item = Value::string(SStr::create(text->view()));
+        }
+        xyo_list_add(c,var(),item.bits);
+        break;
+    }
     case H::ListDelete:xyo_list_delete(c,var(),a);break;
     case H::ListClear:xyo_list_deleteall(c,var());break;
     case H::ListInsert:xyo_list_insert(c,var(),a,b);break;
@@ -426,32 +539,35 @@ extern "C" int32_t xyo_full_aot_g(int32_t context, int32_t mailbox) {
     E1(Clone,xyo_ctl_createclone)
     case H::DeleteClone:{int ended=xyo_ctl_deleteclone_begin(c);if(ended)s->done=true;return R(uint64_t(ended));}
     case H::Call:{
-        const auto& call=s->code->fullRecord.get("calls").at(size_t(binding));
-        if(!call.isObject() || !integer(call.get("entry"),UINT32_MAX) || !integer(call.get("resume"),UINT32_MAX) ||
-           !integer(call.get("result"),double(s->words-1)) || !call.get("args").isArray() || !call.get("params").isArray() ||
-           call.get("args").size()!=call.get("params").size())fail("invalid compiled call");
-        const auto& argList=call.get("args").asArray();
+        if (size_t(binding) >= s->metadata->sites.size()) fail("invalid call site");
+        const auto& call = s->metadata->sites[size_t(binding)];
         // Procedure arity is small; a heap vector per call dominates helper
         // cost on call-heavy workloads (Tetris AI lookahead).
         uint64_t argsBuf[32];
         std::vector<uint64_t> argsHeap;
         uint64_t* args = argsBuf;
-        const size_t argc = argList.size();
+        const size_t argc = call.args.size();
         if (argc > 32) { argsHeap.resize(argc); args = argsHeap.data(); }
-        for (size_t i = 0; i < argc; ++i) args[i] = reg(argList[i], *s);
+        for (size_t i = 0; i < argc; ++i) args[i] = regs[call.args[i]];
         auto& registers=c->thread->wasmSlotBits;
         auto& stack=c->thread->wasmSlotStack;
         if(stack.size() > std::numeric_limits<size_t>::max()-s->words)fail("activation memory exhausted");
         // The guest register base must stay put: save callers on the side
         // stack instead of extending the vector the guest addresses.
-        const size_t oldSize=stack.size();
-        stack.resize(oldSize+s->words);
-        std::memcpy(stack.data()+oldSize,registers.data(),s->words*sizeof(uint64_t));
-        const auto& depthValue=call.get("depth");
-        if(!depthValue.isNull()&&!integer(depthValue,UINT32_MAX))fail("invalid compiled control depth");
-        const uint32_t depth=uint32_t(depthValue.asNumber());
-        const uint32_t entry=uint32_t(call.get("entry").asNumber());
-        if(!c->isWarp&&!call.get("warp").asBool()) {
+        // The compiler allocates disjoint registers for each procedure.
+        // Only re-entry can clobber a live activation, including mutual
+        // recursion through an intervening non-recursive call.
+        const uint32_t entry=call.entry;
+        const bool save = s->currentEntry == entry || std::any_of(
+            s->callers.begin(), s->callers.end(),
+            [entry](const CallFrame& f) { return f.entry == entry; });
+        if (save) {
+            const size_t oldSize=stack.size();
+            stack.resize(oldSize+s->words);
+            std::memcpy(stack.data()+oldSize,registers.data(),s->words*sizeof(uint64_t));
+        }
+        const uint32_t depth=call.depth;
+        if(!c->isWarp&&!call.warp) {
             uint64_t distance=uint64_t(depth)+1;
             bool recursive=distance<=6&&s->currentEntry==entry;
             for(auto it=s->callers.rbegin();!recursive&&it!=s->callers.rend()&&distance<=6;++it){
@@ -460,27 +576,31 @@ extern "C" int32_t xyo_full_aot_g(int32_t context, int32_t mailbox) {
             }
             s->forceYield=recursive;
         }
-        s->callers.push_back({uint32_t(call.get("resume").asNumber()),uint32_t(call.get("result").asNumber()),s->currentEntry,depth,c->isWarp});
+        s->callers.push_back({call.resume,call.result,s->currentEntry,depth,c->isWarp,save});
         s->currentEntry=entry;
-        std::fill_n(registers.data(),s->words,Value::undefined().bits);
-        registers[0]=uint64_t(call.get("entry").asNumber());
-        for(size_t i=0;i<argc;++i){const auto& index=call.get("params").at(i);if(!integer(index,double(s->words-1))||index.asNumber()==0)fail("invalid parameter register");registers[size_t(index.asNumber())]=args[i];}
-        c->isWarp=c->isWarp||call.get("warp").asBool();
-        break;
+        if (save) std::fill_n(registers.data(),s->words,Value::undefined().bits);
+        registers[0]=entry;
+        for(size_t i=0;i<argc;++i) registers[call.params[i]]=args[i];
+        c->isWarp=c->isWarp||call.warp;
+        if (s->fastSlots) registers[s->words+kFullWarp] = c->isWarp != 0;
+        return R(!s->forceYield);
     }
     case H::Return:{
         if(s->callers.empty()){s->done=true;break;}
         auto frame=s->callers.back();s->callers.pop_back();
         auto& registers=c->thread->wasmSlotBits;
         auto& stack=c->thread->wasmSlotStack;
-        if(stack.size()<s->words||registers.size()<s->words)fail("invalid return activation");
-        std::memcpy(registers.data(),stack.data()+stack.size()-s->words,s->words*sizeof(uint64_t));
-        stack.resize(stack.size()-s->words);
+        if (frame.saved) {
+            if(stack.size()<s->words||registers.size()<s->words)fail("invalid return activation");
+            std::memcpy(registers.data(),stack.data()+stack.size()-s->words,s->words*sizeof(uint64_t));
+            stack.resize(stack.size()-s->words);
+        }
         registers[0]=frame.resume;
         if(frame.result)registers[frame.result]=a;
         c->isWarp=frame.warp;
         s->currentEntry=frame.entry;
-        break;
+        if (s->fastSlots) registers[s->words+kFullWarp] = c->isWarp != 0;
+        return R(1);
     }
     case H::LoopRound:return R(boxed(std::max(0.0,jsnum::jsRound(number(a)))));
     case H::ToBoolean:return R(cast::toBoolean(Value{a})?1:0);

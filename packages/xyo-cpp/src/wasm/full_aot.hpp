@@ -38,7 +38,14 @@ enum class FullHelper : int {
 // words are exact tagged Value registers. Return 0=continue,1=yield,2=done,
 // 3=edge predicate accepted (body is queued for the next scheduler slice).
 // Branches, loops, calls and yield continuations are emitted as Wasm code.
-JsonValue compileFullAot(Blocks&, const Block*, std::string& error);
+// HTML fast slots follow the four mailbox words: literal base, warp flag,
+// then one nullable pointer to a scalar Value or list pointer per binding.
+// Upper 32 bits of a list slot are 1 when direct writes are allowed.
+inline constexpr uint32_t kFullListDirty = 8, kFullListNumeric = 9;
+// Offsets are for wasm32, not the native exporter's struct layout.
+inline constexpr uint32_t kFullLiteralBase = 4, kFullWarp = 5, kFullSlots = 6;
+inline constexpr uint32_t kFullListLen = 0, kFullListItems = 12, kFullListExtra = 16;
+JsonValue compileFullAot(Blocks&, const Block*, std::string& error, bool fastSlots = false);
 struct HotCode;
 std::shared_ptr<HotCode> restoreFullAot(const JsonValue& record);
 void resumeFullAot(Thread&, Runtime&);

@@ -158,6 +158,8 @@ class Compiler {
     std::vector<Node> nodes_;
     uint32_t registers_ = 1;
     JsonArray variables_, literals_, calls_;
+    std::map<uint32_t,double> numericLiterals_;
+    std::set<uint32_t> booleans_;
     std::map<std::string, int> variablesByKey_;
     std::map<std::string, Procedure> procedures_;
     std::set<std::string> activeExpressions_, activeChains_;
@@ -189,10 +191,16 @@ public:
         literals_.emplace_back(std::move(l)); return int(literals_.size()-1);
     }
     uint32_t constant(Value v, uint32_t dst, uint32_t next) {
+        // Expression input registers are fresh. Preserve the tagged string
+        // for all other uses (join, comparison fallback, procedure arguments).
+        double number;
+        if (dst && v.isString() && cast::numericCompareOperand(v,number))
+            numericLiterals_[dst] = number;
         Node n; n.kind=Node::Helper; n.helper=H::Constant; n.binding=literal(v); n.result=dst; n.next=next;
         return node(n);
     }
     uint32_t helper(H h, int binding, uint32_t dst, std::array<uint32_t,3> args, uint32_t next) {
+        if (dst && h >= H::Less && h <= H::Not) booleans_.insert(dst);
         Node n; n.kind=Node::Helper; n.helper=h; n.binding=binding; n.result=dst; n.args=args; n.next=next;
         return node(n);
     }
@@ -520,7 +528,39 @@ public:
     // The helper mailbox lives right after the register file: 8 bytes of
     // header + three i64 arg slots, all reached through the same ctx pointer.
     void emitMailbox(Code& c) {c.localGet(0);c.i32Const(int32_t(registers_)*8);c.i32Add();}
+    // Share mailbox setup across slow paths. A separate stub per arity
+    // avoids materializing undefined arguments at every numeric guard.
+    std::array<uint32_t,4> helperStubs_{};
+    void buildHelperStubs(Module& m) {
+        using T = ValType;
+        for (uint32_t argc=0; argc<=3; ++argc) {
+            std::vector<T> params{T::I32,T::I64};
+            params.resize(2+argc,T::I64);
+            auto index = m.addFunc(m.type(params,{T::I64}));
+            helperStubs_[argc] = index;
+            auto& body=m.code(index);
+            const auto base = registers_*8;
+            body.localGet(0); body.localGet(1); body.i64Store(3,base);
+            for (uint32_t i=0;i<3;++i) {
+                body.localGet(0);
+                if (i<argc) body.localGet(2+i);
+                else body.i64Const(val::kUndefined);
+                body.i64Store(3,base+8+i*8);
+            }
+            body.localGet(0); emitMailbox(body); body.call(0); body.drop();
+            body.localGet(0); body.i64Load(3,base); body.end();
+        }
+    }
     void emitCall(Code& c,H h,int binding,std::array<uint32_t,3> args) {
+        if (helperStubs_[0]) {
+            size_t argc=args.size();
+            while (argc && !args[argc-1]) --argc;
+            c.localGet(0); c.i64Const((uint64_t(uint32_t(binding))<<32) | uint32_t(h));
+            for (size_t i=0;i<argc;++i) {
+                if (args[i]) emitLoad(c,args[i]); else c.i64Const(val::kUndefined);
+            }
+            c.call(helperStubs_[argc]); return;
+        }
         emitMailbox(c);c.i32Const(int(h));c.i32Store(2,0);
         emitMailbox(c);c.i32Const(binding);c.i32Store(2,4);
         for(size_t i=0;i<args.size();++i) {
@@ -533,7 +573,180 @@ public:
     }
     void emitPc(Code& c,uint32_t pc) {c.localGet(0);c.i64Const(pc);c.i64Store(3,0);}
     void emitStatus(Code& c,int status){c.i32Const(status);c.return_();}
-    JsonValue build(const Block* top) {
+    // Tagged strings, booleans and Scratch NaN are all IEEE NaNs. Guard
+    // before computing; the slow helper handles Scratch coercion exactly.
+    void emitFastHelper(Code& c, const Node& n) {
+        const auto slow = [&] {
+            if (n.result) c.localGet(0);
+            emitCall(c,n.helper,n.binding,n.args);
+            if (n.result) c.i64Store(3,n.result*8); else c.drop();
+        };
+        if (n.helper == H::Constant || n.helper == H::IsWarp) {
+            if (!n.result) return;
+            c.localGet(0); c.localGet(0);
+            if (n.helper == H::Constant) {
+                c.i32Load(2,8*(registers_+kFullLiteralBase)); c.i64Load(3,8*n.binding);
+            } else c.i64Load(3,8*(registers_+kFullWarp));
+            c.i64Store(3,n.result*8);
+            return;
+        }
+        const auto operand = [&](uint32_t reg) {
+            auto known = numericLiterals_.find(reg);
+            if (known != numericLiterals_.end()) c.f64Const(known->second);
+            else if (booleans_.count(reg)) {
+                // Arithmetic treats a comparison result as 0 or 1. Do not
+                // rewrite its tagged register: string consumers still need it.
+                emitLoad(c,reg); c.i64Const(val::kTrue); c.i64Eq(); c.f64ConvertI32U();
+            } else { c.localGet(0); c.f64Load(3,reg*8); }
+        };
+        const auto numeric = [&](uint32_t local) {
+            c.localGet(local); c.localGet(local); c.f64Eq();
+        };
+        const auto storeNumber = [&] {
+            // Arithmetic may produce NaN: never publish its payload as a tag.
+            c.localSet(3); c.localGet(3); c.i64ReinterpretF64();
+            c.i64Const(val::kNan); numeric(3); c.select(); c.i64Store(3);
+        };
+        if (n.helper == H::Variable || n.helper == H::SetVariable || n.helper == H::ChangeVariable) {
+            c.localGet(0); c.i32Load(2,8*(registers_+kFullSlots+n.binding)); c.localTee(2);
+            c.if_();
+            if (n.helper == H::Variable) {
+                if (n.result) { c.localGet(0); c.localGet(2); c.i64Load(3); c.i64Store(3,n.result*8); }
+            } else if (n.helper == H::SetVariable) {
+                c.localGet(2); emitLoad(c,n.args[0]); c.i64Store(3);
+            } else {
+                c.localGet(2); c.f64Load(3); c.localSet(3);
+                operand(n.args[0]); c.localSet(4);
+                numeric(3); numeric(4); c.i32And(); c.if_();
+                c.localGet(2); c.localGet(3); c.localGet(4); c.f64Add(); storeNumber();
+                c.else_(); slow(); c.end();
+            }
+            c.else_(); slow(); c.end(); return;
+        }
+        if (n.helper == H::ArgumentFallback && n.args[0] && n.result) {
+            emitLoad(c,n.args[0]); c.localTee(1); c.i64Const(val::kUndefined); c.i64Eq();
+            c.if_(); slow(); c.else_();
+            c.localGet(0); c.localGet(1); c.i64Store(3,n.result*8); c.end(); return;
+        }
+        const bool replace = n.helper == H::ListReplace && !n.result;
+        if (replace || (n.result && (n.helper == H::ListItem || n.helper == H::ListLength))) {
+            // Check the one-based index before converting it. Keywords,
+            // tagged values, non-flat storage and wrapped indices use listGet.
+            c.block(); c.block();
+            if (replace) {
+                // Older runtimes and instrumented lists leave this word zero.
+                c.localGet(0); c.i32Load(2,8*(registers_+kFullSlots+n.binding)+4);
+                c.i32Const(1); c.i32Ne(); c.brIf(0);
+            }
+            c.localGet(0); c.i32Load(2,8*(registers_+kFullSlots+n.binding));
+            c.localTee(2); c.i32Eqz(); c.brIf(0);
+            c.localGet(2); c.i32Load(2); c.localTee(2); c.i32Eqz(); c.brIf(0);
+            if (n.helper == H::ListLength) {
+                c.localGet(0); c.localGet(2); c.i32Load(2,kFullListLen);
+                c.f64ConvertI32U(); c.f64Store(3,n.result*8);
+            } else {
+                c.localGet(2); c.i32Load(2,kFullListExtra); c.brIf(0);
+                c.localGet(0); c.f64Load(3,n.args[0]*8); c.localTee(3);
+                c.f64Const(1); c.f64Ge(); c.i32Eqz(); c.brIf(0);
+                c.localGet(3); c.localGet(2); c.i32Load(2,kFullListLen);
+                c.f64ConvertI32U(); c.f64Gt(); c.brIf(0);
+                if (!replace) c.localGet(0);
+                c.localGet(2); c.i32Load(2,kFullListItems);
+                c.localGet(3); c.i32TruncF64U(); c.i32Const(1); c.i32Sub();
+                c.i32Const(3); c.i32Shl(); c.i32Add();
+                if (replace) {
+                    emitLoad(c,n.args[1]); c.localTee(1); c.i64Store(3);
+                    c.localGet(2); c.i32Const(1); c.i32Store8(0,kFullListDirty);
+                    // Match SList::replace0's monotone numeric feedback,
+                    // including Scratch's canonical numeric NaN.
+                    c.localGet(1); c.f64ReinterpretI64(); c.localSet(4);
+                    numeric(4); c.localGet(1); c.i64Const(val::kNan); c.i64Eq(); c.i32Or();
+                    c.i32Eqz(); c.if_(); c.localGet(2); c.i32Const(0);
+                    c.i32Store8(0,kFullListNumeric); c.end();
+                } else { c.i64Load(3); c.i64Store(3,n.result*8); }
+            }
+            c.br(1); c.end(); slow(); c.end(); return;
+        }
+        if (n.result && (n.helper == H::Not || n.helper == H::And || n.helper == H::Or) &&
+            booleans_.count(n.args[0]) && (n.helper == H::Not || booleans_.count(n.args[1]))) {
+            c.localGet(0); c.i64Const(val::kTrue); c.i64Const(val::kFalse);
+            emitLoad(c,n.args[0]); c.i64Const(val::kTrue); c.i64Eq();
+            if (n.helper == H::Not) c.i32Eqz();
+            else {
+                emitLoad(c,n.args[1]); c.i64Const(val::kTrue); c.i64Eq();
+                if (n.helper == H::And) c.i32And(); else c.i32Or();
+            }
+            c.select(); c.i64Store(3,n.result*8); return;
+        }
+        if (n.result && n.helper == H::Math) {
+            std::u16string op;
+            for (const auto& ch : literals_[n.binding].get("text").asArray())
+                op += char16_t(ch.asNumber());
+            if (op == u"floor" || op == u"ceiling" || op == u"abs" || op == u"sqrt") {
+                operand(n.args[0]); c.localSet(3); numeric(3); c.if_();
+                c.localGet(0); c.i32Const(n.result*8); c.i32Add(); c.localGet(3);
+                if (op == u"floor") c.f64Floor();
+                else if (op == u"ceiling") c.f64Ceil();
+                else if (op == u"abs") c.f64Abs();
+                else c.f64Sqrt();
+                storeNumber(); c.else_(); slow(); c.end(); return;
+            }
+        }
+        if (n.result && n.helper == H::Modulo) {
+            // Texture coordinates often wrap an integral floor result by
+            // a positive width. Guard both conversions before i32.rem_s;
+            // the generic path handles fractions, tags and zero divisors.
+            operand(n.args[0]); c.localSet(3);
+            operand(n.args[1]); c.localSet(4);
+            const auto integral = [&](uint32_t local) {
+                c.localGet(local); c.localGet(local); c.f64Trunc(); c.f64Eq();
+            };
+            integral(3); integral(4); c.i32And();
+            c.localGet(3); c.f64Abs(); c.f64Const(2147483648.0); c.f64Lt(); c.i32And();
+            c.localGet(4); c.f64Const(0); c.f64Gt(); c.i32And();
+            c.localGet(4); c.f64Const(2147483648.0); c.f64Lt(); c.i32And();
+            c.if_();
+            c.localGet(0);
+            c.localGet(3); c.i32TruncF64S(); c.localGet(4); c.i32TruncF64S();
+            c.i32RemS(); c.localSet(2);
+            // Scratch adjusts negative remainders, but fmod(-n,n) is -0.
+            c.localGet(2); c.f64ConvertI32S(); c.localGet(4); c.f64Add();
+            c.localGet(2); c.f64ConvertI32S(); c.localGet(3); c.f64CopySign();
+            c.localGet(2); c.i32Const(0); c.i32LtS(); c.select();
+            c.f64Store(3,n.result*8);
+            c.else_(); slow(); c.end(); return;
+        }
+        if (n.result && n.helper == H::LoopRound) {
+            // An already integral count needs no JS rounding. Keep the
+            // fallback for fractional counts close to a rounding boundary.
+            operand(n.args[0]); c.localTee(3); c.localGet(3); c.f64Trunc(); c.f64Eq();
+            c.if_(); c.localGet(0); c.localGet(3); c.f64Const(0); c.f64Max();
+            c.f64Store(3,n.result*8); c.else_(); slow(); c.end(); return;
+        }
+        const bool arithmetic = n.helper >= H::Add && n.helper <= H::Divide;
+        const bool comparison = n.helper >= H::Less && n.helper <= H::Equal;
+        if (!n.result || (!arithmetic && !comparison)) { slow(); return; }
+        operand(n.args[0]); c.localSet(3);
+        operand(n.args[1]); c.localSet(4);
+        numeric(3); numeric(4); c.i32And(); c.if_();
+        c.localGet(0); c.i32Const(n.result*8); c.i32Add();
+        if (comparison) { c.i64Const(val::kTrue); c.i64Const(val::kFalse); }
+        c.localGet(3); c.localGet(4);
+        switch (n.helper) {
+        case H::Add: c.f64Add(); break;
+        case H::Subtract: c.f64Sub(); break;
+        case H::Multiply: c.f64Mul(); break;
+        case H::Divide: c.f64Div(); break;
+        case H::Less: c.f64Lt(); break;
+        case H::Greater: c.f64Gt(); break;
+        case H::Equal: c.f64Eq(); break;
+        default: break;
+        }
+        if (comparison) { c.select(); c.i64Store(3); }
+        else storeNumber();
+        c.else_(); slow(); c.end();
+    }
+    JsonValue build(const Block* top, bool fastSlots) {
         if(!top) {fail(nullptr,"missing script entry");return {};}
         static const std::set<std::string> hats={"event_whenflagclicked","event_whenbroadcastreceived","event_whenkeypressed","event_whenthisspriteclicked","event_whenstageclicked","event_whenbackdropswitchesto","control_start_as_clone"};
         const bool edge=top->opcode=="event_whengreaterthan" || top->opcode=="event_whentouchingobject";
@@ -552,24 +765,107 @@ public:
         if(!error_.empty())return {};
         Module m;m.importMemory("env","memory",1);
         uint32_t ht=m.type({ValType::I32,ValType::I32},{ValType::I32});
-        m.importFunc("env","g",ht);
+        m.importFunc("env",fastSlots ? "gSlots" : "g",ht);
         uint32_t ft=m.type({ValType::I32},{ValType::I32});uint32_t f=m.addFunc(ft);m.exportFunc("f",f);
+        if (fastSlots && nodes_.size() >= 64) buildHelperStubs(m);
         auto& c=m.code(f);c.local(ValType::I64); // local1 is a non-GC raw helper result
-        for(uint32_t pc=0;pc<nodes_.size();++pc) {
-            const Node& n=nodes_[pc];emitLoad(c,0);c.i64Const(pc);c.i64Eq();c.if_();
+        if (fastSlots) {
+            c.local(ValType::I32); c.local(ValType::F64,2); c.local(ValType::I32);
+            // Budget counts dispatches, not nodes. Each segment is confined
+            // to one 64-PC window; all backwards edges pay one dispatch.
+            c.i32Const(32); c.localSet(5); c.loop();
+            c.localGet(5); c.i32Eqz(); c.if_(); emitStatus(c,0); c.end();
+            c.localGet(5); c.i32Const(1); c.i32Sub(); c.localSet(5);
+        }
+        // Nodes are built from tail to head. Emit them in reverse so the
+        // common continuation falls through, and dispatch resumed PCs once.
+        // The outer block is the invalid-PC trap, not a valid continuation.
+        const uint32_t count = uint32_t(nodes_.size());
+        const auto batchHelper = [fastSlots](H h) {
+            return h <= H::ListContents || h == H::IsWarp || h == H::LoopRound ||
+                   h == H::ToBoolean || (fastSlots && (h == H::ArgumentFallback || (h >= H::Move && h <= H::GetDirection) ||
+                       (h >= H::PenUp && h <= H::PenChangeParam)));
+        };
+        // Only open labels for PCs reachable other than by fallthrough.
+        // This avoids a nested block for every arithmetic temporary, while
+        // keeping the serialized PC numbers and control stack unchanged.
+        std::vector<bool> label(count, !fastSlots);
+        label[entry] = true;
+        for (const auto& call : calls_) {
+            label[uint32_t(call.get("entry").asNumber())] = true;
+            label[uint32_t(call.get("resume").asNumber())] = true;
+        }
+        for (uint32_t pc=0; pc<count; ++pc) {
+            const auto& n=nodes_[pc];
+            if (n.kind == Node::Poll) label[pc] = true;
+            if (n.kind == Node::Branch) label[n.other] = true;
+            const bool falls = n.kind == Node::Copy || n.kind == Node::Branch ||
+                               (n.kind == Node::Helper && batchHelper(n.helper));
+            if (n.next < count && (!falls || pc%64 == 0 || n.next != pc-1)) label[n.next] = true;
+        }
+        std::vector<uint32_t> depths(count), outer(count);
+        uint32_t labels = 0;
+        for (uint32_t i=0; i<count; ++i) {
+            outer[i] = labels;
+            if (label[i]) ++labels;
+        }
+        c.block();
+        for (uint32_t i=0; i<count; ++i) {
+            if (label[i]) c.block();
+            depths[i] = label[i] ? labels-1-outer[i] : labels;
+        }
+        emitLoad(c,0); c.i32WrapI64(); c.brTable(depths, labels);
+        for (uint32_t pc = count; pc-- > 0;) {
+            if (label[pc]) c.end();
+            const Node& n = nodes_[pc];
+            const uint32_t dispatch = outer[pc]+1;
+            auto advance = [&] {
+                // Bound work between scheduler budget checks, even in a
+                // very long expression. Async operations always exit.
+                if (pc % 64 && n.next == pc - 1) return;
+                if (fastSlots && n.next < pc && n.next/64 == pc/64) {
+                    c.br(outer[pc]-1-outer[n.next]); return;
+                }
+                emitPc(c,n.next);
+                if (fastSlots) c.br(dispatch); else emitStatus(c,0);
+            };
             switch(n.kind) {
             case Node::Done:emitStatus(c,2);break;
             case Node::Copy:
                 if(n.result){c.localGet(0);emitLoad(c,n.args[0]);c.i64Store(3,n.result*8);}
-                emitPc(c,n.next);emitStatus(c,0);break;
+                advance();break;
             case Node::Helper:
-                if(n.result)c.localGet(0);
-                emitCall(c,n.helper,n.binding,n.args);
-                if(n.result)c.i64Store(3,n.result*8);else c.drop();
-                emitPc(c,n.next);emitStatus(c,0);break;
+                if (fastSlots) emitFastHelper(c,n);
+                else {
+                    if(n.result)c.localGet(0);
+                    emitCall(c,n.helper,n.binding,n.args);
+                    if(n.result)c.i64Store(3,n.result*8);else c.drop();
+                }
+                if (batchHelper(n.helper)) {
+                    advance();
+                } else {
+                    emitPc(c,n.next);emitStatus(c,0);
+                }
+                break;
             case Node::Branch:
-                if(n.raw)emitLoad(c,n.args[0]);else emitCall(c,H::ToBoolean,0,n.args);
-                c.i64Eqz();c.if_();emitPc(c,n.other);c.else_();emitPc(c,n.next);c.end();emitStatus(c,0);break;
+                if (n.raw) emitLoad(c,n.args[0]);
+                else if (fastSlots && booleans_.count(n.args[0])) {
+                    emitLoad(c,n.args[0]); c.i64Const(val::kTrue); c.i64Eq(); c.i64ExtendI32U();
+                }
+                else if (fastSlots) {
+                    emitLoad(c,n.args[0]); c.localTee(1); c.i64Const(val::kTrue); c.i64Eq();
+                    c.localGet(1); c.i64Const(val::kFalse); c.i64Eq(); c.i32Or(); c.if_();
+                    c.localGet(1); c.i64Const(val::kTrue); c.i64Eq(); c.i64ExtendI32U(); c.localSet(1);
+                    c.else_(); emitCall(c,H::ToBoolean,0,n.args); c.localSet(1); c.end(); c.localGet(1);
+                } else emitCall(c,H::ToBoolean,0,n.args);
+                c.i64Eqz();
+                if (fastSlots && n.other < pc && n.other/64 == pc/64) c.brIf(outer[pc]-1-outer[n.other]);
+                else {
+                    c.if_(); emitPc(c,n.other);
+                    if (fastSlots) c.br(dispatch+1); else emitStatus(c,0);
+                    c.end();
+                }
+                advance();break;
             case Node::Yield:emitPc(c,n.next);emitStatus(c,1);break;
             case Node::HatBoundary:emitPc(c,n.next);emitStatus(c,3);break;
             case Node::Poll:
@@ -577,9 +873,15 @@ public:
                 c.localGet(1);c.i64Eqz();c.if_();emitPc(c,n.next);emitStatus(c,0);c.end();
                 emitPc(c,pc);c.localGet(1);c.i64Const(1);c.i64Eq();c.if_();emitStatus(c,1);c.end();emitStatus(c,0);break;
             case Node::Call:
-                emitCall(c,H::Call,n.binding,{});c.drop();emitStatus(c,0);break;
             case Node::Return:
-                emitCall(c,H::Return,0,n.args);c.drop();emitStatus(c,0);break;
+                if (n.kind == Node::Call) emitCall(c,H::Call,n.binding,{});
+                else emitCall(c,H::Return,0,n.args);
+                // Only the runtime knows whether this transition requested
+                // a recursive yield or completed the activation. Older slot
+                // runtimes return tagged undefined, also ending the batch.
+                if (fastSlots) { c.i64Const(1); c.i64Eq(); c.brIf(dispatch); }
+                else c.drop();
+                emitStatus(c,0); break;
             case Node::AsyncBegin:
                 emitPc(c,n.next);emitCall(c,n.helper,n.binding,n.args);c.drop();emitStatus(c,1);break;
             case Node::SoundBegin:
@@ -590,18 +892,19 @@ public:
                 emitCall(c,H::DeleteClone,0,{});c.i64Eqz();c.if_();
                 emitPc(c,n.next);emitStatus(c,0);c.else_();emitStatus(c,2);c.end();break;
             }
-            c.end();
         }
+        c.end();
+        if (fastSlots) c.end(); // dispatch loop
         c.unreachable();c.end();
         auto bytes=m.finish();static const char* hex="0123456789abcdef";std::string binary;
         binary.reserve(bytes.size()*2);for(auto b:bytes){binary+=hex[b>>4];binary+=hex[b&15];}
         return JsonObject{{"format",std::string("full-aot-v1")},{"module",std::move(binary)},
-            {"registers",int(registers_)},{"entry",int(entry)},{"variables",std::move(variables_)},
+            {"fastSlots",fastSlots},{"registers",int(registers_)},{"entry",int(entry)},{"variables",std::move(variables_)},
             {"literals",std::move(literals_)},{"calls",std::move(calls_)}};
     }
 };
 } // namespace
-JsonValue compileFullAot(Blocks& blocks,const Block* top,std::string& error) {
-    error.clear();Compiler compiler(blocks,error);return compiler.build(top);
+JsonValue compileFullAot(Blocks& blocks,const Block* top,std::string& error,bool fastSlots) {
+    error.clear();Compiler compiler(blocks,error);return compiler.build(top,fastSlots);
 }
 } // namespace xyo::wasm

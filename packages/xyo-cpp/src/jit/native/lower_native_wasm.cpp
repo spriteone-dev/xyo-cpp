@@ -172,14 +172,15 @@ public:
         std::vector<std::string> lists,
         uint32_t procedureArgs, bool procedureReporter, bool useDaysNow,
         bool useMod, bool useMathop, bool useMathTable,
-        bool useLetterEq, bool useAsciiCache, uint32_t jsMathMask)
+        bool useLetterEq, bool useAsciiCache, uint32_t jsMathMask,
+        bool relocatableStrings)
         : source_(source), fn_(fn), slotIds_(std::move(slots)),
           listIds_(std::move(lists)),
           procedureArgCount_(procedureArgs),
           procedureReporter_(procedureReporter),
           useDaysNow_(useDaysNow), useMod_(useMod), useMathop_(useMathop),
           useLetterEq_(useLetterEq), useAsciiCache_(useAsciiCache),
-          jsMathMask_(jsMathMask) {
+          jsMathMask_(jsMathMask), relocatableStrings_(relocatableStrings) {
         for (uint32_t i = 0; i < slotIds_.size(); ++i)
             slotIndex_[slotIds_[i]] = i;
         for (uint32_t i = 0; i < listIds_.size(); ++i)
@@ -336,7 +337,9 @@ public:
             return out;
         }
         out.ok = true;
-        out.bytes = out_.finish();
+        out.bytes = relocatableStrings_ ? out_.finish(&out.stringRelocs)
+                                        : out_.finish();
+        out.stringLiterals = literals_;
         out.slotIds = slotIds_;
         out.listIds = listIds_;
         out.writableSlots = std::move(writableSlots_);
@@ -396,6 +399,9 @@ private:
     bool useMathop_ = false;
     bool useLetterEq_ = false;
     bool useAsciiCache_ = false;
+    bool relocatableStrings_ = false;
+    std::vector<std::u16string> literals_;
+    std::unordered_map<uint64_t, uint32_t> literalIndex_;
     std::vector<std::string> slotIds_;
     std::unordered_map<std::string, uint32_t> slotIndex_;
     std::vector<std::string> listIds_;
@@ -6369,6 +6375,18 @@ private:
         c().i32Ne();
     }
 
+    uint32_t literalIndex(uint64_t bits) {
+        auto found = literalIndex_.find(bits);
+        if (found != literalIndex_.end()) return found->second;
+        const xyo::Value value{bits};
+        const SStr* str = value.asStrPtr();
+        std::u16string text = str ? std::u16string(str->view()) : std::u16string();
+        const uint32_t index = static_cast<uint32_t>(literals_.size());
+        literals_.push_back(std::move(text));
+        literalIndex_.emplace(bits, index);
+        return index;
+    }
+
     void emitOp(Op& op) {
         if (elidedListDelete_.count(&op)) return;
         if (hoistedConstants_.count(&op)) return;
@@ -6386,6 +6404,13 @@ private:
                 // （例: bits=1 : !xyo.bool）。!xyo.value の tagged bits と
                 // 混同しないよう結果型で分ける。
                 c().i32Const(static_cast<int32_t>(bits->i));
+            } else if (relocatableStrings_) {
+                const xyo::Value constant{static_cast<uint64_t>(bits->i)};
+                if (constant.isString() && constant.bits != val::kEmptyStr)
+                    c().i64ConstReloc(static_cast<int64_t>(
+                        literalIndex(constant.bits)));
+                else
+                    c().i64Const(bits->i);
             } else {
                 c().i64Const(bits->i);
             }
@@ -7038,7 +7063,8 @@ void scanRegions(Block* block, Scan& scan) {
 } // namespace
 
 NativeWasmLowered lowerNativeWasm(mlir::Module& source,
-                                  const std::string& entryName) {
+                                  const std::string& entryName,
+                                  bool relocatableStrings) {
     NativeWasmLowered missing;
     mlir::Module::Function* fn = source.function(entryName);
     if (!fn || !fn->body) {
@@ -7068,7 +7094,7 @@ NativeWasmLowered lowerNativeWasm(mlir::Module& source,
             scan.procedureArgCount, scan.procedureReporter,
             scan.usesDays2000, scan.usesMod, scan.usesMathop,
             scan.usesMathTable, scan.usesLetterEq, scan.usesAsciiCache,
-            scan.jsMathMask);
+            scan.jsMathMask, relocatableStrings);
     return gen.run();
 }
 

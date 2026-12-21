@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "backend": "native-wasm",
+  "files": {
+    "browser.js": "baea570d85443444157b7504d20e1e31785f0e66e9570eeb31fd97194f943d6f",
+    "browser.wasm": "7e35d686e775e5082b1ebc60eb56fffd74a886a83d710ded7ba9d4639e7ae727",
+    "player.js": "86bf074e330ca7af5e251c8c81bfc74d77df569963e3be479598e478cbe3ad62",
+    "index.html": "f12042db290f2e5d79cd0e420a17c76a9fd048046e021fd9838afd75629b85ec"
+  }
+}
