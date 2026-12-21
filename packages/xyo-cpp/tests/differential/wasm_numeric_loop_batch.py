@@ -63,18 +63,18 @@ def type_fallback_project(path):
     write_sb3(str(path), make_project(list(gen.vars.keys()), [], gen))
 
 
-def run(node, loader, runtime, project, burst):
+def run(node, loader, runtime, project, burst, mode):
     env = dict(os.environ)
     env.update(
         XYO_DUMPVARS="json", XYO_PAR="0", XYO_EXIT_ON_DONE="1",
-        XYO_WASM_LOOP_BATCH_DEBUG="1")
+        XYO_JIT_COMMON_CFG="0", XYO_WASM_LOOP_BATCH_DEBUG="1")
     if burst is None:
         env.pop("XYO_FAST_NUMERIC_LOOP_BURST", None)
     else:
         env["XYO_FAST_NUMERIC_LOOP_BURST"] = str(burst)
     result = subprocess.run(
         [node, str(loader), str(runtime), "run", str(project),
-         "--frames", "100", "--jit", "off"],
+         "--frames", "100", "--jit", mode],
         cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
     if result.returncode != 0:
         raise AssertionError(result.stdout[-500:] + result.stderr[-1000:])
@@ -107,11 +107,18 @@ def main():
         cases.append(("type_fallback", fallback,
                       {"acc": "0", "i": "1000", "x": "abc", "y": "abc"}))
         for name, project, expected in cases:
-            baseline, _ = run(args.node, loader, args.runtime.resolve(), project, 0)
-            batched, log = run(args.node, loader, args.runtime.resolve(), project, None)
+            baseline, _ = run(
+                args.node, loader, args.runtime.resolve(), project, 0, "hotspot")
+            interpreted, interpreted_log = run(
+                args.node, loader, args.runtime.resolve(), project, None, "off")
+            batched, log = run(
+                args.node, loader, args.runtime.resolve(), project, None, "hotspot")
             expected_json = json.dumps(expected, sort_keys=True)
             if baseline != expected_json:
                 raise AssertionError(f"{name}: baseline={baseline}")
+            if interpreted != baseline:
+                raise AssertionError(
+                    f"{name}: baseline={baseline} interpreted={interpreted}")
             if batched != baseline:
                 raise AssertionError(f"{name}: baseline={baseline} batched={batched}")
             compiled = any(
@@ -119,6 +126,9 @@ def main():
                 for line in log.splitlines())
             if not compiled:
                 raise AssertionError(f"{name}: batch did not compile\n{log[-1000:]}")
+            if any(line.startswith("[wasm-loop-batch] compiled")
+                   for line in interpreted_log.splitlines()):
+                raise AssertionError(f"{name}: batch compiled with --jit off")
             print(f"PASS {name}: exact generated loop batch")
     return 0
 

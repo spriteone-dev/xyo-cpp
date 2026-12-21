@@ -1331,7 +1331,8 @@ bool execute(Sequencer& sequencer, Thread& thread) {
                     if (continues) {
                         bool interpretedTurns = true;
 #if defined(__EMSCRIPTEN__)
-                        if (!program->batch && !program->batchCompileAttempted) {
+                        if (jitEnabled() &&
+                            !program->batch && !program->batchCompileAttempted) {
                             if (program->batchWarmups < 3) {
                                 ++program->batchWarmups;
                             } else {
@@ -1341,7 +1342,7 @@ bool execute(Sequencer& sequencer, Thread& thread) {
                                     fastNumericLoopBurst - 1);
                             }
                         }
-                        if (program->batch) {
+                        if (jitEnabled() && program->batch) {
                             double batchTurns = 0.0;
                             if (wasm::executeNumericLoopBatch(
                                     *program->batch, thread, batchTurns)) {
