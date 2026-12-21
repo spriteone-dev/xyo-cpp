@@ -1941,7 +1941,8 @@ private:
     // remainders need one downward adjustment. n>0 makes division traps
     // impossible (including INT_MIN/-1).
     uint32_t emitFloorDivPartsI32(const Value& x, int32_t divisor,
-                                  uint32_t qLocal, uint32_t rLocal) {
+                                  uint32_t qLocal, uint32_t rLocal,
+                                  bool adjustedRemainder = true) {
         const uint32_t xLocal = nextLocal(wasm::ValType::I32);
         emitValue(x);
         c().localSet(xLocal);
@@ -1969,14 +1970,16 @@ private:
         c().i32Sub();
         c().localSet(qLocal);
 
-        // Recompute the remainder after the floor adjustment. It is small,
-        // exact, and always in [0,n) for n>0.
-        c().localGet(xLocal);
-        c().localGet(qLocal);
-        c().i32Const(divisor);
-        c().i32Mul();
-        c().i32Sub();
-        c().localSet(rLocal);
+        if (adjustedRemainder) {
+            // Recompute the remainder after the floor adjustment. It is small,
+            // exact, and always in [0,n) for n>0. floor itself does not use it.
+            c().localGet(xLocal);
+            c().localGet(qLocal);
+            c().i32Const(divisor);
+            c().i32Mul();
+            c().i32Sub();
+            c().localSet(rLocal);
+        }
         return xLocal;
     }
 
@@ -2019,7 +2022,8 @@ private:
             return false;
         const uint32_t q = nextLocal(wasm::ValType::I32);
         const uint32_t r = nextLocal(wasm::ValType::I32);
-        const uint32_t x = emitFloorDivPartsI32(integerInput, divisor, q, r);
+        const uint32_t x = emitFloorDivPartsI32(
+            integerInput, divisor, q, r, round);
         c().localGet(q);
         if (round) {
             // round(i/n)=floor(i/n+1/2)=q+[2r>=n].  Avoid overflow by
