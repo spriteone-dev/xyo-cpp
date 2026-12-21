@@ -95,7 +95,6 @@ Windows は MSYS2 / MinGW-w64 でのビルドに対応しています。必要�
 | `xyo dump project.sb3`             | プロジェクト情報を出力                                       |
 | `xyo analyze project.sb3`          | スクリプト構造を解析                                         |
 | `xyo minify project.sb3`           | プロジェクトを縮小                                           |
-| `xyo rewrite project.sb3`          | ブロック構造を書き換え                                       |
 | `xyo optimize project.sb3`         | 最強の静的オプティマイザ（インライン・展開・漸化式・minify） |
 | `xyo test fixture.sb3`             | 検証用フィクスチャを実行                                     |
 
