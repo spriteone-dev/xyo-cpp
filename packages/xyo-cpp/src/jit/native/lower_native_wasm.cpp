@@ -1156,6 +1156,14 @@ private:
         return true;
     }
 
+    static bool satIntGuardEnabled() {
+        static const bool enabled = [] {
+            const char* env = std::getenv("XYO_WASM_SAT_INT_GUARD");
+            return !env || env[0] != '0';
+        }();
+        return enabled;
+    }
+
     // Leave Scratch floor-modulo as f64. left/right are already evaluated
     // exactly once in locals. Positive i32 constant divisors use the same
     // integer fast path as the x86 MLIR lowering; fractional/out-of-range
@@ -1174,25 +1182,43 @@ private:
         const uint32_t lhs32 = nextLocal(wasm::ValType::I32);
         const uint32_t quotient32 = nextLocal(wasm::ValType::I32);
         const uint32_t rem = nextLocal(wasm::ValType::I32);
-        c().localGet(left);
-        c().localGet(left);
-        c().f64Trunc();
-        c().f64Eq();
-        c().localGet(left);
-        c().f64Const(-2147483648.0);
-        c().f64Ge();
-        c().i32And();
-        c().localGet(left);
-        c().f64Const(2147483647.0);
-        c().f64Le();
-        c().i32And();
+        const bool satGuard = satIntGuardEnabled();
+        if (satGuard) {
+            // A saturating conversion followed by exact round-trip equality
+            // is a compact integer/range proof. NaN converts to 0 and
+            // compares false; in-range fractions do not round-trip;
+            // out-of-range values saturate and compare false. +0/-0 are both
+            // accepted, matching the trunc+range guard.
+            c().localGet(left);
+            c().i32TruncSatF64S();
+            c().localSet(lhs32);
+            c().localGet(lhs32);
+            c().f64ConvertI32S();
+            c().localGet(left);
+            c().f64Eq();
+        } else {
+            c().localGet(left);
+            c().localGet(left);
+            c().f64Trunc();
+            c().f64Eq();
+            c().localGet(left);
+            c().f64Const(-2147483648.0);
+            c().f64Ge();
+            c().i32And();
+            c().localGet(left);
+            c().f64Const(2147483647.0);
+            c().f64Le();
+            c().i32And();
+        }
         c().localSet(possible);
 
         c().localGet(possible);
         c().if_();
-        c().localGet(left);
-        c().i32TruncF64S();
-        c().localSet(lhs32);
+        if (!satGuard) {
+            c().localGet(left);
+            c().i32TruncF64S();
+            c().localSet(lhs32);
+        }
         if ((divisor & (divisor - 1)) == 0) {
             c().localGet(lhs32);
             c().i32Const(divisor - 1);
@@ -1225,24 +1251,40 @@ private:
         const uint32_t possible64 = nextLocal(wasm::ValType::I32);
         const uint32_t lhs64 = nextLocal(wasm::ValType::I64);
         const uint32_t rem64 = nextLocal(wasm::ValType::I64);
-        c().localGet(left);
-        c().localGet(left);
-        c().f64Trunc();
-        c().f64Eq();
-        c().localGet(left);
-        c().f64Const(-4503599627370496.0);
-        c().f64Ge();
-        c().i32And();
-        c().localGet(left);
-        c().f64Const(4503599627370496.0);
-        c().f64Le();
-        c().i32And();
+        if (satGuard) {
+            // The same round-trip proof works for i64. Beyond 2^52 every
+            // finite binary64 value is already integral, so a successful
+            // round trip is still exact; saturation rejects NaN/Inf and
+            // out-of-range values.
+            c().localGet(left);
+            c().i64TruncSatF64S();
+            c().localSet(lhs64);
+            c().localGet(lhs64);
+            c().f64ConvertI64S();
+            c().localGet(left);
+            c().f64Eq();
+        } else {
+            c().localGet(left);
+            c().localGet(left);
+            c().f64Trunc();
+            c().f64Eq();
+            c().localGet(left);
+            c().f64Const(-4503599627370496.0);
+            c().f64Ge();
+            c().i32And();
+            c().localGet(left);
+            c().f64Const(4503599627370496.0);
+            c().f64Le();
+            c().i32And();
+        }
         c().localSet(possible64);
         c().localGet(possible64);
         c().if_();
-        c().localGet(left);
-        c().i64TruncF64S();
-        c().localSet(lhs64);
+        if (!satGuard) {
+            c().localGet(left);
+            c().i64TruncF64S();
+            c().localSet(lhs64);
+        }
         if ((divisor & (divisor - 1)) == 0) {
             c().localGet(lhs64);
             c().i64Const(divisor - 1);
