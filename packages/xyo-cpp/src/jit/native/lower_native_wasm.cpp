@@ -393,6 +393,7 @@ private:
     std::set<Op*> lazyNumericBoxes_;
     std::set<Op*> numericOnlyIntBoxes_;
     std::set<const Op*> hoistedConstants_;
+    std::set<const Op*> rematerializedLoopBoxes_;
     std::set<const Op*> fusedLetterEq_;
     std::set<const Op*> elidedLetterOf_;
     std::set<const Op*> elidedLetterShadows_;
@@ -552,6 +553,7 @@ private:
         copyTempsF64_.clear();
         copyTempsI32_.clear();
         hoistedConstants_.clear();
+        rematerializedLoopBoxes_.clear();
         clockOutLocal_ = 0;
         clockElapsedLocal_ = 0;
         strPtrLocal_ = 0;
@@ -834,7 +836,8 @@ private:
     }
 
     // SSA value をその型のままスタックへ載せる。
-    void emitValue(const Value& v) {
+    void emitValue(const Value& input) {
+        const Value v = stripWarpYieldIdentity(input);
         if (unsupportedValue(v)) {
             neutralValue(typeOf(v));
             return;
@@ -3423,7 +3426,8 @@ private:
         return allocate(copyTempsI64_, type);
     }
 
-    uint32_t copySourceLocal(const Value& v) {
+    uint32_t copySourceLocal(const Value& input) {
+        const Value v = stripWarpYieldIdentity(input);
         if (v.isBlockArg() && current_ && !current_->entry &&
             v.block == current_->ir->body) {
             const uint32_t base = current_->reporter ? 2 : 1;
@@ -4548,6 +4552,146 @@ private:
         c().end();
     }
 
+    static Value stripWarpYieldIdentity(Value value) {
+        while (value.op && value.op->name == "xyo.warp_yield" &&
+               value.index < value.op->operands.size())
+            value = value.op->operands[value.index];
+        return value;
+    }
+
+    size_t countValueUses(const Value& needle) const {
+        size_t count = 0;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands)
+                if (sameValue(operand, needle)) ++count;
+        });
+        return count;
+    }
+
+    size_t countOpUses(const Op* needle) const {
+        size_t count = 0;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands)
+                if (operand.op == needle) ++count;
+        });
+        return count;
+    }
+
+    bool rematProducerUsesAllowed(const Op* producer) const {
+        bool any = false;
+        bool allowed = true;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands) {
+                if (operand.op != producer) continue;
+                any = true;
+                if (user.name != "xyo.warp_yield" &&
+                    user.name != "xyo.to_num" &&
+                    user.name != "xyo.to_num.d")
+                    allowed = false;
+            }
+        });
+        return any && allowed;
+    }
+
+    bool blockArgUsedInLoop(Block* body, uint32_t argIndex) const {
+        bool used = false;
+        std::function<void(Block*)> scan = [&](Block* block) {
+            if (!block || used) return;
+            for (Op* op : block->ops) {
+                for (const Value& operand : op->operands)
+                    if (operand.isBlockArg() && operand.block == body &&
+                        operand.argIndex == argIndex) {
+                        used = true;
+                        return;
+                    }
+                for (const auto& region : op->regions)
+                    if (region)
+                        for (const auto& nested : region->blocks)
+                            scan(nested.get());
+            }
+        };
+        scan(body);
+        return used;
+    }
+
+    struct LoopRemat {
+        uint32_t taggedArg = 0;
+        uint32_t rawArg = 0;
+        bool integer = false;
+    };
+
+    // In an atomic wasm loop, intermediate warp-yield states are invisible.
+    // Numeric optimized IR nevertheless carries both raw values and their
+    // tagged boxes around every iteration solely so a yield could observe
+    // them. When a tagged phi is dead inside the body and its backedge value
+    // is exactly box/raw companion of another phi, recompute that box once
+    // after the loop instead. Restrict this to trip counts that provably
+    // execute at least once; otherwise the initial tagged value can differ
+    // from box(numeric interpretation) and must be preserved.
+    std::vector<LoopRemat> analyzeRepeatRemats(
+        Op& repeat, Block* body, Op* bodyTerm) {
+        double trips = 0.0;
+        int64_t integerTrips = 0;
+        const bool constantTrips =
+            !repeat.operands.empty() &&
+            ((positiveIntegerConstant(repeat.operands[0], integerTrips) &&
+              integerTrips >= 1) ||
+             (constF64(repeat.operands[0], &trips) && trips >= 0.5));
+        if (!constantTrips) return {};
+        if (!bodyTerm || bodyTerm->name != "xyo.yield" ||
+            bodyTerm->operands.size() != body->args.size())
+            return {};
+        std::vector<LoopRemat> out;
+        for (uint32_t tagged = 0; tagged < body->args.size(); ++tagged) {
+            if (typeOf(body->args[tagged]) != Type::value() ||
+                blockArgUsedInLoop(body, tagged) ||
+                countValueUses(bodyTerm->operands[tagged]) != 1)
+                continue;
+            const Value finalTagged =
+                stripWarpYieldIdentity(bodyTerm->operands[tagged]);
+            Op* producer = finalTagged.op;
+            if (!producer || producer->operands.size() != 1 ||
+                (producer->name != "xyo.box.f" &&
+                 producer->name != "xyo.from_num" &&
+                 producer->name != "xyo.from_int") ||
+                !rematProducerUsesAllowed(producer))
+                continue;
+            const bool integer = producer->name == "xyo.from_int";
+            const Value rawFinal = producer->operands[0];
+            for (uint32_t raw = 0; raw < body->args.size(); ++raw) {
+                if (raw == tagged ||
+                    !sameValue(
+                        stripWarpYieldIdentity(bodyTerm->operands[raw]),
+                        rawFinal))
+                    continue;
+                const Type rawType = typeOf(body->args[raw]);
+                if (integer ? (rawType != Type::i32() && rawType != Type::i64())
+                            : rawType != Type::f64())
+                    continue;
+                out.push_back({tagged, raw, integer});
+                rematerializedLoopBoxes_.insert(producer);
+                break;
+            }
+        }
+        return out;
+    }
+
+    void emitRepeatRemats(Block* body,
+                          const std::vector<LoopRemat>& remats) {
+        for (const LoopRemat& remat : remats) {
+            const Value& raw = body->args[remat.rawArg];
+            emitValue(raw);
+            if (remat.integer) {
+                if (typeOf(raw) == Type::i32()) c().f64ConvertI32S();
+                else c().f64ConvertI64S();
+                c().i64ReinterpretF64();
+            } else {
+                canonicalBoxedFromF64();
+            }
+            c().localSet(localFor(body->args[remat.taggedArg]));
+        }
+    }
+
     void hoistLoopConstants(const std::vector<Block*>& blocks) {
         std::vector<Op*> constants;
         std::function<void(Block*)> scan = [&](Block* block) {
@@ -4604,6 +4748,9 @@ private:
         c().localSet(remaining);
         consumeRepeatFuel(remaining);
 
+        Op* term = body->lastOp();
+        const std::vector<LoopRemat> remats =
+            analyzeRepeatRemats(op, body, term);
         std::vector<Value> initial;
         for (size_t i = 1; i < op.operands.size(); ++i)
             initial.push_back(op.operands[i]);
@@ -4619,7 +4766,6 @@ private:
         c().brIf(1);
 
         lowerBlock(*body);
-        Op* term = body->lastOp();
         if (!term || term->name != "xyo.yield") {
             fail(op, "repeat body must end with xyo.yield");
             c().end();
@@ -4630,12 +4776,28 @@ private:
         c().f64Const(1.0);
         c().f64Sub();
         c().localSet(remaining);
-        parallelCopy(term->operands, body->args);
+        if (remats.empty()) {
+            parallelCopy(term->operands, body->args);
+        } else {
+            std::vector<Value> forwarded;
+            std::vector<Value> destinations;
+            for (size_t i = 0; i < term->operands.size(); ++i) {
+                const bool rematerialized = std::any_of(
+                    remats.begin(), remats.end(), [&](const LoopRemat& remat) {
+                        return remat.taggedArg == i;
+                    });
+                if (rematerialized) continue;
+                forwarded.push_back(term->operands[i]);
+                destinations.push_back(body->args[i]);
+            }
+            parallelCopy(forwarded, destinations);
+        }
         c().br(0);
         c().end();
         c().end();
         flushLoopVarCache();
         popLoopVarCache(varCache);
+        emitRepeatRemats(body, remats);
 
         // 最適化済み IR では repeat 自身が loop-carried 値を返す。
         std::vector<Value> results;
@@ -5610,7 +5772,8 @@ private:
         }
         if (n == "xyo.from_int") {
             if (elidedLetterFromInts_.count(&op) ||
-                numericOnlyIntBoxes_.count(&op)) return;
+                numericOnlyIntBoxes_.count(&op) ||
+                rematerializedLoopBoxes_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "from_int needs one operand");
                 c().f64Const(0.0);
@@ -5740,7 +5903,8 @@ private:
             return;
         }
         if (n == "xyo.from_num" || n == "xyo.box.f") {
-            if (lazyNumericBoxes_.count(&op)) return;
+            if (lazyNumericBoxes_.count(&op) ||
+                rematerializedLoopBoxes_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "from_num needs one operand");
                 c().i64Const(0);
@@ -6020,10 +6184,8 @@ private:
                 fail(op, "warp_yield arity mismatch");
                 return;
             }
-            std::vector<Value> results;
-            for (size_t i = 0; i < op.resultTypes.size(); ++i)
-                results.push_back(op.result(static_cast<uint32_t>(i)));
-            parallelCopy(op.operands, results);
+            // emitValue/copySourceLocal は結果を operand へ透過的に解決
+            // するので、identity copy 自体は emit しない。
             return;
         }
         if (n == "xyo.condition") {
