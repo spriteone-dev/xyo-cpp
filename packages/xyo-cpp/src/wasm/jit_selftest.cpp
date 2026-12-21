@@ -17,6 +17,7 @@
 
 #include "block_swap.hpp"
 #include "hot_jit.hpp"
+#include "module_cache.hpp"
 #include "wasm_compile.hpp"
 #include "wasm_emit.hpp"
 
@@ -177,6 +178,57 @@ extern "C" int xyo_wasm_selftest() {
         }
         std::printf("wasm_jit swaptest: %s\n", ok3 ? "PASS" : "FAIL");
     }
-    return (ok && ok2 && ok3) ? 0 : 1;
+
+    // --- 第 4 段: インクリメンタルキャッシュの実機検証 ---
+    // 同一内容のモジュールを 2 度 instantiate すると 2 度目はキャッシュ
+    // ヒットし、同じハンドルが返る（JS 側の WebAssembly.Module 構築・
+    // Binaryen 最適化は再実行されない）。同時に、同じ Program のコンパ
+    // イル出力が決定的（バイト一致）であることも確かめる — これが内容
+    // アドレス化の前提。
+    bool ok4 = false;
+    {
+        Program incProg;
+        incProg.nSlots = 1;
+        Stmt setInc;
+        setInc.k = SK::SetVar;
+        setInc.var = 0;
+        setInc.expr = incProg.exprNum(99.0);
+        incProg.main.push_back(incProg.stmt(std::move(setInc)));
+        const std::vector<uint8_t> incBytes1 = compileProgram(incProg);
+        const std::vector<uint8_t> incBytes2 = compileProgram(incProg);
+        const bool deterministic = incBytes1 == incBytes2;
+
+        const ModuleCacheStats before = moduleCacheStats();
+        const int ha = instantiate(incBytes1.data(), int(incBytes1.size()));
+        const int hb = instantiate(incBytes1.data(), int(incBytes1.size()));
+        const ModuleCacheStats after = moduleCacheStats();
+        const bool dedup = ha >= 0 && ha == hb;
+        const bool counted = after.hits >= before.hits + 1;
+        // 実行も共有インスタンスで正しいことを確かめる。
+        int64_t slots4[1] = {0};
+        double v4 = 0;
+        if (ha >= 0) {
+            invoke(ha, int(reinterpret_cast<intptr_t>(slots4)));
+            std::memcpy(&v4, &slots4[0], 8);
+        }
+        // 片方を release しても共有側は生きている（参照カウント）。
+        bool sharedAlive = false;
+        if (dedup) {
+            release(hb);
+            int64_t slots5[1] = {0};
+            invoke(ha, int(reinterpret_cast<intptr_t>(slots5)));
+            double v5 = 0;
+            std::memcpy(&v5, &slots5[0], 8);
+            sharedAlive = v5 == 99.0;
+        }
+        ok4 = deterministic && dedup && counted && v4 == 99.0 && sharedAlive;
+        std::printf(
+            "wasm_jit inctest: deterministic=%d dedup=%d hits=%llu v=%.1f sharedAlive=%d\n",
+            int(deterministic), int(dedup),
+            (unsigned long long)(after.hits - before.hits), v4,
+            int(sharedAlive));
+        std::printf("wasm_jit inctest: %s\n", ok4 ? "PASS" : "FAIL");
+    }
+    return (ok && ok2 && ok3 && ok4) ? 0 : 1;
 #endif
 }

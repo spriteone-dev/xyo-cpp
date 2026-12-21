@@ -682,6 +682,7 @@ extern int test_aot_main();
 extern int test_wasm_emit_main();
 extern int test_wasm_compile_main();
 extern int test_wasm_block_swap_main();
+extern int test_wasm_module_cache_main();
 extern int test_minify_main();
 extern int test_deps_main();
 extern int test_analysis_main();
@@ -772,6 +773,7 @@ int main() {
     int wasmEmitFail = test_wasm_emit_main();
     int wasmCompileFail = test_wasm_compile_main();
     int wasmBlockSwapFail = test_wasm_block_swap_main();
+    int wasmModuleCacheFail = test_wasm_module_cache_main();
     int minifyFail = test_minify_main();
     int depsFail = test_deps_main();
     int analysisFail = test_analysis_main();
@@ -868,7 +870,7 @@ int main() {
     int gpuCpuSimdFail = 0;
 #endif
     return (g_fail + e2eFail + penFail + aotFail + wasmEmitFail +
-            wasmCompileFail + wasmBlockSwapFail + minifyFail + depsFail + analysisFail + complexityFail + parforFail + penHoistFail + rewriteFail +
+            wasmCompileFail + wasmBlockSwapFail + wasmModuleCacheFail + minifyFail + depsFail + analysisFail + complexityFail + parforFail + penHoistFail + rewriteFail +
             parallelStringsFail + schedulerFail + matpowFail + dpFail +
             equalityLiteralFail + colorFastFail + motionNumericFail + slotHoistFail +
             listCodegenBoundsFail + nanCodegenFail + literalContextFail + numericPromotionFail + typeProfileFail + dangerFail + listStringInternFail +

@@ -4,6 +4,7 @@
 #include "../wasm/binaryen_backend.hpp"
 #include "../wasm/binaryen_c_api.hpp"
 #include "../wasm/host_bridge.hpp"
+#include "../wasm/module_cache.hpp"
 #include "../wasm/hot_jit.hpp"
 #include "../wasm/wasm_compile.hpp"
 #include "../wasm/wasm_emit.hpp"
@@ -290,13 +291,17 @@ static std::unique_ptr<CompiledScript> compileHybridWasm(
     compiled->mayYield = true;  // an interpreted region may yield anywhere
     compiled->mainThread = true;
     compiled->shortSync = false;
-    if (std::getenv("XYO_JIT_VERBOSE"))
+    if (std::getenv("XYO_JIT_VERBOSE")) {
+        const auto cacheStats = wasm::moduleCacheStats();
         std::fprintf(stderr,
             "xyo-wasm-hot: hybrid script=%s regions=%zu compiled=%zu "
-            "bytes=%zu emitter=%s\n",
+            "bytes=%zu emitter=%s cache hits=%llu misses=%llu\n",
             thread.topBlock.c_str(),
             compiled->wasm->hybridRegions.size(), compiledCount, compiledBytes,
-            selection.name());
+            selection.name(),
+            (unsigned long long)cacheStats.hits,
+            (unsigned long long)cacheStats.misses);
+    }
     return compiled;
 #endif
 }

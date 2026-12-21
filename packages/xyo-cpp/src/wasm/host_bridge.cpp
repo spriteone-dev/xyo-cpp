@@ -9,6 +9,7 @@
 // 「ランタイムのヘルパを呼び戻す」ことができる。yield しないスクリプト
 // だけを対象にするため、中断・再開は不要（1 回の呼び出しで完走する）。
 #include "host_bridge.hpp"
+#include "module_cache.hpp"
 #include "../ir/execution_abi.hpp"
 #include <unordered_map>
 #include <cstdlib>
@@ -223,10 +224,24 @@ bool hasHostOptimizer() { return xyo___has_host_optimizer() != 0; }
 
 int instantiate(const void* bytes, int len, bool optimizeWithHost,
                 InstantiateEntryKind entryKind) {
-    const int handle = xyo___instantiate(
-        bytes, len, int(optimizeWithHost), int(entryKind));
+    // インクリメンタルキャッシュのフックは初回に結ぶ。生ブリッジは
+    // EM_JS エクスポートを直接呼ぶ。configureModuleCache は再設定
+    // でも安全（同じ関数を指すだけ）。
+    static const bool configured = [] {
+        configureModuleCache(
+            [](const void* p, int n, bool opt, int kind) {
+                return xyo___instantiate(p, n, int(opt), kind);
+            },
+            [](int h) { xyo___release(h); });
+        return true;
+    }();
+    (void)configured;
+    const int handle = instantiateModuleCached(
+        bytes, size_t(len), optimizeWithHost, int(entryKind));
     // Export uses the builtin emitter, not a host optimizer, so these are
-    // exactly the bytes instantiated by the build-time runtime.
+    // exactly the bytes instantiated by the build-time runtime. キャッシュ
+    // ヒットで instantiate がスキップされても、渡された bytes は同内容
+    // （完全一致）なので capture も正確。
     if (capturingAot && handle >= 0 && !optimizeWithHost)
         capturedAot[handle] = std::vector<uint8_t>(
             static_cast<const uint8_t*>(bytes),
@@ -279,7 +294,12 @@ uint64_t invokeNumeric(int handle, int slotsPtr, int framePtr) {
     return ir::NumericExecutionAbi::status(ir::NumericRunStatus::Failed);
 }
 
-void release(int handle) { xyo___release(handle); }
+void release(int handle) {
+    // キャッシュ管理のハンドルは参照カウントだけ減らし、実際の JS release
+    // は参照が 0 になったときだけ行われる。管理外（-1 など）は生パスへ。
+    if (releaseModuleCached(handle)) return;
+    xyo___release(handle);
+}
 
 } // namespace xyo::wasm
 
