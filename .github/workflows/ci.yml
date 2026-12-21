@@ -704,3 +704,89 @@ jobs:
             .bench/parity.log
           if-no-files-found: warn
           retention-days: 14
+
+  # Apple Silicon (macos-15) でも ScratchBench を回す。Linux の
+  # scratch-bench ジョブと同じく、同 CI でビルドした成果物バイナリを
+  # XYO_BIN で渡し、リリースのダウンロードはしない。
+  scratch-bench-macos:
+    name: ScratchBench (macOS arm64) / performance + parity
+    needs: macos
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      XYO_BIN: ${{ github.workspace }}/.bench/bin/xyo
+      # macOS の offscreen ドライバは EGL 初期化で失敗するため、
+      # 既存の macOS スモークと同じ dummy + ソフトウェア描画を使う。
+      XYO_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download macOS arm64 build artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: xyo-macos-arm64
+          path: .bench/bin
+
+      - name: Install runtime dependencies
+        run: brew install llvm sdl2 qt
+
+      - name: Verify built xyo
+        run: |
+          chmod +x "$XYO_BIN"
+          otool -L "$XYO_BIN" | head -20
+          "$XYO_BIN" run packages/xyo-cpp/examples/play_demo.sb3 --frames 3
+
+      - name: Check out scratch-bench (pinned)
+        uses: actions/checkout@v5
+        with:
+          repository: gradylink/scratch-bench
+          ref: 4099437b264c56844ded45c612202815ea025a16
+          path: scratch-bench
+          submodules: true
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Install scratch-bench
+        working-directory: scratch-bench
+        run: |
+          test -d parity/project
+          bun install --frozen-lockfile
+
+      - name: Performance (xyo-cpp, all variants)
+        working-directory: scratch-bench
+        run: |
+          set -o pipefail
+          bun run bench --runtime xyo-cpp --suite performance \
+            --runs 1 --timeout 300 --out results/ci-performance-macos \
+            2>&1 | tee ../.bench/performance-macos.log
+
+      - name: Verify performance AOT object
+        run: |
+          find scratch-bench/.cache/runtimes/xyo-aot -maxdepth 1 -type f \
+            -name 'performance.sb3.*.o' -size +0c -print -quit | grep -q .
+
+      - name: Parity (xyo-cpp, all variants)
+        working-directory: scratch-bench
+        run: |
+          set -o pipefail
+          bun run bench --runtime xyo-cpp --suite parity \
+            --parity-runs 1 --timeout 300 --out results/ci-parity-macos \
+            2>&1 | tee ../.bench/parity-macos.log
+
+      - name: Upload ScratchBench (macOS) results and logs
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: scratch-bench-macos-results
+          path: |
+            scratch-bench/results/ci-performance-macos/
+            scratch-bench/results/ci-parity-macos/
+            .bench/performance-macos.log
+            .bench/parity-macos.log
+          if-no-files-found: warn
+          retention-days: 14
