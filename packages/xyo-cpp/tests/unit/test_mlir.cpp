@@ -57,7 +57,8 @@ mlir::Op* addForEachLoop(mlir::Module& m, mlir::Builder& b, double count,
     mlir::Value n = makeConst(m, b, count);
     mlir::AttrMap attrs{{"id", mlir::Attr::str("i")},
                         {"name", mlir::Attr::str("i")}};
-    if (warp) attrs["warp"] = mlir::Attr::integer(1);
+    // scratch_build は for_each に warp 属性を付けず、warp 付き
+    // loop_yield だけを出す。その実際の IR 形状を再現する。
     mlir::Op* loop = b.create("xyo.for_each", {n}, {}, attrs);
     mlir::Block* body = loop->addRegion()->addBlock();
     mlir::Builder lb(m);

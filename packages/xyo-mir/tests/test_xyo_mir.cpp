@@ -3682,7 +3682,8 @@ static dx::Op* addForEach(DialectFixture& fx, double count, bool warp) {
     dx::Value n = fx.b.cstNum(count);
     dx::AttrMap attrs{{"id", dx::Attr::str("i")},
                       {"name", dx::Attr::str("i")}};
-    if (warp) attrs["warp"] = dx::Attr::integer(1);
+    // scratch_build は for_each に warp 属性を付けず、warp 付き
+    // loop_yield だけを出す。その実際の IR 形状を再現する。
     dx::Op* loop = fx.b.create("xyo.for_each", {n}, {}, attrs);
     dx::Region* r = loop->addRegion();
     dx::Block* body = r->addBlock();
