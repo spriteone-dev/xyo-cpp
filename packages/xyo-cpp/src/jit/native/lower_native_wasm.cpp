@@ -393,6 +393,7 @@ private:
     std::set<Op*> lazyNumericBoxes_;
     std::set<Op*> numericOnlyIntBoxes_;
     std::set<const Op*> hoistedConstants_;
+    std::set<const Op*> rematerializedLoopBoxes_;
     std::set<const Op*> fusedLetterEq_;
     std::set<const Op*> elidedLetterOf_;
     std::set<const Op*> elidedLetterShadows_;
@@ -552,6 +553,7 @@ private:
         copyTempsF64_.clear();
         copyTempsI32_.clear();
         hoistedConstants_.clear();
+        rematerializedLoopBoxes_.clear();
         clockOutLocal_ = 0;
         clockElapsedLocal_ = 0;
         strPtrLocal_ = 0;
@@ -834,7 +836,8 @@ private:
     }
 
     // SSA value をその型のままスタックへ載せる。
-    void emitValue(const Value& v) {
+    void emitValue(const Value& input) {
+        const Value v = stripWarpYieldIdentity(input);
         if (unsupportedValue(v)) {
             neutralValue(typeOf(v));
             return;
@@ -1076,6 +1079,56 @@ private:
         return true;
     }
 
+    // Positive-constant modulo of a proven i32 input. This skips the f64
+    // integer/range classification but keeps Scratch's signed-zero result
+    // for exact negative multiples.
+    bool emitProvenIntegerModuloConstant(const Op& op) {
+        if (op.operands.size() < 2) return false;
+        Value integerInput;
+        int32_t divisor = 0;
+        if (!integerNumericInput(op.operands[0], integerInput) ||
+            !positiveI32Constant(op.operands[1], divisor))
+            return false;
+        const uint32_t x = nextLocal(wasm::ValType::I32);
+        const uint32_t rem = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+        emitValue(integerInput);
+        c().localSet(x);
+        c().localGet(x);
+        c().i32Const(divisor);
+        c().i32RemS();
+        c().localSet(rem);
+        c().localGet(rem);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().localGet(rem);
+        c().i32Const(divisor);
+        c().i32Add();
+        c().localSet(rem);
+        c().end();
+        c().localGet(rem);
+        c().i32Eqz();
+        c().if_();
+        c().localGet(x);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().f64Const(-0.0);
+        c().localSet(result);
+        c().else_();
+        c().f64Const(0.0);
+        c().localSet(result);
+        c().end();
+        c().else_();
+        c().localGet(rem);
+        c().f64ConvertI32S();
+        c().localSet(result);
+        c().end();
+        c().localGet(result);
+        return true;
+    }
+
     // Leave Scratch floor-modulo as f64. left/right are already evaluated
     // exactly once in locals. Positive i32 constant divisors use the same
     // integer fast path as the x86 MLIR lowering; fractional/out-of-range
@@ -1143,10 +1196,65 @@ private:
         c().localSet(result);
         c().end();
         c().else_();
+        // LCG-style seeds often exceed i32 but stay far below 2^52. They
+        // are exact binary64 integers, so an i64 remainder is bit-exact and
+        // still avoids the host crossing. Keep the same signed-zero rule.
+        const uint32_t possible64 = nextLocal(wasm::ValType::I32);
+        const uint32_t lhs64 = nextLocal(wasm::ValType::I64);
+        const uint32_t rem64 = nextLocal(wasm::ValType::I64);
+        c().localGet(left);
+        c().localGet(left);
+        c().f64Trunc();
+        c().f64Eq();
+        c().localGet(left);
+        c().f64Const(-4503599627370496.0);
+        c().f64Ge();
+        c().i32And();
+        c().localGet(left);
+        c().f64Const(4503599627370496.0);
+        c().f64Le();
+        c().i32And();
+        c().localSet(possible64);
+        c().localGet(possible64);
+        c().if_();
+        c().localGet(left);
+        c().i64TruncF64S();
+        c().localSet(lhs64);
+        c().localGet(lhs64);
+        c().i64Const(divisor);
+        c().i64RemS();
+        c().localSet(rem64);
+        c().localGet(rem64);
+        c().i64Const(0);
+        c().i64LtS();
+        c().if_();
+        c().localGet(rem64);
+        c().i64Const(divisor);
+        c().i64Add();
+        c().localSet(rem64);
+        c().end();
+        c().localGet(rem64);
+        c().i64Eqz();
+        c().if_();
+        c().localGet(left);
+        c().i64ReinterpretF64();
+        c().i64Const(63);
+        c().i64ShrU();
+        c().i64Const(63);
+        c().i64Shl();
+        c().f64ReinterpretI64();
+        c().localSet(result);
+        c().else_();
+        c().localGet(rem64);
+        c().f64ConvertI64S();
+        c().localSet(result);
+        c().end();
+        c().else_();
         c().localGet(left);
         c().localGet(right);
         c().call(modHelper_);
         c().localSet(result);
+        c().end();
         c().end();
         c().localGet(result);
     }
@@ -1689,6 +1797,10 @@ private:
                                                 : op.resultTypes[0]);
             return;
         }
+        if (fn == 1 && emitIntegerDivFloorOrRound(op, false)) {
+            if (boxed) canonicalBoxedFromF64();
+            return;
+        }
         // abs/floor/ceil/sqrt are exact IEEE operations shared with the x86
         // intrinsic lowering. They need no temporary input/result locals;
         // keeping them off the generated stack machine matters for the
@@ -1781,6 +1893,126 @@ private:
         }
         c().localGet(result);
         if (boxed) canonicalBoxedFromF64();
+    }
+
+    bool positiveI32Constant(const Value& value, int32_t& out) const {
+        int64_t integer = 0;
+        if (positiveIntegerConstant(value, integer) &&
+            integer <= INT32_MAX) {
+            out = static_cast<int32_t>(integer);
+            return true;
+        }
+        double number = 0.0;
+        if (!constF64(value, &number) || number < 1.0 ||
+            number > 2147483647.0 || std::floor(number) != number)
+            return false;
+        out = static_cast<int32_t>(number);
+        return true;
+    }
+
+    bool integerNumericInput(const Value& value, Value& out) const {
+        const Value stripped = stripWarpYieldIdentity(value);
+        if (!stripped.op) return false;
+        if (stripped.op->name == "xyo.from_int" &&
+            stripped.op->operands.size() == 1 &&
+            typeOf(stripped.op->operands[0]) == Type::i32()) {
+            out = stripped.op->operands[0];
+            return true;
+        }
+        if ((stripped.op->name == "xyo.to_num" ||
+             stripped.op->name == "xyo.to_num.d") &&
+            stripped.op->operands.size() == 1)
+            return integerNumericInput(stripped.op->operands[0], out);
+        return false;
+    }
+
+    bool matchIntegerDivConstant(const Value& value, Value& integerInput,
+                                 int32_t& divisor) const {
+        const Value stripped = stripWarpYieldIdentity(value);
+        if (!stripped.op || stripped.op->name != "xyo.div.f" ||
+            stripped.op->operands.size() != 2)
+            return false;
+        return integerNumericInput(stripped.op->operands[0], integerInput) &&
+               positiveI32Constant(stripped.op->operands[1], divisor);
+    }
+
+    // q=floor(x/n), r=x-q*n for an exact i32 x and positive i32 n.
+    // wasm signed division truncates toward zero, so negative nonzero
+    // remainders need one downward adjustment. n>0 makes division traps
+    // impossible (including INT_MIN/-1).
+    void emitFloorDivPartsI32(const Value& x, int32_t divisor,
+                              uint32_t qLocal, uint32_t rLocal) {
+        const uint32_t xLocal = nextLocal(wasm::ValType::I32);
+        emitValue(x);
+        c().localSet(xLocal);
+
+        c().localGet(xLocal);
+        c().i32Const(divisor);
+        c().i32DivS();
+        c().localSet(qLocal);
+
+        c().localGet(xLocal);
+        c().localGet(qLocal);
+        c().i32Const(divisor);
+        c().i32Mul();
+        c().i32Sub();
+        c().localSet(rLocal);
+
+        c().localGet(qLocal);
+        c().localGet(rLocal);
+        c().i32Eqz();
+        c().i32Eqz();
+        c().localGet(xLocal);
+        c().i32Const(0);
+        c().i32LtS();
+        c().i32And();
+        c().i32Sub();
+        c().localSet(qLocal);
+
+        // Recompute the remainder after the floor adjustment. It is small,
+        // exact, and always in [0,n) for n>0.
+        c().localGet(xLocal);
+        c().localGet(qLocal);
+        c().i32Const(divisor);
+        c().i32Mul();
+        c().i32Sub();
+        c().localSet(rLocal);
+    }
+
+    // Exactness note: the input is already a proven i32, so i/n is a small
+    // rational. Adjacent rounding boundaries are at least 1/(2n) apart while
+    // binary64 division/addition error at |i|<=2^31 is below roughly
+    // 5e-7/n. Floating rounding therefore cannot move the value across a
+    // floor/round boundary, and exact integer arithmetic agrees bit-for-bit.
+    bool emitIntegerDivFloorOrRound(const Op& op, bool round) {
+        if (op.operands.empty()) return false;
+        Value integerInput;
+        int32_t divisor = 0;
+        if (!matchIntegerDivConstant(op.operands[0], integerInput, divisor))
+            return false;
+        const uint32_t q = nextLocal(wasm::ValType::I32);
+        const uint32_t r = nextLocal(wasm::ValType::I32);
+        emitFloorDivPartsI32(integerInput, divisor, q, r);
+        c().localGet(q);
+        if (round) {
+            // round(i/n)=floor(i/n+1/2)=q+[2r>=n].  Avoid overflow by
+            // comparing r with ceil(n/2) instead of doubling it.
+            c().localGet(r);
+            c().i32Const((divisor + 1) / 2);
+            c().i32GeU();
+            c().i32Add();
+            c().f64ConvertI32S();
+            // JS Math.round keeps -0 for quotients in [-0.5, 0). The integer
+            // result is otherwise sign-correct because n>0, so copying the
+            // quotient sign only changes that zero case. The quotient is
+            // already materialized as the operand's SSA value, making this a
+            // local load rather than another integer-to-float conversion.
+            emitNumber(op.operands[0]);
+            c().f64Copysign();
+        } else {
+            c().f64ConvertI32S();
+        }
+        return true;
     }
 
     // ES Math.round。xyo_round/jsRound と同じ境界処理。
@@ -3423,7 +3655,8 @@ private:
         return allocate(copyTempsI64_, type);
     }
 
-    uint32_t copySourceLocal(const Value& v) {
+    uint32_t copySourceLocal(const Value& input) {
+        const Value v = stripWarpYieldIdentity(input);
         if (v.isBlockArg() && current_ && !current_->entry &&
             v.block == current_->ir->body) {
             const uint32_t base = current_->reporter ? 2 : 1;
@@ -4548,6 +4781,176 @@ private:
         c().end();
     }
 
+    static Value stripWarpYieldIdentity(Value value) {
+        while (value.op && value.op->name == "xyo.warp_yield" &&
+               value.index < value.op->operands.size())
+            value = value.op->operands[value.index];
+        return value;
+    }
+
+    size_t countValueUses(const Value& needle) const {
+        size_t count = 0;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands)
+                if (sameValue(operand, needle)) ++count;
+        });
+        return count;
+    }
+
+    size_t countOpUses(const Op* needle) const {
+        size_t count = 0;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands)
+                if (operand.op == needle) ++count;
+        });
+        return count;
+    }
+
+    bool rematProducerUsesAllowed(const Op* producer) const {
+        bool any = false;
+        bool allowed = true;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands) {
+                if (operand.op != producer) continue;
+                any = true;
+                if (user.name != "xyo.warp_yield" &&
+                    user.name != "xyo.to_num" &&
+                    user.name != "xyo.to_num.d")
+                    allowed = false;
+            }
+        });
+        if (!any || !allowed) return false;
+        size_t warpYieldUses = 0;
+        source_.forEachOp([&](Op& user) {
+            if (user.name != "xyo.warp_yield") return;
+            for (const Value& operand : user.operands)
+                if (operand.op == producer) ++warpYieldUses;
+        });
+        return warpYieldUses <= 1;
+    }
+
+    bool blockArgUsedInLoop(Block* body, uint32_t argIndex) const {
+        bool used = false;
+        std::function<void(Block*)> scan = [&](Block* block) {
+            if (!block || used) return;
+            for (Op* op : block->ops) {
+                for (const Value& operand : op->operands)
+                    if (operand.isBlockArg() && operand.block == body &&
+                        operand.argIndex == argIndex) {
+                        used = true;
+                        return;
+                    }
+                for (const auto& region : op->regions)
+                    if (region)
+                        for (const auto& nested : region->blocks)
+                            scan(nested.get());
+            }
+        };
+        scan(body);
+        return used;
+    }
+
+    struct LoopRemat {
+        uint32_t taggedArg = 0;
+        uint32_t rawArg = 0;
+        bool integer = false;
+        const Op* producer = nullptr;
+    };
+
+    // In an atomic wasm loop, intermediate warp-yield states are invisible.
+    // Numeric optimized IR nevertheless carries both raw values and their
+    // tagged boxes around every iteration solely so a yield could observe
+    // them. When a tagged phi is dead inside the body and its backedge value
+    // is exactly box/raw companion of another phi, recompute that box once
+    // after the loop instead. Restrict this to trip counts that provably
+    // execute at least once; otherwise the initial tagged value can differ
+    // from box(numeric interpretation) and must be preserved.
+    std::vector<LoopRemat> analyzeRepeatRemats(
+        Op& repeat, Block* body, Op* bodyTerm) {
+        double trips = 0.0;
+        int64_t integerTrips = 0;
+        const bool constantTrips =
+            !repeat.operands.empty() &&
+            ((positiveIntegerConstant(repeat.operands[0], integerTrips) &&
+              integerTrips >= 1) ||
+             (constF64(repeat.operands[0], &trips) && trips >= 0.5));
+        if (!constantTrips) return {};
+        if (!bodyTerm || bodyTerm->name != "xyo.yield" ||
+            bodyTerm->operands.size() != body->args.size())
+            return {};
+        std::vector<LoopRemat> out;
+        for (uint32_t tagged = 0; tagged < body->args.size(); ++tagged) {
+            if (typeOf(body->args[tagged]) != Type::value() ||
+                blockArgUsedInLoop(body, tagged) ||
+                countValueUses(bodyTerm->operands[tagged]) != 1)
+                continue;
+            const Value finalTagged =
+                stripWarpYieldIdentity(bodyTerm->operands[tagged]);
+            Op* producer = finalTagged.op;
+            if (!producer || producer->operands.size() != 1 ||
+                (producer->name != "xyo.box.f" &&
+                 producer->name != "xyo.from_num" &&
+                 producer->name != "xyo.from_int") ||
+                !rematProducerUsesAllowed(producer))
+                continue;
+            const bool integer = producer->name == "xyo.from_int";
+            const Value rawFinal = producer->operands[0];
+            for (uint32_t raw = 0; raw < body->args.size(); ++raw) {
+                if (raw == tagged ||
+                    !sameValue(
+                        stripWarpYieldIdentity(bodyTerm->operands[raw]),
+                        rawFinal))
+                    continue;
+                const Type rawType = typeOf(body->args[raw]);
+                if (integer ? (rawType != Type::i32() && rawType != Type::i64())
+                            : rawType != Type::f64())
+                    continue;
+                out.push_back({tagged, raw, integer, producer});
+                break;
+            }
+        }
+        // CSE can make two tagged phis share one box producer. Rematerializing
+        // only one of them would leave the other phi reading an unemitted
+        // local (zero), so either every tagged backedge using that producer is
+        // rematerialized or none is.
+        std::unordered_map<const Op*, size_t> producerEdges;
+        std::unordered_map<const Op*, size_t> producerSelected;
+        for (uint32_t tagged = 0; tagged < body->args.size(); ++tagged) {
+            Op* producer = stripWarpYieldIdentity(
+                bodyTerm->operands[tagged]).op;
+            if (producer && producer->operands.size() == 1 &&
+                (producer->name == "xyo.box.f" ||
+                 producer->name == "xyo.from_num" ||
+                 producer->name == "xyo.from_int"))
+                ++producerEdges[producer];
+        }
+        for (const LoopRemat& remat : out) ++producerSelected[remat.producer];
+        out.erase(std::remove_if(out.begin(), out.end(),
+            [&](const LoopRemat& remat) {
+                return producerSelected[remat.producer] !=
+                       producerEdges[remat.producer];
+            }), out.end());
+        for (const LoopRemat& remat : out)
+            rematerializedLoopBoxes_.insert(remat.producer);
+        return out;
+    }
+
+    void emitRepeatRemats(Block* body,
+                          const std::vector<LoopRemat>& remats) {
+        for (const LoopRemat& remat : remats) {
+            const Value& raw = body->args[remat.rawArg];
+            emitValue(raw);
+            if (remat.integer) {
+                if (typeOf(raw) == Type::i32()) c().f64ConvertI32S();
+                else c().f64ConvertI64S();
+                c().i64ReinterpretF64();
+            } else {
+                canonicalBoxedFromF64();
+            }
+            c().localSet(localFor(body->args[remat.taggedArg]));
+        }
+    }
+
     void hoistLoopConstants(const std::vector<Block*>& blocks) {
         std::vector<Op*> constants;
         std::function<void(Block*)> scan = [&](Block* block) {
@@ -4604,6 +5007,9 @@ private:
         c().localSet(remaining);
         consumeRepeatFuel(remaining);
 
+        Op* term = body->lastOp();
+        const std::vector<LoopRemat> remats =
+            analyzeRepeatRemats(op, body, term);
         std::vector<Value> initial;
         for (size_t i = 1; i < op.operands.size(); ++i)
             initial.push_back(op.operands[i]);
@@ -4619,7 +5025,6 @@ private:
         c().brIf(1);
 
         lowerBlock(*body);
-        Op* term = body->lastOp();
         if (!term || term->name != "xyo.yield") {
             fail(op, "repeat body must end with xyo.yield");
             c().end();
@@ -4630,12 +5035,28 @@ private:
         c().f64Const(1.0);
         c().f64Sub();
         c().localSet(remaining);
-        parallelCopy(term->operands, body->args);
+        if (remats.empty()) {
+            parallelCopy(term->operands, body->args);
+        } else {
+            std::vector<Value> forwarded;
+            std::vector<Value> destinations;
+            for (size_t i = 0; i < term->operands.size(); ++i) {
+                const bool rematerialized = std::any_of(
+                    remats.begin(), remats.end(), [&](const LoopRemat& remat) {
+                        return remat.taggedArg == i;
+                    });
+                if (rematerialized) continue;
+                forwarded.push_back(term->operands[i]);
+                destinations.push_back(body->args[i]);
+            }
+            parallelCopy(forwarded, destinations);
+        }
         c().br(0);
         c().end();
         c().end();
         flushLoopVarCache();
         popLoopVarCache(varCache);
+        emitRepeatRemats(body, remats);
 
         // 最適化済み IR では repeat 自身が loop-carried 値を返す。
         std::vector<Value> results;
@@ -5530,6 +5951,8 @@ private:
             if (op.operands.size() < 2) {
                 fail(op, "mod.f needs two operands");
                 c().f64Const(0.0);
+            } else if (emitProvenIntegerModuloConstant(op)) {
+                // emitted directly
             } else {
                 const uint32_t left = nextLocal(wasm::ValType::F64);
                 const uint32_t right = nextLocal(wasm::ValType::F64);
@@ -5549,9 +5972,11 @@ private:
             if (op.operands.empty()) {
                 fail(op, "round needs one operand");
                 c().i64Const(0);
-            } else {
+            } else if (!emitIntegerDivFloorOrRound(op, true)) {
                 emitNumber(op.operands[0]);
                 emitRoundF64();
+                canonicalBoxedFromF64();
+            } else {
                 canonicalBoxedFromF64();
             }
             storeResult(op.result(0));
@@ -5561,7 +5986,7 @@ private:
             if (op.operands.empty()) {
                 fail(op, "round.f needs one operand");
                 c().f64Const(0.0);
-            } else {
+            } else if (!emitIntegerDivFloorOrRound(op, true)) {
                 emitNumber(op.operands[0]);
                 emitRoundF64();
             }
@@ -5610,7 +6035,8 @@ private:
         }
         if (n == "xyo.from_int") {
             if (elidedLetterFromInts_.count(&op) ||
-                numericOnlyIntBoxes_.count(&op)) return;
+                numericOnlyIntBoxes_.count(&op) ||
+                rematerializedLoopBoxes_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "from_int needs one operand");
                 c().f64Const(0.0);
@@ -5740,7 +6166,8 @@ private:
             return;
         }
         if (n == "xyo.from_num" || n == "xyo.box.f") {
-            if (lazyNumericBoxes_.count(&op)) return;
+            if (lazyNumericBoxes_.count(&op) ||
+                rematerializedLoopBoxes_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "from_num needs one operand");
                 c().i64Const(0);
@@ -6020,10 +6447,8 @@ private:
                 fail(op, "warp_yield arity mismatch");
                 return;
             }
-            std::vector<Value> results;
-            for (size_t i = 0; i < op.resultTypes.size(); ++i)
-                results.push_back(op.result(static_cast<uint32_t>(i)));
-            parallelCopy(op.operands, results);
+            // emitValue/copySourceLocal は結果を operand へ透過的に解決
+            // するので、identity copy 自体は emit しない。
             return;
         }
         if (n == "xyo.condition") {
