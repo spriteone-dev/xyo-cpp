@@ -3789,6 +3789,40 @@ static void test_dialect_constloop_zero_trip_foreach_writes_nothing() {
     CHECK(writes == 1);
 }
 
+static void test_dialect_constloop_zero_trip_while_writes_nothing() {
+    DialectFixture fx;
+    fx.b.setVar("x", "x", fx.b.cstNum(0.0));
+    dx::Op* loop = fx.b.create("xyo.while", {}, {},
+                               {{"warp", dx::Attr::integer(1)}});
+    dx::Block* cond = loop->addRegion()->addBlock();
+    {
+        dx::Builder cb(fx.m);
+        cb.setBlock(cond);
+        dx::Value x = cb.getVar("x", "x");
+        dx::Value zero = cb.cstNum(0.0);
+        cb.createTerminator("xyo.condition", {cb.lt(x, zero)});
+    }
+    dx::Block* body = loop->addRegion()->addBlock();
+    {
+        dx::Builder bb(fx.m);
+        bb.setBlock(body);
+        bb.setVar("x", "x", bb.cstNum(1.0));
+        bb.createTerminator("xyo.loop_yield", {},
+                            {{"warp", dx::Attr::integer(1)}});
+        bb.createTerminator("xyo.yield", {});
+    }
+    fx.b.createTerminator("func.return", {});
+    CHECK(dx::verify(fx.m));
+    dx::runStandardPipeline(fx.m);
+    CHECK(dx::verify(fx.m));
+    CHECK_NOT_CONTAINS(fx.m.print(), std::string("\"xyo.while\""));
+    size_t writes = 0;
+    for (dx::Op* op : fx.fn->body->ops)
+        if (op->name == "xyo.setvar" && op->attrStr("id") == "x")
+            ++writes;
+    CHECK(writes == 1);
+}
+
 static void test_dialect_constloop_skips_nonwarp_foreach() {
     DialectFixture fx;
     fx.b.setVar("i", "i", fx.b.cstNum(-87.0));
@@ -4135,6 +4169,7 @@ int main() {
     test_dialect_constloop_foreach_preserves_index_name();
     test_dialect_constloop_writeback_uses_execution_order();
     test_dialect_constloop_zero_trip_foreach_writes_nothing();
+    test_dialect_constloop_zero_trip_while_writes_nothing();
     test_dialect_constloop_skips_nonwarp_foreach();
     test_dialect_constloop_skips_nonwarp_while();
     test_dialect_constloop_warp_repeat_still_folds();

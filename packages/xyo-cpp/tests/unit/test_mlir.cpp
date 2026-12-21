@@ -191,6 +191,41 @@ void testConstLoopSemantics() {
     }
     {
         mlir::Module m;
+        auto* fn = m.createFunction("zero_trip_while", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("x", "x", makeConst(m, b, 0.0));
+        mlir::Op* loop = b.create("xyo.while", {}, {},
+                                  {{"warp", mlir::Attr::integer(1)}});
+        mlir::Block* cond = loop->addRegion()->addBlock();
+        {
+            mlir::Builder cb(m);
+            cb.setBlock(cond);
+            mlir::Value x = cb.getVar("x", "x");
+            mlir::Value zero = makeConst(m, cb, 0.0);
+            cb.createTerminator("xyo.condition", {cb.lt(x, zero)});
+        }
+        mlir::Block* body = loop->addRegion()->addBlock();
+        {
+            mlir::Builder bb(m);
+            bb.setBlock(body);
+            bb.setVar("x", "x", makeConst(m, bb, 1.0));
+            bb.createTerminator("xyo.loop_yield", {},
+                                {{"warp", mlir::Attr::integer(1)}});
+            bb.createTerminator("xyo.yield", {});
+        }
+        b.createTerminator("func.return", {});
+        check(mlir::verify(m), "zero-trip while fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "zero-trip while module verifies");
+        size_t writes = 0;
+        for (mlir::Op* op : fn->body->ops)
+            if (op->name == "xyo.setvar" && op->attrStr("id") == "x")
+                ++writes;
+        check(writes == 1, "zero-trip while does not write body variables");
+    }
+    {
+        mlir::Module m;
         auto* fn = m.createFunction("nonwarp_while", {});
         mlir::Builder b(m);
         b.setBlock(fn->body);

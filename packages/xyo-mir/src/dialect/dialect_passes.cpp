@@ -8968,14 +8968,9 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 for (int64_t t = 0; t < trip && in.ok; ++t)
                     in.runBlock(*body, &budget);
             } else {
-                in.runBlock(*op->region(1)->entry(), &budget);
-                // while は条件評価を含めて解釈する（runBlock 内で処理）。
+                // while は条件評価を含めて解釈する。
                 Block* cond = op->region(0)->entry();
                 Block* bodyB = op->region(1)->entry();
-                // 上の runBlock(body) は 1 回だけなので、正しくは
-                // while 全体を評価する必要がある。やり直す。
-                in.vars = known;
-                in.ok = true;
                 for (;;) {
                     in.runBlock(*cond, &budget);
                     if (!in.ok) break;
