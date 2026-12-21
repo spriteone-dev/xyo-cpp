@@ -476,6 +476,12 @@ extern "C" int xyo_wasm_h(int id, int a, int b) {
             scratch, static_cast<uint32_t>(b),
             static_cast<uint8_t>(id - 10)) ? 0 : -1;
     }
+    case 46: {
+        auto* scratch = reinterpret_cast<void*>(
+            static_cast<uintptr_t>(static_cast<uint32_t>(a)));
+        return xyo::wasm::editBoundNumericListInsertErase(
+            scratch, static_cast<uint32_t>(b)) ? 0 : -1;
+    }
     case 7:
     case 8:
     case 9:

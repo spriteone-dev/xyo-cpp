@@ -21,4 +21,14 @@ inline constexpr uint32_t kCapacityWord = 3;
 inline constexpr uint64_t kFlagContiguous = 1;
 inline constexpr uint64_t kFlagSpeculative = 2;
 
+// env.h has only one mode operand. A fused insert+delete packs the list
+// binding in the low 8 bits and the zero-based erase index above them.
+// Erase indexes are bounded by the transactional list cap (< 2^20), so the
+// pair remains a positive wasm i32.
+inline constexpr uint32_t kInsertEraseBindingBits = 8;
+inline constexpr uint32_t kInsertEraseMaxBinding =
+    (1u << kInsertEraseBindingBits) - 1;
+inline constexpr uint32_t kInsertEraseMaxIndex =
+    (1u << (31u - kInsertEraseBindingBits)) - 1;
+
 } // namespace xyo::wasm::list_direct
