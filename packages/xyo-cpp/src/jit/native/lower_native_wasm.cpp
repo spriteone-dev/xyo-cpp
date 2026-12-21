@@ -1091,23 +1091,32 @@ private:
             !positiveI32Constant(op.operands[1], divisor))
             return false;
         const uint32_t x = nextLocal(wasm::ValType::I32);
+        const uint32_t q = nextLocal(wasm::ValType::I32);
         const uint32_t rem = nextLocal(wasm::ValType::I32);
         const uint32_t result = nextLocal(wasm::ValType::F64);
         emitValue(integerInput);
         c().localSet(x);
-        c().localGet(x);
-        c().i32Const(divisor);
-        c().i32RemS();
-        c().localSet(rem);
-        c().localGet(rem);
-        c().i32Const(0);
-        c().i32LtS();
-        c().if_();
-        c().localGet(rem);
-        c().i32Const(divisor);
-        c().i32Add();
-        c().localSet(rem);
-        c().end();
+
+        int64_t inputLo = 0, inputHi = -1;
+        const bool nonnegative =
+            intValueRange(integerInput, inputLo, inputHi) && inputLo >= 0;
+        const bool powerOfTwo = (divisor & (divisor - 1)) == 0;
+        if (powerOfTwo) {
+            // Two's-complement low bits are exactly the floor remainder for
+            // a positive power-of-two divisor, including negative dividends.
+            c().localGet(x);
+            c().i32Const(divisor - 1);
+            c().i32And();
+            c().localSet(rem);
+        } else {
+            emitConstantFloorRemI32(x, q, rem, divisor, nonnegative);
+        }
+
+        if (nonnegative) {
+            c().localGet(rem);
+            c().f64ConvertI32S();
+            return true;
+        }
         c().localGet(rem);
         c().i32Eqz();
         c().if_();
@@ -1146,6 +1155,7 @@ private:
         const uint32_t possible = nextLocal(wasm::ValType::I32);
         const uint32_t result = nextLocal(wasm::ValType::F64);
         const uint32_t lhs32 = nextLocal(wasm::ValType::I32);
+        const uint32_t quotient32 = nextLocal(wasm::ValType::I32);
         const uint32_t rem = nextLocal(wasm::ValType::I32);
         c().localGet(left);
         c().localGet(left);
@@ -1166,19 +1176,14 @@ private:
         c().localGet(left);
         c().i32TruncF64S();
         c().localSet(lhs32);
-        c().localGet(lhs32);
-        c().i32Const(divisor);
-        c().i32RemS();
-        c().localSet(rem);
-        c().localGet(rem);
-        c().i32Const(0);
-        c().i32LtS();
-        c().if_();
-        c().localGet(rem);
-        c().i32Const(divisor);
-        c().i32Add();
-        c().localSet(rem);
-        c().end();
+        if ((divisor & (divisor - 1)) == 0) {
+            c().localGet(lhs32);
+            c().i32Const(divisor - 1);
+            c().i32And();
+            c().localSet(rem);
+        } else {
+            emitConstantFloorRemI32(lhs32, quotient32, rem, divisor, false);
+        }
         c().localGet(rem);
         c().i32Eqz();
         c().if_();
@@ -1221,19 +1226,26 @@ private:
         c().localGet(left);
         c().i64TruncF64S();
         c().localSet(lhs64);
-        c().localGet(lhs64);
-        c().i64Const(divisor);
-        c().i64RemS();
-        c().localSet(rem64);
-        c().localGet(rem64);
-        c().i64Const(0);
-        c().i64LtS();
-        c().if_();
-        c().localGet(rem64);
-        c().i64Const(divisor);
-        c().i64Add();
-        c().localSet(rem64);
-        c().end();
+        if ((divisor & (divisor - 1)) == 0) {
+            c().localGet(lhs64);
+            c().i64Const(divisor - 1);
+            c().i64And();
+            c().localSet(rem64);
+        } else {
+            c().localGet(lhs64);
+            c().i64Const(divisor);
+            c().i64RemS();
+            c().localSet(rem64);
+            c().localGet(rem64);
+            c().i64Const(0);
+            c().i64LtS();
+            c().if_();
+            c().localGet(rem64);
+            c().i64Const(divisor);
+            c().i64Add();
+            c().localSet(rem64);
+            c().end();
+        }
         c().localGet(rem64);
         c().i64Eqz();
         c().if_();
@@ -1937,6 +1949,101 @@ private:
                positiveI32Constant(stripped.op->operands[1], divisor);
     }
 
+    static bool nonnegativeMagicI32(int32_t divisor, int64_t hi,
+                                    uint64_t& magic) {
+        if (divisor < 3 || (divisor & (divisor - 1)) == 0 || hi < 0)
+            return false;
+        const uint64_t d = static_cast<uint32_t>(divisor);
+        const uint64_t scale = uint64_t{1} << 32;
+        magic = (scale + d - 1) / d;
+        const uint64_t error = magic * d - scale;
+        return static_cast<uint64_t>(hi) * error < scale;
+    }
+
+    void emitMagicQuotientI32(uint32_t xLocal, uint32_t qLocal,
+                              int32_t divisor, uint64_t magic) {
+        (void)divisor;
+        c().localGet(xLocal);
+        c().i64ExtendI32U();
+        c().i64Const(static_cast<int64_t>(magic));
+        c().i64Mul();
+        c().i64Const(32);
+        c().i64ShrU();
+        c().i32WrapI64();
+        c().localSet(qLocal);
+    }
+
+    void emitSignedFloorRemI32(uint32_t xLocal, uint32_t remLocal,
+                               int32_t divisor) {
+        c().localGet(xLocal);
+        c().i32Const(divisor);
+        c().i32RemS();
+        c().localSet(remLocal);
+        c().localGet(remLocal);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().localGet(remLocal);
+        c().i32Const(divisor);
+        c().i32Add();
+        c().localSet(remLocal);
+        c().end();
+    }
+
+    void emitMagicFloorRemI32(uint32_t xLocal, uint32_t qLocal,
+                              uint32_t remLocal, int32_t divisor) {
+        const uint64_t d = static_cast<uint32_t>(divisor);
+        const uint64_t scale = uint64_t{1} << 32;
+        const uint64_t magic = (scale + d - 1) / d;
+        emitMagicQuotientI32(xLocal, qLocal, divisor, magic);
+        c().localGet(xLocal);
+        c().localGet(qLocal);
+        c().i32Const(divisor);
+        c().i32Mul();
+        c().i32Sub();
+        c().localSet(remLocal);
+        // ceil division error is positive and below 0.5 for every non-negative
+        // i32 dividend, so q is exact or one too high. Correcting the negative
+        // remainder once therefore gives the exact floor remainder for the
+        // full non-negative i32 range (no narrow upper-bound proof needed).
+        c().localGet(remLocal);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().localGet(remLocal);
+        c().i32Const(divisor);
+        c().i32Add();
+        c().localSet(remLocal);
+        c().end();
+    }
+
+    static bool magicModEnabled() {
+        static const bool enabled = [] {
+            const char* env = std::getenv("XYO_WASM_MAGIC_MOD");
+            return !env || env[0] != '0';
+        }();
+        return enabled;
+    }
+
+    void emitConstantFloorRemI32(uint32_t xLocal, uint32_t qLocal,
+                                 uint32_t remLocal, int32_t divisor,
+                                 bool nonnegativeInput) {
+        if (!magicModEnabled()) {
+            emitSignedFloorRemI32(xLocal, remLocal, divisor);
+        } else if (nonnegativeInput) {
+            emitMagicFloorRemI32(xLocal, qLocal, remLocal, divisor);
+        } else {
+            c().localGet(xLocal);
+            c().i32Const(0);
+            c().i32GeS();
+            c().if_();
+            emitMagicFloorRemI32(xLocal, qLocal, remLocal, divisor);
+            c().else_();
+            emitSignedFloorRemI32(xLocal, remLocal, divisor);
+            c().end();
+        }
+    }
+
     // q=floor(x/n), r=x-q*n for an exact i32 x and positive i32 n.
     // wasm signed division truncates toward zero, so negative nonzero
     // remainders need one downward adjustment. n>0 makes division traps
@@ -1979,20 +2086,9 @@ private:
             // term is too small to carry any remainder across the next
             // integer boundary. The product is below 2^63 for i32 x and
             // d>1, so the full 64-bit low multiply is exact.
-            const uint64_t d = static_cast<uint32_t>(divisor);
-            const uint64_t scale = uint64_t{1} << 32;
-            const uint64_t magic = (scale + d - 1) / d;
-            const uint64_t error = magic * d - scale;
-            if (nonnegativeHi >= 0 &&
-                static_cast<uint64_t>(nonnegativeHi) * error < scale) {
-                c().localGet(xLocal);
-                c().i64ExtendI32U();
-                c().i64Const(static_cast<int64_t>(magic));
-                c().i64Mul();
-                c().i64Const(32);
-                c().i64ShrU();
-                c().i32WrapI64();
-                c().localSet(qLocal);
+            uint64_t magic = 0;
+            if (nonnegativeMagicI32(divisor, nonnegativeHi, magic)) {
+                emitMagicQuotientI32(xLocal, qLocal, divisor, magic);
                 if (adjustedRemainder) {
                     c().localGet(xLocal);
                     c().localGet(qLocal);
@@ -3712,6 +3808,32 @@ private:
             fail(op, "integer div/mod currently supports i32 operands");
             c().i32Const(0);
             return;
+        }
+        if (op.name == "xyo.mod.i") {
+            int32_t constDivisor = 0;
+            if (positiveI32Constant(op.operands[1], constDivisor)) {
+                int64_t inputLo = 0, inputHi = -1;
+                const bool nonnegative =
+                    intValueRange(op.operands[0], inputLo, inputHi) &&
+                    inputLo >= 0;
+                if ((constDivisor & (constDivisor - 1)) == 0) {
+                    emitValue(op.operands[0]);
+                    c().i32Const(constDivisor - 1);
+                    c().i32And();
+                    return;
+                }
+                if (magicModEnabled()) {
+                    const uint32_t x = nextLocal(wasm::ValType::I32);
+                    const uint32_t q = nextLocal(wasm::ValType::I32);
+                    const uint32_t rem = nextLocal(wasm::ValType::I32);
+                    emitValue(op.operands[0]);
+                    c().localSet(x);
+                    emitConstantFloorRemI32(x, q, rem, constDivisor,
+                                            nonnegative);
+                    c().localGet(rem);
+                    return;
+                }
+            }
         }
         const uint32_t left = nextLocal(wasm::ValType::I32);
         const uint32_t right = nextLocal(wasm::ValType::I32);
