@@ -265,8 +265,6 @@ public:
         // 再帰呼出しごとに上限が復活し、atomic warp の boundedness が失われる。
         fuelGlobal_ = out_.addGlobalI32(maxWarpIterations(), true);
         statusGlobal_ = out_.addGlobalI32(0, true);
-        if (!integerCalls_.empty())
-            icallFuelGlobal_ = out_.addGlobalI32(wasm_icall::kMaxVisits, true);
         asciiCacheGlobal_ = out_.addGlobalI32(0, true);
         if (useMathTable) {
             mathLnTableGlobal_ = out_.addGlobalI32(0, true);
@@ -383,7 +381,7 @@ public:
         if (error_.empty()) {
             for (auto& plan : integerCalls_) {
                 if (!wasm_icall::compile(plan, out_.code(plan.wasmIndex),
-                                         icallIntHelper_, icallFuelGlobal_)) {
+                                         icallIntHelper_, fuelGlobal_)) {
                     error_ = "integer recursive kernel lowering failed";
                     break;
                 }
@@ -424,7 +422,6 @@ private:
     uint32_t letterEqHelper_ = 0;
     uint32_t asciiCacheHelper_ = 0;
     uint32_t icallIntHelper_ = UINT32_MAX;
-    uint32_t icallFuelGlobal_ = UINT32_MAX;
     uint32_t asciiCacheGlobal_ = 0;
     uint32_t mathLnTableGlobal_ = 0;
     uint32_t mathExpTableGlobal_ = 0;

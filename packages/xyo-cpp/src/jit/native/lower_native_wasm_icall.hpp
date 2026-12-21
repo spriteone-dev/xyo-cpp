@@ -25,7 +25,6 @@ using mlir::Block;
 using mlir::Op;
 
 inline constexpr int32_t kMaxDepth = 1024;
-inline constexpr int32_t kMaxVisits = 1 << 20;
 inline constexpr size_t kMaxVars = 4;
 
 struct Plan {
@@ -226,12 +225,10 @@ public:
         emitFailure();
         c_.end();
 
-        c_.localGet(depthParam_);
-        c_.i32Eqz();
-        c_.if_();
-        c_.i32Const(kMaxVisits);
-        c_.globalSet(fuelGlobal_);
-        c_.end();
+        // Recursive activations share the module-wide warp fuel used by the
+        // generic procedure ABI. In particular, depth zero must not reset it:
+        // repeated kernel entries in one atomic wasm invocation have to remain
+        // inside the same bounded work budget.
         c_.globalGet(fuelGlobal_);
         c_.localTee(fuelTmp_);
         c_.i32Eqz();
