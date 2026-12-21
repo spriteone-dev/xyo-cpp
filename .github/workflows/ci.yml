@@ -715,7 +715,9 @@ jobs:
     timeout-minutes: 90
     env:
       XYO_BIN: ${{ github.workspace }}/.bench/bin/xyo
-      XYO_VIDEODRIVER: offscreen
+      # macOS の offscreen ドライバは EGL 初期化で失敗するため、
+      # 既存の macOS スモークと同じ dummy + ソフトウェア描画を使う。
+      XYO_VIDEODRIVER: dummy
       SDL_AUDIODRIVER: dummy
     steps:
       - uses: actions/checkout@v5
