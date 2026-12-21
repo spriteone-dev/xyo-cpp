@@ -1,7 +1,7 @@
 ---
 id: SAIKYO-004
 title: saikyo-fp事前証明済みrewriteカタログ拡充
-status: in_progress
+status: review
 owner: devin-kicky
 priority: P1
 updated: 2026-12-21
