@@ -70,6 +70,7 @@ struct Scan {
     bool usesMathTable = false;
     bool usesLetterEq = false;
     bool usesAsciiCache = false;
+    uint32_t jsMathMask = 0;
 
     void variableId(const std::string& id, bool write) {
         if (id.empty()) return;
@@ -136,6 +137,9 @@ struct Scan {
                 usesMathop = true;
                 const int64_t fn = op->attrInt("op", -1);
                 if (fn == 10 || fn == 12 || fn == 13) usesMathTable = true;
+                if (fn == 4) jsMathMask |= 1;
+                if (fn == 5) jsMathMask |= 2;
+                if (fn == 9) jsMathMask |= 4;
             }
             else if (op->name == "xyo.cmp.guarded")
                 usesLetterEq = true;
@@ -168,13 +172,14 @@ public:
         std::vector<std::string> lists,
         uint32_t procedureArgs, bool procedureReporter, bool useDaysNow,
         bool useMod, bool useMathop, bool useMathTable,
-        bool useLetterEq, bool useAsciiCache)
+        bool useLetterEq, bool useAsciiCache, uint32_t jsMathMask)
         : source_(source), fn_(fn), slotIds_(std::move(slots)),
           listIds_(std::move(lists)),
           procedureArgCount_(procedureArgs),
           procedureReporter_(procedureReporter),
           useDaysNow_(useDaysNow), useMod_(useMod), useMathop_(useMathop),
-          useLetterEq_(useLetterEq), useAsciiCache_(useAsciiCache) {
+          useLetterEq_(useLetterEq), useAsciiCache_(useAsciiCache),
+          jsMathMask_(jsMathMask) {
         for (uint32_t i = 0; i < slotIds_.size(); ++i)
             slotIndex_[slotIds_[i]] = i;
         for (uint32_t i = 0; i < listIds_.size(); ++i)
@@ -204,6 +209,14 @@ public:
             if (useMathTable)
                 mathTableHelper_ = out_.importFunc("env", "mathtable",
                     out_.type({wasm::ValType::I32}, {wasm::ValType::I32}));
+            const uint32_t unaryMathType =
+                out_.type({wasm::ValType::F64}, {wasm::ValType::F64});
+            if (jsMathMask_ & 1)
+                jsSinHelper_ = out_.importFunc("env", "jssin", unaryMathType);
+            if (jsMathMask_ & 2)
+                jsCosHelper_ = out_.importFunc("env", "jscos", unaryMathType);
+            if (jsMathMask_ & 4)
+                jsAtanHelper_ = out_.importFunc("env", "jsatan", unaryMathType);
         }
         if (useLetterEq_) {
             letterEqHelper_ = out_.importFunc("env", "lettereq",
@@ -345,6 +358,10 @@ private:
     uint32_t nowHelper_ = 0;
     uint32_t modHelper_ = 0;
     uint32_t mathopHelper_ = 0;
+    uint32_t jsSinHelper_ = 0;
+    uint32_t jsCosHelper_ = 0;
+    uint32_t jsAtanHelper_ = 0;
+    uint32_t jsMathMask_ = 0;
     uint32_t mathTableHelper_ = 0;
     uint32_t letterEqHelper_ = 0;
     uint32_t asciiCacheHelper_ = 0;
@@ -1744,6 +1761,26 @@ private:
         else c().i64Load(3, scratch);
     }
 
+    static bool powerOfTwoDivEnabled() {
+        static const bool enabled = [] {
+            const char* env = std::getenv("XYO_WASM_POW2_DIV");
+            return !env || env[0] != '0';
+        }();
+        return enabled;
+    }
+
+    static bool powerOfTwoReciprocal(double divisor, double& reciprocal) {
+        if (!std::isfinite(divisor) || divisor == 0.0) return false;
+        int exponent = 0;
+        const double fraction = std::frexp(divisor, &exponent);
+        if (std::abs(fraction) != 0.5) return false;
+        reciprocal = 1.0 / divisor;
+        // Division by an exact power of two is the same correctly-rounded
+        // scaling as multiplication by its reciprocal. If the reciprocal is
+        // not representable this identity is unavailable.
+        return std::isfinite(reciprocal);
+    }
+
     void emitBoxedArithmetic(const Op& op) {
         if (op.operands.size() < 2) {
             fail(op, "arithmetic needs two operands");
@@ -1751,12 +1788,21 @@ private:
             return;
         }
         const uint32_t raw = nextLocal(wasm::ValType::F64);
+        double divisor = 0.0, reciprocal = 0.0;
+        const bool reciprocalDivision = op.name == "xyo.div" &&
+            powerOfTwoDivEnabled() && constF64(op.operands[1], &divisor) &&
+            powerOfTwoReciprocal(divisor, reciprocal);
         emitNumber(op.operands[0]);
-        emitNumber(op.operands[1]);
-        if (op.name == "xyo.add") c().f64Add();
-        else if (op.name == "xyo.sub") c().f64Sub();
-        else if (op.name == "xyo.mul") c().f64Mul();
-        else c().f64Div();
+        if (reciprocalDivision) {
+            c().f64Const(reciprocal);
+            c().f64Mul();
+        } else {
+            emitNumber(op.operands[1]);
+            if (op.name == "xyo.add") c().f64Add();
+            else if (op.name == "xyo.sub") c().f64Sub();
+            else if (op.name == "xyo.mul") c().f64Mul();
+            else c().f64Div();
+        }
         c().localSet(raw);
         numericResultLocals_[&op] = raw;
         c().localGet(raw);
@@ -1769,12 +1815,82 @@ private:
             c().f64Const(0.0);
             return;
         }
+        double divisor = 0.0, reciprocal = 0.0;
+        const bool reciprocalDivision = op.name == "xyo.div.f" &&
+            powerOfTwoDivEnabled() && constF64(op.operands[1], &divisor) &&
+            powerOfTwoReciprocal(divisor, reciprocal);
         emitNumber(op.operands[0]);
-        emitNumber(op.operands[1]);
-        if (op.name == "xyo.add.f") c().f64Add();
-        else if (op.name == "xyo.sub.f") c().f64Sub();
-        else if (op.name == "xyo.mul.f") c().f64Mul();
-        else c().f64Div();
+        if (reciprocalDivision) {
+            c().f64Const(reciprocal);
+            c().f64Mul();
+        } else {
+            emitNumber(op.operands[1]);
+            if (op.name == "xyo.add.f") c().f64Add();
+            else if (op.name == "xyo.sub.f") c().f64Sub();
+            else if (op.name == "xyo.mul.f") c().f64Mul();
+            else c().f64Div();
+        }
+    }
+
+    void emitRoundedJsTrig(uint32_t xLocal, uint32_t helper) {
+        constexpr double kPi = 3.14159265358979323846;
+        c().localGet(xLocal);
+        c().f64Const(kPi);
+        c().f64Mul();
+        c().f64Const(180.0);
+        c().f64Div();
+        c().call(helper);
+        c().f64Const(1e10);
+        c().f64Mul();
+        emitRoundF64();
+        c().f64Const(1e10);
+        c().f64Div();
+    }
+
+    static bool jsTrigEnabled() {
+        static const bool enabled = [] {
+            const char* env = std::getenv("XYO_WASM_JS_TRIG");
+            return !env || env[0] != '0';
+        }();
+        return enabled;
+    }
+
+    bool emitJsTrigMathop(const Op& op, int64_t fn) {
+        if (!jsTrigEnabled()) return false;
+        uint32_t helper = 0;
+        if (fn == 4) helper = jsSinHelper_;
+        else if (fn == 5) helper = jsCosHelper_;
+        else if (fn == 9) helper = jsAtanHelper_;
+        if (!helper) return false;
+        const uint32_t x = nextLocal(wasm::ValType::F64);
+        emitNumber(op.operands[0]);
+        c().localSet(x);
+        if (fn == 4) {
+            const uint32_t result = nextLocal(wasm::ValType::F64);
+            // Scratch sin explicitly returns +0 for both signed zeros.
+            c().localGet(x);
+            c().f64Const(0.0);
+            c().f64Eq();
+            c().if_();
+            c().f64Const(0.0);
+            c().localSet(result);
+            c().else_();
+            emitRoundedJsTrig(x, helper);
+            c().localSet(result);
+            c().end();
+            c().localGet(result);
+        } else if (fn == 5) {
+            emitRoundedJsTrig(x, helper);
+        } else {
+            constexpr double kPi = 3.14159265358979323846;
+            c().localGet(x);
+            c().call(helper);
+            c().f64Const(180.0);
+            c().f64Mul();
+            c().f64Const(kPi);
+            c().f64Div();
+        }
+        return true;
     }
 
     void emitBoxedModulo(const Op& op) {
@@ -1811,6 +1927,11 @@ private:
             return;
         }
         if (fn == 1 && emitIntegerDivFloorOrRound(op, false)) {
+            if (boxed) canonicalBoxedFromF64();
+            return;
+        }
+        if ((fn == 4 || fn == 5 || fn == 9) &&
+            emitJsTrigMathop(op, fn)) {
             if (boxed) canonicalBoxedFromF64();
             return;
         }
@@ -2234,66 +2355,37 @@ private:
     // ES Math.round。xyo_round/jsRound と同じ境界処理。
     void emitRoundF64() {
         const uint32_t x = nextLocal(wasm::ValType::F64);
-        const uint32_t out = nextLocal(wasm::ValType::F64);
+        const uint32_t base = nextLocal(wasm::ValType::F64);
+        const uint32_t rounded = nextLocal(wasm::ValType::F64);
         c().localSet(x);
 
-        // NaN/Inf/±0 はそのまま。NaN 判定を先に置く。
+        // floor(x+0.5) is not exact just below +0.5 because the addition
+        // itself rounds. Decompose instead: the fraction of floor(x) decides
+        // the upward tie, then a zero result keeps the input sign (-0,
+        // negative values in [-0.5, 0) and -0.5 itself). NaN/Inf flow through
+        // floor unchanged; at |x|>=2^52 the fractional part is zero.
         c().localGet(x);
-        c().localGet(x);
-        c().f64Ne();
-        c().localGet(x);
-        c().f64Abs();
-        c().f64Const(INFINITY);
-        c().f64Eq();
-        c().i32Or();
-        c().localGet(x);
-        c().f64Const(0.0);
-        c().f64Eq();
-        c().i32Or();
-        c().if_();
-        c().localGet(x);
-        c().localSet(out);
-        c().else_();
-        c().localGet(x);
-        c().f64Const(0.0);
-        c().f64Gt();
-        c().localGet(x);
-        c().f64Const(0.5);
-        c().f64Lt();
-        c().i32And();
-        c().if_();
-        c().f64Const(0.0);
-        c().localSet(out);
-        c().else_();
-        c().localGet(x);
-        c().f64Const(0.0);
-        c().f64Lt();
-        c().localGet(x);
-        c().f64Const(-0.5);
-        c().f64Ge();
-        c().i32And();
-        c().if_();
-        c().f64Const(-0.0);
-        c().localSet(out);
-        c().else_();
-        c().localGet(x);
-        c().f64Abs();
-        c().f64Const(4503599627370496.0);  // 2^52
-        c().f64Ge();
-        c().if_();
-        c().localGet(x);
-        c().localSet(out);
-        c().else_();
-        c().localGet(x);
-        c().f64Const(0.5);
-        c().f64Add();
         c().f64Floor();
-        c().localSet(out);
-        c().end();
-        c().end();
-        c().end();
-        c().end();
-        c().localGet(out);
+        c().localSet(base);
+        c().localGet(base);
+        c().f64Const(1.0);
+        c().f64Add();
+        c().localGet(base);
+        c().localGet(x);
+        c().localGet(base);
+        c().f64Sub();
+        c().f64Const(0.5);
+        c().f64Ge();
+        c().select();
+        c().localSet(rounded);
+        c().f64Const(0.0);
+        c().localGet(x);
+        c().f64Copysign();
+        c().localGet(rounded);
+        c().localGet(rounded);
+        c().f64Const(0.0);
+        c().f64Eq();
+        c().select();
     }
 
     // Leave Value::isNumber(bitsLocal) on the wasm stack.
@@ -6933,7 +7025,8 @@ NativeWasmLowered lowerNativeWasm(mlir::Module& source,
     Gen gen(source, *fn, scan.slotIds, scan.written, scan.listIds,
             scan.procedureArgCount, scan.procedureReporter,
             scan.usesDays2000, scan.usesMod, scan.usesMathop,
-            scan.usesMathTable, scan.usesLetterEq, scan.usesAsciiCache);
+            scan.usesMathTable, scan.usesLetterEq, scan.usesAsciiCache,
+            scan.jsMathMask);
     return gen.run();
 }
 
