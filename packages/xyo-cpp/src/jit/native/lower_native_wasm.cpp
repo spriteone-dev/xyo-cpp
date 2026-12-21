@@ -11,6 +11,7 @@
 #include "lower_native_wasm.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1940,11 +1941,69 @@ private:
     // wasm signed division truncates toward zero, so negative nonzero
     // remainders need one downward adjustment. n>0 makes division traps
     // impossible (including INT_MIN/-1).
-    void emitFloorDivPartsI32(const Value& x, int32_t divisor,
-                              uint32_t qLocal, uint32_t rLocal) {
+    uint32_t emitFloorDivPartsI32(const Value& x, int32_t divisor,
+                                  uint32_t qLocal, uint32_t rLocal,
+                                  bool adjustedRemainder = true,
+                                  bool nonnegativeInput = false,
+                                  int64_t nonnegativeHi = -1) {
         const uint32_t xLocal = nextLocal(wasm::ValType::I32);
         emitValue(x);
         c().localSet(xLocal);
+
+        if (nonnegativeInput) {
+            if (divisor == 1) {
+                c().localGet(xLocal);
+                c().localSet(qLocal);
+                if (adjustedRemainder) {
+                    c().i32Const(0);
+                    c().localSet(rLocal);
+                }
+                return xLocal;
+            }
+            if ((divisor & (divisor - 1)) == 0) {
+                c().localGet(xLocal);
+                c().i32Const(std::countr_zero(
+                    static_cast<uint32_t>(divisor)));
+                c().i32ShrU();
+                c().localSet(qLocal);
+                if (adjustedRemainder) {
+                    c().localGet(xLocal);
+                    c().i32Const(divisor - 1);
+                    c().i32And();
+                    c().localSet(rLocal);
+                }
+                return xLocal;
+            }
+            // For 0<=x<=hi, M=ceil(2^32/d) and e=M*d-2^32 give
+            // floor(x*M/2^32)=floor(x/d) whenever hi*e<2^32: the error
+            // term is too small to carry any remainder across the next
+            // integer boundary. The product is below 2^63 for i32 x and
+            // d>1, so the full 64-bit low multiply is exact.
+            const uint64_t d = static_cast<uint32_t>(divisor);
+            const uint64_t scale = uint64_t{1} << 32;
+            const uint64_t magic = (scale + d - 1) / d;
+            const uint64_t error = magic * d - scale;
+            if (nonnegativeHi >= 0 &&
+                static_cast<uint64_t>(nonnegativeHi) * error < scale) {
+                c().localGet(xLocal);
+                c().i64ExtendI32U();
+                c().i64Const(static_cast<int64_t>(magic));
+                c().i64Mul();
+                c().i64Const(32);
+                c().i64ShrU();
+                c().i32WrapI64();
+                c().localSet(qLocal);
+                if (adjustedRemainder) {
+                    c().localGet(xLocal);
+                    c().localGet(qLocal);
+                    c().i32Const(divisor);
+                    c().i32Mul();
+                    c().i32Sub();
+                    c().localSet(rLocal);
+                }
+                return xLocal;
+            }
+        }
 
         c().localGet(xLocal);
         c().i32Const(divisor);
@@ -1958,25 +2017,78 @@ private:
         c().i32Sub();
         c().localSet(rLocal);
 
-        c().localGet(qLocal);
-        c().localGet(rLocal);
-        c().i32Eqz();
-        c().i32Eqz();
-        c().localGet(xLocal);
-        c().i32Const(0);
-        c().i32LtS();
-        c().i32And();
-        c().i32Sub();
-        c().localSet(qLocal);
+        if (!nonnegativeInput) {
+            c().localGet(qLocal);
+            c().localGet(rLocal);
+            c().i32Eqz();
+            c().i32Eqz();
+            c().localGet(xLocal);
+            c().i32Const(0);
+            c().i32LtS();
+            c().i32And();
+            c().i32Sub();
+            c().localSet(qLocal);
+        }
 
-        // Recompute the remainder after the floor adjustment. It is small,
-        // exact, and always in [0,n) for n>0.
-        c().localGet(xLocal);
-        c().localGet(qLocal);
-        c().i32Const(divisor);
-        c().i32Mul();
-        c().i32Sub();
-        c().localSet(rLocal);
+        if (!nonnegativeInput && adjustedRemainder) {
+            // Recompute the remainder after the floor adjustment. It is small,
+            // exact, and always in [0,n) for n>0. floor itself does not use it.
+            c().localGet(xLocal);
+            c().localGet(qLocal);
+            c().i32Const(divisor);
+            c().i32Mul();
+            c().i32Sub();
+            c().localSet(rLocal);
+        }
+        return xLocal;
+    }
+
+    bool integerDivFusionUser(const Op& user) const {
+        if (user.name == "xyo.round" || user.name == "xyo.round.f")
+            return true;
+        return (user.name == "xyo.mathop" || user.name == "xyo.mathop.f") &&
+               user.attrInt("op", -1) == 1;
+    }
+
+    bool integerDivisionFullyFused(const Op& op) const {
+        Value integerInput;
+        int32_t divisor = 0;
+        if (op.operands.size() != 2 ||
+            !integerNumericInput(op.operands[0], integerInput) ||
+            !positiveI32Constant(op.operands[1], divisor))
+            return false;
+        const auto cached = fusedIntegerDivisions_.find(&op);
+        if (cached != fusedIntegerDivisions_.end()) return cached->second;
+        bool any = false;
+        bool allFused = true;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands) {
+                if (operand.op != &op) continue;
+                any = true;
+                if (!integerDivFusionUser(user)) allFused = false;
+            }
+        });
+        const bool fused = any && allFused;
+        fusedIntegerDivisions_[&op] = fused;
+        return fused;
+    }
+
+    bool deadFusedDivisionInputConversion(const Op& op) const {
+        if (op.name != "xyo.from_int" && op.name != "xyo.to_num" &&
+            op.name != "xyo.to_num.d")
+            return false;
+        bool any = false;
+        bool allDivisionInputs = true;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands) {
+                if (operand.op != &op) continue;
+                any = true;
+                if (user.name != "xyo.div.f" ||
+                    !integerDivisionFullyFused(user))
+                    allDivisionInputs = false;
+            }
+        });
+        return any && allDivisionInputs;
     }
 
     // Exactness note: the input is already a proven i32, so i/n is a small
@@ -1992,7 +2104,12 @@ private:
             return false;
         const uint32_t q = nextLocal(wasm::ValType::I32);
         const uint32_t r = nextLocal(wasm::ValType::I32);
-        emitFloorDivPartsI32(integerInput, divisor, q, r);
+        int64_t inputLo = 0, inputHi = -1;
+        const bool nonnegativeInput =
+            intValueRange(integerInput, inputLo, inputHi) && inputLo >= 0;
+        const uint32_t x = emitFloorDivPartsI32(
+            integerInput, divisor, q, r, round, nonnegativeInput,
+            nonnegativeInput ? inputHi : -1);
         c().localGet(q);
         if (round) {
             // round(i/n)=floor(i/n+1/2)=q+[2r>=n].  Avoid overflow by
@@ -2003,12 +2120,15 @@ private:
             c().i32Add();
             c().f64ConvertI32S();
             // JS Math.round keeps -0 for quotients in [-0.5, 0). The integer
-            // result is otherwise sign-correct because n>0, so copying the
-            // quotient sign only changes that zero case. The quotient is
-            // already materialized as the operand's SSA value, making this a
-            // local load rather than another integer-to-float conversion.
-            emitNumber(op.operands[0]);
-            c().f64Copysign();
+            // result is otherwise sign-correct because n>0. The dividend has
+            // the same sign as the quotient (including the zero case), which
+            // also lets the original floating division be eliminated when it
+            // has no non-fused use.
+            if (!nonnegativeInput) {
+                c().localGet(x);
+                c().f64ConvertI32S();
+                c().f64Copysign();
+            }
         } else {
             c().f64ConvertI32S();
         }
@@ -5008,6 +5128,7 @@ private:
         consumeRepeatFuel(remaining);
 
         Op* term = body->lastOp();
+        const LoopIntRangeScope intRangeScope(*this, &op);
         const std::vector<LoopRemat> remats =
             analyzeRepeatRemats(op, body, term);
         std::vector<Value> initial;
@@ -5205,6 +5326,62 @@ private:
         std::unordered_map<uint32_t, LoopListCacheEntry> listEntries;
     };
     std::vector<LoopVarCacheFrame> loopVarCaches_;
+
+    using LoopIntRangeMap =
+        std::unordered_map<std::string, std::pair<int64_t, int64_t>>;
+    std::vector<const LoopIntRangeMap*> loopIntRangeStack_;
+    mutable std::unordered_map<const Op*, bool> fusedIntegerDivisions_;
+    struct LoopIntRangeScope {
+        Gen& self;
+        bool active = false;
+        LoopIntRangeScope(Gen& self, const Op* loop) : self(self) {
+            const auto it = self.source_.loopIntRanges.find(loop);
+            if (it == self.source_.loopIntRanges.end()) return;
+            self.loopIntRangeStack_.push_back(&it->second);
+            active = true;
+        }
+        ~LoopIntRangeScope() {
+            if (active) self.loopIntRangeStack_.pop_back();
+        }
+    };
+
+    bool intValueRange(const Value& v, int64_t& lo, int64_t& hi,
+                       uint32_t depth = 0) const {
+        if (!v.valid() || depth > 8) return false;
+        if (v.op && v.op->name == "xyo.const.i") {
+            lo = hi = v.op->attrInt("v");
+            return lo >= INT32_MIN && hi <= INT32_MAX;
+        }
+        if (v.isBlockArg()) {
+            const auto varIt = source_.blockArgVar.find({v.block, v.argIndex});
+            if (varIt == source_.blockArgVar.end()) return false;
+            for (auto it = loopIntRangeStack_.rbegin();
+                 it != loopIntRangeStack_.rend(); ++it) {
+                const auto range = (*it)->find(varIt->second);
+                if (range == (*it)->end()) continue;
+                lo = range->second.first;
+                hi = range->second.second;
+                return true;
+            }
+            return false;
+        }
+        if (!v.op || v.op->operands.size() != 2 ||
+            (v.op->name != "xyo.add.i" && v.op->name != "xyo.sub.i"))
+            return false;
+        int64_t aLo = 0, aHi = 0, bLo = 0, bHi = 0;
+        if (!intValueRange(v.op->operands[0], aLo, aHi, depth + 1) ||
+            !intValueRange(v.op->operands[1], bLo, bHi, depth + 1))
+            return false;
+        if (v.op->name == "xyo.add.i") {
+            lo = aLo + bLo;
+            hi = aHi + bHi;
+        } else {
+            lo = aLo - bHi;
+            hi = aHi - bLo;
+        }
+        return lo >= INT32_MIN && hi <= INT32_MAX;
+    }
+
 
     bool installLoopVarCache(const std::vector<Block*>& blocks) {
         LoopVarUses uses;
@@ -5604,6 +5781,7 @@ private:
             return;
         }
 
+        const LoopIntRangeScope intRangeScope(*this, &op);
         parallelCopy(op.operands, before->args);
         hoistLoopConstants({before, body});
         const bool varCache = installLoopVarCache({before, body});
@@ -5821,6 +5999,7 @@ private:
         if (elidedListDelete_.count(&op)) return;
         if (hoistedConstants_.count(&op)) return;
         const std::string& n = op.name;
+        if (n == "xyo.div.f" && integerDivisionFullyFused(op)) return;
         if (n == "xyo.const") {
             const mlir::Attr* bits = op.attr("bits");
             if (!bits || !bits->isInt()) {
@@ -6034,6 +6213,7 @@ private:
             return;
         }
         if (n == "xyo.from_int") {
+            if (deadFusedDivisionInputConversion(op)) return;
             if (elidedLetterFromInts_.count(&op) ||
                 numericOnlyIntBoxes_.count(&op) ||
                 rematerializedLoopBoxes_.count(&op)) return;
@@ -6155,6 +6335,7 @@ private:
             return;
         }
         if (n == "xyo.to_num" || n == "xyo.to_num.d") {
+            if (deadFusedDivisionInputConversion(op)) return;
             if (elidedLetterShadows_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "to_num needs one operand");
