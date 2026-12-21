@@ -757,6 +757,8 @@ BroadcastWaitScan scanBroadcastWait(Runtime& runtime, ExecContext& context) {
 struct PreparedFastLoop {
     ResolvedFastNumericLoop numeric;
     std::vector<Variable*> broadcasts;
+    uint64_t broadcastGeneration = 0;
+    bool broadcastsResolved = false;
     const void* program = nullptr;
     const void* blocks = nullptr;
     uint64_t sourceRevision = 0;
@@ -779,7 +781,7 @@ PreparedFastLoop& preparedFastLoop(StackFrame& frame) {
 
 bool prepareFastLoopResolution(
     Thread& thread, const FastSchedulerLoopProgram& program,
-    PreparedFastLoop& prepared) {
+    PreparedFastLoop& prepared, bool* resolutionCurrentOut = nullptr) {
     const auto stamp = thread.target->variableBindingStamp();
     const bool resolutionCurrent = prepared.resolved &&
         prepared.program == &program &&
@@ -789,6 +791,7 @@ bool prepareFastLoopResolution(
         prepared.stage == stamp.stage &&
         prepared.localGeneration == stamp.localGeneration &&
         prepared.stageGeneration == stamp.stageGeneration;
+    if (resolutionCurrentOut) *resolutionCurrentOut = resolutionCurrent;
     if (!resolutionCurrent) {
         prepared.numeric.values.resize(program.numeric.statements.size());
         prepared.numeric.targets.resize(program.numeric.statements.size());
@@ -824,8 +827,27 @@ bool prepareFastLoopExecution(
     Runtime& runtime, Thread& thread,
     const FastSchedulerLoopProgram& program,
     PreparedFastLoop& prepared) {
-    if (!prepareFastLoopResolution(thread, program, prepared))
+    bool resolutionCurrent = false;
+    if (!prepareFastLoopResolution(
+            thread, program, prepared, &resolutionCurrent))
         return false;
+    // Broadcast receiver topology changes independently of variable map
+    // generations. Reuse the stage variable and self-receiver proof only
+    // when the immutable source proof above is current and Runtime's
+    // broadcast-index generation has not advanced.
+    static const bool broadcastCacheEnabled = [] {
+        const char* env = std::getenv("XYO_FAST_LOOP_BROADCAST_CACHE");
+        return !env || env[0] != '0';
+    }();
+    if (broadcastCacheEnabled && resolutionCurrent &&
+        prepared.broadcastsResolved &&
+        prepared.broadcastGeneration == runtime.broadcastIndexGeneration)
+        return true;
+    // A failed re-resolution must not leave an older successful broadcast
+    // proof behind: numeric generations can become current again while the
+    // Stage broadcast variable is absent or points at a replacement.
+    prepared.broadcastsResolved = false;
+    prepared.broadcastGeneration = 0;
     prepared.broadcasts.assign(program.statements.size(), nullptr);
     for (size_t i = 0; i < program.statements.size(); ++i) {
         const FastLoopStatement& statement = program.statements[i];
@@ -835,6 +857,8 @@ bool prepareFastLoopExecution(
         if (target.selfReceiver) return false;
         prepared.broadcasts[i] = target.variable;
     }
+    prepared.broadcastGeneration = runtime.broadcastIndexGeneration;
+    prepared.broadcastsResolved = true;
     return true;
 }
 
