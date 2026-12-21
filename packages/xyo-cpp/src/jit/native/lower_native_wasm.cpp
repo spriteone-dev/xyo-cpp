@@ -641,8 +641,8 @@ private:
 
     // x86 native lowering already fuses `insert list x` followed by a
     // literal-index delete of the same list. Port that proof to the MIR
-    // lowering: only a pure list.ptr may separate the two effects, so no
-    // observer can see the intermediate inserted state. The delete operand
+    // lowering: only pure list.ptr/constant ops may separate the two effects,
+    // so no observer can see the intermediate inserted state. The delete operand
     // must be a positive integer constant because its post-insertion index
     // is passed to the fused host helper as raw data.
     void planListEditFusions() {

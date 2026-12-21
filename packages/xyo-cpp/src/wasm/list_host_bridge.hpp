@@ -683,8 +683,6 @@ inline bool queryBoundNumericList(void* scratch, uint32_t binding,
     return true;
 }
 
-// Scratch scratch[0]=index f64; scratch[1]=raw tagged numeric Value.
-// For append the index is ignored. No failure path mutates a live SList.
 // scratch[0]=tagged insertion index; scratch[1]=tagged item. `packedMode`
 // carries the binding in its low bits and the zero-based post-insertion
 // erase index above them (see list_direct_abi.hpp).
@@ -702,6 +700,8 @@ inline bool editBoundNumericListInsertErase(void* scratch, uint32_t packedMode) 
     return txn->insertErase(binding, Value{indexBits}, bits, erase);
 }
 
+// scratch[0]=index f64/tagged index; scratch[1]=raw tagged Value.
+// For append the index is ignored. No failure path mutates a live SList.
 inline bool editBoundNumericList(void* scratch, uint32_t binding,
                                  NumericListTransaction::Edit operation) {
     auto* txn = activeListBindings.transaction;
