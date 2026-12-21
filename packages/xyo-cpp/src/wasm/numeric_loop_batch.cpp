@@ -100,18 +100,20 @@ std::shared_ptr<NumericLoopBatch> compileNumericLoopBatch(
     // anything is published, so the interpreter can restart it exactly.
     const uint32_t batchSlot = program.nSlots;
     const uint32_t clockSlot = program.nSlots + 3;
-    const uint32_t validationSlot = program.nSlots + 4;
+    const uint32_t clockMsSlot = program.nSlots + 4;
+    const uint32_t validationSlot = program.nSlots + 5;
     bool usesDays = false;
     for (const auto& expression : program.exprs)
         if (expression.k == EK::DaysSince2000) usesDays = true;
     if (usesDays) {
         // Date.now() is integer-millisecond quantized. Evaluate it once at
         // the start of this synchronous batch and substitute that value in
-        // the loop. After the loop, read it once more: if the millisecond
-        // changed, the pre-commit validation slot aborts the whole private
-        // transaction and the interpreter re-executes the batch with fresh
-        // clock reads. When it commits, every cached read is bit-identical
-        // to what a fresh read inside the batch would have returned.
+        // the loop. The exact raw millisecond clock is kept separately; after
+        // the loop, read it once more. If the millisecond changed, the
+        // pre-commit validation slot aborts the whole private transaction and
+        // the interpreter re-executes the batch with fresh clock reads. When
+        // it commits, every cached read is bit-identical to what a fresh read
+        // inside the batch would have returned.
         for (auto& expression : program.exprs) {
             if (expression.k == EK::DaysSince2000) {
                 expression.k = EK::VarGet;
@@ -126,11 +128,28 @@ std::shared_ptr<NumericLoopBatch> compileNumericLoopBatch(
     initialize.expr = zero;
     const uint32_t initializeId = program.stmt(std::move(initialize));
 
+    uint32_t initializeClockMsId = UINT32_MAX;
     uint32_t initializeClockId = UINT32_MAX;
     if (usesDays) {
-        Expr days;
-        days.k = EK::DaysSince2000;
-        const uint32_t startDays = program.expr(days);
+        Expr epochMs;
+        epochMs.k = EK::EpochMilliseconds;
+        const uint32_t startMs = program.expr(epochMs);
+        Stmt initializeMs;
+        initializeMs.k = SK::SetVar;
+        initializeMs.var = clockMsSlot;
+        initializeMs.expr = startMs;
+        initializeClockMsId = program.stmt(std::move(initializeMs));
+
+        // Reproduce the exact JS helper formula in IEEE double arithmetic:
+        // (Date.now() - 946684800000) / 86400000. Both input milliseconds
+        // and these constants are exactly representable at current dates,
+        // so this is bit-identical to the host reporter for the same clock.
+        const uint32_t msRead = program.exprVar(clockMsSlot);
+        const uint32_t epoch = program.exprNum(946684800000.0);
+        const uint32_t sinceEpoch = program.exprBin(EK::Sub, msRead, epoch);
+        const uint32_t divisor = program.exprNum(86400000.0);
+        const uint32_t startDays = program.exprBin(
+            EK::Div, sinceEpoch, divisor);
         Stmt initializeClock;
         initializeClock.k = SK::SetVar;
         initializeClock.var = clockSlot;
@@ -161,26 +180,12 @@ std::shared_ptr<NumericLoopBatch> compileNumericLoopBatch(
 
     uint32_t validateClockId = UINT32_MAX;
     if (usesDays) {
-        const auto floorExpr = [&](uint32_t input) {
-            Expr floorExpr;
-            floorExpr.k = EK::MathOp;
-            floorExpr.var = 1;  // floor
-            floorExpr.a = input;
-            return program.expr(floorExpr);
-        };
-        const uint32_t scale = program.exprNum(86400000.0);
-        const uint32_t startRead = program.exprVar(clockSlot);
-        const uint32_t startScaled = program.exprBin(
-            EK::Mul, startRead, scale);
-        const uint32_t startMs = floorExpr(startScaled);
-        Expr endDaysExpr;
-        endDaysExpr.k = EK::DaysSince2000;
-        const uint32_t endDays = program.expr(endDaysExpr);
-        const uint32_t endScaled = program.exprBin(
-            EK::Mul, endDays, scale);
-        const uint32_t endMs = floorExpr(endScaled);
+        const uint32_t startReadMs = program.exprVar(clockMsSlot);
+        Expr endMsExpr;
+        endMsExpr.k = EK::EpochMilliseconds;
+        const uint32_t endMs = program.expr(endMsExpr);
         const uint32_t sameMs = program.exprBin(
-            EK::Equals, startMs, endMs);
+            EK::Equals, startReadMs, endMs);
         const uint32_t changedMs = program.exprUn(EK::Not, sameMs);
         Stmt validateClock;
         validateClock.k = SK::SetVar;
@@ -192,6 +197,8 @@ std::shared_ptr<NumericLoopBatch> compileNumericLoopBatch(
     program.stmts[rootIndex] = std::move(root);
     program.main.clear();
     program.main.push_back(initializeId);
+    if (initializeClockMsId != UINT32_MAX)
+        program.main.push_back(initializeClockMsId);
     if (initializeClockId != UINT32_MAX)
         program.main.push_back(initializeClockId);
     program.main.push_back(rootIndex);
@@ -222,7 +229,7 @@ std::shared_ptr<NumericLoopBatch> compileNumericLoopBatch(
     // protection used by the other exact transactional regions.
     code->usesStringHost = true;
     if (usesDays) {
-        code->extraScratchWords = 2;
+        code->extraScratchWords = 3;
         code->precommitZeroSlot = int32_t(validationSlot);
     }
     fillWritableSlots(*code, program);

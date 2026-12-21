@@ -31,6 +31,9 @@
 EM_JS(double, xyo_emscripten_days_since2000, (), {
   return (Date.now() - 946684800000) / 86400000;
 });
+EM_JS(double, xyo_emscripten_unix_epoch_ms, (), {
+  return Date.now();
+});
 EM_JS(double, xyo_emscripten_performance_now, (), {
   return performance.now();
 });
@@ -692,6 +695,7 @@ Rgb colorToList(Value v) { return cast::toRgbColorList(v); }
 // Emscripten's system_clock still goes through clock_gettime before the same
 // JS clock; call Date.now() directly for the exact millisecond basis.
 double daysSince2000() { return xyo_emscripten_days_since2000(); }
+double unixEpochMilliseconds() { return xyo_emscripten_unix_epoch_ms(); }
 #endif
 
 

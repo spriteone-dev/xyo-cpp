@@ -130,6 +130,14 @@ extern "C" int xyo_wasm_h(int id, int a, int b) {
         std::memcpy(scratch, &now, sizeof(now));
         return 0;
     }
+    case 45: {
+        auto* scratch = reinterpret_cast<void*>(
+            static_cast<uintptr_t>(static_cast<uint32_t>(a)));
+        if (!scratch) return -1;
+        const double now = xyo::rt::unixEpochMilliseconds();
+        std::memcpy(scratch, &now, sizeof(now));
+        return 0;
+    }
     case 27: {
         auto* scratch = reinterpret_cast<void*>(
             static_cast<uintptr_t>(static_cast<uint32_t>(a)));

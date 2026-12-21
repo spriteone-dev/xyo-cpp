@@ -620,7 +620,8 @@ private:
             emitImmediateToNumber();
             return;
         case EK::Timer:
-        case EK::DaysSince2000: {
+        case EK::DaysSince2000:
+        case EK::EpochMilliseconds: {
             if (!p_.useHostMath) {
                 bail();
                 c_.f64Const(0.0);
@@ -628,7 +629,8 @@ private:
             }
             const uint32_t scratch = uint32_t(
                 (p_.slotIds.size() + 1) * sizeof(uint64_t));
-            c_.i32Const(e.k == EK::Timer ? 27 : 15);
+            c_.i32Const(e.k == EK::Timer ? 27 :
+                        e.k == EK::EpochMilliseconds ? 45 : 15);
             c_.localGet(0);
             c_.i32Const(int32_t(scratch));
             c_.i32Add();
