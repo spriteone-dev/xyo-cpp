@@ -4949,11 +4949,13 @@ private:
         return warpYieldUses <= 1;
     }
 
-    bool blockArgUsedInLoop(Block* body, uint32_t argIndex) const {
+    bool blockArgUsedInLoop(Block* body, uint32_t argIndex,
+                            const Op* ignoreOp = nullptr) const {
         bool used = false;
         std::function<void(Block*)> scan = [&](Block* block) {
             if (!block || used) return;
             for (Op* op : block->ops) {
+                if (op == ignoreOp) continue;
                 for (const Value& operand : op->operands)
                     if (operand.isBlockArg() && operand.block == body &&
                         operand.argIndex == argIndex) {
@@ -4976,6 +4978,34 @@ private:
         bool integer = false;
         const Op* producer = nullptr;
     };
+
+    // CSE can make two tagged phis share one box producer. Rematerializing
+    // only one of them would leave the other phi reading an unemitted local
+    // (zero), so either every tagged backedge using that producer is
+    // rematerialized or none is.
+    std::vector<LoopRemat> validateLoopRemats(
+        std::vector<LoopRemat> remats, Block* phiBlock, Op* bodyTerm) {
+        std::unordered_map<const Op*, size_t> producerEdges;
+        std::unordered_map<const Op*, size_t> producerSelected;
+        for (uint32_t tagged = 0; tagged < phiBlock->args.size(); ++tagged) {
+            Op* producer = stripWarpYieldIdentity(
+                bodyTerm->operands[tagged]).op;
+            if (producer && producer->operands.size() == 1 &&
+                (producer->name == "xyo.box.f" ||
+                 producer->name == "xyo.from_num" ||
+                 producer->name == "xyo.from_int"))
+                ++producerEdges[producer];
+        }
+        for (const LoopRemat& remat : remats) ++producerSelected[remat.producer];
+        remats.erase(std::remove_if(remats.begin(), remats.end(),
+            [&](const LoopRemat& remat) {
+                return producerSelected[remat.producer] !=
+                       producerEdges[remat.producer];
+            }), remats.end());
+        for (const LoopRemat& remat : remats)
+            rematerializedLoopBoxes_.insert(remat.producer);
+        return remats;
+    }
 
     // In an atomic wasm loop, intermediate warp-yield states are invisible.
     // Numeric optimized IR nevertheless carries both raw values and their
@@ -5029,30 +5059,69 @@ private:
                 break;
             }
         }
-        // CSE can make two tagged phis share one box producer. Rematerializing
-        // only one of them would leave the other phi reading an unemitted
-        // local (zero), so either every tagged backedge using that producer is
-        // rematerialized or none is.
-        std::unordered_map<const Op*, size_t> producerEdges;
-        std::unordered_map<const Op*, size_t> producerSelected;
-        for (uint32_t tagged = 0; tagged < body->args.size(); ++tagged) {
-            Op* producer = stripWarpYieldIdentity(
-                bodyTerm->operands[tagged]).op;
-            if (producer && producer->operands.size() == 1 &&
-                (producer->name == "xyo.box.f" ||
-                 producer->name == "xyo.from_num" ||
-                 producer->name == "xyo.from_int"))
-                ++producerEdges[producer];
+        return validateLoopRemats(std::move(out), body, bodyTerm);
+    }
+
+    bool whileForwardsIdentity(Op* condTerm, Block* before, Block* body,
+                               uint32_t index) const {
+        if (!condTerm || index + 1 >= condTerm->operands.size() ||
+            index >= before->args.size() || index >= body->args.size())
+            return false;
+        return sameValue(
+            stripWarpYieldIdentity(condTerm->operands[index + 1]),
+            before->args[index]);
+    }
+
+    // while can exit before the first body execution, so unlike repeat the
+    // initial tagged phi must be preserved for the zero-trip case. The
+    // caller therefore reconstructs these phis under an `executed` flag.
+    std::vector<LoopRemat> analyzeWhileRemats(
+        Block* before, Block* body, Op* condTerm, Op* bodyTerm) {
+        static const bool enabled = [] {
+            const char* env = std::getenv("XYO_WASM_WHILE_REMAT");
+            return !env || env[0] != '0';
+        }();
+        if (!enabled) return {};
+        if (!condTerm || condTerm->name != "xyo.condition" ||
+            !bodyTerm || bodyTerm->name != "xyo.yield" ||
+            before->args.size() != body->args.size() ||
+            bodyTerm->operands.size() != before->args.size())
+            return {};
+        std::vector<LoopRemat> out;
+        for (uint32_t tagged = 0; tagged < before->args.size(); ++tagged) {
+            if (typeOf(before->args[tagged]) != Type::value() ||
+                !whileForwardsIdentity(condTerm, before, body, tagged) ||
+                blockArgUsedInLoop(before, tagged, condTerm) ||
+                blockArgUsedInLoop(body, tagged) ||
+                countValueUses(bodyTerm->operands[tagged]) != 1)
+                continue;
+            const Value finalTagged =
+                stripWarpYieldIdentity(bodyTerm->operands[tagged]);
+            Op* producer = finalTagged.op;
+            if (!producer || producer->operands.size() != 1 ||
+                (producer->name != "xyo.box.f" &&
+                 producer->name != "xyo.from_num" &&
+                 producer->name != "xyo.from_int") ||
+                !rematProducerUsesAllowed(producer))
+                continue;
+            const bool integer = producer->name == "xyo.from_int";
+            const Value rawFinal = producer->operands[0];
+            for (uint32_t raw = 0; raw < before->args.size(); ++raw) {
+                if (raw == tagged ||
+                    !whileForwardsIdentity(condTerm, before, body, raw) ||
+                    !sameValue(
+                        stripWarpYieldIdentity(bodyTerm->operands[raw]),
+                        rawFinal))
+                    continue;
+                const Type rawType = typeOf(before->args[raw]);
+                if (integer ? (rawType != Type::i32() && rawType != Type::i64())
+                            : rawType != Type::f64())
+                    continue;
+                out.push_back({tagged, raw, integer, producer});
+                break;
+            }
         }
-        for (const LoopRemat& remat : out) ++producerSelected[remat.producer];
-        out.erase(std::remove_if(out.begin(), out.end(),
-            [&](const LoopRemat& remat) {
-                return producerSelected[remat.producer] !=
-                       producerEdges[remat.producer];
-            }), out.end());
-        for (const LoopRemat& remat : out)
-            rematerializedLoopBoxes_.insert(remat.producer);
-        return out;
+        return validateLoopRemats(std::move(out), before, bodyTerm);
     }
 
     void emitRepeatRemats(Block* body,
@@ -5782,12 +5851,20 @@ private:
         }
 
         const LoopIntRangeScope intRangeScope(*this, &op);
+        const std::vector<LoopRemat> remats =
+            analyzeWhileRemats(before, body, condTerm, bodyTerm);
         parallelCopy(op.operands, before->args);
         hoistLoopConstants({before, body});
         const bool varCache = installLoopVarCache({before, body});
         const uint32_t fuelCountdown = nextLocal(wasm::ValType::I32);
         c().i32Const(0);
         c().localSet(fuelCountdown);
+        uint32_t executed = 0;
+        if (!remats.empty()) {
+            executed = nextLocal(wasm::ValType::I32);
+            c().i32Const(0);
+            c().localSet(executed);
+        }
         c().block();
         c().loop();
         lowerNonTerminatorOps(*before);
@@ -5812,20 +5889,61 @@ private:
         std::vector<Value> forwarded;
         for (size_t i = 1; i < condTerm->operands.size(); ++i)
             forwarded.push_back(condTerm->operands[i]);
-        parallelCopy(forwarded, body->args);
+        if (!remats.empty()) {
+            std::vector<Value> filteredForward;
+            std::vector<Value> filteredDestinations;
+            for (size_t i = 0; i < forwarded.size(); ++i) {
+                const bool rematerialized = std::any_of(
+                    remats.begin(), remats.end(), [&](const LoopRemat& remat) {
+                        return remat.taggedArg == i;
+                    });
+                if (rematerialized) continue;
+                filteredForward.push_back(forwarded[i]);
+                filteredDestinations.push_back(body->args[i]);
+            }
+            forwarded = std::move(filteredForward);
+            parallelCopy(forwarded, filteredDestinations);
+        } else {
+            parallelCopy(forwarded, body->args);
+        }
         lowerNonTerminatorOps(*body);
         if (!error_.empty()) {
             c().end();
             c().end();
             return;
         }
-        parallelCopy(bodyTerm->operands, before->args);
+        if (executed) {
+            c().i32Const(1);
+            c().localSet(executed);
+        }
+        if (remats.empty()) {
+            parallelCopy(bodyTerm->operands, before->args);
+        } else {
+            std::vector<Value> backedge;
+            std::vector<Value> destinations;
+            for (size_t i = 0; i < bodyTerm->operands.size(); ++i) {
+                const bool rematerialized = std::any_of(
+                    remats.begin(), remats.end(), [&](const LoopRemat& remat) {
+                        return remat.taggedArg == i;
+                    });
+                if (rematerialized) continue;
+                backedge.push_back(bodyTerm->operands[i]);
+                destinations.push_back(before->args[i]);
+            }
+            parallelCopy(backedge, destinations);
+        }
         c().br(0);
         c().end();
         c().end();
         refundBatchedLoopFuel(fuelCountdown);
         flushLoopVarCache();
         popLoopVarCache(varCache);
+        if (executed) {
+            c().localGet(executed);
+            c().if_();
+            emitRepeatRemats(before, remats);
+            c().end();
+        }
 
         std::vector<Value> results;
         for (size_t i = 0; i < op.resultTypes.size(); ++i)
