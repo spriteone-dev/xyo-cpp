@@ -67,7 +67,6 @@ jobs:
         with:
           key: macos-${{ matrix.arch }}
           max-size: 2G
-          install: false
 
       - name: Configure
         env:
