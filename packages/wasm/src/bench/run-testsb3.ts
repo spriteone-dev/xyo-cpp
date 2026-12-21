@@ -4,9 +4,20 @@ import { compileSb3, instantiate, CompileError } from '../index'
 import type { HostRuntime } from '../runtime/host'
 import type { ScratchWasmRuntime } from '../runtime/instance'
 import type { Sb3Project } from '../sb3/types'
-import { createAssert } from '../../../testsb3/harness/assert.ts'
+interface AssertLike {
+  equal<T>(actual: T, expected: T, message?: string): void
+  closeTo(actual: number, expected: number, epsilon?: number, message?: string): void
+  ok(value: unknown, message?: string): void
+  deepEqual<T>(actual: T, expected: T, message?: string): void
+  throws(fn: () => void, message?: string): void
+}
 
-const testsb3Root = resolve(import.meta.dir, '../../../testsb3')
+const testsb3Root = process.env.TESTSB3_DIR
+  ? resolve(process.env.TESTSB3_DIR)
+  : resolve(import.meta.dir, '../../../../../testsb3')
+const { createAssert } = (await import(
+  pathToFileURL(resolve(testsb3Root, 'harness/assert.ts')).href
+)) as { createAssert: () => AssertLike }
 const filterArg = process.argv.slice(2).join(' ').trim() || undefined
 
 type ScratchValue = string | number | boolean | null | undefined
