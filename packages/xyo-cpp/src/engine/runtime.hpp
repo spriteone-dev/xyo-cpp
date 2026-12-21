@@ -236,6 +236,9 @@ public:
     std::unordered_map<std::u16string,
         std::shared_ptr<const std::vector<BroadcastReceiver>>> broadcastIndex;
     bool broadcastIndexDirty = true;
+    // Monotone proof for receiver-list snapshots. Prepared scheduler loops
+    // compare this before reusing broadcast targets/self-receiver decisions.
+    uint64_t broadcastIndexGeneration = 1;
     // Last lookup cache: repeated broadcasts usually share the same name.
     // Shared snapshots stay alive across nested dispatch and target edits.
     std::u16string lastBroadcastLookupName;
@@ -258,6 +261,7 @@ public:
     bool stageBroadcastNamesAsciiOnly();
     void invalidateBroadcastIndex() {
         broadcastIndexDirty = true;
+        ++broadcastIndexGeneration;
         lastBroadcastLookupValid = false;
         lastBroadcastLookupReceivers.reset();
         restartLookupTarget = nullptr;

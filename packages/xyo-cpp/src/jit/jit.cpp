@@ -1852,6 +1852,57 @@ bool JitEngine::prepareAotWorker(const CompiledScript& script) const {
     return ok;
 }
 
+size_t JitEngine::retiredScriptCount() const {
+    return retiredSwapped_.size();
+}
+
+bool JitEngine::swapCompiledScript(const Block* top, bool forceRecompile) {
+    if (!top) return false;
+    // 差し替えはキャッシュ世代の一部: 非同期コンパイルの進行分は
+    // 公開されてはいけない（旧グラフ世代のコードを再公開しない）。
+    ++asyncGeneration_;
+    if (impl_) {
+        std::lock_guard lock(impl_->mutex);
+        for (auto it = impl_->waiting.begin(); it != impl_->waiting.end();) {
+            if (it->top == top) it = impl_->waiting.erase(it);
+            else ++it;
+        }
+        for (auto it = impl_->completed.begin();
+             it != impl_->completed.end();) {
+            if (it->top == top) it = impl_->completed.erase(it);
+            else ++it;
+        }
+    }
+    compiling_.erase(top);
+    // failed マークを外す: ブロック編集などで以前失敗したスクリプトが
+    // 今はコンパイル可能になっているかもしれない。これは
+    // forceRecompile に関わらず行う（「差し替えて再試行したい」が
+    // この API の主目的なので）。
+    failed_.erase(top);
+    // HotSpot のホットネスプロファイルもリセットする。ブロック内容が
+    // 変わった以上、過去の計測は新コードの性質を表さない。
+    profiles_.erase(top);
+    foreverScanCache_.erase(top);
+    accessCache_.erase(top);
+    ++accessGen_;
+    numericCache_.erase(top);
+    numericRejected_.erase(top);
+    if (!forceRecompile) return false;
+    auto it = cache_.find(top);
+    if (it == cache_.end() || !it->second.code) return false;
+    // 実行中スレッドが参照していても安全なよう、所有権を退役リストへ
+    // 移すだけでメモリは解放しない。WASM HotCode の shared_ptr も
+    // ここで保持され続ける（JS 側モジュールは release されない）。
+    retiredSwapped_.push_back(std::move(it->second.code));
+    it->second.code = nullptr;
+    it->second.aot = false;
+    if (std::getenv("XYO_JIT_VERBOSE"))
+        std::fprintf(stderr,
+            "xyo-jit: swapped script top=%p retired=%zu\n",
+            static_cast<const void*>(top), retiredSwapped_.size());
+    return true;
+}
+
 void JitEngine::invalidate() {
     ++asyncGeneration_;
     compiling_.clear();
