@@ -351,9 +351,11 @@ jobs:
           PY
 
       - name: Native continuation and nested warp regressions (ctest shard ${{ matrix.shard }}/4)
+        # OSR/yield 回帰テストは時間予算ベースで safe point を検証するため、
+        # 4並列にすると CPU 競合でタイミングがぶれる。シャード並列 + --parallel 2 を維持する。
         run: |
           ctest --test-dir build-osr --output-on-failure \
-            --parallel "$(nproc)" -I "${{ matrix.shard }},,4" \
+            --parallel 2 -I "${{ matrix.shard }},,4" \
             -R '^(xyo-nested-warp-|xyo-native-simple-deopt-parity$)'
 
       - name: Upload test log on failure
@@ -850,6 +852,14 @@ jobs:
             --native "$XYO_BIN" --project "$sb3" \
             --aot-object "$aot" --minimum 2656 --modes aot
 
+      - name: Upload parity.sb3 for AOT ABI compatibility checks
+        uses: actions/upload-artifact@v5
+        with:
+          name: scratch-bench-parity-sb3
+          path: scratch-bench/.cache/build/parity.sb3
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload parity results
         if: always()
         uses: actions/upload-artifact@v5
@@ -864,7 +874,7 @@ jobs:
   # Legacy AOT (v1) と experimental lazy AOT (v3) の互換性検証を並列実行する。
   scratch-bench-aot-compat:
     name: ScratchBench / AOT ABI compatibility (v1 + v3)
-    needs: linux-build
+    needs: [linux-build, scratch-bench-parity]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -881,6 +891,12 @@ jobs:
           name: xyo-linux-full
           path: .bench/bin
 
+      - name: Download parity.sb3 artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: scratch-bench-parity-sb3
+          path: .bench
+
       - name: Install runtime dependencies (LLVM + renderer + Qt runtime)
         uses: ./.github/actions/linux-deps
         with:
@@ -888,25 +904,11 @@ jobs:
           llvm_apt: 'true'
           extra: libsdl2-2.0-0 librsvg2-2 libgl1 xvfb fonts-liberation libqt6core6 libqt6gui6 libqt6qml6 libqt6quick6
 
-      - name: Check out scratch-bench (pinned)
-        uses: actions/checkout@v5
-        with:
-          repository: gradylink/scratch-bench
-          ref: ${{ env.SCRATCH_BENCH_REF }}
-          path: scratch-bench
-          submodules: true
-          persist-credentials: false
-
-      - name: Build parity.sb3
-        run: |
-          chmod +x "$XYO_BIN"
-          mkdir -p scratch-bench/.cache/build .bench
-          (cd scratch-bench/parity/project && zip -q -r ../../.cache/build/parity.sb3 .)
-          test -s scratch-bench/.cache/build/parity.sb3
-
       - name: Build and verify AOT v1 (legacy) and v3 (lazy) in parallel
         run: |
-          sb3=scratch-bench/.cache/build/parity.sb3
+          chmod +x "$XYO_BIN"
+          sb3=.bench/parity.sb3
+          test -s "$sb3"
           (
             set -euo pipefail
             XYO_AOT_PACKED_SLOTS=0 XYO_AOT_PROGRESS=0 \
