@@ -58,7 +58,7 @@ struct NumericThreadSession {
     ~NumericThreadSession() {
         if (!feedback) return;
         if (continuation.completed() ||
-            continuation.committedSlices() >= NumericFeedback::kProductiveSlices)
+            continuation.lifetimeCommittedSlices() >= NumericFeedback::kProductiveSlices)
             feedback->productive.fetch_add(1, std::memory_order_relaxed);
         else
             feedback->abandoned.fetch_add(1, std::memory_order_relaxed);
@@ -83,6 +83,16 @@ struct NumericThreadSession {
                 static_cast<int>(reinterpret_cast<uintptr_t>(slots)),
                 static_cast<int>(reinterpret_cast<uintptr_t>(frame)));
         return run(slots, frame);
+    }
+
+    // Reuse the compiled kernel and continuation storage for a brand-new
+    // activation after Scratch broadcast restart discarded the old one. This
+    // is not a fresh abandoned compilation: the same kernel remains live, so
+    // the attach-cost feedback is scored only when the final activation ends.
+    bool restartForNewActivation(Thread& thread, Target& target) {
+        progressed = false;
+        return sourceUnchanged(thread) &&
+            continuation.restartForNewActivation(target, *kernel);
     }
 
     // Compare the executable contract produced from the current live script

@@ -19,6 +19,7 @@ extern "C" void xyo_wasm_set_host_runtime(void*);
 #include "fiber.hpp"
 #include "hat_thread_snapshot.hpp"
 #include "event_wait_dependency.hpp"
+#include "numeric_thread.hpp"
 #include "sequencer.hpp"
 #include "interpreter_osr_snapshot.hpp"
 #include "../jit/jit.hpp"
@@ -817,7 +818,8 @@ void initializeThreadRoot(Thread& thread) {
             !compiled->lazy && compiled->procedures.empty() &&
             !compiled->wasm && !compiled->coroResume))) ||
          (compiled->wasm && reusableShortBroadcastCode(compiled)));
-    if (lazyRootFrame && nativeRootSafe)
+    const bool numericRootSafe = thread.numericSession != nullptr;
+    if (lazyRootFrame && (nativeRootSafe || numericRootSafe))
         thread.stack.push_back(thread.topBlock);
     else
         thread.pushStack(thread.topBlock);
@@ -2046,6 +2048,16 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                 if (couldExist) {
                 Thread* previous = findShortReceiver(*this, target,
                                                      receiver.top);
+                if (!previous && receiver.top &&
+                    restartLookupTarget == target &&
+                    restartLookupTop == receiver.top) {
+                    Thread* candidate = restartLookupThread;
+                    if (candidate && restartLookupIndex < threads.size() &&
+                        threads[restartLookupIndex] == candidate &&
+                        candidate->target == target &&
+                        candidate->topBlockPtr == receiver.top)
+                        previous = candidate;
+                }
                 if (!previous) {
                     key.assign(target->id);
                     key.push_back('&');
@@ -2055,12 +2067,17 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                 }
                 if (previous) {
                     // A JIT broadcast without wait never exposes its receiver
-                    // to a join. Reuse a compiled receiver's storage instead
-                    // of allocating and retiring another Thread per broadcast.
-                    // A wait-created receiver, the active sender, or any
-                    // currently executing fiber must retain its old identity.
+                    // to a join. Reuse a compiled or numeric-continuation
+                    // receiver's storage instead of allocating and retiring
+                    // another Thread per broadcast. A wait-created receiver,
+                    // the active sender, or any currently executing fiber must
+                    // retain its old identity.
+                    const bool reusableNumericSession =
+                        previous->numericSession &&
+                        previous->numericSession->sourceUnchanged(*previous);
                     if (previous->reusableBroadcastReceiver &&
-                        previous->isCompiled && !previous->isKilled &&
+                        (previous->isCompiled || reusableNumericSession) &&
+                        !previous->isKilled &&
                         previous != sequencer->activeThread &&
                         (!previous->fiber || previous->fiber != currentFiber())) {
                         const bool lightweight = lightweightBroadcastRestartEnabled();
@@ -2078,6 +2095,9 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                         // Joined, started, materialized or yielding receivers
                         // retain the full retirement/reset path below.
                         if (!stillPending) {
+                            std::unique_ptr<ir::NumericThreadSession> numericRestart;
+                            if (reusableNumericSession)
+                                numericRestart = std::move(previous->numericSession);
                             sequencer->retireThread(*previous);
                             if (canFastReleaseShortWasmThread(previous)) {
                                 // A straight-line WASM activation never uses
@@ -2095,6 +2115,21 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                             previous->isKilled = false;
                             previous->requestScriptGlowInFrame = false;
                             previous->hasWarpTimer = false;
+                            if (numericRestart && previous->target &&
+                                numericRestart->restartForNewActivation(
+                                    *previous, *previous->target)) {
+                                previous->numericSession =
+                                    std::move(numericRestart);
+                                static const bool numericRestartTrace = [] {
+                                    const char* env = std::getenv(
+                                        "XYO_NUMERIC_RESTART_TRACE");
+                                    return env && env[0] == '1' && env[1] == '\0';
+                                }();
+                                if (numericRestartTrace)
+                                    std::fprintf(stderr,
+                                        "[numeric-restart] reused top=%s\n",
+                                        previous->topBlock.c_str());
+                            }
                             if (lightweight)
                                 initializeThreadRoot(*previous);
                             else
@@ -2135,14 +2170,32 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                 if (!next)
                     next = pushThread(top, target, false, false, receiver.top);
             }
-            next->reusableBroadcastReceiver = next->isCompiled;
+            if (receiver.top) {
+                restartLookupTarget = target;
+                restartLookupTop = receiver.top;
+                restartLookupThread = next;
+                restartLookupIndex = next->runtimeIndex;
+            }
+            next->reusableBroadcastReceiver =
+                next->isCompiled || next->numericSession != nullptr;
             const auto* native = next->isCompiled
                 ? static_cast<const CompiledScript*>(next->compiled) : nullptr;
             next->pendingShortBroadcast = lightweightBroadcastRestartEnabled() &&
                 reusableShortBroadcastCode(native) &&
                 next->status == STATUS_RUNNING && next->stack.size() == 1 &&
                 next->stackFrames.empty() && !next->fiber && !next->jitCtx;
-            if (!next->isCompiled) interpreted.push_back(next);
+            bool numericHatConsumed = false;
+            if (next->numericSession && receiver.top &&
+                next->stack.size() == 1 && next->stack.front() == top &&
+                !receiver.top->next.empty()) {
+                // Event hats have no executable primitive. A numeric CFG starts
+                // at top->next, so consume the no-op hat step directly instead
+                // of paying an interpreter dispatch merely to discard it.
+                next->reuseStackForNextBlock(receiver.top->next);
+                numericHatConsumed = true;
+            }
+            if (!next->isCompiled && !numericHatConsumed)
+                interpreted.push_back(next);
     }
     if (spawnedNew) invalidateSchedulerReadySet();
     for (Thread* t : interpreted) {
