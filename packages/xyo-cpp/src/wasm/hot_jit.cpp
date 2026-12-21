@@ -96,7 +96,7 @@ bool invokeSegment(const HotCode& code, int handle, Thread& thread,
         code.listIds.size() * list_direct::kWordsPerBinding;
     const size_t listDescriptorStart =
         code.slotIds.size() + 3 + code.procedureArgCount +
-        code.recursionFrameWords;
+        code.extraScratchWords + code.recursionFrameWords;
     slots.resize(listDescriptorStart + listDescriptorWords);
     slots[code.slotIds.size()] = Value::num(0).bits;
     if (procedureArgs) {
@@ -238,6 +238,15 @@ bool invokeSegment(const HotCode& code, int handle, Thread& thread,
         std::fprintf(stderr, "xyo-wasm-hot: wasm return=%d\n", status);
     if (status != 0)
         return abortSpeculation(ir::GuardReason::NumericValue);
+
+    if (code.precommitZeroSlot >= 0) {
+        const size_t slot = size_t(code.precommitZeroSlot);
+        if (slot >= slots.size())
+            return abortSpeculation(ir::GuardReason::NumericValue);
+        const Value validation{slots[slot]};
+        if (!validation.isNumber() || validation.asNumberUnchecked() != 0.0)
+            return abortSpeculation(ir::GuardReason::NumericValue);
+    }
 
     for (size_t i = 0; i < variables.size(); ++i) {
         if (i < code.writableSlots.size() && code.writableSlots[i] == 1 &&
@@ -426,6 +435,20 @@ HotResult executeHybridRegion(const HotCode& region, Thread& thread) {
         return HotResult::Fallback;
     return invokeSegment(region, region.handle, thread)
         ? HotResult::Completed : HotResult::Fallback;
+#endif
+}
+
+bool executeHotSegmentWithCapture(const HotCode& region, Thread& thread,
+                                  double& captured) {
+#if !defined(__EMSCRIPTEN__)
+    (void)region; (void)thread; (void)captured;
+    return false;
+#else
+    if (region.handle < 0 || !region.hybridRegions.empty() ||
+        !region.loops.empty() || thread.osrActive)
+        return false;
+    return invokeSegment(region, region.handle, thread,
+                         &captured, false);
 #endif
 }
 

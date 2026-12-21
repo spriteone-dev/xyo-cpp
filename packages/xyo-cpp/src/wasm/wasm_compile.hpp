@@ -46,6 +46,7 @@ enum class EK : uint8_t {
     ListContents, // original Scratch list formatting (tagged string)
     StringLength, // exact UTF-16 length of a rooted Scratch scalar
     DaysSince2000, // runtime host clock (millisecond precision)
+    EpochMilliseconds, // raw Date.now milliseconds for exact clock validation
     Timer,      // project timer seconds (runtime clock snapshot per step)
     MouseX,     // Scratch mouse x (runtime I/O device)
     MouseY,     // Scratch mouse y

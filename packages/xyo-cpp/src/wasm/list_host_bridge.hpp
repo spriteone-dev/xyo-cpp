@@ -455,6 +455,61 @@ struct NumericListTransaction {
         publishDirect(binding);
         return true;
     }
+
+    // insert0(i, value); erase0(eraseZero) with no observable intermediate
+    // state. eraseZero indexes the list after insertion and is compile-time
+    // literal data from the immediately following delete block. The content
+    // transformation below is the same suffix-cancellation used by x86
+    // native's SList::insertErase0, but applied to this transaction's private
+    // materialized copy.
+    bool insertErase(uint32_t binding, Value index, uint64_t raw,
+                     uint32_t eraseZero) {
+        syncDirectLengths();
+        if (!valid(binding) || randomIndex(index)) return false;
+        Stage& s = stages[binding];
+        const uint32_t len = s.length();
+        const Value value{raw};
+        const int32_t parsed = cast::listIndex(index, len + 1);
+        if (parsed < 0) {
+            // An invalid insertion is a no-op; the following delete still
+            // runs against the uninserted list.
+            if (eraseZero < len) {
+                if (!materialize(binding)) return false;
+                s.items.erase(s.items.begin() + eraseZero);
+                s.modified = true;
+                publishDirect(binding);
+            }
+            return true;
+        }
+        // The generic transactional insert currently cannot reproduce the
+        // tail-truncating list-limit edge exactly. Roll back to the
+        // interpreter there rather than implementing a second semantics.
+        if ((xyo_list_limit && len >= xyo_list_limit) || len >= kMaxItems)
+            return false;
+        // Even when the following delete removes the inserted item again,
+        // Scratch's conservative numericOnly feedback has already observed
+        // the insertion. An invalid insertion above does not set this flag.
+        if (!value.isNumber()) s.everNonNumeric = true;
+        if (!materialize(binding)) return false;
+        const uint32_t i = static_cast<uint32_t>(parsed);
+        if (eraseZero > len) {
+            s.items.insert(s.items.begin() + i, value);
+        } else if (i < eraseZero) {
+            if (eraseZero - i > 1)
+                std::memmove(s.items.data() + i + 1, s.items.data() + i,
+                             (eraseZero - i - 1) * sizeof(Value));
+            s.items[i] = value;
+        } else if (eraseZero < i) {
+            if (i - eraseZero > 1)
+                std::memmove(s.items.data() + eraseZero,
+                             s.items.data() + eraseZero + 1,
+                             (i - eraseZero - 1) * sizeof(Value));
+            s.items[i - 1] = value;
+        }
+        s.modified = true;
+        publishDirect(binding);
+        return true;
+    }
     // Prepare a par-for append destination in the speculative vector.
     // The generated module overwrites [base, base+trip) synchronously; if it
     // bails out, the whole resized vector is discarded with the transaction.
@@ -628,7 +683,24 @@ inline bool queryBoundNumericList(void* scratch, uint32_t binding,
     return true;
 }
 
-// Scratch scratch[0]=index f64; scratch[1]=raw tagged numeric Value.
+// scratch[0]=tagged insertion index; scratch[1]=tagged item. `packedMode`
+// carries the binding in its low bits and the zero-based post-insertion
+// erase index above them (see list_direct_abi.hpp).
+inline bool editBoundNumericListInsertErase(void* scratch, uint32_t packedMode) {
+    auto* txn = activeListBindings.transaction;
+    if (!scratch || !txn) return false;
+    const uint32_t binding =
+        packedMode & list_direct::kInsertEraseMaxBinding;
+    const uint32_t erase =
+        packedMode >> list_direct::kInsertEraseBindingBits;
+    uint64_t indexBits = 0, bits = 0;
+    std::memcpy(&indexBits, scratch, sizeof(indexBits));
+    std::memcpy(&bits, static_cast<const uint8_t*>(scratch) + 8,
+                sizeof(bits));
+    return txn->insertErase(binding, Value{indexBits}, bits, erase);
+}
+
+// scratch[0]=index f64/tagged index; scratch[1]=raw tagged Value.
 // For append the index is ignored. No failure path mutates a live SList.
 inline bool editBoundNumericList(void* scratch, uint32_t binding,
                                  NumericListTransaction::Edit operation) {

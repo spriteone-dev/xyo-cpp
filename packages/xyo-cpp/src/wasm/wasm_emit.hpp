@@ -246,6 +246,8 @@ public:
     void i64Add() { op(0x7c); }
     void i64Sub() { op(0x7d); }
     void i64Mul() { op(0x7e); }
+    void i64DivS() { op(0x7f); }
+    void i64RemS() { op(0x81); }
     void i64And() { op(0x83); }
     void i64Or() { op(0x84); }
     void i64Xor() { op(0x85); }
@@ -264,6 +266,7 @@ public:
     void f64Sub() { op(0xa1); }
     void f64Mul() { op(0xa2); }
     void f64Div() { op(0xa3); }
+    void f64Copysign() { op(0xa6); }
     void f64Min() { op(0xa4); }
     void f64Max() { op(0xa5); }
     void f64CopySign() { op(0xa6); }

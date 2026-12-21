@@ -292,6 +292,7 @@ BlockCached* Blocks::getCachedExecute(const std::string& blockId) {
     auto bc = std::make_unique<BlockCached>();
     BlockCached* self = bc.get();
     self->id = block->id;
+    self->sourceRevision = revision_;
     self->nextBlockId = block->next;
     self->opcode = block->opcode;
     self->nestedWasmWarpCandidate =

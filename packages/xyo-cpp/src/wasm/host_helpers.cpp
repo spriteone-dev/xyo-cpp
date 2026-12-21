@@ -130,6 +130,14 @@ extern "C" int xyo_wasm_h(int id, int a, int b) {
         std::memcpy(scratch, &now, sizeof(now));
         return 0;
     }
+    case 45: {
+        auto* scratch = reinterpret_cast<void*>(
+            static_cast<uintptr_t>(static_cast<uint32_t>(a)));
+        if (!scratch) return -1;
+        const double now = xyo::rt::unixEpochMilliseconds();
+        std::memcpy(scratch, &now, sizeof(now));
+        return 0;
+    }
     case 27: {
         auto* scratch = reinterpret_cast<void*>(
             static_cast<uintptr_t>(static_cast<uint32_t>(a)));
@@ -467,6 +475,12 @@ extern "C" int xyo_wasm_h(int id, int a, int b) {
         return xyo::wasm::queryBoundNumericList(
             scratch, static_cast<uint32_t>(b),
             static_cast<uint8_t>(id - 10)) ? 0 : -1;
+    }
+    case 46: {
+        auto* scratch = reinterpret_cast<void*>(
+            static_cast<uintptr_t>(static_cast<uint32_t>(a)));
+        return xyo::wasm::editBoundNumericListInsertErase(
+            scratch, static_cast<uint32_t>(b)) ? 0 : -1;
     }
     case 7:
     case 8:
