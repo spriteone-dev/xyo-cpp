@@ -455,6 +455,9 @@ function runIcall(input, initialAccumulator) {
 const icallKernel = icall.instance.exports.icall_icall_fn_p0;
 check('integer recursive kernel export present', typeof icallKernel === 'function',
   Object.keys(icall.instance.exports).join(','));
+check('direct integer-string copy kernel rejected',
+  typeof icall.instance.exports.icall_icall_direct_p0 === 'undefined',
+  Object.keys(icall.instance.exports).join(','));
 if (typeof icallKernel === 'function') {
   writeBits(0, f64Bits(0));
   const status = icallKernel(SLOT_BASE, f64Bits(5), 0) | 0;

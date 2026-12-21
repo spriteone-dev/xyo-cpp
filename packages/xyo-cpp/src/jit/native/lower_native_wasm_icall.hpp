@@ -55,6 +55,11 @@ struct Validator {
         return n == "xyo.const" || n == "xyo.arg" || n == "xyo.getvar" ||
                n == "xyo.add" || n == "xyo.sub" || n == "xyo.mul";
     }
+    static bool mathOp(const Op* op) {
+        if (!op) return false;
+        return op->name == "xyo.add" || op->name == "xyo.sub" ||
+               op->name == "xyo.mul";
+    }
     static bool boolOp(const Op* op) {
         if (!op) return false;
         return op->name == "xyo.eq" || op->name == "xyo.lt" ||
@@ -107,8 +112,11 @@ struct Validator {
                        (n == "xyo.yield" || depth == 0);
             if (expressionOp(op)) continue;
             if (n == "xyo.setvar") {
+                // Only arithmetic writes may be published as numbers. A direct
+                // copy of an argument, variable or constant can carry a
+                // canonical integer string, whose type must remain a string.
                 if (op.operands.size() != 1 || !numericValue(op.operands[0]) ||
-                    variableIndex(op) < 0)
+                    !mathOp(op.operands[0].op) || variableIndex(op) < 0)
                     return false;
                 continue;
             }

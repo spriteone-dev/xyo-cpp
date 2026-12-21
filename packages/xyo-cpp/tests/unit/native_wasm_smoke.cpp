@@ -390,6 +390,34 @@ void buildIcallModule(mlir::Module& m) {
         }
         pb.createTerminator("func.return", {});
     }
+    auto* direct = m.createFunction("icall_direct_p0",
+        {mlir::Type::ctx(), mlir::Type::i64()}, mlir::AttrMap{
+            {"proc", mlir::Attr::integer(1)},
+            {"warp", mlir::Attr::integer(1)},
+            {"ret", mlir::Attr::integer(0)}});
+    {
+        mlir::Builder pb(m);
+        pb.setBlock(direct->body);
+        mlir::Op* arg = pb.create("xyo.arg", {}, {mlir::Type::value()},
+            {{"index", mlir::Attr::integer(0)}});
+        mlir::Value base = pb.lt(arg->result(0), pb.cstNum(2.0));
+        mlir::Op* branch = pb.create("xyo.if", {base}, {});
+        for (int arm = 0; arm < 2; ++arm) {
+            mlir::Region* region = branch->addRegion();
+            mlir::Block* body = region->addBlock();
+            mlir::Builder nb(m);
+            nb.setBlock(body);
+            if (arm == 0) {
+                nb.setVar("vx", "x", arg->result(0));
+            } else {
+                mlir::Value less = nb.sub(arg->result(0), nb.cstNum(1.0));
+                nb.create("xyo.call", {less}, {},
+                    {{"callee", mlir::Attr::str("icall_direct_p0")}});
+            }
+            nb.createTerminator("xyo.yield", {});
+        }
+        pb.createTerminator("func.return", {});
+    }
     auto* fn = m.createFunction("icall_fn", {mlir::Type::ctx()});
     mlir::Builder b(m);
     b.setBlock(fn->body);
