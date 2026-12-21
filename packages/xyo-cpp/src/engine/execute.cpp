@@ -105,6 +105,7 @@ struct FastNumericLoopProgram {
     std::shared_ptr<wasm::NumericLoopBatch> batch;
     bool batchCompileAttempted = false;
     uint32_t batchWarmups = 0;
+    uint32_t batchFailures = 0;
 };
 
 const Block* fastInputBlock(const Blocks& blocks, const BlockInput& input) {
@@ -1346,6 +1347,7 @@ bool execute(Sequencer& sequencer, Thread& thread) {
                             double batchTurns = 0.0;
                             if (wasm::executeNumericLoopBatch(
                                     *program->batch, thread, batchTurns)) {
+                                program->batchFailures = 0;
                                 interpretedTurns = false;
                                 if (batchTurns < program->batch->maxTurns) {
                                     // The generated loop stopped before its
@@ -1366,6 +1368,16 @@ bool execute(Sequencer& sequencer, Thread& thread) {
                                             : !cast::toBoolean(*condition);
                                     }
                                 }
+                            } else {
+                                // A type guard, clock-boundary validation or
+                                // host-helper bailout has already rolled the
+                                // whole speculative batch back. One fallback is
+                                // exact, but repeated failures mean the batch is
+                                // doing wasted speculative work (for example a
+                                // clock loop whose conversions take >1ms).
+                                ++program->batchFailures;
+                                if (program->batchFailures >= 2)
+                                    program->batch.reset();
                             }
                         }
 #endif
