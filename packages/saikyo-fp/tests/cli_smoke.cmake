@@ -77,6 +77,23 @@ run_cli(optimize-grid 0 expr optimize --expr "x*y+x*z"
 expect_substr(optimize-grid "${LAST_OUT}" "status: IMPROVED")
 expect_substr(optimize-grid "${LAST_OUT}" "optimized: (x*(y+z))")
 
+run_cli(catalog-square 0 expr catalog --expr "x*x+2*x+1" --int "x=1:20")
+expect_substr(catalog-square "${LAST_OUT}" "status: IMPROVED")
+expect_substr(catalog-square "${LAST_OUT}" "method: pre-proven rewrite catalog")
+expect_substr(catalog-square "${LAST_OUT}" "optimized: ((x+1)*(x+1))")
+
+run_cli(catalog-cascade-json 0 expr catalog --expr "((x+1)+2)+3" --int "x=1:20" --json)
+expect_substr(catalog-cascade-json "${LAST_OUT}" "\"optimized\":\"(x+6)\"")
+expect_substr(catalog-cascade-json "${LAST_OUT}" "\"applications\":2")
+
+run_cli(catalog-rounding 0 expr catalog --expr "(x+9007199254740992)+1"
+    --int "x=4:1000000000000:0:4")
+expect_substr(catalog-rounding "${LAST_OUT}" "optimized: (x+9007199254740992)")
+
+run_cli(catalog-side-condition 3 expr catalog --expr "(x+9007199254740992)+1"
+    --int "x=2:1000000000000:2:4")
+expect_substr(catalog-side-condition "${LAST_OUT}" "status: NO_IMPROVEMENT")
+
 run_cli(superopt-square 0 expr superopt --expr "x*x+2*x+1" --int "x=1:20")
 expect_substr(superopt-square "${LAST_OUT}" "status: IMPROVED")
 expect_substr(superopt-square "${LAST_OUT}" "optimized: ((x+1)*(x+1))")

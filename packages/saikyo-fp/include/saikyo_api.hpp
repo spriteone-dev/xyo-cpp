@@ -1,5 +1,6 @@
 #pragma once
 #include "analysis.hpp"
+#include "catalog.hpp"
 #include "closed.hpp"
 #include "induction.hpp"
 #include "invariants.hpp"
@@ -39,6 +40,7 @@ inline auto analyze_residue(recurrence::Interval start, recurrence::Interval sca
 inline saturation::Guard infer_optimization_guard(const Arena& a, Request r, saturation::GuardLimits limits={}){return saturation::infer_guard(a,std::move(r),limits);}
 inline Result prove_expression(const Arena& a,const Request& r){return analysis::prove(a,r);}
 inline std::optional<Candidate> optimize_expression(Arena& a,Request r,unsigned budget=128){return analysis::optimize(a,std::move(r),budget);}
+inline catalog::Result optimize_preproven_expression(Arena& a,Id root,analysis::Inputs inputs,unsigned passes=32){return catalog::optimize(a,root,std::move(inputs),passes);}
 inline superopt::Result superoptimize_expression(Arena& a,Request r,superopt::Limits limits={}){return superopt::optimize(a,std::move(r),limits);}
 inline fp::Result prove_full_binary64(const Arena& a,Id p,Id q,bool finite=false,U budget=50000000){return fp::prove(a,p,q,finite,budget);}
 inline flow::Result prove_program(const flow::Program& p,const flow::Program& q,const Domain& d,const flow::Limits& limits={}){return flow::prove(p,q,d,limits);}

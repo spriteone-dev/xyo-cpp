@@ -298,6 +298,70 @@ int cmd_expr_optimize(const std::vector<std::string>& args) {
     return improved ? 0 : 3;
 }
 
+
+int cmd_expr_catalog(const std::vector<std::string>& args) {
+    auto start = std::chrono::steady_clock::now();
+    Report rep;
+    rep.command = "expr.catalog";
+    GlobalOptions g;
+
+    std::string expr;
+    bool have_expr = false;
+    IntSpec ints;
+    std::optional<unsigned> passes;
+
+    for (size_t i = 0; i < args.size(); ++i) {
+        auto tok = parse_option_token(args[i]);
+        if (!tok) unexpected_positional(args[i]);
+        const std::string& name = tok->name;
+        if (name == "--help") {
+            print_command_help("expr", "catalog");
+            return 0;
+        }
+        if (consume_global(*tok, g, args, i)) continue;
+        if (name == "--expr") {
+            expr = take_value(*tok, args, i);
+            have_expr = true;
+        } else if (name == "--int") {
+            parse_int_option(take_value(*tok, args, i), ints);
+        } else if (name == "--passes") {
+            passes = parse_u32_arg(take_value(*tok, args, i), "--passes");
+        } else {
+            usage_error("unknown option: " + name);
+        }
+    }
+    if (!have_expr) usage_error("--expr is required");
+    if (!ints.any) usage_error("--int is required");
+
+    saikyo::Arena a;
+    saikyo::Id root = parse_expr(a, expr, "--expr");
+    rep.domain_json = int_domain_json(ints);
+    auto orig_text = a.str(root);
+    auto opt = saikyo::catalog::optimize(a, root, ints.d, passes.value_or(32));
+    bool improved = opt.improved();
+    std::string optimized = a.str(opt.replacement);
+    rep.status = improved ? "improved" : "no_improvement";
+    rep.method = "pre-proven rewrite catalog";
+    rep.text("original", orig_text);
+    rep.text("optimized", optimized);
+    rep.text("cost_before", std::to_string(opt.before));
+    rep.text("cost_after", std::to_string(opt.after));
+    rep.text("rules", std::to_string(opt.applications));
+    std::vector<std::string> rule_json;
+    for (const auto& rule : opt.rules) rule_json.push_back(jstr(rule));
+    rep.result_json = jobj({{"original", jstr(orig_text)},
+                            {"optimized", jstr(optimized)},
+                            {"cost_before", juint(opt.before)},
+                            {"cost_after", juint(opt.after)},
+                            {"applications", juint(opt.applications)},
+                            {"rules", jarr(rule_json)}});
+    double ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - start)
+                    .count();
+    print_report(rep, g, ms);
+    return improved ? 0 : 3;
+}
+
 int cmd_expr_superopt(const std::vector<std::string>& args) {
     auto start = std::chrono::steady_clock::now();
     Report rep;

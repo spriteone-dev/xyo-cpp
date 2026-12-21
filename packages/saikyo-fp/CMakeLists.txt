@@ -60,6 +60,7 @@ if(SAIKYO_FP_BUILD_TESTS)
     saikyo_fp_add_test(piecewise_test tests/piecewise_test.cpp)
     saikyo_fp_add_test(saturation_test tests/saturation_test.cpp)
     saikyo_fp_add_test(superopt_test tests/superopt_test.cpp)
+    saikyo_fp_add_test(catalog_test tests/catalog_test.cpp)
 
     # generated_test checks generated code after runtime guards.
     add_executable(generated_test tests/generated_test.cpp)

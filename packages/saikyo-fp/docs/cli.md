@@ -35,6 +35,7 @@ saikyo-fp version
 | --------- | ----------- | ---------------------------------------------------- |
 | `expr`    | `prove`     | `engine::prove` / `analysis::prove` / `fp::prove`    |
 | `expr`    | `optimize`  | `engine::optimize` / `analysis::optimize`            |
+| `expr`    | `catalog`   | `catalog::optimize`                                  |
 | `expr`    | `superopt`  | `superopt::optimize`                                 |
 | `expr`    | `guard`     | `saturation::infer_guard`                            |
 | `expr`    | `classify`  | `engine::classify`                                   |
@@ -49,7 +50,7 @@ saikyo-fp version
 ```text
 --lhs EXPR --rhs EXPR                 式を直接指定
 --lhs-file FILE --rhs-file FILE       flow::Program（.sai）を指定
---expr EXPR                           optimize 用の単一式
+--expr EXPR                           optimize/catalog/superopt 用の単一式
 --program-file FILE                   loop 用のプログラムファイル
 --source TEXT                          loop 用のプログラムソースを直接指定
 ```
@@ -194,7 +195,28 @@ saikyo-fp expr optimize --expr EXPR (--grid ... | --int ...)
   `cost_after`。`--grid` 版は `explored`, `accepted` も出力する。
 - 終了コード: improved=0 / no_improvement=3。
 
-### 4.3 `expr superopt`
+### 4.3 `expr catalog`
+
+```text
+saikyo-fp expr catalog --expr EXPR --int ...
+                       [--passes N]
+```
+
+- `catalog::optimize(a, root, inputs, passes)`。探索を行わず、schema として事前証明済みの
+  rewrite catalog（500件以上）をパターンマッチして適用する。
+- catalog には定数畳み込み、係数統合、共通因数くくり出し、相殺、2次/3次因数分解、
+  累乗再構成に加え、`x+2^53` への `±1` の丸め吸収（4 を法とする残差クラス付き）がある。
+- schema は小さい厳密整数ドメインで一度だけ証明される。適用時は matched subexpression の
+  出力が schema 変数ドメインに含まれることを reduced-product facts で検査し、
+  符号付きゼロが区別できない match は拒否する。そのため実数代数では成立しても
+  binary64 bitwise では不安全な規則は適用されない。
+- 各 pass で現在式だけを新しい arena へ slice して解析する。書き換え済み arena に残る
+  到達不能ノードを入力制約と混同しないためである。
+- 出力: `status`（`improved` / `no_improvement`）、`original`, `optimized`, `cost_before`,
+  `cost_after`、適用した `rules` の一覧。
+- 終了コード: improved=0 / no_improvement=3。
+
+### 4.4 `expr superopt`
 
 ```text
 saikyo-fp expr superopt --expr EXPR --int ...
@@ -227,7 +249,7 @@ saikyo-fp expr superopt --expr EXPR --int ...
   がある場合は fingerprint だけでは完全な前処理にならないため `optimal` を立てない。
 - 終了コード: `improved` または `optimal` なら 0、`incomplete` なら 3。
 
-### 4.4 `expr guard`
+### 4.5 `expr guard`
 
 ```text
 saikyo-fp expr guard --lhs EXPR --rhs EXPR --int ...
@@ -240,7 +262,7 @@ saikyo-fp expr guard --lhs EXPR --rhs EXPR --int ...
   `x/y/z/w` の範囲・合同式（`unknown` 領域は件数と要求の要約）。
 - 終了コード: `complete && !safe.empty()` なら 0、それ以外は 3。
 
-### 4.5 `expr classify`
+### 4.6 `expr classify`
 
 ```text
 saikyo-fp expr classify --lhs EXPR --rhs EXPR --grid ...
@@ -252,7 +274,7 @@ saikyo-fp expr classify --lhs EXPR --rhs EXPR --grid ...
 - 整数ドメインの低ビット分類（`analysis::classify` の残差クラス）は v1 では
   `expr guard` で代替し、専用 `expr residues` は拡張候補とする。
 
-### 4.6 `expr emit`
+### 4.7 `expr emit`
 
 ```text
 saikyo-fp expr emit --lhs EXPR --rhs EXPR --grid ... [--output FILE]
@@ -264,7 +286,7 @@ saikyo-fp expr emit --lhs EXPR --rhs EXPR --grid ... [--output FILE]
 - 出力は C++ ソースそのもの。`--json` は受け付けない。
 - 証明できない場合は終了コード 3、入出力・構文エラーは 2。
 
-### 4.7 `program prove` / `program classify`
+### 4.8 `program prove` / `program classify`
 
 ```text
 saikyo-fp program prove --lhs-file A.sai --rhs-file B.sai --grid ... [options]
@@ -279,7 +301,7 @@ saikyo-fp program classify --lhs-file A.sai --rhs-file B.sai --grid ...
 - `program prove` の終了コードは proved=0 / disproved=1 / unknown=3。
 - `program classify` の終了コードは BAD>0 なら 1、BAD=0・UNKNOWN>0 なら 3、全て SAFE なら 0。
 
-### 4.8 `loop analyze`
+### 4.9 `loop analyze`
 
 ```text
 saikyo-fp loop analyze FILE|SOURCE
@@ -317,7 +339,7 @@ saikyo-fp loop analyze FILE|SOURCE
 - 終了コード: proved=0 / unknown=3。closed/recurrence/polynomial/piecewise は
   反例を返さないため、このコマンドでは 1 を使わない。
 
-### 4.9 `loop partition`
+### 4.10 `loop partition`
 
 ```text
 saikyo-fp loop partition FILE|SOURCE --int ...
@@ -414,7 +436,7 @@ packages/saikyo-fp/
     main.cpp             エントリ、丸めモード設定、例外境界
     cli.hpp / cli.cpp    引数解析、ドメイン解析、出力、ディスパッチ
     json.hpp             JSON 出力ヘルパ
-    commands_expr.cpp    expr prove/optimize/guard/classify/emit
+    commands_expr.cpp    expr prove/optimize/catalog/superopt/guard/classify/emit
     commands_program.cpp program prove/classify
     commands_loop.cpp    loop analyze/partition
   tests/cli_smoke.cmake  CTest 用の入出力・終了コード検証
@@ -449,6 +471,7 @@ endif()
   - `expr prove --full-fp --finite` と `--sat-only`。
   - `expr prove --int` の reduced product と CEGAR フォールバック。
   - `expr optimize --grid` / `--int` の改善あり・改善なし。
+  - `expr catalog` のカスケード適用、丸め残差クラス、side condition 拒否。
   - `expr guard --int` の完全/不完全ガードと残差クラス。
   - `expr classify --grid` の SAFE/BAD。
   - `program prove` の分支プログラム例。
@@ -461,6 +484,7 @@ endif()
 ## 9. 将来の拡張
 
 - `expr saturate`: `saturation::Session` の e-graph 飽和と候補列挙。
+- catalog schema の自動合成・残差クラス union・証明書の独立直列化。
 - `expr residues`: `analysis::classify` による低ビット残差クラス分類。
 - `--assume 'EXPR=LO:HI[:R:M]'`: 経路仮定を `analysis::Request::assumptions` に渡す。
 - 証明書の直列化と `verify` コマンド（保存済み証明書の再実行検証）。
