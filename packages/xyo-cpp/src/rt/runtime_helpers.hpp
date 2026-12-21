@@ -79,6 +79,10 @@ inline std::atomic<uint64_t> g_daysGateCycles{0}; // 0 = 未校正
 // bridge. wasm32 is not the x86 TSC path, and an out-of-line wasm call is
 // still much cheaper than Emscripten's clock_gettime indirection.
 double daysSince2000();
+// Raw Date.now()-equivalent milliseconds. Generated clock-validation code
+// compares this value directly; converting fractional days back to ms is not
+// integer-exact.
+double unixEpochMilliseconds();
 #else
 inline double daysSince2000() {
     // Scratch と同じ UTC 起点・ms 精度（scratch-vm の local/DST 補正は
@@ -135,6 +139,10 @@ inline double daysSince2000() {
         std::chrono::system_clock::now().time_since_epoch()).count());
     return (nowMs - 946684800000.0) / (24 * 60 * 60 * 1000);
 #endif
+}
+inline double unixEpochMilliseconds() {
+    return double(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
 }
 #endif
 std::time_t wallTimeForCurrent(bool deterministic);
