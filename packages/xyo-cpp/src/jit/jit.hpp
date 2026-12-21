@@ -685,6 +685,31 @@ public:
     /// 実行中スレッドが無いこと（CompiledScript/BlockCached 参照を
     /// 破棄するため）を呼び出し側が保証する。
     void invalidate();
+
+    /// ブロック差し替え: 指定トップブロックのスクリプトだけを差し替え対象にし、
+    /// キャッシュ済みのコンパイルコードを退避（retire）したうえで次回
+    /// spawn 時に再コンパイルさせる。invalidate() と違い他スクリプトの
+    /// キャッシュ・プロファイルは保持される。
+    ///
+    /// 差し替えの意味論:
+    ///  - まだ spawn されていないスレッドは新しいコードで起きる。
+    ///  - 既に走っているスレッドは spawn 時に束縛された thread.compiled
+    ///    （旧コード）で最後まで走る。旧コードは退役リストに保持され、
+    ///    エンジン破棄時まで有効なメモリに残る（WASM バックエンドでは
+    ///    HotCode の shared_ptr が参照している限り JS モジュールも
+    ///    release されない）。
+    ///  - WASM バックエンドの実行はパス内で完結する同期実行なので、
+    ///    パスとパスの間で呼べば in-flight の wasm 呼び出しは存在しない。
+    ///
+    /// 戻り値: 差し替え対象となるコンパイル済みコードが実際に退避された
+    /// なら true。未コンパイル/未知のスクリプトでは false（その場合でも
+    /// failed マークは外れ、再コンパイルが試行される）。
+    /// forceRecompile=false なら failed_ の除去のみ行い、既存コードは残す
+    /// （つまり差し替えない）。
+    bool swapCompiledScript(const Block* top, bool forceRecompile = true);
+    /// 差し替え済み（retire 済み）コードの数。診断用。
+    size_t retiredScriptCount() const;
+
     /// accessFor の結果キャッシュの世代（invalidate で進む）。
     uint32_t accessGeneration() const { return accessGen_; }
 
@@ -729,6 +754,11 @@ private:
     // after invalidate(). Retain v3 code objects until engine shutdown;
     // invalidate their source stamps so no old code is dispatched again.
     std::vector<std::unique_ptr<CompiledScript>> retiredAot_;
+    /// swapCompiledScript で差し替えられた旧コード。実行中スレッドが
+    /// thread.compiled 経由で参照し続ける可能性があるため、エンジン
+    /// 破棄まで所有権を保持する。WASM バックエンドでは HotCode の
+    /// shared_ptr ごと保持され、JS 側モジュールの release も遅延される。
+    std::vector<std::unique_ptr<CompiledScript>> retiredSwapped_;
     std::unordered_map<const void*, std::shared_ptr<NumericJitCode>>
         numericCache_;
     std::unordered_set<const void*> numericRejected_;
