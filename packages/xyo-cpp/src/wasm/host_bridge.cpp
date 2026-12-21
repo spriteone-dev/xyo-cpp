@@ -71,6 +71,13 @@ EM_JS(int, xyo___instantiate, (const void* ptr, int len, int optimize, int entry
           return r;
         },
         mathop: Module['_xyo_wasm_mathop'],
+        // Scratch's reference implementation is JavaScript. V8's Math.sin,
+        // Math.cos and Math.atan are bit-identical to the bundled fdlibm
+        // kernels used by the interpreter, while avoiding a host-WASM
+        // re-entry for every generated-code trig evaluation.
+        jssin: Math.sin,
+        jscos: Math.cos,
+        jsatan: Math.atan,
         mathtable: Module['_xyo_wasm_math_table'],
         lettereq: Module['_xyo_wasm_letter_eq'],
         asciicache: Module['_xyo_wasm_ascii_cache'],
