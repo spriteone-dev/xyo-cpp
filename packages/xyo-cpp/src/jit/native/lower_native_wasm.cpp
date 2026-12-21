@@ -1196,10 +1196,65 @@ private:
         c().localSet(result);
         c().end();
         c().else_();
+        // LCG-style seeds often exceed i32 but stay far below 2^52. They
+        // are exact binary64 integers, so an i64 remainder is bit-exact and
+        // still avoids the host crossing. Keep the same signed-zero rule.
+        const uint32_t possible64 = nextLocal(wasm::ValType::I32);
+        const uint32_t lhs64 = nextLocal(wasm::ValType::I64);
+        const uint32_t rem64 = nextLocal(wasm::ValType::I64);
+        c().localGet(left);
+        c().localGet(left);
+        c().f64Trunc();
+        c().f64Eq();
+        c().localGet(left);
+        c().f64Const(-4503599627370496.0);
+        c().f64Ge();
+        c().i32And();
+        c().localGet(left);
+        c().f64Const(4503599627370496.0);
+        c().f64Le();
+        c().i32And();
+        c().localSet(possible64);
+        c().localGet(possible64);
+        c().if_();
+        c().localGet(left);
+        c().i64TruncF64S();
+        c().localSet(lhs64);
+        c().localGet(lhs64);
+        c().i64Const(divisor);
+        c().i64RemS();
+        c().localSet(rem64);
+        c().localGet(rem64);
+        c().i64Const(0);
+        c().i64LtS();
+        c().if_();
+        c().localGet(rem64);
+        c().i64Const(divisor);
+        c().i64Add();
+        c().localSet(rem64);
+        c().end();
+        c().localGet(rem64);
+        c().i64Eqz();
+        c().if_();
+        c().localGet(left);
+        c().i64ReinterpretF64();
+        c().i64Const(63);
+        c().i64ShrU();
+        c().i64Const(63);
+        c().i64Shl();
+        c().f64ReinterpretI64();
+        c().localSet(result);
+        c().else_();
+        c().localGet(rem64);
+        c().f64ConvertI64S();
+        c().localSet(result);
+        c().end();
+        c().else_();
         c().localGet(left);
         c().localGet(right);
         c().call(modHelper_);
         c().localSet(result);
+        c().end();
         c().end();
         c().localGet(result);
     }
@@ -1911,7 +1966,7 @@ private:
         c().i32Const(0);
         c().i32LtS();
         c().i32And();
-        c().i32Add();
+        c().i32Sub();
         c().localSet(qLocal);
 
         // Recompute the remainder after the floor adjustment. It is small,
