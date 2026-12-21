@@ -58,11 +58,16 @@ jobs:
           init-shell: none
           create-args: -c conda-forge llvmdev=20 qt6-main=6.11 sdl2 ninja pkg-config ccache
 
+      - name: Expose micromamba bin on PATH (Intel)
+        if: matrix.arch == 'x86_64'
+        run: echo "${{ steps.intel.outputs.environment-path }}/bin" >> "$GITHUB_PATH"
+
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: macos-${{ matrix.arch }}
           max-size: 2G
+          install: false
 
       - name: Configure
         env:
