@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "../../core/cast.hpp"
+#include "../../core/slist.hpp"
 #include "../../core/sstr.hpp"
 #include "../../core/value.hpp"
 #include "../../mlir/ir.hpp"
@@ -376,6 +377,8 @@ private:
     std::set<const Op*> elidedLetterOf_;
     std::set<const Op*> elidedLetterShadows_;
     std::set<const Op*> elidedLetterFromInts_;
+    std::map<const Op*, uint32_t> fusedInsertErase_;
+    std::set<const Op*> elidedListDelete_;
     std::string error_;
     bool usedHost_ = false;
     bool usesDirectListAccess_ = false;
@@ -558,6 +561,7 @@ private:
             consumeFuel();
         }
         planLetterEqFusions();
+        planListEditFusions();
         lowerBlock(*info.ir->body);
         if (!error_.empty()) return;
         if (info.entry) {
@@ -615,6 +619,80 @@ private:
         if (!str || str->len != 1) return false;
         *ch = static_cast<int32_t>(str->unitAt(0));
         return true;
+    }
+
+    bool positiveIntegerConstant(const Value& value, int64_t& out) const {
+        const Op* op = value.op;
+        if (!op) return false;
+        int64_t parsed = 0;
+        bool constant = false;
+        if (op->name == "xyo.const" && typeOf(value) == Type::i32()) {
+            parsed = op->attrInt("bits");
+            constant = true;
+        } else if (op->name == "xyo.const") {
+            constant = mlir::intLiteralBits(op->attrInt("bits"), &parsed);
+        } else if (op->name == "xyo.const.i") {
+            parsed = op->attrInt("v");
+            constant = true;
+        }
+        if (!constant || parsed < 1 || parsed > INT32_MAX) return false;
+        out = parsed;
+        return true;
+    }
+
+    // x86 native lowering already fuses `insert list x` followed by a
+    // literal-index delete of the same list. Port that proof to the MIR
+    // lowering: only pure list.ptr/constant ops may separate the two effects,
+    // so no observer can see the intermediate inserted state. The delete operand
+    // must be a positive integer constant because its post-insertion index
+    // is passed to the fused host helper as raw data.
+    void planListEditFusions() {
+        fusedInsertErase_.clear();
+        elidedListDelete_.clear();
+        std::function<void(Block*)> scanBlock = [&](Block* block) {
+            if (!block) return;
+            const Op* pendingInsert = nullptr;
+            for (Op* op : block->ops) {
+                if (pendingInsert && op->name == "xyo.list.delete" &&
+                    op->operands.size() == 2 && op->regions.empty()) {
+                    uint32_t insertBinding = 0, deleteBinding = 0;
+                    const Op* index = op->operands[1].op;
+                    int64_t oneBased = 0;
+                    bool constant = false;
+                    if (listBinding(pendingInsert->operands[0], insertBinding) &&
+                        listBinding(op->operands[0], deleteBinding) &&
+                        insertBinding == deleteBinding &&
+                        insertBinding <=
+                            wasm::list_direct::kInsertEraseMaxBinding &&
+                        index)
+                        constant = positiveIntegerConstant(
+                            op->operands[1], oneBased);
+                    if (constant && oneBased >= 1 && oneBased <= INT32_MAX &&
+                        uint64_t(oneBased - 1) <=
+                            wasm::list_direct::kInsertEraseMaxIndex) {
+                        fusedInsertErase_.emplace(
+                            pendingInsert, uint32_t(oneBased - 1));
+                        elidedListDelete_.insert(op);
+                    }
+                }
+                const bool pureSpacer =
+                    op->regions.empty() &&
+                    (op->name == "xyo.list.ptr" ||
+                     op->name == "xyo.const" ||
+                     op->name == "xyo.const.i" ||
+                     op->name == "xyo.const.f64");
+                if (!pureSpacer)
+                    pendingInsert =
+                        op->name == "xyo.list.insert" &&
+                            op->operands.size() == 3 && op->regions.empty()
+                            ? op : nullptr;
+                for (const auto& region : op->regions)
+                    if (region)
+                        for (const auto& nested : region->blocks)
+                            scanBlock(nested.get());
+            }
+        };
+        scanBlock(current_->ir->body);
     }
 
     // `letterof(i,s) == <ASCII 1文字>` では、x86 native と同じく letterof
@@ -3929,6 +4007,10 @@ private:
         const uint32_t indexInt = nextLocal(wasm::ValType::I32);
 
         const bool integerIndex = typeOf(op.operands[1]) == Type::i32();
+        int64_t constantIndexOneBased = 0;
+        const bool constantPositiveIndex =
+            !integerIndex && positiveIntegerConstant(
+                op.operands[1], constantIndexOneBased);
         const bool rawNumericIndex = integerIndex ||
             typeOf(op.operands[1]) == Type::f64() ||
             typeOf(op.operands[1]) == Type::i64() ||
@@ -3936,6 +4018,12 @@ private:
         if (integerIndex) {
             emitValue(op.operands[1]);
             c().localSet(indexInt);
+        } else if (constantPositiveIndex) {
+            // A positive integer literal is already exact tagged data for the
+            // host fallback; the direct path can compare it as an integer
+            // without NaN/finite/sign/truncation checks.
+            emitTagged(op.operands[1]);
+            c().localSet(indexBits);
         } else if (rawNumericIndex) {
             emitNumber(op.operands[1]);
             c().localSet(indexNum);
@@ -3983,6 +4071,13 @@ private:
             c().i32LtU();
             c().i32And();
             c().localSet(possible);
+        } else if (constantPositiveIndex) {
+            c().localGet(possible);
+            c().localGet(length);
+            c().i32Const(static_cast<int32_t>(constantIndexOneBased));
+            c().i32GeU();
+            c().i32And();
+            c().localSet(possible);
         } else {
             if (!rawNumericIndex) {
                 c().localGet(possible);
@@ -4012,7 +4107,10 @@ private:
 
         c().localGet(possible);
         c().if_();
-        if (!integerIndex) {
+        if (constantPositiveIndex) {
+            c().i32Const(static_cast<int32_t>(constantIndexOneBased - 1));
+            c().localSet(offset);
+        } else if (!integerIndex) {
             c().localGet(indexNum);
             c().i32TruncF64U();
             c().i32Const(1);
@@ -4168,6 +4266,54 @@ private:
             }();
             if (directAppendEnabled) {
                 emitListAppend(op, binding);
+                return true;
+            }
+        }
+        if (n == "xyo.list.insert") {
+            const auto fused = fusedInsertErase_.find(&op);
+            if (fused != fusedInsertErase_.end()) {
+                auto fusedHost = [&] {
+                    storeScratchTagged(0, op.operands[indexOperand]);
+                    storeScratchTagged(1, op.operands[valueOperand]);
+                    const uint32_t packed =
+                        binding |
+                        (fused->second <<
+                         wasm::list_direct::kInsertEraseBindingBits);
+                    hostCall(46, static_cast<int32_t>(packed));
+                };
+                int64_t insertOneBased = 0;
+                if (positiveIntegerConstant(
+                        op.operands[indexOperand], insertOneBased) &&
+                    fused->second == uint32_t(insertOneBased)) {
+                    // insert(p,x); delete(p+1) is replace(p,x) only when
+                    // position p already exists. At p=len+1 the net effect
+                    // is an append instead, so keep the exact fused helper
+                    // on that boundary. In the common in-range case reuse
+                    // the direct transactional replace fast path.
+                    const uint32_t flags = nextLocal(wasm::ValType::I32);
+                    const uint32_t length = nextLocal(wasm::ValType::I32);
+                    const uint32_t items = nextLocal(wasm::ValType::I32);
+                    emitListDescriptorLoad(binding, flags, length, items);
+                    c().localGet(length);
+                    c().i32Const(static_cast<int32_t>(insertOneBased));
+                    c().i32GeU();
+                    if (xyo_list_limit) {
+                        // At the Scratch list limit insertion truncates the
+                        // tail before the delete runs, so the pair is not a
+                        // simple replace. Below the limit it still is.
+                        c().localGet(length);
+                        c().i32Const(static_cast<int32_t>(xyo_list_limit));
+                        c().i32LtU();
+                        c().i32And();
+                    }
+                    c().if_();
+                    emitListReplace(op, binding);
+                    c().else_();
+                    fusedHost();
+                    c().end();
+                    return true;
+                }
+                fusedHost();
                 return true;
             }
         }
@@ -5189,6 +5335,7 @@ private:
     }
 
     void emitOp(Op& op) {
+        if (elidedListDelete_.count(&op)) return;
         const std::string& n = op.name;
         if (n == "xyo.const") {
             const mlir::Attr* bits = op.attr("bits");
