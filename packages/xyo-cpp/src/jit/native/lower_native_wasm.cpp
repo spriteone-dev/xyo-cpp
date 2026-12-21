@@ -289,6 +289,24 @@ public:
         for (const auto& [producer, uses] : boxUses)
             if (uses && lazyUses[producer] == uses)
                 lazyNumericBoxes_.insert(producer);
+
+        // `from_int` followed only by numeric uses is fully covered by the
+        // emitNumber peephole above, so the tagged box itself is dead. This
+        // occurs constantly in integer loops: arithmetic needs the number,
+        // while the tagged value exists only for a possible warp yield.
+        std::unordered_map<Op*, size_t> intUses, numericIntUses;
+        source_.forEachOp([&](Op& user) {
+            for (const Value& operand : user.operands) {
+                Op* producer = operand.op;
+                if (!producer || producer->name != "xyo.from_int") continue;
+                ++intUses[producer];
+                if (user.name == "xyo.to_num" || user.name == "xyo.to_num.d")
+                    ++numericIntUses[producer];
+            }
+        });
+        for (const auto& [producer, uses] : intUses)
+            if (uses && numericIntUses[producer] == uses)
+                numericOnlyIntBoxes_.insert(producer);
     }
 
     NativeWasmLowered run() {
@@ -373,6 +391,7 @@ private:
     std::vector<uint32_t> copyTempsF64_;
     std::vector<uint32_t> copyTempsI32_;
     std::set<Op*> lazyNumericBoxes_;
+    std::set<Op*> numericOnlyIntBoxes_;
     std::set<const Op*> fusedLetterEq_;
     std::set<const Op*> elidedLetterOf_;
     std::set<const Op*> elidedLetterShadows_;
@@ -1387,6 +1406,15 @@ private:
         if (constBits(v, &bits)) {
             const xyo::Value constant{bits};
             c().f64Const(cast::toNumber(constant));
+            return;
+        }
+        if (v.op && v.op->name == "xyo.from_int" &&
+            !v.op->operands.empty()) {
+            // from_int always produces an exact integral tagged number, so a
+            // following numeric use does not need the generic tagged-value
+            // classifier. This pattern is emitted explicitly by optimized
+            // integer loops as `from_int` -> `to_num`.
+            emitNumber(v.op->operands[0]);
             return;
         }
         if (v.op && v.op->name == "xyo.letterof") {
@@ -5546,7 +5574,8 @@ private:
             return;
         }
         if (n == "xyo.from_int") {
-            if (elidedLetterFromInts_.count(&op)) return;
+            if (elidedLetterFromInts_.count(&op) ||
+                numericOnlyIntBoxes_.count(&op)) return;
             if (op.operands.empty()) {
                 fail(op, "from_int needs one operand");
                 c().f64Const(0.0);
@@ -5560,8 +5589,11 @@ private:
                 fail(op, "from_int input is not integer SSA");
                 c().f64Const(0.0);
             }
-            if (!op.resultTypes.empty() && op.resultTypes[0] == Type::value())
-                canonicalBoxedFromF64();
+            if (!op.resultTypes.empty() && op.resultTypes[0] == Type::value()) {
+                // Widening a signed integer to f64 is never NaN, so the box is
+                // just the raw binary64 bits; skip canonical-NaN selection.
+                c().i64ReinterpretF64();
+            }
             storeResult(op.result(0));
             return;
         }
