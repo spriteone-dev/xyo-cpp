@@ -8328,6 +8328,32 @@ bool interpOp(const Op& op) {
     return kOk.count(op.name) != 0;
 }
 
+Block* constLoopBody(const Op& op) {
+    if (op.name == "xyo.repeat" || op.name == "xyo.for_each" ||
+        op.name == "xyo.forever")
+        return op.regions.empty() || !op.region(0) ? nullptr
+                                                   : op.region(0)->entry();
+    if (op.name == "xyo.while")
+        return op.regions.size() < 2 || !op.region(1) ? nullptr
+                                                      : op.region(1)->entry();
+    return nullptr;
+}
+
+/// 静的に warp と分かるループだけをコンパイル時評価してよい。
+/// repeat/while は frontend が warp 属性を付ける。for_each は属性を持たない
+/// 既存 IR があるため、本体終端の warp 付き loop_yield も証拠として見る。
+bool staticallyWarpLoop(const Op& op) {
+    if (op.attrInt("warp") != 0) return true;
+    Block* body = constLoopBody(op);
+    if (!body) return false;
+    for (Op* inner : body->ops) {
+        if (inner->name == "xyo.warp_yield") return true;
+        if (inner->name == "xyo.loop_yield" && inner->attrInt("warp") != 0)
+            return true;
+    }
+    return false;
+}
+
 /// 本体の読み書きを集める。解釈不能なら false。
 bool scanInterpBody(Block& b, std::unordered_set<std::string>* reads,
                     std::unordered_set<std::string>* writes, int depth = 0) {
@@ -8344,8 +8370,7 @@ bool scanInterpBody(Block& b, std::unordered_set<std::string>* reads,
             continue;
         }
         if (op->name == "xyo.repeat" || op->name == "xyo.while") {
-            if (op->name == "xyo.repeat" && op->attrInt("warp") == 0)
-                return false;
+            if (!staticallyWarpLoop(*op)) return false;
             if (op->regions.empty()) return false;
             for (auto& r : op->regions) {
                 if (!r || r->blocks.size() != 1) return false;
@@ -8807,9 +8832,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
             const bool isLoop = op->name == "xyo.repeat" ||
                                 op->name == "xyo.while" ||
                                 op->name == "xyo.for_each";
-            if (!isLoop ||
-                (op->name == "xyo.repeat" && op->attrInt("warp") == 0) ||
-                op->regions.empty()) {
+            if (!isLoop || !staticallyWarpLoop(*op) || op->regions.empty()) {
                 if (!harmless) known.clear();
                 ++i;
                 continue;
@@ -8828,8 +8851,13 @@ uint64_t foldConstantRepeatLoops(Module& m) {
             std::unordered_set<std::string> reads, writes;
             const bool scanOk = scanInterpBody(*body, &reads, &writes);
             // for_each の添字変数は各反復で値が決まるので既知扱いにする。
-            if (op->name == "xyo.for_each")
-                reads.erase(std::string(op->attrStr("id")));
+            // 本体で明示代入されなくてもループ自体が書く変数なので、畳んだ
+            // 最終状態として必ず書き戻し対象へ入れる。
+            if (op->name == "xyo.for_each") {
+                const std::string indexId(op->attrStr("id"));
+                reads.erase(indexId);
+                if (!indexId.empty()) writes.insert(indexId);
+            }
             if (std::getenv("XYO_MLIR_FOLDDBG"))
                 std::fprintf(stderr,
                              "[fold] loop %s scan=%d reads=%zu writes=%zu known=%zu\n",
