@@ -230,6 +230,52 @@ void buildSharedRematModule(mlir::Module& m) {
     b.createTerminator("func.return", {});
 }
 
+void buildWhileZeroRematModule(mlir::Module& m) {
+    auto* fn = m.createFunction("whilezero_fn", {mlir::Type::ctx()});
+    mlir::Builder b(m);
+    b.setBlock(fn->body);
+    mlir::Value initialTagged = b.cstNum(100.0);
+    mlir::Value initialRaw = b.cstF64(0.0);
+    mlir::Op* loop = b.create("xyo.while", {initialTagged, initialRaw},
+        {mlir::Type::value(), mlir::Type::f64()},
+        {{"warp", mlir::Attr::integer(1)}});
+    mlir::Block* before = loop->addRegion()->addBlock();
+    mlir::Block* body = loop->addRegion()->addBlock();
+    auto addArg = [](mlir::Block* block, uint32_t index, mlir::Type type) {
+        mlir::Value value;
+        value.block = block;
+        value.argIndex = index;
+        value.type = type;
+        block->args.push_back(value);
+        return value;
+    };
+    mlir::Value beforeTagged = addArg(before, 0, mlir::Type::value());
+    mlir::Value beforeRaw = addArg(before, 1, mlir::Type::f64());
+    mlir::Value bodyTagged = addArg(body, 0, mlir::Type::value());
+    mlir::Value bodyRaw = addArg(body, 1, mlir::Type::f64());
+    (void)bodyTagged;
+    {
+        mlir::Builder bb(m);
+        bb.setBlock(before);
+        mlir::Value cond = bb.gt(bb.cstNum(0.0), bb.cstNum(1.0));
+        bb.createTerminator("xyo.condition",
+            {cond, beforeTagged, beforeRaw});
+    }
+    {
+        mlir::Builder nb(m);
+        nb.setBlock(body);
+        mlir::Op* next = nb.create("xyo.add.f", {bodyRaw, nb.cstF64(1.0)},
+            {mlir::Type::f64()});
+        mlir::Op* box = nb.create("xyo.box.f", {next->result(0)},
+            {mlir::Type::value()});
+        mlir::Op* warp = nb.create("xyo.warp_yield", {box->result(0)},
+            {mlir::Type::value()});
+        nb.createTerminator("xyo.yield", {warp->result(0), next->result(0)});
+    }
+    b.setVar("vx", "x", loop->result(0));
+    b.createTerminator("func.return", {});
+}
+
 void buildMathOpModule(mlir::Module& m) {
     auto* fn = m.createFunction("mathop_fn", {mlir::Type::ctx()});
     mlir::Builder b(m);
@@ -581,6 +627,7 @@ int main(int argc, char** argv) {
     ok = emitOne(dir, "int_fn", buildIntModule) && ok;
     ok = emitOne(dir, "intdiv_fn", buildIntDivModule, false) && ok;
     ok = emitOne(dir, "sharedremat_fn", buildSharedRematModule) && ok;
+    ok = emitOne(dir, "whilezero_fn", buildWhileZeroRematModule) && ok;
     ok = emitOne(dir, "string_fn", buildStringModule) && ok;
     ok = emitOne(dir, "letter_fn", buildLetterModule) && ok;
     ok = emitOne(dir, "contains_fn", buildContainsModule) && ok;

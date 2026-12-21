@@ -2,8 +2,8 @@
 // Usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <round.wasm> <mathop.wasm> <int.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm>
 import { readFileSync } from 'node:fs';
 
-if (process.argv.length !== 27) {
-  console.error('usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <round.wasm> <mathop.wasm> <int.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm> <intdiv.wasm> <sharedremat.wasm>');
+if (process.argv.length !== 28) {
+  console.error('usage: node native_lower_check.mjs <add.wasm> <if.wasm> <mod.wasm> <round.wasm> <mathop.wasm> <int.wasm> <string.wasm> <letter.wasm> <contains.wasm> <timer.wasm> <days.wasm> <optimized-repeat.wasm> <repeat.wasm> <repeat-bail.wasm> <procedure.wasm> <procedure-default.wasm> <divzero.wasm> <foreach.wasm> <list-search.wasm> <list-search-dynamic.wasm> <list-replace.wasm> <parfor.wasm> <procedure-early.wasm> <intdiv.wasm> <sharedremat.wasm> <whilezero.wasm>');
   process.exit(2);
 }
 
@@ -287,7 +287,7 @@ function expectRun(name, instance, initial, expectedStatus, expectedNumber) {
         `got ${result.number}`);
 }
 
-const [addPath, ifPath, modPath, roundPath, mathopPath, intPath, intdivPath, sharedRematPath, stringPath, letterPath, containsPath, timerPath, daysPath, optimizedRepeatPath, repeatPath, repeatBailPath, procedurePath, procedureDefaultPath, divzeroPath, foreachPath, listSearchPath, listSearchDynamicPath, listReplacePath, parforPath, procedureEarlyPath] = process.argv.slice(2);
+const [addPath, ifPath, modPath, roundPath, mathopPath, intPath, intdivPath, sharedRematPath, whileZeroPath, stringPath, letterPath, containsPath, timerPath, daysPath, optimizedRepeatPath, repeatPath, repeatBailPath, procedurePath, procedureDefaultPath, divzeroPath, foreachPath, listSearchPath, listSearchDynamicPath, listReplacePath, parforPath, procedureEarlyPath] = process.argv.slice(2);
 
 const add = await instantiate(addPath);
 expectRun('add negative scalar', add.instance, -2.5, 0, 0);
@@ -342,6 +342,10 @@ const sharedRemat = await instantiate(sharedRematPath);
   check('shared remat producer does not zero live phi',
         readF64(0) === 1, `got ${readF64(0)}`);
 }
+
+const whileZero = await instantiate(whileZeroPath);
+expectRun('while zero-trip preserves initial tagged phi',
+          whileZero.instance, 0, 0, 100);
 
 const string = await instantiate(stringPath);
 expectRun('string join length', string.instance, 12, 0, 2);

@@ -36,6 +36,7 @@ def main() -> int:
         str(out / "int_fn.wasm"),
         str(out / "intdiv_fn.wasm"),
         str(out / "sharedremat_fn.wasm"),
+        str(out / "whilezero_fn.wasm"),
         str(out / "string_fn.wasm"),
         str(out / "letter_fn.wasm"),
         str(out / "contains_fn.wasm"),
