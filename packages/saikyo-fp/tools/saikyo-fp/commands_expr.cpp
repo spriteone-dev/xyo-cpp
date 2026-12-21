@@ -307,9 +307,10 @@ int cmd_expr_superopt(const std::vector<std::string>& args) {
     std::string expr;
     bool have_expr = false;
     IntSpec ints;
-    std::optional<unsigned> max_cost, samples, passes;
-    std::optional<saikyo::U> nodes, pair_budget, sat_budget;
-    bool negative_one = false;
+    std::optional<unsigned> max_cost, samples, passes, mutation_depth, target_cost;
+    std::optional<saikyo::U> nodes, pair_budget, sat_budget, iterations, seed;
+    std::optional<double> temperature;
+    bool negative_one = false, stochastic = false;
 
     for (size_t i = 0; i < args.size(); ++i) {
         auto tok = parse_option_token(args[i]);
@@ -340,6 +341,29 @@ int cmd_expr_superopt(const std::vector<std::string>& args) {
         } else if (name == "--negative-one") {
             if (tok->value) usage_error("--negative-one takes no value");
             negative_one = true;
+        } else if (name == "--stochastic") {
+            if (tok->value) usage_error("--stochastic takes no value");
+            stochastic = true;
+        } else if (name == "--iterations") {
+            iterations = parse_u64_arg(take_value(*tok, args, i), "--iterations");
+        } else if (name == "--seed") {
+            seed = parse_u64_arg(take_value(*tok, args, i), "--seed");
+        } else if (name == "--temperature") {
+            auto text = take_value(*tok, args, i);
+            try {
+                size_t used = 0;
+                double v = std::stod(text, &used);
+                if (used != text.size()) usage_error("invalid floating-point value for --temperature: " + text);
+                temperature = v;
+            } catch (const std::invalid_argument&) {
+                usage_error("invalid floating-point value for --temperature: " + text);
+            } catch (const std::out_of_range&) {
+                usage_error("floating-point value out of range for --temperature: " + text);
+            }
+        } else if (name == "--mutation-depth") {
+            mutation_depth = parse_u32_arg(take_value(*tok, args, i), "--mutation-depth");
+        } else if (name == "--target-cost") {
+            target_cost = parse_u32_arg(take_value(*tok, args, i), "--target-cost");
         } else {
             usage_error("unknown option: " + name);
         }
@@ -362,6 +386,14 @@ int cmd_expr_superopt(const std::vector<std::string>& args) {
     if (pair_budget) lim.pair_budget = *pair_budget;
     if (sat_budget) lim.sat_budget = *sat_budget;
     lim.include_negative_one = negative_one;
+    if (stochastic) lim.mode = saikyo::superopt::Mode::stochastic;
+    if (iterations) lim.stochastic_iterations = *iterations;
+    if (seed) lim.stochastic_seed = *seed;
+    if (temperature) lim.initial_temperature = *temperature;
+    if (mutation_depth) lim.mutation_depth = *mutation_depth;
+    if (target_cost) lim.stochastic_target_cost = *target_cost;
+    if (!stochastic && (iterations || seed || temperature || mutation_depth || target_cost))
+        usage_error("--iterations/--seed/--temperature/--mutation-depth/--target-cost require --stochastic");
 
     rep.domain_json = int_domain_json(ints);
     auto orig_text = a.str(root);
@@ -369,7 +401,8 @@ int cmd_expr_superopt(const std::vector<std::string>& args) {
     bool success = out.status != saikyo::superopt::Status::incomplete;
     bool improved = out.status == saikyo::superopt::Status::improved;
     rep.status = improved ? "improved" : out.status == saikyo::superopt::Status::optimal ? "optimal" : "incomplete";
-    rep.method = "enumerative fingerprint superoptimization";
+    rep.method = stochastic ? "stochastic mutation superoptimization"
+                            : "enumerative fingerprint superoptimization";
     std::string optimized = a.str(out.replacement);
     rep.text("original", orig_text);
     rep.text("optimized", optimized);
@@ -384,6 +417,11 @@ int cmd_expr_superopt(const std::vector<std::string>& args) {
     rep.stat_num("fingerprint_matches", out.stats.fingerprint_matches);
     rep.stat_num("proofs", out.stats.proofs);
     rep.stat_num("rejected_proofs", out.stats.rejected_proofs);
+    if (stochastic) {
+        rep.stat_num("iterations", out.stats.stochastic_iterations);
+        rep.stat_num("accepted", out.stats.stochastic_accepted);
+        rep.stat_num("restarts", out.stats.stochastic_restarts);
+    }
     rep.result_json = jobj({
         {"original", jstr(orig_text)},
         {"optimized", jstr(optimized)},

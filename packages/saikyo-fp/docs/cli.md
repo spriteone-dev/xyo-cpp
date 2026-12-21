@@ -200,20 +200,29 @@ saikyo-fp expr optimize --expr EXPR (--grid ... | --int ...)
 saikyo-fp expr superopt --expr EXPR --int ...
                         [--max-cost N] [--samples N] [--nodes N] [--pair-budget N]
                         [--passes N] [--sat-budget N] [--negative-one]
+                        [--stochastic --iterations N --seed N --temperature X
+                         --mutation-depth N --target-cost N]
 ```
 
-- `superopt::optimize(a, request, Limits)`。整数ドメイン専用の、列挙型スーパーオプティマイザ。
-- 元の式に現れる変数・整数定数に `0,1,2` を加えた葉から、`+ - *` の式 DAG を
+- `superopt::optimize(a, request, Limits)`。整数ドメイン専用のスーパーオプティマイザ。
+  既定は列挙型、`--stochastic` で確率探索型になる。
+- 列挙型は、元の式に現れる変数・整数定数に `0,1,2` を加えた葉から、`+ - *` の式 DAG を
   コスト（共有後の非葉ノード数）順に自動列挙する。`--negative-one` で `-1` も葉に加える。
+- 確率探索型は、葉置換・部分式生成・演算子変更・包装・局所代数書き換えによる mutation を行い、
+  fingerprint の一致度と DAG コストをエネルギーとした焼きなまし風受容で探索する。
+  fingerprint が一致した候補には greedy な exact-neighborhood descent も試す。
+  `--iterations`（20000）、`--seed`、`--temperature`（8.0）、`--mutation-depth`（3）を調整できる。
+  `--target-cost` に達した証明済み候補で早期終了する（既定 0）。
 - 各候補は決定的な入力サンプル上の binary64 bit fingerprint で事前に絞り込み、
   通過した候補だけを reduced-product 証明（必要なら `--sat-budget` のフォールバック）で検証する。
   fingerprint は証明の代替ではなく、最終採用は必ず証明済みである。
-- `--max-cost` の既定は「元の式のコスト - 1」。つまり既定では改善だけを探索する。
-  `--samples`（19）、`--nodes`（4096）、`--pair-budget`（200000）は決定的な資源上限。
+- `--max-cost` の既定は「元の式のコスト - 1」。つまり既定では改善だけを探索/採用する。
+  `--samples`（19）、`--nodes`（4096）、`--pair-budget`（200000）は資源上限。
 - 出力: `status`（`improved` / `optimal` / `incomplete`）、`original`, `optimized`,
   `cost_before`, `cost_after`, `optimal`, `truncated`, `generated`, `activated`,
-  `pair_checks`, `fingerprint_matches`, `proofs`, `rejected_proofs`。
-- `optimal: true` は「同じ葉集合と `+ - *`、指定コスト範囲、無制限に完了した探索」の
+  `pair_checks`, `fingerprint_matches`, `proofs`, `rejected_proofs`。確率探索ではさらに
+  `iterations`, `accepted`, `restarts` を出し、`optimal` は常に false（探索は完全ではない）。
+- `optimal: true` は列挙型で「同じ葉集合と `+ - *`、指定コスト範囲、無制限に完了した探索」の
   範囲での最小性であり、任意の浮動小数点命令集合での最小性ではない。path assumptions
   がある場合は fingerprint だけでは完全な前処理にならないため `optimal` を立てない。
 - 終了コード: `improved` または `optimal` なら 0、`incomplete` なら 3。

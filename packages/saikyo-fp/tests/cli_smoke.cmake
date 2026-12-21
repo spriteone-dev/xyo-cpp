@@ -90,6 +90,17 @@ expect_substr(superopt-rounding "${LAST_OUT}" "optimized: (x+9007199254740992)")
 run_cli(superopt-optimal-json 0 expr superopt --expr "x+1" --int "x=1:20" --json)
 expect_substr(superopt-optimal-json "${LAST_OUT}" "\"status\":\"optimal\"")
 
+run_cli(superopt-stochastic-square 0 expr superopt --expr "x*x+2*x+1" --int "x=1:20"
+    --stochastic --iterations 5000 --nodes 16384 --target-cost 2)
+expect_substr(superopt-stochastic-square "${LAST_OUT}" "status: IMPROVED")
+expect_substr(superopt-stochastic-square "${LAST_OUT}" "optimized: ((x+1)*(x+1))")
+expect_substr(superopt-stochastic-square "${LAST_OUT}" "optimal: false")
+
+run_cli(superopt-stochastic-rounding-json 0 expr superopt --expr "(x+9007199254740992)+1"
+    --int "x=0:1000000000000:0:4" --stochastic --iterations 5000 --nodes 16384 --target-cost 1 --json)
+expect_substr(superopt-stochastic-rounding-json "${LAST_OUT}" "\"method\":\"stochastic mutation superoptimization\"")
+expect_substr(superopt-stochastic-rounding-json "${LAST_OUT}" "\"optimized\":\"(x+9007199254740992)\"")
+
 run_cli(guard-int 0 expr guard --lhs "x+1" --rhs "1+x" --int "x=0:10")
 expect_substr(guard-int "${LAST_OUT}" "status: COMPLETE")
 expect_substr(guard-int "${LAST_OUT}" "safe: 1")

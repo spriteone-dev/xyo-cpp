@@ -4,10 +4,12 @@
 namespace saikyo::superopt {
 namespace A = analysis;
 
-// Bounded enumerative superoptimization over the same binary64 expression
-// language as Arena. Candidates are generated automatically in DAG-cost order,
-// pruned by deterministic concrete fingerprints, and admitted only after an
-// exact reduced-product proof in the immutable input domain.
+// Automatic superoptimization over the same binary64 expression language as
+// Arena. The enumerative mode generates candidates in DAG-cost order; the
+// stochastic mode mutates candidates with simulated-annealing-style acceptance.
+// In both modes concrete fingerprints are only a necessary-condition filter,
+// and admission requires an exact reduced-product proof in the input domain.
+enum class Mode { enumerative, stochastic };
 struct Limits {
     std::optional<unsigned> max_cost; // default: original DAG cost - 1
     unsigned samples=19;
@@ -16,10 +18,17 @@ struct Limits {
     bool seed_constants=true;
     bool include_negative_one=false;
     U sat_budget=0;
+    Mode mode=Mode::enumerative;
+    U stochastic_iterations=20000;
+    uint64_t stochastic_seed=0x5a1700deULL;
+    double initial_temperature=8.0;
+    unsigned mutation_depth=3;
+    unsigned stochastic_target_cost=0;
 };
 struct Statistics {
     unsigned leaves=0,generated=0,activated=0,fingerprint_matches=0,proofs=0,rejected_proofs=0;
     U pair_checks=0,fingerprint_evals=0;
+    U stochastic_iterations=0,stochastic_accepted=0,stochastic_restarts=0;
     bool truncated=false;
 };
 enum class Status { improved, optimal, incomplete };
@@ -39,6 +48,17 @@ inline uint64_t splitmix(uint64_t& s) {
     z=(z^(z>>30))*0xbf58476d1ce4e5b9ULL;
     z=(z^(z>>27))*0x94d049bb133111ebULL;
     return z^(z>>31);
+}
+inline double exp_negative(double x) {
+    // Deterministic IEEE arithmetic approximation of exp(-x), avoiding
+    // platform-dependent libm implementations in reproducible search tests.
+    if(x>=40.0)return 0.0;
+    double sum=1.0,term=1.0;
+    for(unsigned n=1;n<=100;++n) {
+        term*=x/double(n);
+        sum+=term;
+    }
+    return 1.0/sum;
 }
 inline std::vector<Input> sample_inputs(const A::Inputs& domains,unsigned count) {
     if(count<3||count>64)throw std::invalid_argument("superopt sample count");
@@ -203,7 +223,331 @@ inline void collect_leaves(const Arena& a,Id root,std::set<Id>& leaves) {
     walk(walk,root);
 }
 
+namespace detail {
+class StochasticSearch {
+public:
+    struct Quality {
+        unsigned cost=0,mismatches=0;
+        double error=0,energy=0;
+    };
+private:
+    Arena& arena_;
+    const std::vector<Input>& inputs_;
+    Limits lim_;
+    Statistics stats_;
+    uint64_t rng_;
+    std::vector<Id> leaves_;
+    std::vector<std::vector<U>> fingerprints_;
+    std::vector<unsigned> costs_;
+    std::vector<unsigned char> cost_ready_;
+    Id target_=0;
+
+    void ensure(Id i) {
+        if(fingerprints_.size()<=i) {
+            size_t n=std::max<size_t>(arena_.nodes.size(),i+1);
+            fingerprints_.resize(n);
+            costs_.resize(n);
+            cost_ready_.resize(n);
+        }
+    }
+    size_t uniform(size_t n){return size_t(splitmix(rng_)%n);}
+    double uniform01(){return double(splitmix(rng_)>>11)*(1.0/9007199254740992.0);}
+    Op random_op() {
+        switch(uniform(3)) {
+        case 0:return Op::add;
+        case 1:return Op::sub;
+        default:return Op::mul;
+        }
+    }
+    Id random_leaf(){return leaves_[uniform(leaves_.size())];}
+    Id random_expr(unsigned depth) {
+        if(!depth||uniform(10)<4)return random_leaf();
+        Op op=random_op();
+        return arena_.make(op,random_expr(depth-1),random_expr(depth-1));
+    }
+    static bool integer_constant(const Arena& a,Id x,int64_t v) {
+        if(a.nodes[x].op!=Op::constant)return false;
+        auto k=ieee::integer_value(a.nodes[x].bits);
+        return k&&*k==v;
+    }
+    void collect(Id root,std::vector<Id>& out) {
+        std::set<Id> seen;
+        auto walk=[&](auto&& self,Id x)->void {
+            if(!seen.insert(x).second)return;
+            out.push_back(x);
+            if(arena_.leaf(x))return;
+            self(self,arena_.nodes[x].a);
+            self(self,arena_.nodes[x].b);
+        };
+        walk(walk,root);
+    }
+    Id replace(Id root,Id target,Id replacement) {
+        std::map<Id,Id> memo;
+        auto walk=[&](auto&& self,Id x)->Id {
+            if(x==target)return replacement;
+            if(auto it=memo.find(x);it!=memo.end())return it->second;
+            if(arena_.leaf(x))return memo[x]=x;
+            auto n=arena_.nodes[x];
+            Id left=self(self,n.a),right=self(self,n.b);
+            return memo[x]=arena_.make(n.op,left,right);
+        };
+        return walk(walk,root);
+    }
+    std::vector<Id> rewrites(Id x) {
+        std::vector<Id> out;
+        if(arena_.leaf(x))return out;
+        auto n=arena_.nodes[x];
+        Id zero=arena_.c(0);
+        auto lzero=[&](Id v){return integer_constant(arena_,v,0);};
+        auto lone=[&](Id v){return integer_constant(arena_,v,1);};
+        if(n.op==Op::add) {
+            if(lzero(n.a))out.push_back(n.b);
+            if(lzero(n.b))out.push_back(n.a);
+            auto left=arena_.nodes[n.a],right=arena_.nodes[n.b];
+            if(left.op==Op::add)out.push_back(arena_.add(left.a,arena_.add(left.b,n.b)));
+            if(right.op==Op::add)out.push_back(arena_.add(arena_.add(n.a,right.a),right.b));
+            if(left.op==Op::mul&&right.op==Op::mul) {
+                Id factor=0,other_a=0,other_b=0;
+                bool shared_factor=true;
+                if(left.a==right.a){factor=left.a;other_a=left.b;other_b=right.b;}
+                else if(left.a==right.b){factor=left.a;other_a=left.b;other_b=right.a;}
+                else if(left.b==right.a){factor=left.b;other_a=left.a;other_b=right.b;}
+                else if(left.b==right.b){factor=left.b;other_a=left.a;other_b=right.a;}
+                else shared_factor=false;
+                if(shared_factor)out.push_back(arena_.mul(factor,arena_.add(other_a,other_b)));
+            }
+        } else if(n.op==Op::sub) {
+            if(lzero(n.b))out.push_back(n.a);
+            if(n.a==n.b)out.push_back(zero);
+            auto left=arena_.nodes[n.a];
+            if(left.op==Op::add) {
+                if(left.a==n.b)out.push_back(left.b);
+                if(left.b==n.b)out.push_back(left.a);
+            }
+            if(left.op==Op::sub)out.push_back(arena_.sub(left.a,arena_.add(left.b,n.b)));
+        } else if(n.op==Op::mul) {
+            if(lzero(n.a)||lzero(n.b))out.push_back(zero);
+            if(lone(n.a))out.push_back(n.b);
+            if(lone(n.b))out.push_back(n.a);
+            auto left=arena_.nodes[n.a],right=arena_.nodes[n.b];
+            if(left.op==Op::mul)out.push_back(arena_.mul(left.a,arena_.mul(left.b,n.b)));
+            if(right.op==Op::mul)out.push_back(arena_.mul(arena_.mul(n.a,right.a),right.b));
+            if(left.op==Op::add)out.push_back(arena_.add(arena_.mul(left.a,n.b),arena_.mul(left.b,n.b)));
+            if(right.op==Op::add)out.push_back(arena_.add(arena_.mul(n.a,right.a),arena_.mul(n.a,right.b)));
+        }
+        return out;
+    }
+public:
+    StochasticSearch(Arena& arena,const std::vector<Input>& inputs,Limits lim,std::vector<Id> leaves,Id target)
+        :arena_(arena),inputs_(inputs),lim_(lim),rng_(lim.stochastic_seed),leaves_(std::move(leaves)),target_(target) {
+        if(!lim_.nodes||lim_.nodes>65536)throw std::invalid_argument("superopt resource limits");
+        if(!lim_.stochastic_iterations||lim_.stochastic_iterations>2000000)throw std::invalid_argument("stochastic iteration limit");
+        if(!std::isfinite(lim_.initial_temperature)||lim_.initial_temperature<=0||lim_.initial_temperature>1000)throw std::invalid_argument("stochastic temperature");
+        if(!lim_.mutation_depth||lim_.mutation_depth>6)throw std::invalid_argument("stochastic mutation depth");
+        if(leaves_.empty()||leaves_.size()>16)throw std::invalid_argument("superopt leaf limit");
+        ensure(target_);
+    }
+    Statistics& mutable_stats(){return stats_;}
+    const Statistics& statistics()const{return stats_;}
+    unsigned cost(Id root) {
+        ensure(root);
+        if(cost_ready_[root])return costs_[root];
+        std::set<Id> seen;
+        auto walk=[&](auto&& self,Id x)->void {
+            if(arena_.leaf(x)||!seen.insert(x).second)return;
+            self(self,arena_.nodes[x].a);
+            self(self,arena_.nodes[x].b);
+        };
+        walk(walk,root);
+        costs_[root]=unsigned(seen.size());
+        cost_ready_[root]=1;
+        return costs_[root];
+    }
+    const std::vector<U>& fingerprint(Id root) {
+        ensure(root);
+        auto& out=fingerprints_[root];
+        if(!out.empty())return out;
+        auto n=arena_.nodes[root];
+        out.assign(inputs_.size(),0);
+        if(n.op==Op::var) {
+            for(size_t i=0;i<inputs_.size();++i)out[i]=inputs_[i][n.a];
+        } else if(n.op==Op::constant) {
+            for(size_t i=0;i<inputs_.size();++i)out[i]=n.bits;
+        } else {
+            const auto& x=fingerprint(n.a);
+            const auto& y=fingerprint(n.b);
+            for(size_t i=0;i<inputs_.size();++i) {
+                out[i]=n.op==Op::add?ieee::add(x[i],y[i]):n.op==Op::sub?ieee::sub(x[i],y[i]):ieee::mul(x[i],y[i]);
+                ++stats_.fingerprint_evals;
+            }
+        }
+        return out;
+    }
+    Quality quality(Id root) {
+        Quality q;
+        q.cost=cost(root);
+        const auto& want=fingerprint(target_);
+        const auto& got=fingerprint(root);
+        U bit_distance=0;
+        for(size_t i=0;i<want.size();++i) {
+            if(want[i]!=got[i]) {
+                ++q.mismatches;
+                bit_distance+=unsigned(std::popcount(want[i]^got[i]));
+            }
+        }
+        double mismatch_score=double(q.mismatches)/want.size();
+        double bit_score=double(bit_distance)/(64.0*want.size());
+        q.error=0.7*mismatch_score+0.3*bit_score;
+        q.energy=30.0*q.error+double(q.cost);
+        return q;
+    }
+    Id mutate(Id root) {
+        std::vector<Id> nodes;
+        collect(root,nodes);
+        Id target=nodes[uniform(nodes.size())];
+        std::optional<Id> replacement;
+        unsigned choice=uniform(100);
+        if(choice<25&&!arena_.leaf(target)) {
+            auto rw=rewrites(target);
+            if(!rw.empty())replacement=rw[uniform(rw.size())];
+        }
+        if(!replacement) {
+            if(choice<42)replacement=random_leaf();
+            else if(choice<67)replacement=random_expr(lim_.mutation_depth);
+            else if(choice<82&&!arena_.leaf(target)) {
+                auto n=arena_.nodes[target];
+                Op op=random_op();
+                if(op==n.op)op=n.op==Op::add?Op::sub:Op::add;
+                replacement=arena_.make(op,n.a,n.b);
+            } else {
+                Op op=random_op();
+                if(op==Op::sub&&uniform(2))replacement=arena_.make(op,random_leaf(),target);
+                else replacement=arena_.make(op,target,random_leaf());
+            }
+        }
+        return replace(root,target,*replacement);
+    }
+    Id random_candidate(){return random_expr(lim_.mutation_depth);}
+    bool accept(const Quality& current,const Quality& next,double temperature) {
+        if(next.energy<=current.energy)return true;
+        double p=detail::exp_negative((next.energy-current.energy)/temperature);
+        return uniform01()<p;
+    }
+    // Greedy exact-neighborhood descent. This is still only a heuristic:
+    // fingerprint equality selects the move, while the caller independently
+    // proves the final candidate before using it.
+    Id simplify_exact(Id root) {
+        Id current=root;
+        for(unsigned round=0;round<64;++round) {
+            unsigned current_cost=cost(current);
+            std::vector<Id> nodes;
+            collect(current,nodes);
+            Id best=current;
+            unsigned best_cost=current_cost;
+            for(Id target:nodes) {
+                for(Id replacement:rewrites(target)) {
+                    Id candidate=replace(current,target,replacement);
+                    unsigned c=cost(candidate);
+                    if(c<best_cost&&fingerprint(candidate)==fingerprint(target_)) {
+                        best=candidate;
+                        best_cost=c;
+                    }
+                }
+            }
+            if(best==current)return current;
+            current=best;
+        }
+        return current;
+    }
+};
+} // namespace detail
+
+inline Result optimize_stochastic(Arena& a,A::Request request,Limits limits) {
+    A::validate_request(a,request);
+    if(request.left!=request.right)throw std::invalid_argument("superopt expects one expression root");
+    Id original=request.left;
+    unsigned before=a.cost(original);
+    unsigned max_cost=limits.max_cost.value_or(before?before-1:0);
+    if(before)max_cost=std::min(max_cost,before-1);
+    unsigned target_cost=std::min(limits.stochastic_target_cost,max_cost);
+    if(limits.samples<3||limits.samples>64)throw std::invalid_argument("superopt sample count");
+
+    Result result;
+    result.original=result.replacement=original;
+    result.before=result.after=before;
+    result.certificate={request};
+
+    std::set<Id> leaf_ids;
+    collect_leaves(a,original,leaf_ids);
+    if(limits.seed_constants) {
+        leaf_ids.insert(a.c(0));
+        leaf_ids.insert(a.c(1));
+        leaf_ids.insert(a.c(2));
+        if(limits.include_negative_one)leaf_ids.insert(a.c(-1));
+    }
+    std::vector<Id> leaves(leaf_ids.begin(),leaf_ids.end());
+    auto inputs=detail::sample_inputs(request.inputs,limits.samples);
+    if(inputs.empty())throw std::invalid_argument("superopt empty input domain");
+    detail::StochasticSearch search(a,inputs,limits,std::move(leaves),original);
+    search.mutable_stats().leaves=unsigned(leaf_ids.size());
+
+    auto prove_candidate=[&](Id candidate)->bool {
+        auto proof=request;
+        proof.left=original;
+        proof.right=candidate;
+        proof.sat_budget=limits.sat_budget;
+        return saturation::replay(a,proof);
+    };
+
+    Id current=original;
+    auto current_quality=search.quality(current);
+    unsigned best_cost=before;
+    std::set<Id> attempted_proofs;
+    for(U iteration=0;iteration<limits.stochastic_iterations;++iteration) {
+        ++search.mutable_stats().stochastic_iterations;
+        if(a.nodes.size()>=limits.nodes) {
+            search.mutable_stats().truncated=true;
+            break;
+        }
+        bool restart=(iteration&&(iteration%257==0));
+        Id proposal=restart?search.random_candidate():search.mutate(current);
+        if(restart)++search.mutable_stats().stochastic_restarts;
+        auto next=search.quality(proposal);
+        double position=limits.stochastic_iterations==1?1.0:double(iteration)/double(limits.stochastic_iterations-1);
+        double temperature=limits.initial_temperature*(1.0-position)+0.02;
+        bool take=restart||search.accept(current_quality,next,temperature);
+        if(take) {
+            current=proposal;
+            current_quality=next;
+            ++search.mutable_stats().stochastic_accepted;
+        }
+        if(next.mismatches)continue;
+        proposal=search.simplify_exact(proposal);
+        next=search.quality(proposal);
+        if(next.cost>max_cost||next.cost>=best_cost||proposal==original||attempted_proofs.count(proposal))continue;
+        attempted_proofs.insert(proposal);
+        ++search.mutable_stats().fingerprint_matches;
+        ++search.mutable_stats().proofs;
+        if(!prove_candidate(proposal)) {
+            ++search.mutable_stats().rejected_proofs;
+            continue;
+        }
+        best_cost=next.cost;
+        current=proposal;
+        current_quality=next;
+        result.status=Status::improved;
+        result.replacement=proposal;
+        result.after=next.cost;
+        result.certificate.request.right=proposal;
+        result.certificate.request.sat_budget=limits.sat_budget;
+        if(next.cost<=target_cost)break;
+    }
+    result.stats=search.statistics();
+    return result;
+}
+
 inline Result optimize(Arena& a,A::Request request,Limits limits={}) {
+    if(limits.mode==Mode::stochastic)return optimize_stochastic(a,std::move(request),limits);
     A::validate_request(a,request);
     if(request.left!=request.right)throw std::invalid_argument("superopt expects one expression root");
     Id original=request.left;

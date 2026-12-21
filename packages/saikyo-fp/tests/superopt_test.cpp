@@ -36,5 +36,22 @@ int main(){
         SO::Limits lim;lim.max_cost=1;auto out=api::superoptimize_expression(a,r,lim);
         check(!out.optimal,"path assumptions are not fingerprint-complete");
     }
+    {
+        Arena a;Id root=parse(a,"x*x+2*x+1");auto r=req(root,1,20);
+        SO::Limits lim;lim.mode=SO::Mode::stochastic;lim.stochastic_iterations=5000;lim.stochastic_target_cost=2;
+        auto out=api::superoptimize_expression(a,r,lim);
+        check(out.status==SO::Status::improved&&out.after==2&&a.str(out.replacement)=="((x+1)*(x+1))","stochastic square search");
+        check(!out.optimal&&saturation::replay(a,out.certificate.request),"stochastic certificate");
+        check(out.stats.stochastic_iterations&&out.stats.stochastic_accepted&&out.stats.fingerprint_matches,"stochastic statistics");
+    }
+    {
+        Arena a;auto x=a.v(0);auto base=a.add(x,a.c(9007199254740992LL));auto root=a.add(base,a.c(1));
+        auto r=req(root,0,0);r.inputs[0]=A::box(0,1000000000000LL,0,4);
+        SO::Limits lim;lim.mode=SO::Mode::stochastic;lim.stochastic_iterations=5000;lim.stochastic_target_cost=1;
+        auto out=api::superoptimize_expression(a,r,lim);
+        check(out.status==SO::Status::improved&&out.replacement==base&&out.after==1,"stochastic rounding-aware search");
+        check(saturation::replay(a,out.certificate.request),"stochastic rounding certificate");
+        for(int64_t x=0;x<10000;x+=4)check(native(a,root,point(x))==native(a,out.replacement,point(x)),"stochastic rounding bits");
+    }
     std::cout<<"superopt checks passed\n";
 }

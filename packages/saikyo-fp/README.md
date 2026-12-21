@@ -78,6 +78,8 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
 ./build/saikyo-fp expr prove --lhs 'x+x' --rhs '2*x' --grid x=-100:100:0
 ./build/saikyo-fp expr superopt --expr 'x*x+2*x+1' --int x=1:20
+./build/saikyo-fp expr superopt --expr 'x*x+2*x+1' --int x=1:20 \
+  --stochastic --iterations 5000
 ./build/saikyo-fp loop analyze 'for i in 0..w { x=x+y; y=y+z; z=z+1; } return x;' \
   --method closed --grid w=0:1000:0
 ```
