@@ -1079,6 +1079,56 @@ private:
         return true;
     }
 
+    // Positive-constant modulo of a proven i32 input. This skips the f64
+    // integer/range classification but keeps Scratch's signed-zero result
+    // for exact negative multiples.
+    bool emitProvenIntegerModuloConstant(const Op& op) {
+        if (op.operands.size() < 2) return false;
+        Value integerInput;
+        int32_t divisor = 0;
+        if (!integerNumericInput(op.operands[0], integerInput) ||
+            !positiveI32Constant(op.operands[1], divisor))
+            return false;
+        const uint32_t x = nextLocal(wasm::ValType::I32);
+        const uint32_t rem = nextLocal(wasm::ValType::I32);
+        const uint32_t result = nextLocal(wasm::ValType::F64);
+        emitValue(integerInput);
+        c().localSet(x);
+        c().localGet(x);
+        c().i32Const(divisor);
+        c().i32RemS();
+        c().localSet(rem);
+        c().localGet(rem);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().localGet(rem);
+        c().i32Const(divisor);
+        c().i32Add();
+        c().localSet(rem);
+        c().end();
+        c().localGet(rem);
+        c().i32Eqz();
+        c().if_();
+        c().localGet(x);
+        c().i32Const(0);
+        c().i32LtS();
+        c().if_();
+        c().f64Const(-0.0);
+        c().localSet(result);
+        c().else_();
+        c().f64Const(0.0);
+        c().localSet(result);
+        c().end();
+        c().else_();
+        c().localGet(rem);
+        c().f64ConvertI32S();
+        c().localSet(result);
+        c().end();
+        c().localGet(result);
+        return true;
+    }
+
     // Leave Scratch floor-modulo as f64. left/right are already evaluated
     // exactly once in locals. Positive i32 constant divisors use the same
     // integer fast path as the x86 MLIR lowering; fractional/out-of-range
@@ -1692,6 +1742,10 @@ private:
                                                 : op.resultTypes[0]);
             return;
         }
+        if (fn == 1 && emitIntegerDivFloorOrRound(op, false)) {
+            if (boxed) canonicalBoxedFromF64();
+            return;
+        }
         // abs/floor/ceil/sqrt are exact IEEE operations shared with the x86
         // intrinsic lowering. They need no temporary input/result locals;
         // keeping them off the generated stack machine matters for the
@@ -1784,6 +1838,117 @@ private:
         }
         c().localGet(result);
         if (boxed) canonicalBoxedFromF64();
+    }
+
+    bool positiveI32Constant(const Value& value, int32_t& out) const {
+        int64_t integer = 0;
+        if (positiveIntegerConstant(value, integer) &&
+            integer <= INT32_MAX) {
+            out = static_cast<int32_t>(integer);
+            return true;
+        }
+        double number = 0.0;
+        if (!constF64(value, &number) || number < 1.0 ||
+            number > 2147483647.0 || std::floor(number) != number)
+            return false;
+        out = static_cast<int32_t>(number);
+        return true;
+    }
+
+    bool integerNumericInput(const Value& value, Value& out) const {
+        const Value stripped = stripWarpYieldIdentity(value);
+        if (!stripped.op) return false;
+        if (stripped.op->name == "xyo.from_int" &&
+            stripped.op->operands.size() == 1 &&
+            typeOf(stripped.op->operands[0]) == Type::i32()) {
+            out = stripped.op->operands[0];
+            return true;
+        }
+        if ((stripped.op->name == "xyo.to_num" ||
+             stripped.op->name == "xyo.to_num.d") &&
+            stripped.op->operands.size() == 1)
+            return integerNumericInput(stripped.op->operands[0], out);
+        return false;
+    }
+
+    bool matchIntegerDivConstant(const Value& value, Value& integerInput,
+                                 int32_t& divisor) const {
+        const Value stripped = stripWarpYieldIdentity(value);
+        if (!stripped.op || stripped.op->name != "xyo.div.f" ||
+            stripped.op->operands.size() != 2)
+            return false;
+        return integerNumericInput(stripped.op->operands[0], integerInput) &&
+               positiveI32Constant(stripped.op->operands[1], divisor);
+    }
+
+    // q=floor(x/n), r=x-q*n for an exact i32 x and positive i32 n.
+    // wasm signed division truncates toward zero, so negative nonzero
+    // remainders need one downward adjustment. n>0 makes division traps
+    // impossible (including INT_MIN/-1).
+    void emitFloorDivPartsI32(const Value& x, int32_t divisor,
+                              uint32_t qLocal, uint32_t rLocal) {
+        const uint32_t xLocal = nextLocal(wasm::ValType::I32);
+        emitValue(x);
+        c().localSet(xLocal);
+
+        c().localGet(xLocal);
+        c().i32Const(divisor);
+        c().i32DivS();
+        c().localSet(qLocal);
+
+        c().localGet(xLocal);
+        c().localGet(qLocal);
+        c().i32Const(divisor);
+        c().i32Mul();
+        c().i32Sub();
+        c().localSet(rLocal);
+
+        c().localGet(qLocal);
+        c().localGet(rLocal);
+        c().i32Eqz();
+        c().i32Eqz();
+        c().localGet(xLocal);
+        c().i32Const(0);
+        c().i32LtS();
+        c().i32And();
+        c().i32Add();
+        c().localSet(qLocal);
+
+        // Recompute the remainder after the floor adjustment. It is small,
+        // exact, and always in [0,n) for n>0.
+        c().localGet(xLocal);
+        c().localGet(qLocal);
+        c().i32Const(divisor);
+        c().i32Mul();
+        c().i32Sub();
+        c().localSet(rLocal);
+    }
+
+    // Exactness note: the input is already a proven i32, so i/n is a small
+    // rational. Adjacent rounding boundaries are at least 1/(2n) apart while
+    // binary64 division/addition error at |i|<=2^31 is below roughly
+    // 5e-7/n. Floating rounding therefore cannot move the value across a
+    // floor/round boundary, and exact integer arithmetic agrees bit-for-bit.
+    bool emitIntegerDivFloorOrRound(const Op& op, bool round) {
+        if (op.operands.empty()) return false;
+        Value integerInput;
+        int32_t divisor = 0;
+        if (!matchIntegerDivConstant(op.operands[0], integerInput, divisor))
+            return false;
+        const uint32_t q = nextLocal(wasm::ValType::I32);
+        const uint32_t r = nextLocal(wasm::ValType::I32);
+        emitFloorDivPartsI32(integerInput, divisor, q, r);
+        c().localGet(q);
+        if (round) {
+            // round(i/n)=floor(i/n+1/2)=q+[2r>=n].  Avoid overflow by
+            // comparing r with ceil(n/2) instead of doubling it.
+            c().localGet(r);
+            c().i32Const((divisor + 1) / 2);
+            c().i32GeU();
+            c().i32Add();
+        }
+        c().f64ConvertI32S();
+        return true;
     }
 
     // ES Math.round。xyo_round/jsRound と同じ境界処理。
@@ -5692,6 +5857,8 @@ private:
             if (op.operands.size() < 2) {
                 fail(op, "mod.f needs two operands");
                 c().f64Const(0.0);
+            } else if (emitProvenIntegerModuloConstant(op)) {
+                // emitted directly
             } else {
                 const uint32_t left = nextLocal(wasm::ValType::F64);
                 const uint32_t right = nextLocal(wasm::ValType::F64);
@@ -5711,9 +5878,11 @@ private:
             if (op.operands.empty()) {
                 fail(op, "round needs one operand");
                 c().i64Const(0);
-            } else {
+            } else if (!emitIntegerDivFloorOrRound(op, true)) {
                 emitNumber(op.operands[0]);
                 emitRoundF64();
+                canonicalBoxedFromF64();
+            } else {
                 canonicalBoxedFromF64();
             }
             storeResult(op.result(0));
@@ -5723,7 +5892,7 @@ private:
             if (op.operands.empty()) {
                 fail(op, "round.f needs one operand");
                 c().f64Const(0.0);
-            } else {
+            } else if (!emitIntegerDivFloorOrRound(op, true)) {
                 emitNumber(op.operands[0]);
                 emitRoundF64();
             }
