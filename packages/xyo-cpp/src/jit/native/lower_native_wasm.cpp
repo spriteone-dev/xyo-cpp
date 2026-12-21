@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "../../core/cast.hpp"
+#include "../../core/slist.hpp"
 #include "../../core/sstr.hpp"
 #include "../../core/value.hpp"
 #include "../../mlir/ir.hpp"
@@ -4276,6 +4277,15 @@ private:
                     c().localGet(length);
                     c().i32Const(static_cast<int32_t>(insertOneBased));
                     c().i32GeU();
+                    if (xyo_list_limit) {
+                        // At the Scratch list limit insertion truncates the
+                        // tail before the delete runs, so the pair is not a
+                        // simple replace. Below the limit it still is.
+                        c().localGet(length);
+                        c().i32Const(static_cast<int32_t>(xyo_list_limit));
+                        c().i32LtU();
+                        c().i32And();
+                    }
                     c().if_();
                     emitListReplace(op, binding);
                     c().else_();

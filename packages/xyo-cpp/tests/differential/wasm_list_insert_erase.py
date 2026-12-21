@@ -56,7 +56,7 @@ def sweep_project(path):
     body = []
     for (insert_at, delete_at), name in zip(pairs, lists):
         body.extend([
-            ("insert", name, num(insert_at), text("x")),
+            ("insert", name, num(insert_at), num(99)),
             ("delete", name, num(delete_at)),
         ])
     gen.define("cases", [], body)
@@ -65,12 +65,24 @@ def sweep_project(path):
         [], lists, gen, {name: [1, 2, 3, 4, 5] for name in lists}))
 
 
-def run(node, loader, runtime, project, mode):
+def limit_project(path, length):
+    gen = InsertGen([], ["l"])
+    gen.define("case", [], [
+        ("insert", "l", num(3), num(99)),
+        ("delete", "l", num(4)),
+    ])
+    gen.script([("call", "case", [])])
+    write_sb3(str(path), make_project(
+        [], ["l"], gen, {"l": list(range(1, length + 1))}))
+
+
+def run(node, loader, runtime, project, mode, extra_args=()):
     env = dict(os.environ)
-    env.update(XYO_DUMPVARS="json", XYO_PAR="0", XYO_EXIT_ON_DONE="1")
+    env.update(XYO_DUMPVARS="json", XYO_PAR="0", XYO_EXIT_ON_DONE="1",
+               XYO_JIT_VERBOSE="1")
     result = subprocess.run(
         [node, str(loader), str(runtime), "run", str(project),
-         "--frames", "10", "--jit", mode],
+         "--frames", "10", "--jit", mode, *extra_args],
         cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
     if result.returncode != 0:
         raise AssertionError(result.stdout[-500:] + result.stderr[-1000:])
@@ -78,7 +90,7 @@ def run(node, loader, runtime, project, mode):
     if start < 0:
         raise AssertionError(f"missing variable dump: {result.stdout}")
     values = json.JSONDecoder().raw_decode(result.stdout[start:])[0]
-    return json.dumps(values["Bench"], sort_keys=True)
+    return json.dumps(values["Bench"], sort_keys=True), result.stderr
 
 
 def main():
@@ -93,14 +105,31 @@ def main():
         for name, build in (("edge", edge_project), ("sweep", sweep_project)):
             project = Path(tmp) / f"{name}.sb3"
             build(project)
-            interpreted = run(
+            interpreted, _ = run(
                 args.node, loader, args.runtime.resolve(), project, "off")
-            compiled = run(
+            compiled, _ = run(
                 args.node, loader, args.runtime.resolve(), project, "eager")
             if compiled != interpreted:
                 raise AssertionError(
                     f"{name}: interpreted={interpreted} compiled={compiled}")
             print(f"PASS {name}: exact insert/delete fusion")
+
+        for length, require_commit in ((10, False), (9, True)):
+            limited = Path(tmp) / f"list-limit-{length}.sb3"
+            limit_project(limited, length)
+            interpreted, _ = run(
+                args.node, loader, args.runtime.resolve(), limited, "off",
+                ("--list-limit", "10"))
+            compiled, log = run(
+                args.node, loader, args.runtime.resolve(), limited, "eager",
+                ("--list-limit", "10"))
+            if compiled != interpreted:
+                raise AssertionError(
+                    f"list-limit-{length}: interpreted={interpreted} compiled={compiled}")
+            if require_commit and "xyo-wasm-hot: committed" not in log:
+                raise AssertionError(
+                    "list-limit below-cap: compiled WASM path was not exercised")
+        print("PASS list_limit: exact boundary and below-cap fusion")
     return 0
 
 
