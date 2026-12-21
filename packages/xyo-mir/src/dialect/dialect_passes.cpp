@@ -8424,6 +8424,11 @@ struct ConstInterp {
     /// 畳み込み中に連結で作った総文字数（コンパイル時間の暴走防止）。
     uint64_t concatBytes = 0;
     std::unordered_map<std::string, uint64_t> vars;
+    /// 実行中に実際に書かれた変数を最終書き込み順で保持する。
+    /// 同じ実体へ名前解決される変数があっても、この順で書き戻せば
+    /// 最後の代入が残る。0 回ループや未実行分岐を書き戻さない
+    /// ためにも、構文上の writes ではなく実行時の履歴を使う。
+    std::vector<std::string> writeOrder;
 
     bool has(const std::string& id) const { return vars.count(id) != 0; }
     uint64_t get(const std::string& id) {
@@ -8434,7 +8439,12 @@ struct ConstInterp {
         }
         return it->second;
     }
-    void set(const std::string& id, uint64_t bits) { vars[id] = bits; }
+    void set(const std::string& id, uint64_t bits) {
+        vars[id] = bits;
+        auto it = std::find(writeOrder.begin(), writeOrder.end(), id);
+        if (it != writeOrder.end()) writeOrder.erase(it);
+        writeOrder.push_back(id);
+    }
 
     uint64_t evalOp(Op& op) {
         const std::string& n = op.name;
@@ -8778,8 +8788,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                             win.runBlock(*el, &wbudget);
                             bool emitOk = win.ok;
                             if (emitOk) {
-                                for (const auto& write : writes) {
-                                    const std::string& id = write.first;
+                                for (const std::string& id : win.writeOrder) {
                                     auto it = win.vars.find(id);
                                     if (it == win.vars.end()) continue;
                                     const uint64_t vb = it->second;
@@ -8793,10 +8802,12 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                             }
                             if (emitOk) {
                                 std::vector<Op*> repl;
-                                for (const auto& write : writes) {
-                                    const std::string& id = write.first;
+                                for (const std::string& id : win.writeOrder) {
+                                    auto nameIt = writes.find(id);
                                     auto it = win.vars.find(id);
-                                    if (it == win.vars.end()) continue;
+                                    if (nameIt == writes.end() ||
+                                        it == win.vars.end())
+                                        continue;
                                     const uint64_t cvb = it->second;
                                     if (canPinHeapString(cvb))
                                         m.pinnedStrings.push_back(heapStringPtr(cvb));
@@ -8808,7 +8819,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                                     Op* st = m.create(
                                         "xyo.setvar", {c->result(0)}, {},
                                         {{"id", Attr::str(id)},
-                                         {"name", Attr::str(write.second)}});
+                                         {"name", Attr::str(nameIt->second)}});
                                     st->parent = &top;
                                     repl.push_back(c);
                                     repl.push_back(st);
@@ -8983,8 +8994,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
             }
             if (std::getenv("XYO_MLIR_FOLDDBG")) {
                 std::string vals;
-                for (const auto& write : writes) {
-                    const std::string& id = write.first;
+                for (const std::string& id : in.writeOrder) {
                     auto it = in.vars.find(id);
                     vals += id + "=" +
                             (it == in.vars.end()
@@ -9002,8 +9012,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 continue;
             }
             bool emitOk = true;
-            for (const auto& write : writes) {
-                const std::string& id = write.first;
+            for (const std::string& id : in.writeOrder) {
                 auto it = in.vars.find(id);
                 if (it == in.vars.end()) continue;
                 const uint64_t vb = it->second;
@@ -9019,10 +9028,10 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 continue;
             }
             std::vector<Op*> repl;
-            for (const auto& write : writes) {
-                const std::string& id = write.first;
+            for (const std::string& id : in.writeOrder) {
+                auto nameIt = writes.find(id);
                 auto it = in.vars.find(id);
-                if (it == in.vars.end()) continue;
+                if (nameIt == writes.end() || it == in.vars.end()) continue;
                 const uint64_t cvb = it->second;
                 if (canPinHeapString(cvb))
                     m.pinnedStrings.push_back(heapStringPtr(cvb));
@@ -9032,7 +9041,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 c->parent = &top;
                 Op* st = m.create("xyo.setvar", {c->result(0)}, {},
                                   {{"id", Attr::str(id)},
-                                   {"name", Attr::str(write.second)}});
+                                   {"name", Attr::str(nameIt->second)}});
                 st->parent = &top;
                 repl.push_back(c);
                 repl.push_back(st);

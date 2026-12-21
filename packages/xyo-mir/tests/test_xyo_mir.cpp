@@ -3746,6 +3746,49 @@ static void test_dialect_constloop_foreach_preserves_index_name() {
     CHECK(hasTopLevelConstSet(fx, "old-id", 82.0, "counter"));
 }
 
+static void test_dialect_constloop_writeback_uses_execution_order() {
+    DialectFixture fx;
+    dx::Value count = fx.b.cstNum(1.0);
+    dx::Op* loop = fx.b.create("xyo.repeat", {count}, {},
+                               {{"warp", dx::Attr::integer(1)}});
+    dx::Block* body = loop->addRegion()->addBlock();
+    {
+        dx::Builder bb(fx.m);
+        bb.setBlock(body);
+        bb.setVar("old-id", "shared", bb.cstNum(1.0));
+        bb.setVar("current-id", "shared", bb.cstNum(2.0));
+        bb.createTerminator("xyo.loop_yield", {},
+                            {{"warp", dx::Attr::integer(1)}});
+        bb.createTerminator("xyo.yield", {});
+    }
+    fx.b.createTerminator("func.return", {count});
+    CHECK(dx::verify(fx.m));
+    dx::runStandardPipeline(fx.m);
+    CHECK(dx::verify(fx.m));
+    std::vector<std::string> order;
+    for (dx::Op* op : fx.fn->body->ops)
+        if (op->name == "xyo.setvar")
+            order.push_back(std::string(op->attrStr("id")));
+    CHECK(order == std::vector<std::string>({"old-id", "current-id"}));
+}
+
+static void test_dialect_constloop_zero_trip_foreach_writes_nothing() {
+    DialectFixture fx;
+    fx.b.setVar("old-id", "first-name", fx.b.cstNum(5.0));
+    fx.b.setVar("s", "s", fx.b.cstNum(0.0));
+    dx::Op* loop = addForEach(fx, 0.0, true, "old-id", "second-name");
+    fx.b.createTerminator("func.return", {loop->operands[0]});
+    CHECK(dx::verify(fx.m));
+    dx::runStandardPipeline(fx.m);
+    CHECK(dx::verify(fx.m));
+    CHECK_NOT_CONTAINS(fx.m.print(), std::string("\"xyo.for_each\""));
+    size_t writes = 0;
+    for (dx::Op* op : fx.fn->body->ops)
+        if (op->name == "xyo.setvar" && op->attrStr("id") == "old-id")
+            ++writes;
+    CHECK(writes == 1);
+}
+
 static void test_dialect_constloop_skips_nonwarp_foreach() {
     DialectFixture fx;
     fx.b.setVar("i", "i", fx.b.cstNum(-87.0));
@@ -4090,6 +4133,8 @@ int main() {
     test_dialect_standard_pipeline_standalone();
     test_dialect_constloop_foreach_writes_index();
     test_dialect_constloop_foreach_preserves_index_name();
+    test_dialect_constloop_writeback_uses_execution_order();
+    test_dialect_constloop_zero_trip_foreach_writes_nothing();
     test_dialect_constloop_skips_nonwarp_foreach();
     test_dialect_constloop_skips_nonwarp_while();
     test_dialect_constloop_warp_repeat_still_folds();
