@@ -469,7 +469,7 @@ if (typeof icallKernel === 'function') {
   const overflowStatus = icallKernel(SLOT_BASE, f64Bits(1), 0) | 0;
   check('integer recursive kernel overflow rejects', overflowStatus === 0,
     `status=${overflowStatus}`);
-  check('integer recursive kernel overflow restores before fallback',
+  check('integer recursive kernel overflow preserves tagged memory',
     readF64(0) === 2147483647, `result=${readF64(0)}`);
 }
 icallIntCalls = 0;
@@ -492,7 +492,7 @@ icallIntCalls = 0;
   const status = runIcall(1, 2147483647);
   check('integer recursive overflow fallback status', status === 0,
     `status=${status}`);
-  check('integer recursive overflow fallback restores original accumulator',
+  check('integer recursive overflow fallback preserves original accumulator',
     readF64(0) === 2147483648, `result=${readF64(0)}`);
 }
 

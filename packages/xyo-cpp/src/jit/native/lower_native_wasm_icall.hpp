@@ -1,10 +1,12 @@
 // Checked raw-integer specialization of small self-recursive warp commands.
 // This is the WASM counterpart of native_integer_calls.hpp. The outer call is
 // versioned; procedure arguments and scalar variables are converted once at
-// depth zero. The private scalar slots hold raw integers while the kernel
-// runs. The plan is accepted only when every successful activation is
-// guaranteed to write those variables, so publishing tagged numbers is exact;
-// originals are restored before any generic tagged fallback.
+// depth zero. Tagged variable memory stays untouched while the kernel runs:
+// raw integers live in per-procedure wasm globals and are published only by
+// the outer successful activation. The plan is accepted only when every
+// successful activation is guaranteed to write those variables, so publishing
+// tagged numbers is exact; a failed kernel can use the generic tagged fallback
+// without restoring partial state.
 #pragma once
 
 #include <climits>
@@ -32,6 +34,7 @@ struct Plan {
     uint32_t arity = 0;
     std::vector<std::string> variableIds;
     std::vector<uint32_t> variableSlots;
+    std::vector<uint32_t> variableGlobals;
     uint32_t wasmIndex = UINT32_MAX;
 };
 
@@ -210,11 +213,8 @@ public:
         scratch_ = alloc(wasm::ValType::I64);
         statusTmp_ = alloc(wasm::ValType::I32);
         fuelTmp_ = alloc(wasm::ValType::I32);
-        loadedFlag_ = alloc(wasm::ValType::I32);
-        for (size_t i = 0; i < plan_.variableSlots.size(); ++i) {
-            originalBits_.push_back(alloc(wasm::ValType::I64));
+        for (size_t i = 0; i < plan_.variableSlots.size(); ++i)
             validated_.push_back(alloc(wasm::ValType::I64));
-        }
         for (uint32_t i = 0; i < plan_.arity; ++i)
             tailArgs_.push_back(alloc(wasm::ValType::I64));
     }
@@ -230,10 +230,10 @@ public:
         // Recursive activations share the module-wide warp fuel used by the
         // generic procedure ABI. In particular, depth zero must not reset it:
         // repeated kernel entries in one atomic wasm invocation have to remain
-        // inside the same bounded work budget.
-        // Only the outer activation accepts tagged values. It validates all
-        // inputs before writing anything, then normalizes the private scalar
-        // slots to raw integers for the duration of the recursive kernel.
+        // inside the same bounded work budget. Only the outer activation
+        // accepts tagged values. Variable memory is never normalized in place;
+        // validated raw integers live in per-procedure globals, so a failed
+        // kernel can fall back without needing to restore the private slots.
         c_.localGet(depthParam_);
         c_.i32Eqz();
         c_.if_();
@@ -242,18 +242,11 @@ public:
         for (size_t i = 0; i < plan_.variableSlots.size(); ++i) {
             c_.localGet(0);
             c_.i64Load(3, plan_.variableSlots[i] * 8);
-            c_.localSet(originalBits_[i]);
-            c_.localGet(originalBits_[i]);
             c_.localSet(bitsTmp_);
             emitValidateBits(validated_[i]);
-        }
-        for (size_t i = 0; i < plan_.variableSlots.size(); ++i) {
-            c_.localGet(0);
             c_.localGet(validated_[i]);
-            c_.i64Store(3, plan_.variableSlots[i] * 8);
+            c_.globalSet(plan_.variableGlobals[i]);
         }
-        c_.i32Const(1);
-        c_.localSet(loadedFlag_);
         c_.end();
 
         c_.loop();
@@ -271,14 +264,13 @@ public:
         c_.end();
 
         // Only the outer activation publishes tagged Scratch numbers. Inner
-        // activations keep the private slots in raw integer form.
+        // activations leave their state in the shared raw-integer globals.
         c_.localGet(depthParam_);
         c_.i32Eqz();
         c_.if_();
         for (size_t i = 0; i < plan_.variableSlots.size(); ++i) {
             c_.localGet(0);
-            c_.localGet(0);
-            c_.i64Load(3, plan_.variableSlots[i] * 8);
+            c_.globalGet(plan_.variableGlobals[i]);
             c_.f64ConvertI64S();
             c_.i64ReinterpretF64();
             c_.i64Store(3, plan_.variableSlots[i] * 8);
@@ -312,22 +304,10 @@ private:
     void emitResult(int32_t status) {
         c_.i32Const(status);
     }
-    void restoreOriginalsForFallback() {
-        c_.localGet(depthParam_);
-        c_.i32Eqz();
-        c_.if_();
-        c_.localGet(loadedFlag_);
-        c_.if_();
-        for (size_t i = 0; i < plan_.variableSlots.size(); ++i) {
-            c_.localGet(0);
-            c_.localGet(originalBits_[i]);
-            c_.i64Store(3, plan_.variableSlots[i] * 8);
-        }
-        c_.end();
-        c_.end();
-    }
     void emitFailure() {
-        restoreOriginalsForFallback();
+        // Tagged variable memory was never modified. Only the raw-integer
+        // globals are dirty, and the next depth-zero validation overwrites
+        // them before use.
         emitResult(0);
         c_.return_();
     }
@@ -385,8 +365,7 @@ private:
         if (n == "xyo.getvar") {
             const size_t index = variableIndex(std::string(op.attrStr("id")));
             if (index >= plan_.variableIds.size()) return false;
-            c_.localGet(0);
-            c_.i64Load(3, plan_.variableSlots[index] * 8);
+            c_.globalGet(plan_.variableGlobals[index]);
             c_.localSet(localFor(&op, wasm::ValType::I64));
             return true;
         }
@@ -463,9 +442,8 @@ private:
             if (n == "xyo.setvar") {
                 const size_t index = variableIndex(std::string(op.attrStr("id")));
                 if (index >= plan_.variableIds.size()) return false;
-                c_.localGet(0);
                 if (!emitOperand(op.operands[0])) return false;
-                c_.i64Store(3, plan_.variableSlots[index] * 8);
+                c_.globalSet(plan_.variableGlobals[index]);
                 continue;
             }
             if (n == "xyo.call") {
@@ -497,8 +475,6 @@ private:
     uint32_t scratch_ = 0;
     uint32_t statusTmp_ = 0;
     uint32_t fuelTmp_ = 0;
-    uint32_t loadedFlag_ = 0;
-    std::vector<uint32_t> originalBits_;
     std::vector<uint32_t> validated_;
     std::vector<uint32_t> tailArgs_;
     std::unordered_map<Op*, uint32_t> locals_;

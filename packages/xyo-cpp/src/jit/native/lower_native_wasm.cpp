@@ -319,6 +319,8 @@ public:
             params.push_back(wasm::ValType::I32); // depth
             const uint32_t type = out_.type(params, {wasm::ValType::I32});
             plan.wasmIndex = out_.addFunc(type);
+            for (size_t i = 0; i < plan.variableSlots.size(); ++i)
+                plan.variableGlobals.push_back(out_.addGlobalI64(0, true));
             // Optional export lets the small differential harness distinguish
             // checked-kernel success from a correct generic fallback without
             // exposing the internal ABI in normal runtime modules.

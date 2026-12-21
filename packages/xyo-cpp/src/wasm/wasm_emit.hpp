@@ -112,7 +112,7 @@ struct ExportEntry {
 struct GlobalEntry {
     ValType type = ValType::I32;
     bool mutable_ = false;
-    int32_t initI32 = 0;
+    int64_t initI64 = 0;
     double initF64 = 0.0;
 };
 
@@ -352,6 +352,10 @@ public:
         return uint32_t(globals_.size() - 1);
     }
 
+    uint32_t addGlobalI64(int64_t init, bool mutable_ = true) {
+        globals_.push_back(GlobalEntry{ValType::I64, mutable_, init, 0.0});
+        return uint32_t(globals_.size() - 1);
+    }
     uint32_t addGlobalF64(double init, bool mutable_ = true) {
         globals_.push_back(GlobalEntry{ValType::F64, mutable_, 0, init});
         return uint32_t(globals_.size() - 1);
@@ -420,9 +424,12 @@ public:
                 if (g.type == ValType::F64) {
                     s.u8(0x44);  // f64.const
                     s.f64(g.initF64);
+                } else if (g.type == ValType::I64) {
+                    s.u8(0x42);  // i64.const
+                    s.sleb(g.initI64);
                 } else {
                     s.u8(0x41);  // i32.const
-                    s.sleb(g.initI32);
+                    s.sleb(static_cast<int32_t>(g.initI64));
                 }
                 s.u8(0x0b);  // end
             }
