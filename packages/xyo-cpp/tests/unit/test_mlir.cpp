@@ -53,10 +53,11 @@ mlir::Value makeConst(mlir::Module& m, mlir::Builder& b, double d) {
 }
 
 mlir::Op* addForEachLoop(mlir::Module& m, mlir::Builder& b, double count,
-                         bool warp) {
+                         bool warp, const std::string& id = "i",
+                         const std::string& name = "i") {
     mlir::Value n = makeConst(m, b, count);
-    mlir::AttrMap attrs{{"id", mlir::Attr::str("i")},
-                        {"name", mlir::Attr::str("i")}};
+    mlir::AttrMap attrs{{"id", mlir::Attr::str(id)},
+                        {"name", mlir::Attr::str(name)}};
     // scratch_build は for_each に warp 属性を付けず、warp 付き
     // loop_yield だけを出す。その実際の IR 形状を再現する。
     mlir::Op* loop = b.create("xyo.for_each", {n}, {}, attrs);
@@ -76,10 +77,11 @@ mlir::Op* addForEachLoop(mlir::Module& m, mlir::Builder& b, double count,
 }
 
 bool hasConstSet(mlir::Module::Function* fn, const std::string& id,
-                 double value) {
+                 double value, const std::string& name = "") {
     const uint64_t want = Value::numCanonical(value).bits;
     for (mlir::Op* op : fn->body->ops) {
         if (op->name != "xyo.setvar" || op->attrStr("id") != id ||
+            (!name.empty() && op->attrStr("name") != name) ||
             op->operands.empty() || !op->operands[0].op ||
             op->operands[0].op->name != "xyo.const")
             continue;
@@ -112,6 +114,68 @@ void testConstLoopSemantics() {
     }
     {
         mlir::Module m;
+        auto* fn = m.createFunction("warp_foreach_named", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("old-id", "counter", makeConst(m, b, -87.0));
+        b.setVar("s", "s", makeConst(m, b, 0.0));
+        mlir::Op* loop = addForEachLoop(m, b, 82.0, true, "old-id", "counter");
+        b.createTerminator("func.return", {loop->operands[0]});
+        check(mlir::verify(m), "named warp for_each fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "named warp for_each module verifies");
+        check(hasConstSet(fn, "old-id", 82.0, "counter"),
+              "folded for_each preserves index variable name");
+    }
+    {
+        mlir::Module m;
+        auto* fn = m.createFunction("writeback_order", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        mlir::Value count = makeConst(m, b, 1.0);
+        mlir::Op* loop = b.create("xyo.repeat", {count}, {},
+                                  {{"warp", mlir::Attr::integer(1)}});
+        mlir::Block* body = loop->addRegion()->addBlock();
+        {
+            mlir::Builder bb(m);
+            bb.setBlock(body);
+            bb.setVar("old-id", "shared", makeConst(m, bb, 1.0));
+            bb.setVar("current-id", "shared", makeConst(m, bb, 2.0));
+            bb.createTerminator("xyo.loop_yield", {},
+                                {{"warp", mlir::Attr::integer(1)}});
+            bb.createTerminator("xyo.yield", {});
+        }
+        b.createTerminator("func.return", {count});
+        check(mlir::verify(m), "writeback order fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "writeback order module verifies");
+        std::vector<std::string> order;
+        for (mlir::Op* op : fn->body->ops)
+            if (op->name == "xyo.setvar")
+                order.push_back(std::string(op->attrStr("id")));
+        check(order == std::vector<std::string>({"old-id", "current-id"}),
+              "writebacks keep execution write order");
+    }
+    {
+        mlir::Module m;
+        auto* fn = m.createFunction("zero_trip_foreach", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("old-id", "first-name", makeConst(m, b, 5.0));
+        b.setVar("s", "s", makeConst(m, b, 0.0));
+        mlir::Op* loop = addForEachLoop(m, b, 0.0, true, "old-id", "second-name");
+        b.createTerminator("func.return", {loop->operands[0]});
+        check(mlir::verify(m), "zero-trip for_each fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "zero-trip for_each module verifies");
+        size_t writes = 0;
+        for (mlir::Op* op : fn->body->ops)
+            if (op->name == "xyo.setvar" && op->attrStr("id") == "old-id")
+                ++writes;
+        check(writes == 1, "zero-trip for_each does not write the index");
+    }
+    {
+        mlir::Module m;
         auto* fn = m.createFunction("nonwarp_foreach", {});
         mlir::Builder b(m);
         b.setBlock(fn->body);
@@ -124,6 +188,41 @@ void testConstLoopSemantics() {
         check(mlir::verify(m), "non-warp for_each module verifies");
         check(m.print().find("xyo.for_each") != std::string::npos,
               "non-warp for_each keeps scheduler yields");
+    }
+    {
+        mlir::Module m;
+        auto* fn = m.createFunction("zero_trip_while", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("x", "x", makeConst(m, b, 0.0));
+        mlir::Op* loop = b.create("xyo.while", {}, {},
+                                  {{"warp", mlir::Attr::integer(1)}});
+        mlir::Block* cond = loop->addRegion()->addBlock();
+        {
+            mlir::Builder cb(m);
+            cb.setBlock(cond);
+            mlir::Value x = cb.getVar("x", "x");
+            mlir::Value zero = makeConst(m, cb, 0.0);
+            cb.createTerminator("xyo.condition", {cb.lt(x, zero)});
+        }
+        mlir::Block* body = loop->addRegion()->addBlock();
+        {
+            mlir::Builder bb(m);
+            bb.setBlock(body);
+            bb.setVar("x", "x", makeConst(m, bb, 1.0));
+            bb.createTerminator("xyo.loop_yield", {},
+                                {{"warp", mlir::Attr::integer(1)}});
+            bb.createTerminator("xyo.yield", {});
+        }
+        b.createTerminator("func.return", {});
+        check(mlir::verify(m), "zero-trip while fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "zero-trip while module verifies");
+        size_t writes = 0;
+        for (mlir::Op* op : fn->body->ops)
+            if (op->name == "xyo.setvar" && op->attrStr("id") == "x")
+                ++writes;
+        check(writes == 1, "zero-trip while does not write body variables");
     }
     {
         mlir::Module m;
