@@ -495,6 +495,13 @@ icallIntCalls = 0;
   check('integer recursive overflow fallback preserves original accumulator',
     readF64(0) === 2147483648, `result=${readF64(0)}`);
 }
+{
+  const status = runIcall(5, 0);
+  check('integer recursive kernel revalidates after failure', status === 0,
+    `status=${status}`);
+  check('integer recursive kernel result after failure', readF64(0) === 5,
+    `result=${readF64(0)}`);
+}
 
 const divzero = await instantiate(divzeroPath);
 expectRun('zero division preserves NaN', divzero.instance, 0, 0, NaN);
