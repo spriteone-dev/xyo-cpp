@@ -3678,6 +3678,123 @@ static void test_dialect_standard_pipeline_standalone() {
     CHECK_NOT_CONTAINS(fx.m.print(), std::string("\"xyo.add\""));
 }
 
+static dx::Op* addForEach(DialectFixture& fx, double count, bool warp) {
+    dx::Value n = fx.b.cstNum(count);
+    dx::AttrMap attrs{{"id", dx::Attr::str("i")},
+                      {"name", dx::Attr::str("i")}};
+    // scratch_build は for_each に warp 属性を付けず、warp 付き
+    // loop_yield だけを出す。その実際の IR 形状を再現する。
+    dx::Op* loop = fx.b.create("xyo.for_each", {n}, {}, attrs);
+    dx::Region* r = loop->addRegion();
+    dx::Block* body = r->addBlock();
+    dx::Builder lb(fx.m);
+    lb.setBlock(body);
+    dx::Value s = lb.getVar("s", "s");
+    dx::Value four = lb.cstNum(4.0);
+    lb.setVar("s", "s", lb.add(s, four));
+    if (warp)
+        lb.createTerminator("xyo.loop_yield", {},
+                            {{"warp", dx::Attr::integer(1)}});
+    else
+        lb.createTerminator("xyo.loop_yield", {});
+    lb.createTerminator("xyo.yield", {});
+    return loop;
+}
+
+static bool hasTopLevelConstSet(DialectFixture& fx, const std::string& id,
+                                double value) {
+    const uint64_t want = val::numCanonicalBits(value);
+    for (dx::Op* op : fx.fn->body->ops) {
+        if (op->name != "xyo.setvar" || op->attrStr("id") != id ||
+            op->operands.empty() || !op->operands[0].op ||
+            op->operands[0].op->name != "xyo.const")
+            continue;
+        if (static_cast<uint64_t>(op->operands[0].op->attrInt("bits")) == want)
+            return true;
+    }
+    return false;
+}
+
+static void test_dialect_constloop_foreach_writes_index() {
+    DialectFixture fx;
+    fx.b.setVar("i", "i", fx.b.cstNum(-87.0));
+    fx.b.setVar("s", "s", fx.b.cstNum(0.0));
+    dx::Op* loop = addForEach(fx, 82.0, true);
+    fx.b.createTerminator("func.return", {loop->operands[0]});
+    CHECK(dx::verify(fx.m));
+    dx::runStandardPipeline(fx.m);
+    CHECK(dx::verify(fx.m));
+    CHECK_NOT_CONTAINS(fx.m.print(), std::string("\"xyo.for_each\""));
+    CHECK(hasTopLevelConstSet(fx, "i", 82.0));
+    CHECK(hasTopLevelConstSet(fx, "s", 328.0));
+}
+
+static void test_dialect_constloop_skips_nonwarp_foreach() {
+    DialectFixture fx;
+    fx.b.setVar("i", "i", fx.b.cstNum(-87.0));
+    fx.b.setVar("s", "s", fx.b.cstNum(0.0));
+    dx::Op* loop = addForEach(fx, 82.0, false);
+    fx.b.createTerminator("func.return", {loop->operands[0]});
+    CHECK(dx::verify(fx.m));
+    dx::runStandardPipeline(fx.m);
+    CHECK(dx::verify(fx.m));
+    CHECK_CONTAINS(fx.m.print(), std::string("\"xyo.for_each\""));
+}
+
+static void test_dialect_constloop_skips_nonwarp_while() {
+    DialectFixture fx;
+    fx.b.setVar("x", "x", fx.b.cstNum(0.0));
+    dx::Op* loop = fx.b.create("xyo.while", {}, {});
+    dx::Block* cond = loop->addRegion()->addBlock();
+    {
+        dx::Builder cb(fx.m);
+        cb.setBlock(cond);
+        dx::Value x = cb.getVar("x", "x");
+        dx::Value three = cb.cstNum(3.0);
+        cb.createTerminator("xyo.condition", {cb.lt(x, three)});
+    }
+    dx::Block* body = loop->addRegion()->addBlock();
+    {
+        dx::Builder bb(fx.m);
+        bb.setBlock(body);
+        dx::Value x = bb.getVar("x", "x");
+        dx::Value one = bb.cstNum(1.0);
+        bb.setVar("x", "x", bb.add(x, one));
+        bb.createTerminator("xyo.loop_yield", {});
+        bb.createTerminator("xyo.yield", {});
+    }
+    fx.b.createTerminator("func.return", {});
+    CHECK(dx::verify(fx.m));
+    dx::runStandardPipeline(fx.m);
+    CHECK(dx::verify(fx.m));
+    CHECK_CONTAINS(fx.m.print(), std::string("\"xyo.while\""));
+}
+
+static void test_dialect_constloop_warp_repeat_still_folds() {
+    DialectFixture fx;
+    fx.b.setVar("x", "x", fx.b.cstNum(0.0));
+    dx::Value count = fx.b.cstNum(3.0);
+    dx::Op* loop = fx.b.create("xyo.repeat", {count}, {},
+                               {{"warp", dx::Attr::integer(1)}});
+    dx::Block* body = loop->addRegion()->addBlock();
+    {
+        dx::Builder bb(fx.m);
+        bb.setBlock(body);
+        dx::Value x = bb.getVar("x", "x");
+        dx::Value one = bb.cstNum(1.0);
+        bb.setVar("x", "x", bb.add(x, one));
+        bb.createTerminator("xyo.loop_yield", {},
+                            {{"warp", dx::Attr::integer(1)}});
+        bb.createTerminator("xyo.yield", {});
+    }
+    fx.b.createTerminator("func.return", {count});
+    CHECK(dx::verify(fx.m));
+    dx::runStandardPipeline(fx.m);
+    CHECK(dx::verify(fx.m));
+    CHECK_NOT_CONTAINS(fx.m.print(), std::string("\"xyo.repeat\""));
+    CHECK(hasTopLevelConstSet(fx, "x", 3.0));
+}
+
 // ==================================================================
 // 9. Analysis helpers (xyo::mir::analysis FlowGraph + cfg hint)
 // ==================================================================
@@ -3954,6 +4071,10 @@ int main() {
     test_dialect_hoist_if_duplicates();
     test_dialect_promote_numeric_loop_vars();
     test_dialect_standard_pipeline_standalone();
+    test_dialect_constloop_foreach_writes_index();
+    test_dialect_constloop_skips_nonwarp_foreach();
+    test_dialect_constloop_skips_nonwarp_while();
+    test_dialect_constloop_warp_repeat_still_folds();
 
     // 9. Analysis helpers
     test_flow_graph_linear_dominance();

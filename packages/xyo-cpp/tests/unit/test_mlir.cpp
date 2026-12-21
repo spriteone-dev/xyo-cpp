@@ -52,6 +52,142 @@ mlir::Value makeConst(mlir::Module& m, mlir::Builder& b, double d) {
     return b.cst(Value::numCanonical(d).bits);
 }
 
+mlir::Op* addForEachLoop(mlir::Module& m, mlir::Builder& b, double count,
+                         bool warp) {
+    mlir::Value n = makeConst(m, b, count);
+    mlir::AttrMap attrs{{"id", mlir::Attr::str("i")},
+                        {"name", mlir::Attr::str("i")}};
+    // scratch_build は for_each に warp 属性を付けず、warp 付き
+    // loop_yield だけを出す。その実際の IR 形状を再現する。
+    mlir::Op* loop = b.create("xyo.for_each", {n}, {}, attrs);
+    mlir::Block* body = loop->addRegion()->addBlock();
+    mlir::Builder lb(m);
+    lb.setBlock(body);
+    mlir::Value s = lb.getVar("s", "s");
+    mlir::Value four = makeConst(m, lb, 4.0);
+    lb.setVar("s", "s", lb.add(s, four));
+    if (warp)
+        lb.createTerminator("xyo.loop_yield", {},
+                            {{"warp", mlir::Attr::integer(1)}});
+    else
+        lb.createTerminator("xyo.loop_yield", {});
+    lb.createTerminator("xyo.yield", {});
+    return loop;
+}
+
+bool hasConstSet(mlir::Module::Function* fn, const std::string& id,
+                 double value) {
+    const uint64_t want = Value::numCanonical(value).bits;
+    for (mlir::Op* op : fn->body->ops) {
+        if (op->name != "xyo.setvar" || op->attrStr("id") != id ||
+            op->operands.empty() || !op->operands[0].op ||
+            op->operands[0].op->name != "xyo.const")
+            continue;
+        if (static_cast<uint64_t>(op->operands[0].op->attrInt("bits")) == want)
+            return true;
+    }
+    return false;
+}
+
+void testConstLoopSemantics() {
+    mlir::ensureRuntimeEvalHooks();
+    {
+        mlir::Module m;
+        auto* fn = m.createFunction("warp_foreach", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("i", "i", makeConst(m, b, -87.0));
+        b.setVar("s", "s", makeConst(m, b, 0.0));
+        mlir::Op* loop = addForEachLoop(m, b, 82.0, true);
+        b.createTerminator("func.return", {loop->operands[0]});
+        check(mlir::verify(m), "warp for_each fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "warp for_each module verifies after folding");
+        check(m.print().find("xyo.for_each") == std::string::npos,
+              "warp for_each is constant-folded");
+        check(hasConstSet(fn, "i", 82.0),
+              "folded for_each writes final index variable");
+        check(hasConstSet(fn, "s", 328.0),
+              "folded for_each writes accumulated variable");
+    }
+    {
+        mlir::Module m;
+        auto* fn = m.createFunction("nonwarp_foreach", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("i", "i", makeConst(m, b, -87.0));
+        b.setVar("s", "s", makeConst(m, b, 0.0));
+        mlir::Op* loop = addForEachLoop(m, b, 82.0, false);
+        b.createTerminator("func.return", {loop->operands[0]});
+        check(mlir::verify(m), "non-warp for_each fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "non-warp for_each module verifies");
+        check(m.print().find("xyo.for_each") != std::string::npos,
+              "non-warp for_each keeps scheduler yields");
+    }
+    {
+        mlir::Module m;
+        auto* fn = m.createFunction("nonwarp_while", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("x", "x", makeConst(m, b, 0.0));
+        mlir::Op* loop = b.create("xyo.while", {}, {});
+        mlir::Block* cond = loop->addRegion()->addBlock();
+        {
+            mlir::Builder cb(m);
+            cb.setBlock(cond);
+            mlir::Value x = cb.getVar("x", "x");
+            mlir::Value three = makeConst(m, cb, 3.0);
+            cb.createTerminator("xyo.condition", {cb.lt(x, three)});
+        }
+        mlir::Block* body = loop->addRegion()->addBlock();
+        {
+            mlir::Builder bb(m);
+            bb.setBlock(body);
+            mlir::Value x = bb.getVar("x", "x");
+            mlir::Value one = makeConst(m, bb, 1.0);
+            bb.setVar("x", "x", bb.add(x, one));
+            bb.createTerminator("xyo.loop_yield", {});
+            bb.createTerminator("xyo.yield", {});
+        }
+        b.createTerminator("func.return", {});
+        check(mlir::verify(m), "non-warp while fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "non-warp while module verifies");
+        check(m.print().find("xyo.while") != std::string::npos,
+              "non-warp while keeps scheduler yields");
+    }
+    {
+        mlir::Module m;
+        auto* fn = m.createFunction("warp_repeat", {});
+        mlir::Builder b(m);
+        b.setBlock(fn->body);
+        b.setVar("x", "x", makeConst(m, b, 0.0));
+        mlir::Value count = makeConst(m, b, 3.0);
+        mlir::Op* loop = b.create("xyo.repeat", {count}, {},
+                                  {{"warp", mlir::Attr::integer(1)}});
+        mlir::Block* body = loop->addRegion()->addBlock();
+        {
+            mlir::Builder bb(m);
+            bb.setBlock(body);
+            mlir::Value x = bb.getVar("x", "x");
+            mlir::Value one = makeConst(m, bb, 1.0);
+            bb.setVar("x", "x", bb.add(x, one));
+            bb.createTerminator("xyo.loop_yield", {},
+                                {{"warp", mlir::Attr::integer(1)}});
+            bb.createTerminator("xyo.yield", {});
+        }
+        b.createTerminator("func.return", {count});
+        check(mlir::verify(m), "warp repeat fixture verifies");
+        mlir::runStandardPipeline(m);
+        check(mlir::verify(m), "warp repeat module verifies after folding");
+        check(m.print().find("xyo.repeat") == std::string::npos,
+              "warp repeat remains constant-folded");
+        check(hasConstSet(fn, "x", 3.0),
+              "warp repeat folding still writes final state");
+    }
+}
+
 void testIrAndPasses() {
     mlir::ensureRuntimeEvalHooks();
     mlir::Module m;
@@ -585,6 +721,7 @@ int test_mlir_main() {
 #if defined(XYO_JIT) && !defined(__EMSCRIPTEN__)
     const int before = failures;
     testIrAndPasses();
+    testConstLoopSemantics();
     testVerifierRejectsUseBeforeDef();
     testWarpProcedures();
     testProcedureLowering();
