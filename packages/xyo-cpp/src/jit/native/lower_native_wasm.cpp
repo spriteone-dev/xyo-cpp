@@ -4007,6 +4007,10 @@ private:
         const uint32_t indexInt = nextLocal(wasm::ValType::I32);
 
         const bool integerIndex = typeOf(op.operands[1]) == Type::i32();
+        int64_t constantIndexOneBased = 0;
+        const bool constantPositiveIndex =
+            !integerIndex && positiveIntegerConstant(
+                op.operands[1], constantIndexOneBased);
         const bool rawNumericIndex = integerIndex ||
             typeOf(op.operands[1]) == Type::f64() ||
             typeOf(op.operands[1]) == Type::i64() ||
@@ -4014,6 +4018,12 @@ private:
         if (integerIndex) {
             emitValue(op.operands[1]);
             c().localSet(indexInt);
+        } else if (constantPositiveIndex) {
+            // A positive integer literal is already exact tagged data for the
+            // host fallback; the direct path can compare it as an integer
+            // without NaN/finite/sign/truncation checks.
+            emitTagged(op.operands[1]);
+            c().localSet(indexBits);
         } else if (rawNumericIndex) {
             emitNumber(op.operands[1]);
             c().localSet(indexNum);
@@ -4061,6 +4071,13 @@ private:
             c().i32LtU();
             c().i32And();
             c().localSet(possible);
+        } else if (constantPositiveIndex) {
+            c().localGet(possible);
+            c().localGet(length);
+            c().i32Const(static_cast<int32_t>(constantIndexOneBased));
+            c().i32GeU();
+            c().i32And();
+            c().localSet(possible);
         } else {
             if (!rawNumericIndex) {
                 c().localGet(possible);
@@ -4090,7 +4107,10 @@ private:
 
         c().localGet(possible);
         c().if_();
-        if (!integerIndex) {
+        if (constantPositiveIndex) {
+            c().i32Const(static_cast<int32_t>(constantIndexOneBased - 1));
+            c().localSet(offset);
+        } else if (!integerIndex) {
             c().localGet(indexNum);
             c().i32TruncF64U();
             c().i32Const(1);
