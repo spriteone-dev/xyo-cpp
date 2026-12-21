@@ -554,6 +554,7 @@ struct FastLoopStatement {
     FastLoopStatementKind kind = FastLoopStatementKind::Numeric;
     size_t numericIndex = 0;
     std::string blockId;
+    const BlockCached* cached = nullptr;
     std::string broadcastId;
     std::u16string broadcastName;
 };
@@ -586,7 +587,7 @@ bool staticBroadcastInput(Blocks& blocks, const Block* block,
 }
 
 FastSchedulerLoopProgram* fastSchedulerLoopProgram(
-        BlockCached& cached, Blocks& blocks, const Block* loopBlock) {
+        const BlockCached& cached, Blocks& blocks, const Block* loopBlock) {
     uint8_t state = cached.fastSchedulerLoopState.load(std::memory_order_acquire);
     if (state == 1) return nullptr;
     if (state == 2)
@@ -636,6 +637,11 @@ FastSchedulerLoopProgram* fastSchedulerLoopProgram(
                 valid = staticBroadcastInput(
                     blocks, body, statement.broadcastId,
                     statement.broadcastName);
+                if (valid &&
+                    statement.kind == FastLoopStatementKind::BroadcastWait) {
+                    statement.cached = blocks.getCachedExecute(body->id);
+                    valid = statement.cached != nullptr;
+                }
             } else {
                 FastNumericLoopStatement numeric;
                 if (!compileFastNumericLoopStatement(blocks, body, numeric)) {
@@ -766,6 +772,8 @@ BroadcastWaitScan scanBroadcastWait(Runtime& runtime, ExecContext& context) {
 struct PreparedFastLoop {
     ResolvedFastNumericLoop numeric;
     std::vector<Variable*> broadcasts;
+    uint64_t broadcastGeneration = 0;
+    bool broadcastsResolved = false;
     const void* program = nullptr;
     const void* blocks = nullptr;
     uint64_t sourceRevision = 0;
@@ -788,7 +796,7 @@ PreparedFastLoop& preparedFastLoop(StackFrame& frame) {
 
 bool prepareFastLoopResolution(
     Thread& thread, const FastSchedulerLoopProgram& program,
-    PreparedFastLoop& prepared) {
+    PreparedFastLoop& prepared, bool* resolutionCurrentOut = nullptr) {
     const auto stamp = thread.target->variableBindingStamp();
     const bool resolutionCurrent = prepared.resolved &&
         prepared.program == &program &&
@@ -798,6 +806,7 @@ bool prepareFastLoopResolution(
         prepared.stage == stamp.stage &&
         prepared.localGeneration == stamp.localGeneration &&
         prepared.stageGeneration == stamp.stageGeneration;
+    if (resolutionCurrentOut) *resolutionCurrentOut = resolutionCurrent;
     if (!resolutionCurrent) {
         prepared.numeric.values.resize(program.numeric.statements.size());
         prepared.numeric.targets.resize(program.numeric.statements.size());
@@ -833,8 +842,27 @@ bool prepareFastLoopExecution(
     Runtime& runtime, Thread& thread,
     const FastSchedulerLoopProgram& program,
     PreparedFastLoop& prepared) {
-    if (!prepareFastLoopResolution(thread, program, prepared))
+    bool resolutionCurrent = false;
+    if (!prepareFastLoopResolution(
+            thread, program, prepared, &resolutionCurrent))
         return false;
+    // Broadcast receiver topology changes independently of variable map
+    // generations. Reuse the stage variable and self-receiver proof only
+    // when the immutable source proof above is current and Runtime's
+    // broadcast-index generation has not advanced.
+    static const bool broadcastCacheEnabled = [] {
+        const char* env = std::getenv("XYO_FAST_LOOP_BROADCAST_CACHE");
+        return !env || env[0] != '0';
+    }();
+    if (broadcastCacheEnabled && resolutionCurrent &&
+        prepared.broadcastsResolved &&
+        prepared.broadcastGeneration == runtime.broadcastIndexGeneration)
+        return true;
+    // A failed re-resolution must not leave an older successful broadcast
+    // proof behind: numeric generations can become current again while the
+    // Stage broadcast variable is absent or points at a replacement.
+    prepared.broadcastsResolved = false;
+    prepared.broadcastGeneration = 0;
     prepared.broadcasts.assign(program.statements.size(), nullptr);
     for (size_t i = 0; i < program.statements.size(); ++i) {
         const FastLoopStatement& statement = program.statements[i];
@@ -844,6 +872,8 @@ bool prepareFastLoopExecution(
         if (target.selfReceiver) return false;
         prepared.broadcasts[i] = target.variable;
     }
+    prepared.broadcastGeneration = runtime.broadcastIndexGeneration;
+    prepared.broadcastsResolved = true;
     return true;
 }
 
@@ -895,8 +925,8 @@ bool executeFastLoopStatements(
         thread.pushStack(statement.blockId);
         StackFrame* broadcastFrame = thread.peekStackFrame();
         if (!broadcastFrame) return false;
-        broadcastFrame->currentBlock =
-            blocks.getCachedExecute(statement.blockId);
+        if (!statement.cached) return false;
+        broadcastFrame->currentBlock = statement.cached;
         broadcastFrame->op = broadcastFrame->currentBlock;
         if (!broadcastFrame->executionContext)
             broadcastFrame->executionContext = std::make_unique<ExecContext>();
@@ -1037,16 +1067,39 @@ FastSchedulerLoopStep stepFastSchedulerLoop(
 
     Blocks* blocks = thread.blockContainer;
     const std::string currentId = thread.peekStack();
-    const Block* currentBlock = blocks->getBlock(currentId);
-    if (!currentBlock) return FastSchedulerLoopStep::NotApplicable;
+    const BlockCached* currentCached = nullptr;
+    if (currentFrame->currentBlock &&
+        currentFrame->currentBlock->id == currentId &&
+        currentFrame->currentBlock->sourceRevision == blocks->revision()) {
+        currentCached = currentFrame->currentBlock;
+    } else {
+        currentCached = blocks->getCachedExecute(currentId);
+    }
+    if (!currentCached) return FastSchedulerLoopStep::NotApplicable;
 
     const auto programForLoop = [&](const std::string& loopId,
-                                    const Block*& loopBlock)
+                                    const Block*& loopBlock,
+                                    const StackFrame* frameHint = nullptr)
         -> FastSchedulerLoopProgram* {
+        loopBlock = nullptr;
+        const BlockCached* loopCached = nullptr;
+        if (frameHint && frameHint->currentBlock &&
+            frameHint->currentBlock->id == loopId &&
+            frameHint->currentBlock->sourceRevision == blocks->revision()) {
+            loopCached = frameHint->currentBlock;
+        } else {
+            loopCached = loopId == currentId
+                ? currentCached : blocks->getCachedExecute(loopId);
+        }
+        if (!loopCached) return nullptr;
+        const uint8_t state = loopCached->fastSchedulerLoopState.load(
+            std::memory_order_acquire);
+        if (state == 1) return nullptr;
+        if (state == 2)
+            return static_cast<FastSchedulerLoopProgram*>(
+                loopCached->fastSchedulerLoopProgram.get());
         loopBlock = blocks->getBlock(loopId);
-        BlockCached* loopCached = loopBlock
-            ? blocks->getCachedExecute(loopId) : nullptr;
-        return loopCached
+        return loopBlock
             ? fastSchedulerLoopProgram(*loopCached, *blocks, loopBlock)
             : nullptr;
     };
@@ -1054,11 +1107,15 @@ FastSchedulerLoopStep stepFastSchedulerLoop(
     // Completion poll for a broadcast-and-wait frame. The frame layout is
     // deliberately the same one the ordinary interpreter would have while
     // the receiver join is pending.
-    if (currentBlock->opcode == "event_broadcastandwait" &&
+    if (currentCached->opcode == "event_broadcastandwait" &&
         thread.stack.size() >= 2) {
         const Block* loopBlock = nullptr;
+        const StackFrame* loopFrameHint =
+            thread.stackFrames.size() >= 2
+                ? thread.stackFrames[thread.stackFrames.size() - 2].get()
+                : nullptr;
         FastSchedulerLoopProgram* program = programForLoop(
-            thread.stack[thread.stack.size() - 2], loopBlock);
+            thread.stack[thread.stack.size() - 2], loopBlock, loopFrameHint);
         if (program && program->waitIndex >= 0 &&
             program->statements[program->waitIndex].blockId == currentId) {
             ExecContext* context = currentFrame->executionContext.get();
@@ -1099,14 +1156,14 @@ FastSchedulerLoopStep stepFastSchedulerLoop(
         }
     }
 
-    if (currentBlock->opcode != "control_repeat_until" &&
-        currentBlock->opcode != "control_while")
+    if (currentCached->opcode != "control_repeat_until" &&
+        currentCached->opcode != "control_while")
         return FastSchedulerLoopStep::NotApplicable;
-    const Block* loopBlock = currentBlock;
+    const Block* loopBlock = nullptr;
     FastSchedulerLoopProgram* program = programForLoop(
         currentId, loopBlock);
     if (!program) return FastSchedulerLoopStep::NotApplicable;
-    currentFrame->currentBlock = blocks->getCachedExecute(currentId);
+    currentFrame->currentBlock = currentCached;
     currentFrame->op = currentFrame->currentBlock;
     const bool hasBroadcast = program->hasBroadcast;
     PreparedFastLoop& prepared = preparedFastLoop(*currentFrame);

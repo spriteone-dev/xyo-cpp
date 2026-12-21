@@ -15,6 +15,8 @@
 #include <cstring>
 #include <vector>
 
+#include "block_swap.hpp"
+#include "hot_jit.hpp"
 #include "wasm_compile.hpp"
 #include "wasm_emit.hpp"
 
@@ -108,6 +110,73 @@ extern "C" int xyo_wasm_selftest() {
         std::printf("wasm_jit selftest2: instantiate failed\n");
     }
     std::printf("wasm_jit selftest2: %s\n", ok2 ? "PASS" : "FAIL");
-    return (ok && ok2) ? 0 : 1;
+
+    // --- 第 3 段: ブロック差し替え API（swapHotModule）の実機検証 ---
+    // 初期モジュール: v0 = 5。これを v0 = 42 を代入する置換モジュールへ
+    // 差し替え、以降の呼び出しで新しい意味が反映されることを確認する。
+    bool ok3 = false;
+    {
+        Program initial;
+        initial.nSlots = 1;
+        Stmt set;
+        set.k = SK::SetVar;
+        set.var = 0;
+        set.expr = initial.exprNum(5.0);
+        initial.main.push_back(initial.stmt(std::move(set)));
+        const std::vector<uint8_t> initialBytes = compileProgram(initial);
+        HotCode hot(-1, {"v"});
+        if (!initialBytes.empty()) {
+            hot.handle = instantiate(initialBytes.data(),
+                                     int(initialBytes.size()));
+        }
+        if (hot.handle < 0) {
+            std::printf("wasm_jit swaptest: initial instantiate failed\n");
+        } else {
+            // 置換プログラム: v0 = 42（スロットレイアウトは同一）。
+            Program replacement;
+            replacement.nSlots = 1;
+            Stmt setNew;
+            setNew.k = SK::SetVar;
+            setNew.var = 0;
+            setNew.expr = replacement.exprNum(42.0);
+            replacement.main.push_back(replacement.stmt(std::move(setNew)));
+
+            SwapResult swapped =
+                swapHotModule(hot, SwapKind::Prefix, 0, replacement);
+            if (!swapped.ok()) {
+                std::printf("wasm_jit swaptest: swap failed: %s %s\n",
+                            swapped.errorName(), swapped.detail.c_str());
+            } else {
+                int64_t slots3[1] = {0};
+                invoke(hot.handle, int(reinterpret_cast<intptr_t>(slots3)));
+                double v = 0;
+                std::memcpy(&v, &slots3[0], 8);
+                ok3 = v == 42.0 && swapped.newHandle == hot.handle &&
+                      swapped.oldHandle >= 0 &&
+                      swapped.newHandle != swapped.oldHandle;
+                std::printf(
+                    "wasm_jit swaptest: v=%.1f old=%d new=%d\n",
+                    v, swapped.oldHandle, swapped.newHandle);
+                // ABI 不一致は拒否されることも確認（スロット数違い）。
+                Program wrong;
+                wrong.nSlots = 7;
+                Stmt noop;
+                noop.k = SK::SetVar;
+                noop.var = 0;
+                noop.expr = wrong.exprNum(0.0);
+                wrong.main.push_back(wrong.stmt(std::move(noop)));
+                SwapResult rejected =
+                    swapHotModule(hot, SwapKind::Prefix, 0, wrong);
+                const bool rejectedOk =
+                    !rejected.ok() &&
+                    rejected.error == SwapError::AbiMismatch;
+                ok3 = ok3 && rejectedOk;
+                std::printf("wasm_jit swaptest: abi-mismatch reject %s\n",
+                            rejectedOk ? "PASS" : "FAIL");
+            }
+        }
+        std::printf("wasm_jit swaptest: %s\n", ok3 ? "PASS" : "FAIL");
+    }
+    return (ok && ok2 && ok3) ? 0 : 1;
 #endif
 }
