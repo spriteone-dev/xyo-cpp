@@ -266,6 +266,7 @@ public:
     void f64Sub() { op(0xa1); }
     void f64Mul() { op(0xa2); }
     void f64Div() { op(0xa3); }
+    void f64Copysign() { op(0xa6); }
     void f64Min() { op(0xa4); }
     void f64Max() { op(0xa5); }
     void f64CopySign() { op(0xa6); }

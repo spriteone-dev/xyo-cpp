@@ -190,6 +190,46 @@ void buildIntDivModule(mlir::Module& m) {
     b.createTerminator("func.return", {});
 }
 
+void buildSharedRematModule(mlir::Module& m) {
+    auto* fn = m.createFunction("sharedremat_fn", {mlir::Type::ctx()});
+    mlir::Builder b(m);
+    b.setBlock(fn->body);
+    mlir::Value count = b.cstNum(2.0);
+    mlir::Value initialTaggedA = b.cstNum(100.0);
+    mlir::Value initialRaw = b.cstF64(0.0);
+    mlir::Value initialTaggedB = b.cstNum(100.0);
+    mlir::Op* repeat = b.create("xyo.repeat",
+        {count, initialTaggedA, initialRaw, initialTaggedB}, {},
+        {{"warp", mlir::Attr::integer(1)}});
+    mlir::Block* body = repeat->addRegion()->addBlock();
+    auto addArg = [&](uint32_t index, mlir::Type type) {
+        mlir::Value value;
+        value.block = body;
+        value.argIndex = index;
+        value.type = type;
+        body->args.push_back(value);
+        return value;
+    };
+    mlir::Value taggedA = addArg(0, mlir::Type::value());
+    mlir::Value raw = addArg(1, mlir::Type::f64());
+    mlir::Value taggedB = addArg(2, mlir::Type::value());
+    (void)taggedA;
+    mlir::Builder nb(m);
+    nb.setBlock(body);
+    mlir::Op* next = nb.create("xyo.add.f", {raw, nb.cstF64(1.0)},
+        {mlir::Type::f64()});
+    mlir::Op* box = nb.create("xyo.box.f", {next->result(0)},
+        {mlir::Type::value()});
+    mlir::Op* warpA = nb.create("xyo.warp_yield", {box->result(0)},
+        {mlir::Type::value()});
+    mlir::Op* warpB = nb.create("xyo.warp_yield", {box->result(0)},
+        {mlir::Type::value()});
+    nb.setVar("vx", "x", taggedB);
+    nb.createTerminator("xyo.yield",
+        {warpA->result(0), next->result(0), warpB->result(0)});
+    b.createTerminator("func.return", {});
+}
+
 void buildMathOpModule(mlir::Module& m) {
     auto* fn = m.createFunction("mathop_fn", {mlir::Type::ctx()});
     mlir::Builder b(m);
@@ -540,6 +580,7 @@ int main(int argc, char** argv) {
     ok = emitOne(dir, "mathop_fn", buildMathOpModule) && ok;
     ok = emitOne(dir, "int_fn", buildIntModule) && ok;
     ok = emitOne(dir, "intdiv_fn", buildIntDivModule, false) && ok;
+    ok = emitOne(dir, "sharedremat_fn", buildSharedRematModule) && ok;
     ok = emitOne(dir, "string_fn", buildStringModule) && ok;
     ok = emitOne(dir, "letter_fn", buildLetterModule) && ok;
     ok = emitOne(dir, "contains_fn", buildContainsModule) && ok;

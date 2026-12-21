@@ -2001,8 +2001,17 @@ private:
             c().i32Const((divisor + 1) / 2);
             c().i32GeU();
             c().i32Add();
+            c().f64ConvertI32S();
+            // JS Math.round keeps -0 for quotients in [-0.5, 0). The integer
+            // result is otherwise sign-correct because n>0, so copying the
+            // quotient sign only changes that zero case. The quotient is
+            // already materialized as the operand's SSA value, making this a
+            // local load rather than another integer-to-float conversion.
+            emitNumber(op.operands[0]);
+            c().f64Copysign();
+        } else {
+            c().f64ConvertI32S();
         }
-        c().f64ConvertI32S();
         return true;
     }
 
@@ -4810,7 +4819,14 @@ private:
                     allowed = false;
             }
         });
-        return any && allowed;
+        if (!any || !allowed) return false;
+        size_t warpYieldUses = 0;
+        source_.forEachOp([&](Op& user) {
+            if (user.name != "xyo.warp_yield") return;
+            for (const Value& operand : user.operands)
+                if (operand.op == producer) ++warpYieldUses;
+        });
+        return warpYieldUses <= 1;
     }
 
     bool blockArgUsedInLoop(Block* body, uint32_t argIndex) const {
@@ -4838,6 +4854,7 @@ private:
         uint32_t taggedArg = 0;
         uint32_t rawArg = 0;
         bool integer = false;
+        const Op* producer = nullptr;
     };
 
     // In an atomic wasm loop, intermediate warp-yield states are invisible.
@@ -4888,11 +4905,33 @@ private:
                 if (integer ? (rawType != Type::i32() && rawType != Type::i64())
                             : rawType != Type::f64())
                     continue;
-                out.push_back({tagged, raw, integer});
-                rematerializedLoopBoxes_.insert(producer);
+                out.push_back({tagged, raw, integer, producer});
                 break;
             }
         }
+        // CSE can make two tagged phis share one box producer. Rematerializing
+        // only one of them would leave the other phi reading an unemitted
+        // local (zero), so either every tagged backedge using that producer is
+        // rematerialized or none is.
+        std::unordered_map<const Op*, size_t> producerEdges;
+        std::unordered_map<const Op*, size_t> producerSelected;
+        for (uint32_t tagged = 0; tagged < body->args.size(); ++tagged) {
+            Op* producer = stripWarpYieldIdentity(
+                bodyTerm->operands[tagged]).op;
+            if (producer && producer->operands.size() == 1 &&
+                (producer->name == "xyo.box.f" ||
+                 producer->name == "xyo.from_num" ||
+                 producer->name == "xyo.from_int"))
+                ++producerEdges[producer];
+        }
+        for (const LoopRemat& remat : out) ++producerSelected[remat.producer];
+        out.erase(std::remove_if(out.begin(), out.end(),
+            [&](const LoopRemat& remat) {
+                return producerSelected[remat.producer] !=
+                       producerEdges[remat.producer];
+            }), out.end());
+        for (const LoopRemat& remat : out)
+            rematerializedLoopBoxes_.insert(remat.producer);
         return out;
     }
 
