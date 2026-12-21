@@ -7,7 +7,6 @@
 //   xyo analyze <project.sb3>       実行せず構造を解析（並列性・warp候補・ループ内アンチパターン）
 //   xyo lint <project.sb3|dir> [check|stats|metrics|list]  Scratch プロジェクトを静的検査
 //   xyo minify <in.sb3> [-o out.sb3] sb3 を小さくする（zip 圧縮 + ID 短縮）
-//   xyo rewrite <in.sb3> [-o out.sb3] 最適化しやすい形へ書き換える（warp 化・一時変数）
 //   xyo optimize <in.sb3> [-o out.sb3] 最強の静的オプティマイザ（手続きインライン・定数畳み込み・ループ展開・minify）
 //   xyo test <fixture.sb3|dir>      execute フィクスチャ（SAY pass/fail/end）
 //
@@ -194,8 +193,6 @@ static int usage() {
         "      list のグループ: all (既定), bugs, smells, perfumes, metrics\n"
         "  xyo minify <in.sb3> [-o out.sb3] [--aggressive]"
         " [--strip-comments]\n"
-        "  xyo rewrite <in.sb3> [-o out.sb3] [--no-warp] [--no-inline-temps]\n"
-        "              [--warp-min N] [--report]\n"
         "  xyo optimize <in.sb3> [-o out.sb3] [--report] [--aggressive]\n"
         "              [--no-warp] [--no-inline-temps] [--no-inline-procs]\n"
         "              [--no-unroll] [--no-fold] [--no-recurrence] [--no-minify] [--unroll-non-warp]\n"
@@ -1404,57 +1401,6 @@ static std::string defaultMinifiedPath(const char* in) {
         s += ".min.sb3";
     }
     return s;
-}
-
-/// `xyo rewrite <in.sb3> [-o out.sb3] [--no-warp] [--no-inline-temps]
-///  [--warp-min N] [--report]`
-/// 意味を変えない範囲で「機械的に最適化しやすい形」へ書き換える。
-static int cmdRewrite(int argc, char** argv) {
-    const char* in = argv[2];
-    std::string out;
-    Sb3RewriteOptions opt;
-    bool report = false;
-    for (int i = 3; i < argc; ++i) {
-        if ((!std::strcmp(argv[i], "-o") ||
-             !std::strcmp(argv[i], "--output")) &&
-            i + 1 < argc)
-            out = argv[++i];
-        else if (!std::strcmp(argv[i], "--no-warp"))
-            opt.warp = false;
-        else if (!std::strcmp(argv[i], "--no-inline-temps"))
-            opt.inlineTemps = false;
-        else if (!std::strcmp(argv[i], "--warp-min") && i + 1 < argc)
-            opt.warpMinBlocks = size_t(std::atoi(argv[++i]));
-        else if (!std::strcmp(argv[i], "--minify"))
-            opt.minify = true;
-        else if (!std::strcmp(argv[i], "--aggressive"))
-            opt.minifyAggressive = true, opt.minify = true;
-        else if (!std::strcmp(argv[i], "--report"))
-            report = true;
-        else
-            return usage();
-    }
-    if (out.empty()) {
-        std::string s(in);
-        if (s.size() > 4 && s.substr(s.size() - 4) == ".sb3")
-            s.resize(s.size() - 4);
-        out = s + ".opt.sb3";
-    }
-    Sb3RewriteResult r = rewriteSb3File(in, out.c_str(), opt);
-    if (!r.ok) {
-        std::fprintf(stderr, "rewrite failed: %s\n", r.error.c_str());
-        return 1;
-    }
-    const Sb3RewriteStats& s = r.stats;
-    std::printf("rewrite: %s -> %s\n", in, out.c_str());
-    std::printf("  projects: %zu procedures scanned, %zu warp-ized\n",
-                s.procsScanned, s.procsWarped);
-    std::printf("  temps inlined: %zu\n", s.tempsInlined);
-    std::printf("  project.json: %zu -> %zu bytes, output: %zu bytes\n",
-                s.projectJsonIn, s.projectJsonOut, s.outputBytes);
-    if (report)
-        for (const std::string& l : s.log) std::fprintf(stderr, "  %s\n", l.c_str());
-    return 0;
 }
 
 /// `xyo optimize <in.sb3> [-o out.sb3] ...`
@@ -2743,7 +2689,6 @@ int main(int argc, char** argv) {
     if (std::strcmp(cmd, "analyze") == 0) return cmdAnalyze(argc, argv);
     if (std::strcmp(cmd, "lint") == 0) return cmdLint(argc, argv);
     if (std::strcmp(cmd, "minify") == 0) return cmdMinify(argc, argv);
-    if (std::strcmp(cmd, "rewrite") == 0) return cmdRewrite(argc, argv);
     if (std::strcmp(cmd, "optimize") == 0) return cmdOptimize(argc, argv);
     if (std::strcmp(cmd, "test") == 0) return cmdTest(argv[2]);
     return usage();
