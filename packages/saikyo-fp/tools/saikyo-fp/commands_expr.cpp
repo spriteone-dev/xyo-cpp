@@ -298,6 +298,107 @@ int cmd_expr_optimize(const std::vector<std::string>& args) {
     return improved ? 0 : 3;
 }
 
+int cmd_expr_superopt(const std::vector<std::string>& args) {
+    auto start = std::chrono::steady_clock::now();
+    Report rep;
+    rep.command = "expr.superopt";
+    GlobalOptions g;
+
+    std::string expr;
+    bool have_expr = false;
+    IntSpec ints;
+    std::optional<unsigned> max_cost, samples, passes;
+    std::optional<saikyo::U> nodes, pair_budget, sat_budget;
+    bool negative_one = false;
+
+    for (size_t i = 0; i < args.size(); ++i) {
+        auto tok = parse_option_token(args[i]);
+        if (!tok) unexpected_positional(args[i]);
+        const std::string& name = tok->name;
+        if (name == "--help") {
+            print_command_help("expr", "superopt");
+            return 0;
+        }
+        if (consume_global(*tok, g, args, i)) continue;
+        if (name == "--expr") {
+            expr = take_value(*tok, args, i);
+            have_expr = true;
+        } else if (name == "--int") {
+            parse_int_option(take_value(*tok, args, i), ints);
+        } else if (name == "--max-cost") {
+            max_cost = parse_u32_arg(take_value(*tok, args, i), "--max-cost");
+        } else if (name == "--samples") {
+            samples = parse_u32_arg(take_value(*tok, args, i), "--samples");
+        } else if (name == "--nodes") {
+            nodes = parse_u64_arg(take_value(*tok, args, i), "--nodes");
+        } else if (name == "--pair-budget") {
+            pair_budget = parse_u64_arg(take_value(*tok, args, i), "--pair-budget");
+        } else if (name == "--passes") {
+            passes = parse_u32_arg(take_value(*tok, args, i), "--passes");
+        } else if (name == "--sat-budget") {
+            sat_budget = parse_u64_arg(take_value(*tok, args, i), "--sat-budget");
+        } else if (name == "--negative-one") {
+            if (tok->value) usage_error("--negative-one takes no value");
+            negative_one = true;
+        } else {
+            usage_error("unknown option: " + name);
+        }
+    }
+    if (!have_expr) usage_error("--expr is required");
+    if (!ints.any) usage_error("--int is required");
+
+    saikyo::Arena a;
+    saikyo::Id root = parse_expr(a, expr, "--expr");
+    saikyo::analysis::Request r;
+    r.left = root;
+    r.right = root;
+    r.inputs = ints.d;
+    if (passes) r.passes = *passes;
+
+    saikyo::superopt::Limits lim;
+    if (max_cost) lim.max_cost = *max_cost;
+    if (samples) lim.samples = *samples;
+    if (nodes) lim.nodes = size_t(*nodes);
+    if (pair_budget) lim.pair_budget = *pair_budget;
+    if (sat_budget) lim.sat_budget = *sat_budget;
+    lim.include_negative_one = negative_one;
+
+    rep.domain_json = int_domain_json(ints);
+    auto orig_text = a.str(root);
+    auto out = saikyo::api::superoptimize_expression(a, r, lim);
+    bool success = out.status != saikyo::superopt::Status::incomplete;
+    bool improved = out.status == saikyo::superopt::Status::improved;
+    rep.status = improved ? "improved" : out.status == saikyo::superopt::Status::optimal ? "optimal" : "incomplete";
+    rep.method = "enumerative fingerprint superoptimization";
+    std::string optimized = a.str(out.replacement);
+    rep.text("original", orig_text);
+    rep.text("optimized", optimized);
+    rep.stat_num("cost_before", out.before);
+    rep.stat_num("cost_after", out.after);
+    rep.stat_bool("optimal", out.optimal);
+    rep.stat_bool("truncated", out.stats.truncated);
+    rep.stat_num("leaves", out.stats.leaves);
+    rep.stat_num("generated", out.stats.generated);
+    rep.stat_num("activated", out.stats.activated);
+    rep.stat_num("pair_checks", out.stats.pair_checks);
+    rep.stat_num("fingerprint_matches", out.stats.fingerprint_matches);
+    rep.stat_num("proofs", out.stats.proofs);
+    rep.stat_num("rejected_proofs", out.stats.rejected_proofs);
+    rep.result_json = jobj({
+        {"original", jstr(orig_text)},
+        {"optimized", jstr(optimized)},
+        {"cost_before", juint(out.before)},
+        {"cost_after", juint(out.after)},
+        {"optimal", jbool(out.optimal)},
+        {"improved", jbool(improved)},
+    });
+    double ms = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - start)
+                    .count();
+    print_report(rep, g, ms);
+    return success ? 0 : 3;
+}
+
 int cmd_expr_guard(const std::vector<std::string>& args) {
     auto start = std::chrono::steady_clock::now();
     Report rep;

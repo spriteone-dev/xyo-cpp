@@ -157,6 +157,7 @@ int run_cli(const std::vector<std::string>& args);
 // --- command entry points ------------------------------------------------
 int cmd_expr_prove(const std::vector<std::string>& args);
 int cmd_expr_optimize(const std::vector<std::string>& args);
+int cmd_expr_superopt(const std::vector<std::string>& args);
 int cmd_expr_guard(const std::vector<std::string>& args);
 int cmd_expr_classify(const std::vector<std::string>& args);
 int cmd_expr_emit(const std::vector<std::string>& args);

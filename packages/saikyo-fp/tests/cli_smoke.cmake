@@ -77,6 +77,19 @@ run_cli(optimize-grid 0 expr optimize --expr "x*y+x*z"
 expect_substr(optimize-grid "${LAST_OUT}" "status: IMPROVED")
 expect_substr(optimize-grid "${LAST_OUT}" "optimized: (x*(y+z))")
 
+run_cli(superopt-square 0 expr superopt --expr "x*x+2*x+1" --int "x=1:20")
+expect_substr(superopt-square "${LAST_OUT}" "status: IMPROVED")
+expect_substr(superopt-square "${LAST_OUT}" "optimized: ((x+1)*(x+1))")
+expect_substr(superopt-square "${LAST_OUT}" "optimal: true")
+
+run_cli(superopt-rounding 0 expr superopt --expr "(x+9007199254740992)+1"
+    --int "x=0:1000000000000:0:4")
+expect_substr(superopt-rounding "${LAST_OUT}" "status: IMPROVED")
+expect_substr(superopt-rounding "${LAST_OUT}" "optimized: (x+9007199254740992)")
+
+run_cli(superopt-optimal-json 0 expr superopt --expr "x+1" --int "x=1:20" --json)
+expect_substr(superopt-optimal-json "${LAST_OUT}" "\"status\":\"optimal\"")
+
 run_cli(guard-int 0 expr guard --lhs "x+1" --rhs "1+x" --int "x=0:10")
 expect_substr(guard-int "${LAST_OUT}" "status: COMPLETE")
 expect_substr(guard-int "${LAST_OUT}" "safe: 1")
