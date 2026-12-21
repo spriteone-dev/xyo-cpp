@@ -702,7 +702,6 @@ jobs:
           repository: gradylink/scratch-bench
           ref: ${{ env.SCRATCH_BENCH_REF }}
           path: scratch-bench
-          submodules: true
           persist-credentials: false
 
       - name: Set up Bun
@@ -720,9 +719,7 @@ jobs:
 
       - name: Install scratch-bench
         working-directory: scratch-bench
-        run: |
-          test -d parity/project
-          bun install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Verify ScratchBench CI harness unit tests
         run: |
@@ -789,8 +786,27 @@ jobs:
           repository: gradylink/scratch-bench
           ref: ${{ env.SCRATCH_BENCH_REF }}
           path: scratch-bench
-          submodules: true
           persist-credentials: false
+
+      - name: Cache scratch-bench parity submodule
+        id: parity-cache
+        uses: actions/cache@v4
+        with:
+          path: scratch-bench/parity
+          key: scratch-bench-parity-${{ env.SCRATCH_BENCH_REF }}
+
+      - name: Fetch parity submodule (with retry)
+        if: steps.parity-cache.outputs.cache-hit != 'true'
+        working-directory: scratch-bench
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if git -c protocol.version=2 submodule update --init --force --depth=1 parity; then
+              exit 0
+            fi
+            echo "parity submodule fetch failed (attempt $attempt), retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -953,7 +969,6 @@ jobs:
           repository: gradylink/scratch-bench
           ref: ${{ env.SCRATCH_BENCH_REF }}
           path: scratch-bench
-          submodules: true
           persist-credentials: false
 
       - name: Set up Bun
@@ -1087,8 +1102,28 @@ jobs:
           repository: gradylink/scratch-bench
           ref: ${{ env.SCRATCH_BENCH_REF }}
           path: scratch-bench
-          submodules: true
           persist-credentials: false
+
+      - name: Cache scratch-bench parity submodule
+        id: parity-cache
+        if: matrix.suite == 'parity'
+        uses: actions/cache@v4
+        with:
+          path: scratch-bench/parity
+          key: scratch-bench-parity-${{ env.SCRATCH_BENCH_REF }}
+
+      - name: Fetch parity submodule (with retry)
+        if: matrix.suite == 'parity' && steps.parity-cache.outputs.cache-hit != 'true'
+        working-directory: scratch-bench
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if git -c protocol.version=2 submodule update --init --force --depth=1 parity; then
+              exit 0
+            fi
+            echo "parity submodule fetch failed (attempt $attempt), retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -1106,7 +1141,9 @@ jobs:
       - name: Install scratch-bench
         working-directory: scratch-bench
         run: |
-          test -d parity/project
+          if [ "${{ matrix.suite }}" = "parity" ]; then
+            test -d parity/project
+          fi
           bun install --frozen-lockfile
 
       - name: Performance (xyo-cpp, all variants)
