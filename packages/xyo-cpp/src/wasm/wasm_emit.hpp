@@ -286,6 +286,11 @@ public:
     void i64ReinterpretF64() { op(0xbd); }
     void f64ReinterpretI64() { op(0xbf); }
 
+    // 0xfc misc prefix: non-trapping float-to-int conversions.
+    void miscOp(uint32_t opcode) { op(0xfc); w.uleb(opcode); }
+    void i32TruncSatF64S() { miscOp(0x02); }
+    void i64TruncSatF64S() { miscOp(0x06); }
+
     void op(uint8_t o) { w.u8(o); }
 };
 
