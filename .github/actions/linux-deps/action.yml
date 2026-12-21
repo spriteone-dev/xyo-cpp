@@ -28,22 +28,24 @@ runs:
         EXTRA_PACKAGES: ${{ inputs.extra }}
       run: |
         set -euo pipefail
-        sudo apt-get update
-        # EXTRA_PACKAGES は意図的に単語分割する（複数パッケージを渡すため）。
-        # shellcheck disable=SC2086
-        sudo apt-get install -y --no-install-recommends \
-          build-essential cmake ninja-build pkg-config zlib1g-dev \
-          wget gnupg ca-certificates $EXTRA_PACKAGES
+        export DEBIAN_FRONTEND=noninteractive
         if [ "$LLVM_FROM_APT_LLVM_ORG" = "true" ]; then
           codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
             | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
           echo "deb http://apt.llvm.org/$codename/ llvm-toolchain-$codename-$LLVM_VERSION main" \
             | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
-          sudo apt-get update
         fi
+        sudo apt-get update -qq
+        LLVM_PKGS=""
         if [ -n "$LLVM_VERSION" ]; then
-          sudo apt-get install -y --no-install-recommends \
-            "llvm-$LLVM_VERSION-dev" "llvm-$LLVM_VERSION"
+          LLVM_PKGS="llvm-$LLVM_VERSION-dev llvm-$LLVM_VERSION"
+        fi
+        # EXTRA_PACKAGES / LLVM_PKGS は意図的に単語分割する（複数パッケージを渡すため）。
+        # shellcheck disable=SC2086
+        sudo apt-get install -y -qq --no-install-recommends -o Dpkg::Use-Pty=0 \
+          build-essential cmake ninja-build pkg-config zlib1g-dev \
+          ca-certificates ccache $EXTRA_PACKAGES $LLVM_PKGS
+        if [ -n "$LLVM_VERSION" ]; then
           "/usr/lib/llvm-$LLVM_VERSION/bin/llvm-config" --version
         fi
