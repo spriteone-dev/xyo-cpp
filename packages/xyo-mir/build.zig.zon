@@ -1,0 +1,12 @@
+.{
+    .name = .xyo_mir_zig,
+    .version = "0.2.0",
+    .fingerprint = 0xc18f1568f800e3b7, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.16.0",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tools",
+    },
+}
