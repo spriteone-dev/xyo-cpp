@@ -1,6 +1,7 @@
 import { CompileError } from '../errors'
 import { parseSb3 } from '../sb3/parser'
 import { rasterizeProjectCostumes, rasterizeProjectCostumesSync } from './costume-rasterizer'
+import { tryLowerMirDirectProcedure, type MirModule, type MirOptimizer } from './mir-lower'
 import type { Sb3Block, Sb3Project, Sb3Target } from '../sb3/types'
 import { Instr, ValType, WasmModuleBuilder, type ValType as ValTypeT } from '../wasm/encoder'
 import { emitRuntimeCore, type RuntimeCore } from '../wasm/runtime-core'
@@ -260,6 +261,20 @@ export interface MemoryLayout {
   initialPages: number
 }
 
+export interface CompileOptions {
+  /**
+   * Optional pre-optimized xyo-mir Module (Schema v2 JSON object produced by
+   * `packages/xyo-mir`). When provided, eligible warp procedures are lowered
+   * directly from the MIR SSA IR with i32 range promotion and fast modulo.
+   */
+  mirModule?: MirModule
+  /**
+   * Optional optimizer callback used by `compileSb3Async` (e.g. created via
+   * `createXyoMirWasmOptimizer(mirWasm)`). Ignored if `mirModule` is already set.
+   */
+  mir?: MirOptimizer
+}
+
 export interface CompiledProject {
   wasmBytes: Uint8Array
   project: Sb3Project
@@ -267,6 +282,7 @@ export interface CompiledProject {
   procedures: CompiledScript[]
   constants: readonly unknown[]
   memoryLayout: MemoryLayout
+  mirLoweredCount?: number
 }
 
 const HAT_OPCODES = new Set([
@@ -6187,13 +6203,25 @@ function projectFromInput(input: Sb3Input): Sb3Project {
     : parseSb3(input as never)
 }
 
-export async function compileSb3Async(input: Sb3Input): Promise<CompiledProject> {
+export async function compileSb3Async(
+  input: Sb3Input,
+  options?: CompileOptions,
+): Promise<CompiledProject> {
+  let mirModule = options?.mirModule
+  if (!mirModule && options?.mir) {
+    let bytes: Uint8Array | null = null
+    if (input instanceof Uint8Array) bytes = input
+    else if (input instanceof ArrayBuffer) bytes = new Uint8Array(input)
+    if (bytes) {
+      mirModule = await options.mir(bytes)
+    }
+  }
   const project = projectFromInput(input)
   await rasterizeProjectCostumes(project)
-  return compileSb3(project)
+  return compileSb3(project, mirModule ? { ...options, mirModule } : options)
 }
 
-export function compileSb3(input: Sb3Input): CompiledProject {
+export function compileSb3(input: Sb3Input, options?: CompileOptions): CompiledProject {
   const project = projectFromInput(input)
   rasterizeProjectCostumesSync(project)
 
@@ -6665,7 +6693,8 @@ export function compileSb3(input: Sb3Input): CompiledProject {
       // would run in a non-warp caller context, which emitCall already guards
       // against via directProcHasLoop.
       const maxNested = estimateMaxNestedRepeat(target, hat.next)
-      if (maxNested > 1000000) {
+      const directLimit = options?.mirModule && script.warp ? 10000000 : 1000000
+      if (maxNested > directLimit) {
         // Keep frame-based for very large static loops.
       } else {
         candidateDirect.add(script.index)
@@ -8006,11 +8035,70 @@ export function compileSb3(input: Sb3Input): CompiledProject {
   }
 
   // Emit direct (frameless, native WASM) procedure functions
+  let mirLoweredCount = 0
   for (const scriptIdx of directProcOrder) {
     const entry = bodies[scriptIdx]!
     const target = project.targets[entry.script.targetIndex]!
     const hat = target.blocks[entry.script.blockId]!
-    const { locals, body } = entry.compiler.emitDirectFunction(hat.next)
+    let emitted: { locals: ValTypeT[]; body: number[] } | null = null
+    if (options?.mirModule && entry.script.warp && entry.script.procCode) {
+      emitted = tryLowerMirDirectProcedure(options.mirModule, {
+        targetIndex: entry.script.targetIndex,
+        proccode: entry.script.procCode,
+        isWarp: entry.script.warp,
+        argCount: entry.script.args.length,
+        stageVarBase: memoryLayout.stageVarBase,
+        listHeaderBase: memoryLayout.listHeaderBase,
+        warpTickImportIdx: impIdx('warpTick'),
+        listAddFuncIdx: ctx.lists.listAdd,
+        valToNumberFuncIdx: ctx.core.valToNumber,
+        numCanonicalFuncIdx: ctx.core.numCanonical,
+        resolveVar: (scratchId, name) => {
+          const stage = project.targets[stageIndex]
+          if (stage) {
+            if (Object.prototype.hasOwnProperty.call(stage.variables, scratchId)) {
+              const layout = memoryVarByKey.get(`${stageIndex}:${scratchId}`)
+              if (layout) return { slot: layout.slot, isStage: true }
+            }
+            for (const [vid, def] of Object.entries(stage.variables)) {
+              if (def[0] === name) {
+                const layout = memoryVarByKey.get(`${stageIndex}:${vid}`)
+                if (layout) return { slot: layout.slot, isStage: true }
+              }
+            }
+          }
+          return null
+        },
+        resolveList: (scratchId, name) => {
+          const stage = project.targets[stageIndex]
+          if (stage) {
+            if (Object.prototype.hasOwnProperty.call(stage.lists, scratchId)) {
+              const layout = memoryListByKey.get(`${stageIndex}:${scratchId}`)
+              if (layout) {
+                return {
+                  slot: layout.slot,
+                  numericOnly: projectNumericOnlyLists.has(`${layout.targetIndex}:${layout.key}`),
+                }
+              }
+            }
+            for (const [lid, def] of Object.entries(stage.lists)) {
+              if (def[0] === name) {
+                const layout = memoryListByKey.get(`${stageIndex}:${lid}`)
+                if (layout) {
+                  return {
+                    slot: layout.slot,
+                    numericOnly: projectNumericOnlyLists.has(`${layout.targetIndex}:${layout.key}`),
+                  }
+                }
+              }
+            }
+          }
+          return null
+        },
+      })
+      if (emitted) mirLoweredCount++
+    }
+    const { locals, body } = emitted ?? entry.compiler.emitDirectFunction(hat.next)
     builder.addFunction(
       null,
       entry.script.args.map(() => ValType.f64),
@@ -8026,5 +8114,5 @@ export function compileSb3(input: Sb3Input): CompiledProject {
   }
 
   const procedures = scripts.filter((s) => s.isProcedure)
-  return { wasmBytes, project, scripts, procedures, constants, memoryLayout }
+  return { wasmBytes, project, scripts, procedures, constants, memoryLayout, mirLoweredCount }
 }
