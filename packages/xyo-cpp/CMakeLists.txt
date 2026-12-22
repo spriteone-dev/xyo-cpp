@@ -377,8 +377,8 @@ if(XYO_WASM_EXT)
   target_include_directories(xyo PRIVATE third_party/wasm3/source)
 endif()
 
-# --- xyo-mir: 独立パーサー・構造化 IR・最適化・解析ライブラリ（monorepo: packages/xyo-mir）---
-set(XYO_MIR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xyo-mir" CACHE PATH
+# --- xyo-mir: 独立パーサー・構造化 IR・最適化・解析ライブラリ（C++ 互換用 vendor）---
+set(XYO_MIR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xyo-mir-cpp" CACHE PATH
     "xyo-mir standalone C++20 library source directory")
 if(NOT EXISTS "${XYO_MIR_DIR}/CMakeLists.txt")
   message(FATAL_ERROR "xyo-mir package not found at ${XYO_MIR_DIR}")
