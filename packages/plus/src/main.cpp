@@ -1392,57 +1392,6 @@ static std::string defaultMinifiedPath(const char* in) {
     return s;
 }
 
-/// `xyo rewrite <in.sb3> [-o out.sb3] [--no-warp] [--no-inline-temps]
-///  [--warp-min N] [--report]`
-/// 意味を変えない範囲で「機械的に最適化しやすい形」へ書き換える。
-static int cmdRewrite(int argc, char** argv) {
-    const char* in = argv[2];
-    std::string out;
-    Sb3RewriteOptions opt;
-    bool report = false;
-    for (int i = 3; i < argc; ++i) {
-        if ((!std::strcmp(argv[i], "-o") ||
-             !std::strcmp(argv[i], "--output")) &&
-            i + 1 < argc)
-            out = argv[++i];
-        else if (!std::strcmp(argv[i], "--no-warp"))
-            opt.warp = false;
-        else if (!std::strcmp(argv[i], "--no-inline-temps"))
-            opt.inlineTemps = false;
-        else if (!std::strcmp(argv[i], "--warp-min") && i + 1 < argc)
-            opt.warpMinBlocks = size_t(std::atoi(argv[++i]));
-        else if (!std::strcmp(argv[i], "--minify"))
-            opt.minify = true;
-        else if (!std::strcmp(argv[i], "--aggressive"))
-            opt.minifyAggressive = true, opt.minify = true;
-        else if (!std::strcmp(argv[i], "--report"))
-            report = true;
-        else
-            return usage();
-    }
-    if (out.empty()) {
-        std::string s(in);
-        if (s.size() > 4 && s.substr(s.size() - 4) == ".sb3")
-            s.resize(s.size() - 4);
-        out = s + ".opt.sb3";
-    }
-    Sb3RewriteResult r = rewriteSb3File(in, out.c_str(), opt);
-    if (!r.ok) {
-        std::fprintf(stderr, "rewrite failed: %s\n", r.error.c_str());
-        return 1;
-    }
-    const Sb3RewriteStats& s = r.stats;
-    std::printf("rewrite: %s -> %s\n", in, out.c_str());
-    std::printf("  projects: %zu procedures scanned, %zu warp-ized\n",
-                s.procsScanned, s.procsWarped);
-    std::printf("  temps inlined: %zu\n", s.tempsInlined);
-    std::printf("  project.json: %zu -> %zu bytes, output: %zu bytes\n",
-                s.projectJsonIn, s.projectJsonOut, s.outputBytes);
-    if (report)
-        for (const std::string& l : s.log) std::fprintf(stderr, "  %s\n", l.c_str());
-    return 0;
-}
-
 /// `xyo optimize <in.sb3> [-o out.sb3] ...`
 /// 最強の静的オプティマイザ: 既存 rewrite の全パス + 手続きインライン・
 /// 定数畳み込み・定数ループ展開 + minify を一括適用する。
@@ -3013,7 +2962,6 @@ int main(int argc, char** argv) {
             "warning: 'xyo minify' is deprecated; use 'xyo build --no-optimize --minify' instead\n");
         return cmdMinify(argc, argv);
     }
-    if (std::strcmp(cmd, "rewrite") == 0) return cmdRewrite(argc, argv);
     if (std::strcmp(cmd, "optimize") == 0) {
         std::fprintf(stderr,
             "warning: 'xyo optimize' is deprecated; use 'xyo build' instead\n");

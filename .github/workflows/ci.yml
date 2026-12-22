@@ -19,6 +19,10 @@ env:
   # 静的アーカイブを同梱しているのは Ubuntu の llvm-18-dev だけのため。
   LLVM_LATEST: '23'
   LLVM_STATIC: '18'
+  SCRATCH_BENCH_REF: '4099437b264c56844ded45c612202815ea025a16'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
 
 jobs:
   macos:
@@ -41,7 +45,7 @@ jobs:
 
       - name: Install dependencies (Apple Silicon)
         if: matrix.arch == 'arm64'
-        run: brew install llvm ninja sdl2 pkgconf qt
+        run: brew install llvm ninja sdl2 pkgconf qt ccache
 
       # Homebrew no longer builds Intel bottles. Compiling LLVM and Qt from
       # source exhausts the job timeout before the project even configures.
@@ -52,7 +56,17 @@ jobs:
         with:
           environment-name: xyo
           init-shell: none
-          create-args: -c conda-forge llvmdev=20 qt6-main=6.11 sdl2 ninja pkg-config
+          create-args: -c conda-forge llvmdev=20 qt6-main=6.11 sdl2 ninja pkg-config ccache
+
+      - name: Expose micromamba bin on PATH (Intel)
+        if: matrix.arch == 'x86_64'
+        run: echo "${{ steps.intel.outputs.environment-path }}/bin" >> "$GITHUB_PATH"
+
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: macos-${{ matrix.arch }}
+          max-size: 2G
 
       - name: Configure
         env:
@@ -70,6 +84,7 @@ jobs:
             qt="$(brew --prefix qt)"
           fi
           cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DXYO_LLVM_MODE=llvm-config -DLLVM_CONFIG="$llvm/bin/llvm-config" \
             -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_BUILD_RPATH="$prefix/lib" \
             -DQt6_DIR="$qt/lib/cmake/Qt6" \
@@ -78,16 +93,16 @@ jobs:
             -DXYO_RSVG=OFF -DXYO_FULL_BUILD=ON \
             -DXYO_BINARYEN_C_API=OFF
 
-      - name: Build (limit parallelism on M1 runner)
+      - name: Build
         run: |
-          cmake --build build-macos --parallel 2
+          cmake --build build-macos --parallel "$(sysctl -n hw.ncpu)"
           # Qt は動的リンク必須。Homebrew は framework、conda-forge は dylib。
           otool -L build-macos/xyo | grep -E '/(QtCore\.framework/|libQt6Core(\.[0-9]+)*\.dylib )' \
             || { echo "QtCore に動的リンクされていません"; exit 1; }
 
       - name: Unit and interpreter/JIT parity
         run: |
-          ctest --test-dir build-macos --output-on-failure \
+          ctest --test-dir build-macos --output-on-failure -j"$(sysctl -n hw.ncpu)" \
             -R '^(xyo-fiber-smoke|xyo-tests|xyo-interpreter-parity-regressions|xyo-jit-lazy-integration)$'
 
       - name: Smoke (run / play / gui)
@@ -104,10 +119,13 @@ jobs:
           path: packages/xyo-cpp/build-macos/xyo
           if-no-files-found: error
 
-  linux:
-    name: Linux / JIT + SDL2 + Vulkan + librsvg
+  # CLI バイナリのみ最速でビルドしてアーティファクトを公開する。
+  # これにより linux-test シャード群と scratch-bench-* 群が ctest 完了を待たずに
+  # すべて並列開始できる。
+  linux-build:
+    name: Linux / Build (JIT + SDL2 + Vulkan + librsvg)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: packages/xyo-cpp
@@ -121,6 +139,12 @@ jobs:
           llvm_apt: 'true'
           extra: libsdl2-dev librsvg2-dev libgl-dev glslc libcurl4-openssl-dev qt6-base-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtqml-workerscript qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtquick-shapes
 
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-full
+          max-size: 2G
+
       - name: Configure
         run: |
           # `auto` は先に config モードで探すため、ランナー同梱の LLVM 17 を
@@ -128,26 +152,19 @@ jobs:
           # llvm-config モードで指定バージョンを使う。
           test -x "/usr/lib/llvm-${LLVM_LATEST}/bin/llvm-config"
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_LATEST}/bin/llvm-config" \
             -DXYO_JIT_BACKEND=llvm \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON
 
-      - name: Build
-        run: cmake --build build -j"$(nproc)"
+      - name: Build CLI
+        run: cmake --build build --target xyo-cli -j"$(nproc)"
 
       # Qt は LGPL のため動的リンク必須。検出落ちや静的 Qt 解決を
       # 黙って通さないよう libQt6Core の DT_NEEDED を確認する。
       - name: Verify dynamic Qt link (LGPL)
         run: ldd build/xyo | grep libQt6Core
-
-      # Long-running nested warp/OSR and native deopt use a separate Linux job.
-      # Keep this job below its 45-minute timeout without dropping coverage.
-      - name: Test (ctest; native continuation suite runs separately)
-        # MLIR はユーザー向けに既定 ON だが、この ctest 群は従来 codegen の
-        # IR 形状・意味論を直接検査するため、従来経路を明示する
-        # （MLIR 自体は tests/mlir/xcheck.py と differential で検証している）。
-        run: XYO_MLIR=0 ctest --test-dir build --output-on-failure -E '^(xyo-nested-warp-|xyo-native-simple-deopt-parity$)'
 
       - name: Smoke (run / play / gui)
         run: |
@@ -164,24 +181,81 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # 通常 CTest 群を 4 シャード × nproc 並列で実行する。
+  linux-test:
+    name: Linux / CTest (shard ${{ matrix.shard }}/4)
+    needs: linux-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/xyo-cpp
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        uses: ./.github/actions/linux-deps
+        with:
+          llvm: ${{ env.LLVM_LATEST }}
+          llvm_apt: 'true'
+          extra: libsdl2-dev librsvg2-dev libgl-dev glslc libcurl4-openssl-dev qt6-base-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtqml-workerscript qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtquick-shapes
+
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-test
+          restore-keys: |
+            linux-test
+            linux-full
+          max-size: 2G
+          save: ${{ matrix.shard == 1 }}
+
+      - name: Configure
+        run: |
+          test -x "/usr/lib/llvm-${LLVM_LATEST}/bin/llvm-config"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DXYO_LLVM_MODE=llvm-config \
+            -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_LATEST}/bin/llvm-config" \
+            -DXYO_JIT_BACKEND=llvm \
+            -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Test (ctest shard ${{ matrix.shard }}/4)
+        # MLIR はユーザー向けに既定 ON だが、この ctest 群は従来 codegen の
+        # IR 形状・意味論を直接検査するため、従来経路を明示する
+        # （MLIR 自体は tests/mlir/xcheck.py と differential で検証している）。
+        run: |
+          XYO_MLIR=0 ctest --test-dir build --output-on-failure \
+            -j2 --timeout 360 -I "${{ matrix.shard }},,4" \
+            -E '^(xyo-nested-warp-|xyo-native-simple-deopt-parity$)'
+
       - name: Upload test log on failure
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: linux-test-log
+          name: linux-test-log-shard-${{ matrix.shard }}
           path: packages/xyo-cpp/build/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
-  # The regular Linux CTest already takes ~31 minutes at 112 tests.
-  # Avoid a 45-minute timeout as nested warp/OSR and native deopt grow;
-  # run these long-running tests in a dedicated LLVM JIT + SDL2 job.
+  # Nested warp/OSR と native deopt 回帰テスト群を 4 シャード並列で実行する。
   linux-nested-osr:
-    name: Linux / LLVM native continuation + nested warp regressions
+    name: Linux / LLVM native continuation + nested warp (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: packages/xyo-cpp
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
 
@@ -192,18 +266,28 @@ jobs:
           llvm_apt: 'true'
           extra: libsdl2-dev libgl-dev glslc libcurl4-openssl-dev
 
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-osr
+          max-size: 2G
+          save: ${{ matrix.shard == 1 }}
+
       # A clean checkout must contain all 38 CTest fixtures and 9 native
       # harness sources, not just their CMake registration.
       - name: Self-test native continuation checkout audit
+        if: matrix.shard == 1
         run: python3 tools/ci/test_native_continuation_checkout.py -v
 
       - name: Verify committed native continuation sources
+        if: matrix.shard == 1
         run: python3 tools/ci/native_continuation_checkout.py
 
       - name: Configure (LLVM JIT + SDL2)
         run: |
           test -x "/usr/lib/llvm-${LLVM_LATEST}/bin/llvm-config"
           cmake -B build-osr -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_LATEST}/bin/llvm-config" \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=llvm \
@@ -213,7 +297,7 @@ jobs:
       - name: Build OSR harnesses and CLI only
         # The OSR-specific job does not need unrelated unit-test executables.
         run: |
-          cmake --build build-osr --parallel 2 --target \
+          cmake --build build-osr --parallel "$(nproc)" --target \
             xyo-cli \
             xyo-nested-warp-silent-edit-smoke \
             xyo-nested-warp-inflight-deopt-smoke \
@@ -226,6 +310,7 @@ jobs:
             xyo-nested-warp-topology-failclosed-smoke
 
       - name: Verify native continuation CTest coverage
+        if: matrix.shard == 1
         run: |
           ctest --test-dir build-osr -N -R '^(xyo-nested-warp-|xyo-native-simple-deopt-parity$)' > nested-osr-tests.txt
           cat nested-osr-tests.txt
@@ -269,14 +354,19 @@ jobs:
           print(f"Verified {len(selected)} native continuation tests and their executables/scripts")
           PY
 
-      - name: Native continuation and nested warp regressions (ctest)
-        run: ctest --test-dir build-osr --output-on-failure --parallel 2 -R '^(xyo-nested-warp-|xyo-native-simple-deopt-parity$)'
+      - name: Native continuation and nested warp regressions (ctest shard ${{ matrix.shard }}/4)
+        # OSR/yield 回帰テストは時間予算ベースで safe point を検証するため、
+        # 4並列にすると CPU 競合でタイミングがぶれる。シャード並列 + --parallel 2 を維持する。
+        run: |
+          ctest --test-dir build-osr --output-on-failure \
+            --parallel 2 -I "${{ matrix.shard }},,4" \
+            -R '^(xyo-nested-warp-|xyo-native-simple-deopt-parity$)'
 
       - name: Upload test log on failure
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: linux-native-continuation-test-log
+          name: linux-native-continuation-test-log-shard-${{ matrix.shard }}
           path: packages/xyo-cpp/build-osr/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
@@ -284,7 +374,7 @@ jobs:
   linux-static:
     name: Linux / 完全静的（headless・依存ゼロ）
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: packages/xyo-cpp
@@ -297,9 +387,16 @@ jobs:
           llvm: ${{ env.LLVM_STATIC }}
           extra: libzstd-dev libxml2-dev libncurses-dev
 
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-static
+          max-size: 2G
+
       - name: Configure (static / static LLVM / no SDL2)
         run: |
           cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
             -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
@@ -322,7 +419,7 @@ jobs:
   linux-nanosvg:
     name: Linux / nanosvg フォールバック（SDL2）
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: packages/xyo-cpp
@@ -335,9 +432,16 @@ jobs:
           llvm: ${{ env.LLVM_STATIC }}
           extra: libgl-dev libsdl2-dev
 
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-nanosvg
+          max-size: 2G
+
       - name: Configure (-DXYO_RSVG=OFF)
         run: |
           cmake -B build-norsvg -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DXYO_LLVM_MODE=llvm-config \
             -DLLVM_CONFIG="/usr/lib/llvm-${LLVM_STATIC}/bin/llvm-config" \
             -DXYO_RSVG=OFF -DXYO_REQUIRE_SDL2=ON
@@ -348,13 +452,13 @@ jobs:
       # ctest 経由で回す（テスト側の ENVIRONMENT = SDL dummy + XYO_JIT_MODE=eager
       # を効かせるため。直接実行すると HotSpot のままで isCompiled 検査が落ちる）。
       - name: Renderer regression tests (SDL dummy / nanosvg)
-        run: ctest --test-dir build-norsvg -R xyo-render-tests --output-on-failure
+        run: ctest --test-dir build-norsvg -R xyo-render-tests -j"$(nproc)" --output-on-failure
 
-  # Windows の JIT は MSYS2 の mingw-w64 LLVM（静的アーカイブ同梱）で検証する。
-  windows-jit:
-    name: Windows / JIT + SDL2（MSYS2 mingw）
+  # Windows の JIT（動的リンク + Qt + librsvg）と（完全静的）を並列実行する。
+  windows-jit-dynamic:
+    name: Windows / JIT + SDL2 + Qt (dynamic, MSYS2 mingw)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     defaults:
       run:
         shell: msys2 {0}
@@ -367,10 +471,12 @@ jobs:
         with:
           msystem: MINGW64
           update: false
+          cache: true
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-ccache
             mingw-w64-x86_64-llvm
             mingw-w64-x86_64-zlib
             mingw-w64-x86_64-zstd
@@ -381,6 +487,12 @@ jobs:
             mingw-w64-x86_64-qt6-base
             mingw-w64-x86_64-qt6-declarative
 
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: win-jit-dynamic
+          max-size: 2G
+
       - name: Verify toolchain
         run: |
           llvm-config --version
@@ -389,6 +501,7 @@ jobs:
       - name: Build (JIT + SDL2 + Qt, dynamic)
         run: |
           cmake -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DXYO_JIT=ON -DXYO_LLVM_MODE=config \
             -DXYO_JIT_BACKEND=llvm \
             -DXYO_SDL2=ON -DXYO_REQUIRE_SDL2=ON -DXYO_FULL_BUILD=ON \
@@ -399,7 +512,7 @@ jobs:
           objdump -p build-win/xyo.exe | grep -i "DLL Name" | grep -i qt6 \
             || { echo "Qt6 DLL にリンクされていません"; exit 1; }
           objdump -p build-win/xyo.exe | grep -qi "DLL Name: librsvg" \
-            || { echo "librsvg にリンクされていません（SVG は nanosvg  fallback）"; exit 1; }
+            || { echo "librsvg にリンクされていません（SVG は nanosvg fallback）"; exit 1; }
 
       - name: Smoke (run / play / gui)
         run: |
@@ -407,11 +520,47 @@ jobs:
           bash tools/ci/smoke.sh play build-win/xyo.exe
           bash tools/ci/smoke.sh gui build-win/xyo.exe
 
-      # -static では LGPL の Qt を入れられないため、Qt は CMake 側で
-      # 自動的に無効化される（ランチャーはスタブ）。
+  # -static では LGPL の Qt を入れられないため、Qt は CMake 側で
+  # 自動的に無効化される（ランチャーはスタブ）。
+  windows-jit-static:
+    name: Windows / JIT + SDL2 (fully static, MSYS2 mingw)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+        working-directory: packages/xyo-cpp
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          cache: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-ccache
+            mingw-w64-x86_64-llvm
+            mingw-w64-x86_64-zlib
+            mingw-w64-x86_64-zstd
+            mingw-w64-x86_64-ncurses
+            mingw-w64-x86_64-libxml2
+            mingw-w64-x86_64-SDL2
+
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: win-jit-static
+          max-size: 2G
+
       - name: Build (JIT + SDL2, fully static — no Qt)
         run: |
           cmake -B build-win-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DXYO_JIT=ON -DXYO_LLVM_MODE=llvm-config \
             -DXYO_STATIC=ON -DXYO_STATIC_LLVM=ON \
             -DXYO_JIT_BACKEND=llvm \
@@ -462,14 +611,23 @@ jobs:
         with:
           msystem: MINGW64
           update: false
+          cache: true
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-ccache
+
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: win-native
+          max-size: 2G
 
       - name: Build (native JIT backend, no LLVM)
         run: |
           cmake -B build-win-native -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DXYO_JIT=ON -DXYO_JIT_BACKEND=native \
             -DXYO_SDL2=OFF -DXYO_BUILD_TESTS=ON
           cmake --build build-win-native -j"$(nproc)"
@@ -505,11 +663,13 @@ jobs:
 
   # scratch-bench は xyo-cpp のリリースをダウンロードしてはならない。
   # 同じ CI 実行でビルドした xyo を XYO_BIN で直接渡し、PR の実装を測る。
-  scratch-bench:
-    name: ScratchBench / performance + parity
-    needs: linux
+  # performance / parity / aot-compat / turbowarp をすべて並列実行し、
+  # 最後に scratch-bench-summary で集計・ゲート検証する。
+  scratch-bench-perf:
+    name: ScratchBench / performance (xyo-cpp)
+    needs: linux-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     env:
       XYO_BIN: ${{ github.workspace }}/.bench/bin/xyo
       XYO_VIDEODRIVER: offscreen
@@ -540,15 +700,12 @@ jobs:
             exit 1
           fi
 
-      # ベンチの内容が黙って変わると CI の比較が崩れるので、上流を固定する。
-      # 更新時は source hash と parity の合格率を確認してから ref を変更する。
       - name: Check out scratch-bench (pinned)
         uses: actions/checkout@v5
         with:
           repository: gradylink/scratch-bench
-          ref: 4099437b264c56844ded45c612202815ea025a16
+          ref: ${{ env.SCRATCH_BENCH_REF }}
           path: scratch-bench
-          submodules: true
           persist-credentials: false
 
       - name: Set up Bun
@@ -556,20 +713,24 @@ jobs:
         with:
           bun-version: '1.4.4'
 
+      - name: Cache scratch-bench dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            scratch-bench/node_modules
+            ~/.bun/install/cache
+          key: scratch-bench-deps-linux-${{ env.SCRATCH_BENCH_REF }}
+
       - name: Install scratch-bench
         working-directory: scratch-bench
+        run: bun install --frozen-lockfile
+
+      - name: Verify ScratchBench CI harness unit tests
         run: |
-          test -d parity/project
-          bun install --frozen-lockfile
-
-      - name: Verify ScratchBench parity gate tests
-        run: bun test packages/xyo-cpp/tools/ci/scratch-bench-parity-gate.test.ts
-
-      - name: Verify content-addressed AOT startup cache
-        run: bun test packages/xyo-cpp/tools/xyo-aot-cache.test.ts
-
-      - name: Verify native AOT startup A/B measurement harness
-        run: bun test packages/xyo-cpp/tools/bench-startup-aot-ab.test.ts
+          bun test \
+            packages/xyo-cpp/tools/ci/scratch-bench-parity-gate.test.ts \
+            packages/xyo-cpp/tools/xyo-aot-cache.test.ts \
+            packages/xyo-cpp/tools/bench-startup-aot-ab.test.ts
 
       - name: Performance (xyo-cpp, all variants)
         working-directory: scratch-bench
@@ -585,16 +746,92 @@ jobs:
         run: |
           find scratch-bench/.cache/runtimes/xyo-aot -maxdepth 1 -type f \
             -name 'performance.sb3.*.o' -size +0c -print -quit | grep -q .
-      # 外部ランタイム側の問題で終了マーカーが出ない場合もある。
-      # xyo-cpp の CI 結果に影響させず、比較用ログだけ収集する。
-      - name: TurboWarp reference (best effort)
-        continue-on-error: true
+
+      - name: Upload performance results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: scratch-bench-perf-results
+          path: |
+            scratch-bench/results/ci-performance/
+            .bench/performance.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  scratch-bench-parity:
+    name: ScratchBench / parity (xyo-cpp)
+    needs: linux-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      XYO_BIN: ${{ github.workspace }}/.bench/bin/xyo
+      XYO_VIDEODRIVER: offscreen
+      SDL_AUDIODRIVER: dummy
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download xyo build artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: xyo-linux-full
+          path: .bench/bin
+
+      - name: Install runtime dependencies (LLVM + renderer + Qt runtime)
+        uses: ./.github/actions/linux-deps
+        with:
+          llvm: ${{ env.LLVM_LATEST }}
+          llvm_apt: 'true'
+          extra: libsdl2-2.0-0 librsvg2-2 libgl1 xvfb fonts-liberation libqt6core6 libqt6gui6 libqt6qml6 libqt6quick6
+
+      - name: Check out scratch-bench (pinned)
+        uses: actions/checkout@v5
+        with:
+          repository: gradylink/scratch-bench
+          ref: ${{ env.SCRATCH_BENCH_REF }}
+          path: scratch-bench
+          persist-credentials: false
+
+      - name: Cache scratch-bench parity submodule
+        id: parity-cache
+        uses: actions/cache@v4
+        with:
+          path: scratch-bench/parity
+          key: scratch-bench-parity-${{ env.SCRATCH_BENCH_REF }}
+
+      - name: Fetch parity submodule (with retry)
+        if: steps.parity-cache.outputs.cache-hit != 'true'
         working-directory: scratch-bench
         run: |
-          set -o pipefail
-          bun run bench --runtime turbowarp --suite performance \
-            --runs 3 --timeout 180 --out results/ci-turbowarp \
-            2>&1 | tee ../.bench/turbowarp.log
+          for attempt in 1 2 3 4 5; do
+            if git -c protocol.version=2 submodule update --init --force --depth=1 parity; then
+              exit 0
+            fi
+            echo "parity submodule fetch failed (attempt $attempt), retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Cache scratch-bench dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            scratch-bench/node_modules
+            ~/.bun/install/cache
+          key: scratch-bench-deps-linux-${{ env.SCRATCH_BENCH_REF }}
+
+      - name: Install scratch-bench
+        working-directory: scratch-bench
+        run: |
+          chmod +x "$XYO_BIN"
+          test -d parity/project
+          bun install --frozen-lockfile
+
       - name: Parity (xyo-cpp, all variants)
         working-directory: scratch-bench
         run: |
@@ -635,62 +872,185 @@ jobs:
             --native "$XYO_BIN" --project "$sb3" \
             --aot-object "$aot" --minimum 2656 --modes aot
 
-      # The ScratchBench AOT variant above now produces packed v2 objects.
-      # Also explicitly generate v1 and execute it against the current loader
-      # so existing legacy object caches remain supported after the ABI change.
-      - name: Build legacy AOT parity object (v1 compatibility)
+      - name: Upload parity.sb3 for AOT ABI compatibility checks
+        uses: actions/upload-artifact@v5
+        with:
+          name: scratch-bench-parity-sb3
+          path: scratch-bench/.cache/build/parity.sb3
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload parity results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: scratch-bench-parity-results
+          path: |
+            scratch-bench/results/ci-parity/
+            .bench/parity.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Legacy AOT (v1) と experimental lazy AOT (v3) の互換性検証を並列実行する。
+  scratch-bench-aot-compat:
+    name: ScratchBench / AOT ABI compatibility (v1 + v3)
+    needs: [linux-build, scratch-bench-parity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      XYO_BIN: ${{ github.workspace }}/.bench/bin/xyo
+      XYO_VIDEODRIVER: offscreen
+      SDL_AUDIODRIVER: dummy
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download xyo build artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: xyo-linux-full
+          path: .bench/bin
+
+      - name: Download parity.sb3 artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: scratch-bench-parity-sb3
+          path: .bench
+
+      - name: Install runtime dependencies (LLVM + renderer + Qt runtime)
+        uses: ./.github/actions/linux-deps
+        with:
+          llvm: ${{ env.LLVM_LATEST }}
+          llvm_apt: 'true'
+          extra: libsdl2-2.0-0 librsvg2-2 libgl1 xvfb fonts-liberation libqt6core6 libqt6gui6 libqt6qml6 libqt6quick6
+
+      - name: Build and verify AOT v1 (legacy) and v3 (lazy) in parallel
         run: |
-          sb3=scratch-bench/.cache/build/parity.sb3
+          chmod +x "$XYO_BIN"
+          sb3=.bench/parity.sb3
           test -s "$sb3"
-          mkdir -p .bench
-          XYO_AOT_PACKED_SLOTS=0 XYO_AOT_PROGRESS=0 \
-            "$XYO_BIN" aot "$sb3" --obj .bench/parity-legacy-v1.o
-          test -s .bench/parity-legacy-v1.o
-          python3 - <<'PY_AOT'
-          from pathlib import Path
-          obj = Path(".bench/parity-legacy-v1.o").read_bytes()
-          assert b'{"v":1,' in obj, "legacy AOT metadata v1 not emitted"
-          PY_AOT
-          readelf -sW .bench/parity-legacy-v1.o | grep -q 'xyo_aot_slot_0$'
+          (
+            set -euo pipefail
+            XYO_AOT_PACKED_SLOTS=0 XYO_AOT_PROGRESS=0 \
+              "$XYO_BIN" aot "$sb3" --obj .bench/parity-legacy-v1.o
+            test -s .bench/parity-legacy-v1.o
+            python3 -c 'from pathlib import Path; obj = Path(".bench/parity-legacy-v1.o").read_bytes(); assert b"{\"v\":1," in obj, "legacy AOT metadata v1 not emitted"'
+            readelf -sW .bench/parity-legacy-v1.o | grep -q 'xyo_aot_slot_0$'
+            python3 packages/xyo-cpp/tests/differential/gui_scratch_parity_regression.py \
+              --native "$XYO_BIN" --project "$sb3" \
+              --aot-object .bench/parity-legacy-v1.o \
+              --minimum 2656 --modes aot
+          ) &
+          pid_v1=$!
+          (
+            set -euo pipefail
+            XYO_AOT_LAZY_CACHE_SLOTS=1 XYO_AOT_PROGRESS=0 \
+              "$XYO_BIN" aot "$sb3" --obj .bench/parity-lazy-v3.o
+            test -s .bench/parity-lazy-v3.o
+            python3 -c 'from pathlib import Path; obj = Path(".bench/parity-lazy-v3.o").read_bytes(); assert b"{\"v\":3," in obj, "lazy AOT metadata v3 missing"; assert b"xyo_rt_aot_cached" in obj, "lazy runtime helper missing"'
+            XYO_AOT_LAZY_DIAGNOSTIC=1 XYO_AOT_LAZY_EXPECT=1 \
+            python3 packages/xyo-cpp/tests/differential/gui_scratch_parity_regression.py \
+              --native "$XYO_BIN" --project "$sb3" \
+              --aot-object .bench/parity-lazy-v3.o \
+              --minimum 2656 --modes aot
+          ) &
+          pid_v3=$!
+          wait "$pid_v1"
+          wait "$pid_v3"
 
-      - name: Verify legacy native AOT parity (v1; no JIT fallback)
-        run: |
-          python3 packages/xyo-cpp/tests/differential/gui_scratch_parity_regression.py \
-            --native "$XYO_BIN" \
-            --project scratch-bench/.cache/build/parity.sb3 \
-            --aot-object .bench/parity-legacy-v1.o \
-            --minimum 2656 --modes aot
+  # 外部ランタイム側の問題で終了マーカーが出ない場合もある。
+  # xyo-cpp の CI 結果に影響させず、比較用ログだけ並列で収集する。
+  scratch-bench-turbowarp:
+    name: ScratchBench / TurboWarp reference (best effort)
+    needs: linux-build
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out scratch-bench (pinned)
+        uses: actions/checkout@v5
+        with:
+          repository: gradylink/scratch-bench
+          ref: ${{ env.SCRATCH_BENCH_REF }}
+          path: scratch-bench
+          persist-credentials: false
 
-      # The lazy-BlockCached ABI is still opt-in; test it without changing
-      # the default v2 and the existing v1 compatibility checks.
-      - name: Build experimental lazy AOT parity object (v3)
-        run: |
-          sb3=scratch-bench/.cache/build/parity.sb3
-          test -s "$sb3"
-          XYO_AOT_LAZY_CACHE_SLOTS=1 XYO_AOT_PROGRESS=0 \
-            "$XYO_BIN" aot "$sb3" --obj .bench/parity-lazy-v3.o
-          test -s .bench/parity-lazy-v3.o
-          python3 - <<'PY_AOT'
-          from pathlib import Path
-          obj = Path(".bench/parity-lazy-v3.o").read_bytes()
-          assert b'{"v":3,' in obj, "lazy AOT metadata v3 missing"
-          assert b'xyo_rt_aot_cached' in obj, "lazy runtime helper missing"
-          PY_AOT
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
 
-      - name: Verify experimental lazy native AOT parity (v3)
+      - name: Cache scratch-bench dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            scratch-bench/node_modules
+            ~/.bun/install/cache
+          key: scratch-bench-deps-linux-${{ env.SCRATCH_BENCH_REF }}
+
+      - name: Install scratch-bench
+        working-directory: scratch-bench
+        run: bun install --frozen-lockfile
+
+      - name: TurboWarp reference (best effort)
+        working-directory: scratch-bench
         run: |
-          XYO_AOT_LAZY_DIAGNOSTIC=1 XYO_AOT_LAZY_EXPECT=1 \
-          python3 packages/xyo-cpp/tests/differential/gui_scratch_parity_regression.py \
-            --native "$XYO_BIN" \
-            --project scratch-bench/.cache/build/parity.sb3 \
-            --aot-object .bench/parity-lazy-v3.o \
-            --minimum 2656 --modes aot
+          set -o pipefail
+          mkdir -p ../.bench
+          bun run bench --runtime turbowarp --suite performance \
+            --runs 3 --timeout 180 --out results/ci-turbowarp \
+            2>&1 | tee ../.bench/turbowarp.log
+
+      - name: Upload TurboWarp results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: scratch-bench-turbowarp-results
+          path: |
+            scratch-bench/results/ci-turbowarp/
+            .bench/turbowarp.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  scratch-bench-summary:
+    name: ScratchBench / summary & parity gate
+    needs: [scratch-bench-perf, scratch-bench-parity, scratch-bench-turbowarp]
+    if: always() && needs.scratch-bench-perf.result != 'skipped' && needs.scratch-bench-parity.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Download performance results
+        uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: scratch-bench-perf-results
+          path: .
+
+      - name: Download parity results
+        uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: scratch-bench-parity-results
+          path: .
+
+      - name: Download TurboWarp results
+        uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: scratch-bench-turbowarp-results
+          path: .
 
       - name: Validate results and publish summary
-        if: always()
         run: bun packages/xyo-cpp/tools/ci/scratch-bench-summary.ts
 
-      - name: Upload ScratchBench results and logs
+      - name: Upload combined ScratchBench results and logs
         if: always()
         uses: actions/upload-artifact@v5
         with:
@@ -705,14 +1065,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Apple Silicon (macos-15) でも ScratchBench を回す。Linux の
-  # scratch-bench ジョブと同じく、同 CI でビルドした成果物バイナリを
-  # XYO_BIN で渡し、リリースのダウンロードはしない。
+  # Apple Silicon (macos-15) でも ScratchBench を回す。performance と parity を
+  # 並列実行し、同 CI でビルドした成果物バイナリを XYO_BIN で渡す。
   scratch-bench-macos:
-    name: ScratchBench (macOS arm64) / performance + parity
+    name: ScratchBench (macOS arm64) / ${{ matrix.suite }}
     needs: macos
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [performance, parity]
     env:
       XYO_BIN: ${{ github.workspace }}/.bench/bin/xyo
       # macOS の offscreen ドライバは EGL 初期化で失敗するため、
@@ -741,39 +1104,74 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: gradylink/scratch-bench
-          ref: 4099437b264c56844ded45c612202815ea025a16
+          ref: ${{ env.SCRATCH_BENCH_REF }}
           path: scratch-bench
-          submodules: true
           persist-credentials: false
+
+      - name: Cache scratch-bench parity submodule
+        id: parity-cache
+        if: matrix.suite == 'parity'
+        uses: actions/cache@v4
+        with:
+          path: scratch-bench/parity
+          key: scratch-bench-parity-${{ env.SCRATCH_BENCH_REF }}
+
+      - name: Fetch parity submodule (with retry)
+        if: matrix.suite == 'parity' && steps.parity-cache.outputs.cache-hit != 'true'
+        working-directory: scratch-bench
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if git -c protocol.version=2 submodule update --init --force --depth=1 parity; then
+              exit 0
+            fi
+            echo "parity submodule fetch failed (attempt $attempt), retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
+          exit 1
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.4'
 
+      - name: Cache scratch-bench dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            scratch-bench/node_modules
+            ~/.bun/install/cache
+          key: scratch-bench-deps-macos-${{ env.SCRATCH_BENCH_REF }}
+
       - name: Install scratch-bench
         working-directory: scratch-bench
         run: |
-          test -d parity/project
+          if [ "${{ matrix.suite }}" = "parity" ]; then
+            test -d parity/project
+          fi
           bun install --frozen-lockfile
 
       - name: Performance (xyo-cpp, all variants)
+        if: matrix.suite == 'performance'
         working-directory: scratch-bench
         run: |
           set -o pipefail
+          mkdir -p ../.bench
           bun run bench --runtime xyo-cpp --suite performance \
             --runs 1 --timeout 300 --out results/ci-performance-macos \
             2>&1 | tee ../.bench/performance-macos.log
 
       - name: Verify performance AOT object
+        if: matrix.suite == 'performance'
         run: |
           find scratch-bench/.cache/runtimes/xyo-aot -maxdepth 1 -type f \
             -name 'performance.sb3.*.o' -size +0c -print -quit | grep -q .
 
       - name: Parity (xyo-cpp, all variants)
+        if: matrix.suite == 'parity'
         working-directory: scratch-bench
         run: |
           set -o pipefail
+          mkdir -p ../.bench
           bun run bench --runtime xyo-cpp --suite parity \
             --parity-runs 1 --timeout 300 --out results/ci-parity-macos \
             2>&1 | tee ../.bench/parity-macos.log
@@ -782,11 +1180,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: scratch-bench-macos-results
+          name: scratch-bench-macos-${{ matrix.suite }}-results
           path: |
-            scratch-bench/results/ci-performance-macos/
-            scratch-bench/results/ci-parity-macos/
-            .bench/performance-macos.log
-            .bench/parity-macos.log
+            scratch-bench/results/ci-${{ matrix.suite }}-macos/
+            .bench/${{ matrix.suite }}-macos.log
           if-no-files-found: warn
           retention-days: 14
