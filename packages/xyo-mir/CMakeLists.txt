@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(XYO_MIR_BUILD_CLI "Build standalone xyo-mir CLI binary" ON)
+option(XYO_MIR_BUILD_WASM "Build standalone Emscripten WASM module (xyo_mir_wasm)" OFF)
 option(XYO_MIR_BUILD_TESTS "Build xyo-mir unit test suite" ON)
 option(XYO_MIR_NO_EXCEPTIONS "Build xyo-mir with -fno-exceptions -fno-rtti" ON)
 option(XYO_MIR_JSON_YYJSON "Use system yyjson for JSON parsing" OFF)
@@ -85,6 +86,26 @@ if(XYO_MIR_BUILD_CLI)
   if(XYO_MIR_NO_EXCEPTIONS AND NOT MSVC)
     target_compile_options(xyo-mir PRIVATE -fno-exceptions -fno-rtti)
   endif()
+endif()
+
+if(EMSCRIPTEN AND XYO_MIR_BUILD_WASM)
+  add_executable(xyo_mir_wasm tools/xyo-mir-wasm/bridge.cpp)
+  target_link_libraries(xyo_mir_wasm PRIVATE xyo::mir)
+  if(XYO_MIR_NO_EXCEPTIONS)
+    target_compile_options(xyo_mir_wasm PRIVATE -fno-exceptions -fno-rtti)
+  endif()
+  set_target_properties(xyo_mir_wasm PROPERTIES SUFFIX ".mjs")
+  target_link_options(xyo_mir_wasm PRIVATE
+    --no-entry
+    -sSTACK_SIZE=5242880
+    -sALLOW_MEMORY_GROWTH=1
+    -sMODULARIZE=1
+    -sEXPORT_ES6=1
+    -sEXPORT_NAME=createXyoMir
+    -sENVIRONMENT=web,worker,node
+    "-sEXPORTED_FUNCTIONS=['_malloc','_free','_xyo_mir_optimize_sb3_json','_xyo_mir_optimize_sb3_text','_xyo_mir_last_error']"
+    "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','UTF8ToString']"
+  )
 endif()
 
 if(XYO_MIR_BUILD_TESTS)

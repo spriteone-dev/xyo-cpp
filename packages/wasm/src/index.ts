@@ -1,5 +1,12 @@
 export { compileSb3, compileSb3Async } from './compiler/codegen'
-export type { CompiledProject, CompiledScript, HostImportDef } from './compiler/codegen'
+export type {
+  CompileOptions,
+  CompiledProject,
+  CompiledScript,
+  HostImportDef,
+} from './compiler/codegen'
+export { createXyoMirWasmOptimizer } from './compiler/mir-lower'
+export type { MirModule, MirOptimizer, XyoMirWasmModule } from './compiler/mir-lower'
 export { HOST_IMPORTS } from './compiler/codegen'
 export {
   rasterizeProjectCostumes,

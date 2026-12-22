@@ -40,6 +40,23 @@ runtime.dispose()
 
 `compileSb3` accepts a `.sb3` archive as `Uint8Array` or `ArrayBuffer`. It also accepts a `project.json` string or object.
 
+## MIR mode (opt-in `xyo-mir` integration)
+
+`compileSb3` and `compileSb3Async` accept an optional `CompileOptions` argument to enable lowering eligible warp procedures directly from an optimized [`xyo-mir`](../xyo-mir) Module (with `i32` interval promotion, magic-multiply / single-subtract constant modulo, `i32.rem_u`, and direct `i32` list indexing). Unsupported ops fall back automatically to the standard AOT direct-mode emitter.
+
+```ts
+import { compileSb3Async, createXyoMirWasmOptimizer, instantiate } from 'scratch2wasm'
+import createXyoMir from './xyo_mir_wasm.mjs' // built from packages/xyo-mir with -DXYO_MIR_BUILD_WASM=ON
+
+const mirWasm = await createXyoMir()
+const compiled = await compileSb3Async(sb3Bytes, {
+  mir: createXyoMirWasmOptimizer(mirWasm),
+})
+const runtime = await instantiate(compiled)
+```
+
+You can also pass a pre-optimized MIR JSON object synchronously via `compileSb3(sb3Bytes, { mirModule })`.
+
 `step(dtMs)` advances the virtual clock and runs one scheduler pass. `steps(n, dtMs)` calls `step` `n` times. `compose()` returns `{ width, height, rgba }`. `snapshot()` returns the clock, thread count, targets, variables, lists, and sprite state for inspection and tests.
 
 ## Commands
