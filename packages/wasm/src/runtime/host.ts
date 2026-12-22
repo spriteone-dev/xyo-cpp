@@ -3258,7 +3258,7 @@ export class HostRuntime {
         }
         const workTicks = (self.warpWorkTicks.get(frameId) ?? 0) + 1
         self.warpWorkTicks.set(frameId, workTicks)
-        if (now - start > WARP_TIMEOUT_MS || workTicks >= WARP_WORK_TICK_LIMIT) {
+        if (now - start > WARP_TIMEOUT_MS) {
           self.warpStarts.delete(frameId)
           self.warpWorkTicks.delete(frameId)
           const frame = self.frames[frameId - 1]
