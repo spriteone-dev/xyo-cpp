@@ -7,7 +7,7 @@ pub fn build(b: *std.Build) void {
     // Library module, exposed to consumers as `xyo_mir` (mirrors the C++
     // `xyo::mir` CMake target in packages/xyo-mir).
     const mod = b.addModule("xyo_mir", .{
-        .root_source_file = b.path("src/root.zig"),
+        .root_source_file = b.path("zig/src/root.zig"),
         .target = target,
         .optimize = optimize,
     });
@@ -23,7 +23,7 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{
         .name = "xyo-mir",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/xyo-mir/main.zig"),
+            .root_source_file = b.path("zig/tools/xyo-mir/main.zig"),
             .target = target,
             .optimize = optimize,
             .imports = &.{
@@ -51,14 +51,14 @@ pub fn build(b: *std.Build) void {
         .os_tag = .freestanding,
     });
     const wasm_lib_mod = b.createModule(.{
-        .root_source_file = b.path("src/root.zig"),
+        .root_source_file = b.path("zig/src/root.zig"),
         .target = wasm_target,
         .optimize = optimize,
     });
     const wasm_mod = b.addExecutable(.{
         .name = "xyo_mir_wasm",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/xyo-mir-wasm/bridge.zig"),
+            .root_source_file = b.path("zig/tools/xyo-mir-wasm/bridge.zig"),
             .target = wasm_target,
             .optimize = optimize,
             .imports = &.{
@@ -74,6 +74,11 @@ pub fn build(b: *std.Build) void {
     wasm_step.dependOn(&wasm_mod.step);
     const install_wasm = b.addInstallArtifact(wasm_mod, .{});
     wasm_step.dependOn(&install_wasm.step);
+    const install_wasm_js = b.addInstallBinFile(
+        b.path("tools/xyo-mir-wasm/xyo_mir_wasm.mjs"),
+        "xyo_mir_wasm.mjs",
+    );
+    wasm_step.dependOn(&install_wasm_js.step);
 
     // Tests: unit tests in the library root module plus the integration
     // suite in tests/test_xyo_mir.zig (mirrors CMake `xyo-mir-tests`).
@@ -86,7 +91,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_mod_tests.step);
 
     const tests_mod = b.createModule(.{
-        .root_source_file = b.path("tests/test_xyo_mir.zig"),
+        .root_source_file = b.path("zig/tests/test_xyo_mir.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{

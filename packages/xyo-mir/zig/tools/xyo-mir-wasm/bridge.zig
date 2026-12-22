@@ -64,8 +64,19 @@ export fn xyo_mir_alloc(len: usize) ?[*]u8 {
 }
 
 export fn xyo_mir_free(ptr: ?[*]u8) void {
-    // Bump-arena allocator: individual frees are no-ops (see file doc).
-    _ = ptr;
+    if (ptr == null) return;
+    // Reset bump pool when freeing the single active staging buffer.
+    if (ptr == @as([*]u8, @ptrCast(&alloc_buffer))) {
+        alloc_offset = 0;
+    }
+}
+
+export fn malloc(len: usize) ?[*]u8 {
+    return xyo_mir_alloc(len);
+}
+
+export fn free(ptr: ?[*]u8) void {
+    xyo_mir_free(ptr);
 }
 
 fn optimizeCommon(data: ?[*]const u8, len: usize, format: xyo_mir.Format) ?[*:0]const u8 {
