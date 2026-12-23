@@ -1,0 +1,13 @@
+.{
+    .name = .scratch2wasm,
+    .version = "0.1.0",
+    .fingerprint = 0x7d7d043147e1d6ae, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.16.0",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "zig/src",
+        "zig/tools",
+        "zig/tests",
+    },
+}
