@@ -3,10 +3,12 @@
 //! sections, in that order).
 //!
 //! Port of `packages/wasm/src/wasm/encoder.ts`. The TypeScript source has
-//! no table/element sections, no `FuncBodyBuilder`, and no SIMD or
-//! bulk-memory opcodes, so none are added here. Instruction helpers return
-//! freshly allocated byte slices (caller owns them); concatenating them into
-//! a function body is done by the caller.
+//! no table/element sections, no `FuncBodyBuilder`, and no SIMD opcodes, so
+//! none are added here; the bulk-memory `memory.copy` / `memory.fill`
+//! instructions (memory 0 only) are added because the emitted runtimes use
+//! them for block copies. Instruction helpers return freshly allocated byte
+//! slices (caller owns them); concatenating them into a function body is
+//! done by the caller.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -67,6 +69,12 @@ pub const Op = struct {
     pub const i32Store16: u8 = 0x3b;
     pub const memorySize: u8 = 0x3f;
     pub const memoryGrow: u8 = 0x40;
+    /// `0xFC`-prefixed bulk-memory opcodes: the prefix byte, then the
+    /// sub-opcode ULEB128 (`memoryCopySub` for `memory.copy`,
+    /// `memoryFillSub` for `memory.fill`), then memory index 0 operand(s).
+    pub const memoryCopyPrefix: u8 = 0xfc;
+    pub const memoryCopySub: u8 = 0x0a;
+    pub const memoryFillSub: u8 = 0x0b;
     pub const i32Const: u8 = 0x41;
     pub const i64Const: u8 = 0x42;
     pub const f64Const: u8 = 0x44;
@@ -418,6 +426,15 @@ pub fn memoryGrow(allocator: Allocator) ![]u8 {
     out[0] = Op.memoryGrow;
     out[1] = 0x00;
     return out;
+}
+/// `memory.copy` (dst_mem=0, src_mem=0): pops dest, src, len (all i32);
+/// overlapping regions behave as if copied via a temporary (`memmove`).
+pub fn memoryCopy(allocator: Allocator) ![]u8 {
+    return allocator.dupe(u8, &.{ Op.memoryCopyPrefix, Op.memoryCopySub, 0x00, 0x00 });
+}
+/// `memory.fill` (mem=0): pops dest, byte value, len (all i32).
+pub fn memoryFill(allocator: Allocator) ![]u8 {
+    return allocator.dupe(u8, &.{ Op.memoryCopyPrefix, Op.memoryFillSub, 0x00 });
 }
 pub fn localGet(allocator: Allocator, idx: u32) ![]u8 {
     return opU32(allocator, Op.localGet, idx);
@@ -1019,6 +1036,8 @@ test "primitive encoders: f64, string, vec, section, op helpers" {
     try testing.expectEqual(@as(u8, 0xa0), Op.f64Add);
     try testing.expectEqual(@as(u8, 0xaa), Op.i32TruncF64S);
     try testing.expectEqual(@as(u8, 0xb7), Op.f64ConvertI32S);
+    try expectBytes(alloc, try memoryCopy(alloc), &[_]u8{ 0xfc, 0x0a, 0x00, 0x00 });
+    try expectBytes(alloc, try memoryFill(alloc), &[_]u8{ 0xfc, 0x0b, 0x00 });
     try expectBytes(alloc, try if_(alloc, ValType.void_), &[_]u8{ Op.if_, 0x40 });
     try expectBytes(alloc, try else_(alloc), &[_]u8{Op.else_});
     try expectBytes(alloc, try return_(alloc), &[_]u8{Op.return_});

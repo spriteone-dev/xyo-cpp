@@ -294,6 +294,9 @@ fn eF64ReinterpretI64(alloc: Allocator, b: *Body) !void {
 fn eI32TruncF64S(alloc: Allocator, b: *Body) !void {
     return putFrag(alloc, b, try enc.i32TruncF64S(alloc));
 }
+fn eMemoryCopy(alloc: Allocator, b: *Body) !void {
+    return putFrag(alloc, b, try enc.memoryCopy(alloc));
+}
 
 // ---------------------------------------------------------------------------
 // Shared emission fragments.
@@ -359,8 +362,38 @@ fn emitLoadFolded(alloc: Allocator, b: *Body, out_local: u32, base_local: u32, e
 /// Copies `len_local` units from `base_local`/`enc_local` into `dst_local`/
 /// `out_enc_local` starting at output unit index `di_local`, using `i_local` as
 /// the source cursor and `c_local` as scratch. `enc_local`/`out_enc_local` hold
-/// flags words; Latin-1 is selected by `WSTR_FLAG_LATIN1`.
+/// flags words; Latin-1 is selected by `WSTR_FLAG_LATIN1`. When both the
+/// source and the destination are Latin-1 the payload is 1 byte/unit on both
+/// sides, so a single `memory.copy` replaces the per-unit loop (and advances
+/// `di_local` by `len_local`); otherwise the per-unit loop below converts
+/// between Latin-1 and UTF-16LE as needed.
 fn emitCopyRun(alloc: Allocator, b: *Body, base_local: u32, len_local: u32, enc_local: u32, out_enc_local: u32, dst_local: u32, di_local: u32, i_local: u32, c_local: u32) !void {
+    // if ((enc & LATIN1) & (outEnc & LATIN1)) { memory.copy(...); di += len }
+    // else { per-unit loop }
+    try eLocalGet(alloc, b, enc_local);
+    try eI32Const(alloc, b, FLAG_LATIN1);
+    try eI32And(alloc, b);
+    try eLocalGet(alloc, b, out_enc_local);
+    try eI32Const(alloc, b, FLAG_LATIN1);
+    try eI32And(alloc, b);
+    try eI32And(alloc, b);
+    try eIf(alloc, b, VOID);
+    // memory.copy(dst + di + 16, base + 16, len)
+    try eLocalGet(alloc, b, dst_local);
+    try eLocalGet(alloc, b, di_local);
+    try eI32Add(alloc, b);
+    try eI32Const(alloc, b, WSTR_HEADER_SIZE);
+    try eI32Add(alloc, b);
+    try eLocalGet(alloc, b, base_local);
+    try eI32Const(alloc, b, WSTR_HEADER_SIZE);
+    try eI32Add(alloc, b);
+    try eLocalGet(alloc, b, len_local);
+    try eMemoryCopy(alloc, b);
+    try eLocalGet(alloc, b, di_local);
+    try eLocalGet(alloc, b, len_local);
+    try eI32Add(alloc, b);
+    try eLocalSet(alloc, b, di_local);
+    try eElse(alloc, b);
     try eI32Const(alloc, b, 0);
     try eLocalSet(alloc, b, i_local);
     try eBlock(alloc, b, VOID);
@@ -404,6 +437,7 @@ fn emitCopyRun(alloc: Allocator, b: *Body, base_local: u32, len_local: u32, enc_
     try eI32Add(alloc, b);
     try eLocalSet(alloc, b, i_local);
     try eBr(alloc, b, 0);
+    try eEnd(alloc, b);
     try eEnd(alloc, b);
     try eEnd(alloc, b);
 }
@@ -564,6 +598,31 @@ fn emitStrFlatten(alloc: Allocator, builder: *enc.WasmModuleBuilder, core: Runti
     try eLocalSet(alloc, &body, 14);
     try eLocalGet(alloc, &body, 11);
     try eLocalSet(alloc, &body, 15);
+    // Latin-1 leaf into Latin-1 dst: one `memory.copy`, else per-unit loop.
+    // (Local 3 holds (rootFlags & LATIN1); local 15 holds the leaf flags.)
+    try eLocalGet(alloc, &body, 15);
+    try eI32Const(alloc, &body, FLAG_LATIN1);
+    try eI32And(alloc, &body);
+    try eLocalGet(alloc, &body, 3);
+    try eI32And(alloc, &body);
+    try eIf(alloc, &body, VOID);
+    // memory.copy(dst + destPos + 16, cur + 16, leafLen)
+    try eLocalGet(alloc, &body, 5);
+    try eLocalGet(alloc, &body, 6);
+    try eI32Add(alloc, &body);
+    try eI32Const(alloc, &body, WSTR_HEADER_SIZE);
+    try eI32Add(alloc, &body);
+    try eLocalGet(alloc, &body, 10);
+    try eI32Const(alloc, &body, WSTR_HEADER_SIZE);
+    try eI32Add(alloc, &body);
+    try eLocalGet(alloc, &body, 14);
+    try eMemoryCopy(alloc, &body);
+    // destPos += leafLen
+    try eLocalGet(alloc, &body, 6);
+    try eLocalGet(alloc, &body, 14);
+    try eI32Add(alloc, &body);
+    try eLocalSet(alloc, &body, 6);
+    try eElse(alloc, &body);
     try eI32Const(alloc, &body, 0);
     try eLocalSet(alloc, &body, 16);
     try eBlock(alloc, &body, VOID);
@@ -624,6 +683,7 @@ fn emitStrFlatten(alloc: Allocator, builder: *enc.WasmModuleBuilder, core: Runti
     try eI32Add(alloc, &body);
     try eLocalSet(alloc, &body, 6);
     try eBr(alloc, &body, 0);
+    try eEnd(alloc, &body);
     try eEnd(alloc, &body);
     try eEnd(alloc, &body);
     try eElse(alloc, &body);

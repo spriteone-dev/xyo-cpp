@@ -42,10 +42,12 @@
 //!    one conditional subtract when `x < 2d`, magic-multiply unsigned
 //!    division otherwise (falling back to `i32.rem_u`), plus `i32.rem_s`
 //!    semantics via the Scratch floored-modulo formula for the `f64` path.
-//!  * Lists: direct `i32`-index bounds check (`(idx-1) < len` unsigned),
-//!    trap-free `f64`-index path, and `f64.load` fast path for numeric-only
-//!    lists; dense-numeric lists with a proven integer element range lower
-//!    to `i32` results.
+//!  * Lists: inline push fast path when `len < cap` (direct 8-byte store at
+//!    `data_ptr + len*8` plus `len` increment; `$listAdd` only on growth),
+//!    a single unsigned bounds check (`(idx-1) <u len`) for both `i32` and
+//!    `f64` indexes, and `f64.load` fast path for numeric-only /
+//!    dense-numeric lists; dense-numeric lists with a proven integer
+//!    element range lower to `i32` results.
 //!
 //! Pure Zig, `std` only, usable from `wasm32-freestanding`.
 
@@ -1510,6 +1512,7 @@ const op_i64_reinterpret_f64: u8 = 0xbd;
 const op_f64_reinterpret_i64: u8 = 0xbf;
 const op_trunc_sat_prefix: u8 = 0xfc;
 const op_trunc_sat_f64_s: u8 = 0x02;
+const op_trunc_sat_f64_u: u8 = 0x03;
 
 const VarEntry = struct {
     var_id: mir.VarId,
@@ -1598,6 +1601,11 @@ const Emitter = struct {
     fn truncSatF64S(self: *Emitter) LowerResult!void {
         try self.byte(op_trunc_sat_prefix);
         try self.byte(op_trunc_sat_f64_s);
+    }
+
+    fn truncSatF64U(self: *Emitter) LowerResult!void {
+        try self.byte(op_trunc_sat_prefix);
+        try self.byte(op_trunc_sat_f64_u);
     }
 
     fn allocLocal(self: *Emitter, ty: u8) LowerResult!u32 {
@@ -2282,28 +2290,26 @@ const Emitter = struct {
             if (info.kind == .i32) try self.truncSatF64S();
             return;
         }
-        // f64 index path (TS semantics): 1 <= idx < len+1, offset trunc(idx)-1.
-        const tmp = try self.ensureTmpF64();
+        // f64 index path: single unsigned bounds check, identical in effect
+        // to the old `1 <= idx < len+1` f64 test for any non-negative i32
+        // len. `trunc_sat_u` truncates toward zero and saturates: NaN and
+        // negative indexes become 0 (then `-1` wraps to a huge u32), indexes
+        // >= 2^32 saturate to u32::MAX, so `(idx-1) <u len` rejects exactly
+        // the out-of-range cases while reusing idx-1 as the element offset.
+        const tmp = try self.ensureTmpI32();
         try self.emitValAsF64(op.index);
+        try self.truncSatF64U();
+        try self.pushI32Const(1);
+        try self.byte(op_i32_sub);
         try self.localTee(tmp);
-        try self.pushF64Const(1);
-        try self.byte(op_f64_ge);
-        try self.localGet(tmp);
         try self.pushI32Const(@intCast(hdr));
         try self.opMem(op_i32_load, 2, 4);
-        try self.byte(op_f64_convert_i32_u);
-        try self.pushF64Const(1);
-        try self.byte(op_f64_add);
-        try self.byte(op_f64_lt);
-        try self.byte(op_i32_and);
+        try self.byte(op_i32_lt_u);
         try self.byte(op_if);
         try self.byte(result_ty);
         try self.pushI32Const(@intCast(hdr));
         try self.opMem(op_i32_load, 2, 0);
         try self.localGet(tmp);
-        try self.truncSatF64S();
-        try self.pushI32Const(1);
-        try self.byte(op_i32_sub);
         try self.pushI32Const(3);
         try self.byte(op_i32_shl);
         try self.byte(op_i32_add);
@@ -2407,13 +2413,11 @@ const Emitter = struct {
         try self.localTee(tmp32);
         try self.pushI32Const(@intCast(hdr));
         try self.opMem(op_i32_load, 2, 8);
-        try self.byte(op_i32_eq);
+        // Inline fast path iff len < cap (unsigned: len/cap are counts).
+        // `$listAdd` (capacity growth) runs only when len >= cap.
+        try self.byte(op_i32_lt_u);
         try self.byte(op_if);
         try self.byte(vt_void);
-        try self.pushI32Const(@intCast(hdr));
-        try self.localGet(tmp64);
-        try self.opU(op_call, self.ctx.listAddFuncIdx);
-        try self.byte(op_else);
         try self.pushI32Const(@intCast(hdr));
         try self.opMem(op_i32_load, 2, 0);
         try self.localGet(tmp32);
@@ -2427,6 +2431,10 @@ const Emitter = struct {
         try self.pushI32Const(1);
         try self.byte(op_i32_add);
         try self.opMem(op_i32_store, 2, 4);
+        try self.byte(op_else);
+        try self.pushI32Const(@intCast(hdr));
+        try self.localGet(tmp64);
+        try self.opU(op_call, self.ctx.listAddFuncIdx);
         try self.byte(op_end);
     }
 
@@ -2861,7 +2869,10 @@ fn lowerBodyImpl(
         try em.list_entries.append(a, .{
             .list_id = lid,
             .hdr = @intCast(hdr64),
-            .numeric_only = ref.numericOnly,
+            // `dense_numeric` facts prove every element numeric, so those
+            // lists take the direct `f64.load` path exactly like lists the
+            // binding marks `numericOnly`.
+            .numeric_only = ref.numericOnly or decl.facts.dense_numeric,
             .elem_numeric_direct = maskIsNumericOnly(decl.facts.elem_mask),
         });
     }
@@ -3524,11 +3535,15 @@ test "dense numeric list_get lowers to i32 result" {
         .valToNumberFuncIdx = 2,
         .numCanonicalFuncIdx = 3,
         .varBindings = &.{.{ .scratch_id = "vx", .name = "x", .ref = .{ .slot = 0, .isStage = true } }},
-        .listBindings = &.{.{ .scratch_id = "larr", .name = "arr", .ref = .{ .slot = 0, .numericOnly = true } }},
+        // Binding does not claim numericOnly: the dense_numeric facts alone
+        // must select the direct f64.load element path.
+        .listBindings = &.{.{ .scratch_id = "larr", .name = "arr", .ref = .{ .slot = 0, .numericOnly = false } }},
     };
     const lowered = (try tryLowerMirDirectProcedure(a, &module, &ctx)) orelse return error.TestUnexpectedResult;
     // trunc_sat_f64_s (0xFC 0x02) converts the f64 element to the i32 result.
     try std.testing.expect(containsBytes(lowered.body, &.{ op_trunc_sat_prefix, op_trunc_sat_f64_s }));
+    try std.testing.expect(containsBytes(lowered.body, &.{ op_f64_load, 3, 0 }));
+    try std.testing.expect(!containsBytes(lowered.body, &.{ op_i64_load, 3, 0 }));
     const wasm = try buildTestModule(a, &lowered);
     writeTestWasm("/tmp/opencode/mir_lower_dense.wasm", wasm);
     _ = &module;

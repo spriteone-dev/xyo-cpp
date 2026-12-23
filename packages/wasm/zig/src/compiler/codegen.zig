@@ -2805,6 +2805,36 @@ fn emitNumCanonicalUncheckedTail(self: *Compiler, out: *ArrayList(u8)) CompileEr
     try eOp(out, self.alloc, OP.i64_reinterpret_f64);
 }
 
+/// Inline string length: stack i64 Val -> f64 length. Heap strings
+/// (tag 0x7ff9, flat or Cons -- both store the total unit length at
+/// header +0) load the length directly; VAL_EMPTY_STR is 0; every
+/// other value (numbers, bools, colors) falls back to `$strLength`.
+/// Callers guard `str_length >= 0` so the fallback call always exists.
+fn emitStrLengthInlineTail(self: *Compiler, out: *ArrayList(u8)) CompileError!void {
+    try eLocalTee(out, self.alloc, self.i64_tmp_local);
+    try eI64Const(out, self.alloc, VAL_EMPTY_STR);
+    try eOp(out, self.alloc, OP.i64_eq);
+    try eIfT(out, self.alloc, vt_f64);
+    try eF64Const(out, self.alloc, 0);
+    try eElse(out, self.alloc);
+    try eLocalGet(out, self.alloc, self.i64_tmp_local);
+    try eI64Const(out, self.alloc, 48);
+    try eOp(out, self.alloc, OP.i64_shr_u);
+    try eOp(out, self.alloc, OP.i32_wrap_i64);
+    try eI32Const(out, self.alloc, 0x7ff9);
+    try eOp(out, self.alloc, OP.i32_eq);
+    try eIfT(out, self.alloc, vt_f64);
+    try eLocalGet(out, self.alloc, self.i64_tmp_local);
+    try eOp(out, self.alloc, OP.i32_wrap_i64);
+    try eI32Load(out, self.alloc, 0);
+    try eOp(out, self.alloc, OP.f64_convert_i32_u);
+    try eElse(out, self.alloc);
+    try eLocalGet(out, self.alloc, self.i64_tmp_local);
+    try callCore(self, out, self.ctx.core.str_length);
+    try eEnd(out, self.alloc);
+    try eEnd(out, self.alloc);
+}
+
 fn nanZeroTail(self: *Compiler, out: *ArrayList(u8)) CompileError!void {
     // Stack: f64 -> f64 (NaN -> 0)
     try eLocalTee(out, self.alloc, self.f64_tmp_local);
@@ -3349,12 +3379,11 @@ fn emitNumStaticBlock(self: *Compiler, out: *ArrayList(u8), block_id: []const u8
     if (std.mem.eql(u8, op, "operator_length")) {
         try valInput(self, out, block, "STRING", fbStr(""));
         if (self.ctx.core.str_length >= 0) {
-            try eCall(out, self.alloc, @intCast(self.ctx.core.str_length));
+            // Inline tag check + direct WStr header load; $strLength
+            // only for non-string values.
+            try emitStrLengthInlineTail(self, out);
         } else {
-            // val is on stack as i64; convert through handle path is not
-            // possible (value consumed), so use the length import on a
-            // re-emission - simpler: callers fall back via expr path.
-            // Emit host lengthOf on valToHandle conversion of same val:
+            // val is on stack as i64; convert through handle path:
             try callHost(self, out, "valToHandle");
             try callHost(self, out, "lengthOf");
             try callHost(self, out, "valNumber");
@@ -3492,35 +3521,90 @@ fn emitFastListHandle(self: *Compiler, out: *ArrayList(u8), token: JsonValue) Co
     return false;
 }
 
-fn emitListLoadF64(self: *Compiler, out: *ArrayList(u8), layout: *const MemoryListLayout, idx_spec: InputSpec) CompileError!void {
-    // Numeric-only list: bounds-checked f64 load. Index (f64) -> tmp.
-    try emitNumInputSpec(self, out, idx_spec, fbNum(1));
-    try eLocalSet(out, self.alloc, self.f64_tmp_local);
+/// Numeric-only list indexed load with the index already in
+/// `f64_tmp_local`: result f64 (0 when out of range). Bounds are a
+/// single unsigned check `(trunc(idx) - 1) <u len` after an f64
+/// guard `1 <= idx < 2^31` that keeps the trunc trap-free (NaN,
+/// infinities and huge indices fail the guard); trunc towards zero
+/// matches the old floor+trunc for the guarded positive range.
+fn emitListLoadF64FromTmp(self: *Compiler, out: *ArrayList(u8), layout: *const MemoryListLayout) CompileError!void {
     try eLocalGet(out, self.alloc, self.f64_tmp_local);
     try eF64Const(out, self.alloc, 1);
     try eOp(out, self.alloc, OP.f64_ge);
     try eLocalGet(out, self.alloc, self.f64_tmp_local);
-    try emitListHdr(self, out, layout);
-    try eI32Load(out, self.alloc, 4);
-    try eOp(out, self.alloc, OP.f64_convert_i32_s);
-    try eF64Const(out, self.alloc, 1);
-    try eOp(out, self.alloc, OP.f64_add);
+    try eF64Const(out, self.alloc, 2147483648);
     try eOp(out, self.alloc, OP.f64_lt);
     try eOp(out, self.alloc, OP.i32_and);
     try eIfT(out, self.alloc, vt_f64);
-    try emitListHdr(self, out, layout);
-    try eI32Load(out, self.alloc, 0);
     try eLocalGet(out, self.alloc, self.f64_tmp_local);
-    try eOp(out, self.alloc, OP.f64_floor);
     try eOp(out, self.alloc, OP.i32_trunc_f64_s);
     try eI32Const(out, self.alloc, 1);
     try eOp(out, self.alloc, OP.i32_sub);
+    try eLocalSet(out, self.alloc, self.i32_tmp_local);
+    try eLocalGet(out, self.alloc, self.i32_tmp_local);
+    try emitListHdr(self, out, layout);
+    try eI32Load(out, self.alloc, 4);
+    try eOp(out, self.alloc, OP.i32_lt_u);
+    try eIfT(out, self.alloc, vt_f64);
+    try emitListHdr(self, out, layout);
+    try eI32Load(out, self.alloc, 0);
+    try eLocalGet(out, self.alloc, self.i32_tmp_local);
     try eI32Const(out, self.alloc, 3);
     try eOp(out, self.alloc, OP.i32_shl);
     try eOp(out, self.alloc, OP.i32_add);
     try eF64Load(out, self.alloc, 0);
     try eElse(out, self.alloc);
     try eF64Const(out, self.alloc, 0);
+    try eEnd(out, self.alloc);
+    try eElse(out, self.alloc);
+    try eF64Const(out, self.alloc, 0);
+    try eEnd(out, self.alloc);
+}
+
+fn emitListLoadF64(self: *Compiler, out: *ArrayList(u8), layout: *const MemoryListLayout, idx_spec: InputSpec) CompileError!void {
+    // Numeric-only list: bounds-checked f64 load. Index (f64) -> tmp.
+    try emitNumInputSpec(self, out, idx_spec, fbNum(1));
+    try eLocalSet(out, self.alloc, self.f64_tmp_local);
+    try emitListLoadF64FromTmp(self, out, layout);
+}
+
+/// Val form of the numeric-only indexed load: result i64 numeric bits
+/// in range, `VAL_EMPTY_STR` out of range (Scratch semantics), with
+/// the same single unsigned `(idx - 1) <u len` bounds check.
+fn emitListLoadValInline(self: *Compiler, out: *ArrayList(u8), layout: *const MemoryListLayout, idx_spec: InputSpec) CompileError!void {
+    try emitNumInputSpec(self, out, idx_spec, fbNum(1));
+    try eLocalSet(out, self.alloc, self.f64_tmp_local);
+    try eLocalGet(out, self.alloc, self.f64_tmp_local);
+    try eF64Const(out, self.alloc, 1);
+    try eOp(out, self.alloc, OP.f64_ge);
+    try eLocalGet(out, self.alloc, self.f64_tmp_local);
+    try eF64Const(out, self.alloc, 2147483648);
+    try eOp(out, self.alloc, OP.f64_lt);
+    try eOp(out, self.alloc, OP.i32_and);
+    try eIfT(out, self.alloc, vt_i64);
+    try eLocalGet(out, self.alloc, self.f64_tmp_local);
+    try eOp(out, self.alloc, OP.i32_trunc_f64_s);
+    try eI32Const(out, self.alloc, 1);
+    try eOp(out, self.alloc, OP.i32_sub);
+    try eLocalSet(out, self.alloc, self.i32_tmp_local);
+    try eLocalGet(out, self.alloc, self.i32_tmp_local);
+    try emitListHdr(self, out, layout);
+    try eI32Load(out, self.alloc, 4);
+    try eOp(out, self.alloc, OP.i32_lt_u);
+    try eIfT(out, self.alloc, vt_i64);
+    try emitListHdr(self, out, layout);
+    try eI32Load(out, self.alloc, 0);
+    try eLocalGet(out, self.alloc, self.i32_tmp_local);
+    try eI32Const(out, self.alloc, 3);
+    try eOp(out, self.alloc, OP.i32_shl);
+    try eOp(out, self.alloc, OP.i32_add);
+    try eF64Load(out, self.alloc, 0);
+    try emitNumCanonicalTail(self, out);
+    try eElse(out, self.alloc);
+    try eI64Const(out, self.alloc, VAL_EMPTY_STR);
+    try eEnd(out, self.alloc);
+    try eElse(out, self.alloc);
+    try eI64Const(out, self.alloc, VAL_EMPTY_STR);
     try eEnd(out, self.alloc);
 }
 
@@ -4227,7 +4311,7 @@ fn emitValExpr(self: *Compiler, out: *ArrayList(u8), block_id: []const u8) Compi
     if (std.mem.eql(u8, op, "operator_length")) {
         if (self.ctx.core.str_length >= 0) {
             try valInput(self, out, block, "STRING", fbStr(""));
-            try eCall(out, self.alloc, @intCast(self.ctx.core.str_length));
+            try emitStrLengthInlineTail(self, out);
             try emitNumCanonicalTail(self, out);
             return;
         }
@@ -4368,9 +4452,7 @@ fn emitValExpr(self: *Compiler, out: *ArrayList(u8), block_id: []const u8) Compi
         const idx_spec = self.inputSpec(block, "INDEX");
         if (try fastNumericListForToken(self, token)) |layout| {
             if (!isKeywordIndexSpec(self, idx_spec)) {
-                try emitListHdr(self, out, layout);
-                try emitNumInputSpec(self, out, idx_spec, fbNum(1));
-                try callCore(self, out, self.ctx.core.list_item_num_fn);
+                try emitListLoadValInline(self, out, layout, idx_spec);
                 return;
             }
         }
@@ -4936,6 +5018,40 @@ fn emitListDeleteLastInline(self: *Compiler, out: *ArrayList(u8), layout: *const
     try eEnd(out, self.alloc);
 }
 
+/// Inline list push for a known header pointer (numeric-only list):
+/// `len < cap` stores the 8-byte value directly at
+/// `data_ptr + len * 8` and increments `len` in place; only the cold
+/// `len >= cap` path calls `$listAdd` (grow + append).
+fn emitListAddInline(self: *Compiler, out: *ArrayList(u8), layout: *const MemoryListLayout, spec: InputSpec, fallback: JsonValue) CompileError!void {
+    try emitNumericValSpec(self, out, spec, fallback);
+    try eLocalSet(out, self.alloc, self.i64_tmp_local);
+    try emitListHdr(self, out, layout);
+    try eI32Load(out, self.alloc, 4);
+    try eLocalTee(out, self.alloc, self.i32_tmp_local);
+    try emitListHdr(self, out, layout);
+    try eI32Load(out, self.alloc, 8);
+    try eOp(out, self.alloc, OP.i32_ge_s);
+    try eIf(out, self.alloc);
+    try emitListHdr(self, out, layout);
+    try eLocalGet(out, self.alloc, self.i64_tmp_local);
+    try callCore(self, out, self.ctx.core.list_add_fn);
+    try eElse(out, self.alloc);
+    try emitListHdr(self, out, layout);
+    try eI32Load(out, self.alloc, 0);
+    try eLocalGet(out, self.alloc, self.i32_tmp_local);
+    try eI32Const(out, self.alloc, 3);
+    try eOp(out, self.alloc, OP.i32_shl);
+    try eOp(out, self.alloc, OP.i32_add);
+    try eLocalGet(out, self.alloc, self.i64_tmp_local);
+    try eI64Store(out, self.alloc, 0);
+    try emitListHdr(self, out, layout);
+    try eLocalGet(out, self.alloc, self.i32_tmp_local);
+    try eI32Const(out, self.alloc, 1);
+    try eOp(out, self.alloc, OP.i32_add);
+    try eI32Store(out, self.alloc, 4);
+    try eEnd(out, self.alloc);
+}
+
 fn emitExec(self: *Compiler, out: *ArrayList(u8), block: *const Sb3Block) CompileError!void {
     const op = block.opcode;
     if (isExprOpcode(op) or isMenuOpcode(op)) {
@@ -5097,10 +5213,17 @@ fn emitExec(self: *Compiler, out: *ArrayList(u8), block: *const Sb3Block) Compil
         const token = self.fieldVal(block, "LIST") orelse fbStr("");
         const input_name: []const u8 = if (block.inputs.contains("ITEM")) "ITEM" else "VALUE";
         if (try fastNumericListForToken(self, token)) |layout| {
-            try emitListHdr(self, out, layout);
             // Numeric-only storage: store numeric bits, never string tags.
-            try emitNumericValSpec(self, out, self.inputSpec(block, input_name), fbNum(0));
-            try callCore(self, out, self.ctx.core.list_add_fn);
+            // Inline push on the known header (direct and frame paths
+            // share this emitter): len < cap stores in place, $listAdd
+            // only on the cold grow path.
+            if (self.ctx.core.list_add_fn >= 0) {
+                try emitListAddInline(self, out, layout, self.inputSpec(block, input_name), fbNum(0));
+            } else {
+                try emitListHdr(self, out, layout);
+                try emitNumericValSpec(self, out, self.inputSpec(block, input_name), fbNum(0));
+                try callCore(self, out, self.ctx.core.list_add_fn);
+            }
         } else {
             try constHandleEmit(self, out, token);
             try exprInput(self, out, block, input_name, fbStr(""));
@@ -6281,32 +6404,7 @@ fn emitRepeatCountGuarded(self: *Compiler, out: *ArrayList(u8), block: *const Sb
 fn emitListLoadF64FromStack(self: *Compiler, out: *ArrayList(u8), layout: *const MemoryListLayout) CompileError!void {
     // Stack: f64 index -> f64 item (numeric-only list, bounds-checked)
     try eLocalSet(out, self.alloc, self.f64_tmp_local);
-    try eLocalGet(out, self.alloc, self.f64_tmp_local);
-    try eF64Const(out, self.alloc, 1);
-    try eOp(out, self.alloc, OP.f64_ge);
-    try eLocalGet(out, self.alloc, self.f64_tmp_local);
-    try emitListHdr(self, out, layout);
-    try eI32Load(out, self.alloc, 4);
-    try eOp(out, self.alloc, OP.f64_convert_i32_s);
-    try eF64Const(out, self.alloc, 1);
-    try eOp(out, self.alloc, OP.f64_add);
-    try eOp(out, self.alloc, OP.f64_lt);
-    try eOp(out, self.alloc, OP.i32_and);
-    try eIfT(out, self.alloc, vt_f64);
-    try emitListHdr(self, out, layout);
-    try eI32Load(out, self.alloc, 0);
-    try eLocalGet(out, self.alloc, self.f64_tmp_local);
-    try eOp(out, self.alloc, OP.f64_floor);
-    try eOp(out, self.alloc, OP.i32_trunc_f64_s);
-    try eI32Const(out, self.alloc, 1);
-    try eOp(out, self.alloc, OP.i32_sub);
-    try eI32Const(out, self.alloc, 3);
-    try eOp(out, self.alloc, OP.i32_shl);
-    try eOp(out, self.alloc, OP.i32_add);
-    try eF64Load(out, self.alloc, 0);
-    try eElse(out, self.alloc);
-    try eF64Const(out, self.alloc, 0);
-    try eEnd(out, self.alloc);
+    try emitListLoadF64FromTmp(self, out, layout);
 }
 
 fn emitDirectForEachSet(self: *Compiler, out: *ArrayList(u8), block: *const Sb3Block, idx_local: u32, list_spec: InputSpec, use_list: bool) CompileError!void {

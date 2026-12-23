@@ -216,6 +216,15 @@ const Emitter = struct {
         try self.op_u32(0x22, idx);
     }
 
+    /// `memory.copy` (0xFC 0x0A, dst_mem=0, src_mem=0): pops dest, src, len.
+    /// Overlapping regions are copied as if via a temporary (`memmove`).
+    fn memory_copy(self: *Emitter) Allocator.Error!void {
+        try self.byte(0xfc);
+        try self.byte(0x0a);
+        try self.byte(0x00);
+        try self.byte(0x00);
+    }
+
     fn i32_load(self: *Emitter, offset: u32) Allocator.Error!void {
         try self.op_mem(0x28, 2, offset);
     }
@@ -385,38 +394,17 @@ fn emit_new_cap(e: *Emitter, cap_local: u32, new_cap_local: u32) Allocator.Error
     try e.local_set(new_cap_local);
 }
 
-/// Copy `len_local` `i64` elements from `data_local` to `new_ptr_local` using
-/// `k_local` as the loop cursor. Stack-neutral.
-fn emit_copy_i64(e: *Emitter, data_local: u32, new_ptr_local: u32, len_local: u32, k_local: u32) Allocator.Error!void {
-    try e.i32_const(0);
-    try e.local_set(k_local);
-    try e.block();
-    try e.loop();
-    try e.local_get(k_local);
-    try e.local_get(len_local);
-    try e.i32_ge_u();
-    try e.br_if(1);
-    // dest = newPtr + (k << 3)
+/// Copy `len_local` `i64` elements from `data_local` to `new_ptr_local` via
+/// `memory.copy(newPtr, data, len << 3)`. Stack-neutral. With `len == 0`
+/// (first allocation, `data == 0`) this is a zero-length copy at valid
+/// addresses, which does not trap.
+fn emit_copy_i64(e: *Emitter, data_local: u32, new_ptr_local: u32, len_local: u32) Allocator.Error!void {
     try e.local_get(new_ptr_local);
-    try e.local_get(k_local);
-    try e.i32_const(3);
-    try e.i32_shl();
-    try e.i32_add();
-    // value = i64.load(data + (k << 3))
     try e.local_get(data_local);
-    try e.local_get(k_local);
+    try e.local_get(len_local);
     try e.i32_const(3);
     try e.i32_shl();
-    try e.i32_add();
-    try e.i64_load(0);
-    try e.i64_store(0);
-    try e.local_get(k_local);
-    try e.i32_const(1);
-    try e.i32_add();
-    try e.local_set(k_local);
-    try e.br(0);
-    try e.end();
-    try e.end();
+    try e.memory_copy();
 }
 
 /// Shared 1-based index validation for item/replace/delete/insert:
@@ -536,14 +524,13 @@ pub fn emit_list_length(allocator: Allocator) Allocator.Error!FuncDef {
 }
 
 /// `$listAdd(hdr: i32, val: i64) -> void`
-/// locals: len=2, cap=3, data=4, newCap=5, newPtr=6, k=7 (all i32).
+/// locals: len=2, cap=3, data=4, newCap=5, newPtr=6 (all i32).
 pub fn emit_list_add(allocator: Allocator, core: RuntimeListsCoreRefs) Allocator.Error!FuncDef {
     const LEN = 2;
     const CAP = 3;
     const DATA = 4;
     const NEWCAP = 5;
     const NEWPTR = 6;
-    const K = 7;
     var e = new_emitter(allocator);
     errdefer e.deinit();
 
@@ -568,7 +555,7 @@ pub fn emit_list_add(allocator: Allocator, core: RuntimeListsCoreRefs) Allocator
     try e.i32_shl();
     try e.call(core.alloc);
     try e.local_set(NEWPTR);
-    try emit_copy_i64(&e, DATA, NEWPTR, LEN, K);
+    try emit_copy_i64(&e, DATA, NEWPTR, LEN);
     try e.local_get(0);
     try e.local_get(NEWPTR);
     try e.i32_store(WLIST_OFF_DATA);
@@ -598,7 +585,7 @@ pub fn emit_list_add(allocator: Allocator, core: RuntimeListsCoreRefs) Allocator
     return .{
         .params = &.{ ValType.i32, ValType.i64 },
         .results = &.{},
-        .locals = &.{ ValType.i32, ValType.i32, ValType.i32, ValType.i32, ValType.i32, ValType.i32 },
+        .locals = &.{ ValType.i32, ValType.i32, ValType.i32, ValType.i32, ValType.i32 },
         .body = try e.finish(),
     };
 }
@@ -728,27 +715,14 @@ pub fn emit_list_delete_num(allocator: Allocator) Allocator.Error!FuncDef {
     try e.i32_shl();
     try e.i32_add();
     try e.local_set(END);
-    try e.block();
-    try e.loop();
+    // memory.copy(dst, src, end - src): overlapping (dst == src - 8) is
+    // safe, `memory.copy` copies as if via a temporary.
+    try e.local_get(DST);
     try e.local_get(SRC);
     try e.local_get(END);
-    try e.i32_ge_u();
-    try e.br_if(1);
-    try e.local_get(DST);
     try e.local_get(SRC);
-    try e.i64_load(0);
-    try e.i64_store(0);
-    try e.local_get(DST);
-    try e.i32_const(8);
-    try e.i32_add();
-    try e.local_set(DST);
-    try e.local_get(SRC);
-    try e.i32_const(8);
-    try e.i32_add();
-    try e.local_set(SRC);
-    try e.br(0);
-    try e.end();
-    try e.end();
+    try e.i32_sub();
+    try e.memory_copy();
     try e.end();
 
     // len -= 1
@@ -768,7 +742,7 @@ pub fn emit_list_delete_num(allocator: Allocator) Allocator.Error!FuncDef {
 
 /// `$listInsertNum(hdr: i32, idx: f64, val: i64) -> void`.
 /// Valid indices are 1..len+1 (insert at len+1 appends).
-/// locals: len=3, cap=4, data=5, newCap=6, newPtr=7, dst=8, src=9, tgt=10,
+/// locals: len=3, cap=4, data=5, newCap=6, newPtr=7, dst=8, src=9, nBytes=10,
 /// f=11(f64), i=12.
 pub fn emit_list_insert_num(allocator: Allocator, core: RuntimeListsCoreRefs) Allocator.Error!FuncDef {
     const LEN = 3;
@@ -778,7 +752,7 @@ pub fn emit_list_insert_num(allocator: Allocator, core: RuntimeListsCoreRefs) Al
     const NEWPTR = 7;
     const DST = 8;
     const SRC = 9;
-    const TGT = 10;
+    const NBYTES = 10;
     const F = 11;
     const I = 12;
     var e = new_emitter(allocator);
@@ -807,7 +781,7 @@ pub fn emit_list_insert_num(allocator: Allocator, core: RuntimeListsCoreRefs) Al
     try e.i32_shl();
     try e.call(core.alloc);
     try e.local_set(NEWPTR);
-    try emit_copy_i64(&e, DATA, NEWPTR, LEN, DST);
+    try emit_copy_i64(&e, DATA, NEWPTR, LEN);
     try e.local_get(0);
     try e.local_get(NEWPTR);
     try e.i32_store(WLIST_OFF_DATA);
@@ -818,29 +792,21 @@ pub fn emit_list_insert_num(allocator: Allocator, core: RuntimeListsCoreRefs) Al
     try e.local_set(DATA);
     try e.end();
 
-    // Shift [i-1 .. len-1] (0-based) right by 1, descending, using direct
-    // pointers. Skipped when inserting at the end (I > LEN).
+    // Shift [i-1 .. len-1] (0-based) right by 1 via one `memory.copy`.
+    // Skipped when inserting at the end (I > LEN). Overlapping
+    // (dst == src + 8) is safe: `memory.copy` copies as if via a temporary.
     try e.local_get(I);
     try e.local_get(LEN);
     try e.i32_le_u();
     try e.if_();
-    // dst = data + (len << 3)
+    // dst = data + (i << 3)  (one past the insertion slot)
     try e.local_get(DATA);
-    try e.local_get(LEN);
+    try e.local_get(I);
     try e.i32_const(3);
     try e.i32_shl();
     try e.i32_add();
     try e.local_set(DST);
-    // src = data + ((len - 1) << 3)
-    try e.local_get(DATA);
-    try e.local_get(LEN);
-    try e.i32_const(1);
-    try e.i32_sub();
-    try e.i32_const(3);
-    try e.i32_shl();
-    try e.i32_add();
-    try e.local_set(SRC);
-    // tgt = data + ((i - 1) << 3)
+    // src = data + ((i - 1) << 3)
     try e.local_get(DATA);
     try e.local_get(I);
     try e.i32_const(1);
@@ -848,28 +814,20 @@ pub fn emit_list_insert_num(allocator: Allocator, core: RuntimeListsCoreRefs) Al
     try e.i32_const(3);
     try e.i32_shl();
     try e.i32_add();
-    try e.local_set(TGT);
-    try e.block();
-    try e.loop();
-    try e.local_get(SRC);
-    try e.local_get(TGT);
-    try e.i32_lt_u();
-    try e.br_if(1);
-    try e.local_get(DST);
-    try e.local_get(SRC);
-    try e.i64_load(0);
-    try e.i64_store(0);
-    try e.local_get(DST);
-    try e.i32_const(8);
-    try e.i32_sub();
-    try e.local_set(DST);
-    try e.local_get(SRC);
-    try e.i32_const(8);
-    try e.i32_sub();
     try e.local_set(SRC);
-    try e.br(0);
-    try e.end();
-    try e.end();
+    // nBytes = (len - i + 1) << 3  (>= 8 here, since I <= LEN)
+    try e.local_get(LEN);
+    try e.local_get(I);
+    try e.i32_sub();
+    try e.i32_const(1);
+    try e.i32_add();
+    try e.i32_const(3);
+    try e.i32_shl();
+    try e.local_set(NBYTES);
+    try e.local_get(DST);
+    try e.local_get(SRC);
+    try e.local_get(NBYTES);
+    try e.memory_copy();
     try e.end();
 
     // data[i - 1] = val
@@ -1367,7 +1325,7 @@ test "listAdd grows via alloc when len == cap" {
     const refs = RuntimeListsCoreRefs{ .alloc = 5, .val_to_number = 6 };
     const def = try emit_list_add(std.testing.allocator, refs);
     defer def.deinit(std.testing.allocator);
-    try std.testing.expectEqual(@as(usize, 6), def.locals.len);
+    try std.testing.expectEqual(@as(usize, 5), def.locals.len);
     // Contains `call 5` (alloc) preceded by newCap << 3.
     var found = false;
     var i: usize = 0;
@@ -1375,4 +1333,29 @@ test "listAdd grows via alloc when len == cap" {
         if (def.body[i] == 0x10 and def.body[i + 1] == 5) found = true;
     }
     try std.testing.expect(found);
+}
+
+test "list grow and shift use memory.copy" {
+    const alloc = std.testing.allocator;
+    const refs = RuntimeListsCoreRefs{ .alloc = 5, .val_to_number = 6 };
+    const seq = [_]u8{ 0xfc, 0x0a, 0x00, 0x00 };
+
+    const add_def = try emit_list_add(alloc, refs);
+    defer add_def.deinit(alloc);
+    try std.testing.expect(std.mem.indexOf(u8, add_def.body, &seq) != null);
+
+    const delete_def = try emit_list_delete_num(alloc);
+    defer delete_def.deinit(alloc);
+    try std.testing.expect(std.mem.indexOf(u8, delete_def.body, &seq) != null);
+
+    // Insert copies twice: once on grow, once for the right shift.
+    const insert_def = try emit_list_insert_num(alloc, refs);
+    defer insert_def.deinit(alloc);
+    var copies: usize = 0;
+    var pos: usize = 0;
+    while (std.mem.indexOf(u8, insert_def.body[pos..], &seq)) |hit| {
+        copies += 1;
+        pos += hit + seq.len;
+    }
+    try std.testing.expectEqual(@as(usize, 2), copies);
 }
