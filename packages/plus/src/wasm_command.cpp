@@ -7,7 +7,9 @@
 #include "load/sb3.hpp"
 #include "model/blocks.hpp"
 #include "model/target.hpp"
+#include "core/json.hpp"
 #include "wasm/binaryen_backend.hpp"
+#include "wasm/full_aot.hpp"
 #include "wasm/wasm_compile.hpp"
 
 #include <cstdio>
@@ -179,6 +181,73 @@ int runWasmBuild(const WasmBuildOptions& opt) {
                 backend == WasmBackend::Binaryen ? "binaryen" : "builtin",
                 optimization, result.bytes.size(), selected.nSlots,
                 selectedTarget.c_str(), selectedScript.c_str());
+    return 0;
+}
+
+static std::string shellQuote(const std::string& s) {
+#ifdef _WIN32
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"') out += "\\\"";
+        else out.push_back(c);
+    }
+    out.push_back('"');
+    return out;
+#else
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "'\\''";
+        else out.push_back(c);
+    }
+    out.push_back('\'');
+    return out;
+#endif
+}
+
+static std::string findScratch2WasmBin() {
+    if (const char* env = std::getenv("XYO_SCRATCH2WASM_BIN")) {
+        if (env[0] != '\0') return std::string(env);
+    }
+    const char* candidates[] = {
+        "packages/wasm/zig-out/bin/scratch2wasm",
+        "../wasm/zig-out/bin/scratch2wasm",
+        "../../packages/wasm/zig-out/bin/scratch2wasm",
+    };
+    for (const char* cand : candidates) {
+        std::ifstream f(cand, std::ios::binary);
+        if (f.good()) return std::string(cand);
+    }
+    return "scratch2wasm";
+}
+
+int runWasmFullAotBuild(const WasmBuildOptions& opt) {
+    if (opt.optimization < 0 || opt.optimization > 3) {
+        std::fprintf(stderr, "wasm-full-aot: optimization level must be in 0..3\n");
+        return 2;
+    }
+    if (opt.destination.empty()) {
+        std::fprintf(stderr, "wasm-full-aot: output path is required (-o)\n");
+        return 2;
+    }
+    const std::string bin = findScratch2WasmBin();
+    std::string cmd = shellQuote(bin) + " " + shellQuote(opt.project) +
+                      " -o " + shellQuote(opt.destination);
+    if (!opt.manifest.empty()) {
+        cmd += " --meta " + shellQuote(opt.manifest);
+    }
+    if (opt.optimization == 0) {
+        cmd += " --no-optimize";
+    }
+    const int rc = std::system(cmd.c_str());
+    if (rc != 0) {
+        std::fprintf(stderr,
+                     "wasm-full-aot: scratch2wasm failed (bin=%s, exit=%d). "
+                     "Build it via 'cd packages/wasm && zig build' or set XYO_SCRATCH2WASM_BIN.\n",
+                     bin.c_str(), rc);
+        return 1;
+    }
+    std::printf("wasm-full-aot: %s (via %s -O%d)\n",
+                opt.destination.c_str(), bin.c_str(), opt.optimization);
     return 0;
 }
 

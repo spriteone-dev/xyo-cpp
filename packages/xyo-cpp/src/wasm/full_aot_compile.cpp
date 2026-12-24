@@ -6,6 +6,7 @@
 #include "../model/blocks.hpp"
 #include "../core/sstr.hpp"
 #include "../core/cast.hpp"
+#include "../rt/runtime_helpers.hpp"
 #include <array>
 #include <cstdio>
 #include <functional>
@@ -37,6 +38,16 @@ struct Procedure {
     bool built = false;
 };
 struct Operation { H helper; std::vector<std::string> inputs; };
+// Emission plan for one dispatch case: a straight-line chain of Helper/Copy
+// nodes executed without returning to the host, or (empty chain) a single
+// control node. `after` is the node PC continues at; afterIsReturn means
+// stop the guest invocation there (host checks warp budget / thread status),
+// otherwise dispatch continues in-guest via br to the loop header.
+struct CasePlan {
+    std::vector<uint32_t> chain;
+    uint32_t after = 0;
+    bool afterIsReturn = false;
+};
 
 const std::map<std::string, Operation>& operations() {
     static const std::map<std::string, Operation> table = {
@@ -519,7 +530,9 @@ public:
     void emitLoad(Code& c,uint32_t r) {c.localGet(0);c.i64Load(3,r*8);}
     // The helper mailbox lives right after the register file: 8 bytes of
     // header + three i64 arg slots, all reached through the same ctx pointer.
-    void emitMailbox(Code& c) {c.localGet(0);c.i32Const(int32_t(registers_)*8);c.i32Add();}
+    // Mailbox base (ctx + registers*8) is computed once into local 2 at
+    // function entry; every helper call then only needs a localGet.
+    void emitMailbox(Code& c) {c.localGet(2);}
     void emitCall(Code& c,H h,int binding,std::array<uint32_t,3> args) {
         emitMailbox(c);c.i32Const(int(h));c.i32Store(2,0);
         emitMailbox(c);c.i32Const(binding);c.i32Store(2,4);
@@ -533,6 +546,178 @@ public:
     }
     void emitPc(Code& c,uint32_t pc) {c.localGet(0);c.i64Const(pc);c.i64Store(3,0);}
     void emitStatus(Code& c,int status){c.i32Const(status);c.return_();}
+    static constexpr uint32_t kScratchBits = 1, kF64A = 3, kF64B = 4, kScratchBitsB = 5;
+    static bool chainableKind(int kind) { return kind==Node::Helper||kind==Node::Copy; }
+    // Helpers that may park the thread (STATUS_PROMISE_WAIT through the
+    // *_begin music/sound helpers): the host must observe the status after
+    // the call, exactly as the old per-node return did, so a fused chain
+    // stops here and hands control back with status 0.
+    static bool returnsToHostAfter(H h) {
+        return h==H::Music||h==H::SetVolume||h==H::ChangeVolume||
+               h==H::SetSoundEffect||h==H::ChangeSoundEffect;
+    }
+    static bool numericBinary(H h) {
+        return h==H::Add||h==H::Subtract||h==H::Multiply||h==H::Divide||
+               h==H::Less||h==H::Greater||h==H::Equal;
+    }
+    bool literalBits(int idx,uint64_t& out) const {
+        if(idx<0||size_t(idx)>=literals_.size())return false;
+        const JsonValue& b=literals_[size_t(idx)].get("bits");
+        if(!b.isString())return false;
+        const std::string& s=b.asString();
+        if(s.size()>16)return false;
+        uint64_t v=0;
+        for(char ch:s) {
+            int d=ch>='0'&&ch<='9'?ch-'0':ch>='a'&&ch<='f'?ch-'a'+10:ch>='A'&&ch<='F'?ch-'A'+10:-1;
+            if(d<0)return false;
+            v=(v<<4)|uint64_t(d);
+        }
+        out=v;return true;
+    }
+    // Compile-time evaluation with the exact runtime semantics (same
+    // cast::toNumber and rt::compare* the host helper uses). Heap-string
+    // tagged bits are never compile-time known, so no fake pointer is read.
+    static bool foldNumeric(H h,uint64_t aBits,uint64_t bBits,uint64_t& out) {
+        if(((aBits>>48)==0x7FF9)||((bBits>>48)==0x7FF9))return false;
+        Value a{aBits},b{bBits};
+        switch(h) {
+        case H::Add:out=Value::numCanonical(cast::toNumber(a)+cast::toNumber(b)).bits;return true;
+        case H::Subtract:out=Value::numCanonical(cast::toNumber(a)-cast::toNumber(b)).bits;return true;
+        case H::Multiply:out=Value::numCanonical(cast::toNumber(a)*cast::toNumber(b)).bits;return true;
+        case H::Divide:out=Value::numCanonical(cast::toNumber(a)/cast::toNumber(b)).bits;return true;
+        case H::Less:out=rt::compareLessThan(a,b)?val::kTrue:val::kFalse;return true;
+        case H::Greater:out=rt::compareGreaterThan(a,b)?val::kTrue:val::kFalse;return true;
+        case H::Equal:out=rt::compareEqual(a,b)?val::kTrue:val::kFalse;return true;
+        default:return false;
+        }
+    }
+    // Leaves i32 1 when register r holds a Scratch number (any IEEE double,
+    // including raw NaNs, or the canonical NaN tag) -- Value::isNumber.
+    void emitIsNumber(Code& c,uint32_t r) {
+        emitLoad(c,r);c.i64Const(48);c.i64ShrU();c.i64Const(0xFFF8);c.i64And();
+        c.i64Const(0x7FF8);c.i64Ne();
+        emitLoad(c,r);c.i64Const(int64_t(val::kNan));c.i64Eq();c.i32Or();
+    }
+    // Leaves i32 1 when the raw double in register r is not NaN.
+    void emitIsNotNan(Code& c,uint32_t r) {
+        emitLoad(c,r);c.f64ReinterpretI64();c.localSet(kF64A);
+        c.localGet(kF64A);c.localGet(kF64A);c.f64Eq();
+    }
+    // Hot binary numeric op in-guest: guard both operands numeric (plus the
+    // exact NaN allowances of rt::compareLessThan/GreaterThan/Equal), then
+    // native f64 arithmetic with cast::toNumber NaN->0 and numCanonical
+    // results; any other shape falls back to the xyo_full_aot_g helper.
+    // Leaves the i64 result on the stack.
+    void emitNumericInline(Code& c,const Node& n) {
+        emitIsNumber(c,n.args[0]);emitIsNumber(c,n.args[1]);c.i32And();
+        const bool cmp=n.helper==H::Less||n.helper==H::Greater||n.helper==H::Equal;
+        if(cmp) {
+            // rt::compareLessThan fast path needs !isnan(b), GreaterThan
+            // needs !isnan(a), Equal needs both; NaN cases go to the helper.
+            if(n.helper==H::Greater||n.helper==H::Equal){emitIsNotNan(c,n.args[0]);c.i32And();}
+            if(n.helper==H::Less||n.helper==H::Equal){emitIsNotNan(c,n.args[1]);c.i32And();}
+        }
+        c.op(0x04);c.op(0x7e); // if (result i64)
+        if(!cmp) {
+            emitLoad(c,n.args[0]);c.localSet(kScratchBits);
+            c.localGet(kScratchBits);c.f64ReinterpretI64();c.localSet(kF64A);
+            c.localGet(kF64A);c.localGet(kF64A);c.f64Eq();c.i32Eqz();c.if_();
+            c.f64Const(0.0);c.localSet(kF64A);c.end();
+            emitLoad(c,n.args[1]);c.localSet(kScratchBitsB);
+            c.localGet(kScratchBitsB);c.f64ReinterpretI64();c.localSet(kF64B);
+            c.localGet(kF64B);c.localGet(kF64B);c.f64Eq();c.i32Eqz();c.if_();
+            c.f64Const(0.0);c.localSet(kF64B);c.end();
+            c.localGet(kF64A);c.localGet(kF64B);
+            if(n.helper==H::Add)c.f64Add();else if(n.helper==H::Subtract)c.f64Sub();
+            else if(n.helper==H::Multiply)c.f64Mul();else c.f64Div();
+            c.localSet(kF64A);
+            c.localGet(kF64A);c.localGet(kF64A);c.f64Eq();
+            c.op(0x04);c.op(0x7e);
+            c.localGet(kF64A);c.i64ReinterpretF64();
+            c.else_();c.i64Const(int64_t(val::kNan));c.end();
+        } else {
+            emitLoad(c,n.args[0]);c.f64ReinterpretI64();
+            emitLoad(c,n.args[1]);c.f64ReinterpretI64();
+            if(n.helper==H::Less)c.f64Lt();else if(n.helper==H::Greater)c.f64Gt();else c.f64Eq();
+            c.op(0x04);c.op(0x7e);
+            c.i64Const(int64_t(val::kTrue));c.else_();c.i64Const(int64_t(val::kFalse));c.end();
+        }
+        c.else_();
+        emitCall(c,n.helper,n.binding,n.args);
+        c.end();
+    }
+    // One Helper/Copy node in a fused chain. `known` tracks registers whose
+    // exact bits are compile-time known along this straight-line path;
+    // entries die on any write by an unfolded node.
+    void emitChainNode(Code& c,const Node& n,std::map<uint32_t,uint64_t>& known) {
+        if(n.kind==Node::Copy) {
+            uint32_t src=n.args[0],dst=n.result;
+            if(!dst||dst==src)return;
+            auto it=known.find(src);
+            if(it!=known.end()) {
+                c.localGet(0);c.i64Const(int64_t(it->second));c.i64Store(3,dst*8);
+                known[dst]=it->second;
+            } else {
+                c.localGet(0);emitLoad(c,src);c.i64Store(3,dst*8);known.erase(dst);
+            }
+            return;
+        }
+        uint64_t bits=0;
+        if(n.helper==H::Constant&&literalBits(n.binding,bits)) {
+            if(!n.result)return;
+            c.localGet(0);c.i64Const(int64_t(bits));c.i64Store(3,n.result*8);
+            known[n.result]=bits;return;
+        }
+        if(numericBinary(n.helper)&&n.args[0]&&n.args[1]) {
+            auto ia=known.find(n.args[0]),ib=known.find(n.args[1]);
+            if(ia!=known.end()&&ib!=known.end()&&foldNumeric(n.helper,ia->second,ib->second,bits)) {
+                if(!n.result)return;
+                c.localGet(0);c.i64Const(int64_t(bits));c.i64Store(3,n.result*8);
+                known[n.result]=bits;return;
+            }
+        }
+        if(n.result)c.localGet(0);
+        if(numericBinary(n.helper)&&n.args[0]&&n.args[1])emitNumericInline(c,n);
+        else emitCall(c,n.helper,n.binding,n.args);
+        if(n.result){c.i64Store(3,n.result*8);known.erase(n.result);}
+        else c.drop();
+    }
+    void emitCaseBody(Code& c,uint32_t pc,const CasePlan& plan,uint32_t loopDepth) {
+        const Node& n=nodes_[pc];
+        if(!plan.chain.empty()) {
+            std::map<uint32_t,uint64_t> known;
+            for(uint32_t q:plan.chain)emitChainNode(c,nodes_[q],known);
+            emitPc(c,plan.after);
+            if(plan.afterIsReturn)emitStatus(c,0);else c.br(loopDepth);
+            return;
+        }
+        switch(n.kind) {
+        case Node::Done:emitStatus(c,2);break;
+        case Node::Branch:
+            if(n.raw)emitLoad(c,n.args[0]);else emitCall(c,H::ToBoolean,0,n.args);
+            c.i64Eqz();c.if_();emitPc(c,n.other);c.else_();emitPc(c,n.next);c.end();emitStatus(c,0);break;
+        case Node::Yield:emitPc(c,n.next);emitStatus(c,1);break;
+        case Node::HatBoundary:emitPc(c,n.next);emitStatus(c,3);break;
+        case Node::Poll:
+            emitCall(c,n.helper,n.binding,{});c.localSet(1);
+            c.localGet(1);c.i64Eqz();c.if_();emitPc(c,n.next);emitStatus(c,0);c.end();
+            emitPc(c,pc);c.localGet(1);c.i64Const(1);c.i64Eq();c.if_();emitStatus(c,1);c.end();emitStatus(c,0);break;
+        case Node::Call:
+            emitCall(c,H::Call,n.binding,{});c.drop();emitStatus(c,0);break;
+        case Node::Return:
+            emitCall(c,H::Return,0,n.args);c.drop();emitStatus(c,0);break;
+        case Node::AsyncBegin:
+            emitPc(c,n.next);emitCall(c,n.helper,n.binding,n.args);c.drop();emitStatus(c,1);break;
+        case Node::SoundBegin:
+            emitPc(c,n.next);emitCall(c,n.helper,n.binding,n.args);c.i32WrapI64();c.return_();break;
+        case Node::Terminal:
+            emitCall(c,n.helper,n.binding,n.args);c.drop();emitStatus(c,2);break;
+        case Node::DeleteClone:
+            emitCall(c,H::DeleteClone,0,{});c.i64Eqz();c.if_();
+            emitPc(c,n.next);emitStatus(c,0);c.else_();emitStatus(c,2);c.end();break;
+        default:emitStatus(c,2);break; // Helper/Copy always form a chain case
+        }
+    }
     JsonValue build(const Block* top) {
         if(!top) {fail(nullptr,"missing script entry");return {};}
         static const std::set<std::string> hats={"event_whenflagclicked","event_whenbroadcastreceived","event_whenkeypressed","event_whenthisspriteclicked","event_whenstageclicked","event_whenbackdropswitchesto","control_start_as_clone"};
@@ -554,44 +739,117 @@ public:
         uint32_t ht=m.type({ValType::I32,ValType::I32},{ValType::I32});
         m.importFunc("env","g",ht);
         uint32_t ft=m.type({ValType::I32},{ValType::I32});uint32_t f=m.addFunc(ft);m.exportFunc("f",f);
-        auto& c=m.code(f);c.local(ValType::I64); // local1 is a non-GC raw helper result
-        for(uint32_t pc=0;pc<nodes_.size();++pc) {
-            const Node& n=nodes_[pc];emitLoad(c,0);c.i64Const(pc);c.i64Eq();c.if_();
-            switch(n.kind) {
-            case Node::Done:emitStatus(c,2);break;
-            case Node::Copy:
-                if(n.result){c.localGet(0);emitLoad(c,n.args[0]);c.i64Store(3,n.result*8);}
-                emitPc(c,n.next);emitStatus(c,0);break;
-            case Node::Helper:
-                if(n.result)c.localGet(0);
-                emitCall(c,n.helper,n.binding,n.args);
-                if(n.result)c.i64Store(3,n.result*8);else c.drop();
-                emitPc(c,n.next);emitStatus(c,0);break;
-            case Node::Branch:
-                if(n.raw)emitLoad(c,n.args[0]);else emitCall(c,H::ToBoolean,0,n.args);
-                c.i64Eqz();c.if_();emitPc(c,n.other);c.else_();emitPc(c,n.next);c.end();emitStatus(c,0);break;
-            case Node::Yield:emitPc(c,n.next);emitStatus(c,1);break;
-            case Node::HatBoundary:emitPc(c,n.next);emitStatus(c,3);break;
-            case Node::Poll:
-                emitCall(c,n.helper,n.binding,{});c.localSet(1);
-                c.localGet(1);c.i64Eqz();c.if_();emitPc(c,n.next);emitStatus(c,0);c.end();
-                emitPc(c,pc);c.localGet(1);c.i64Const(1);c.i64Eq();c.if_();emitStatus(c,1);c.end();emitStatus(c,0);break;
-            case Node::Call:
-                emitCall(c,H::Call,n.binding,{});c.drop();emitStatus(c,0);break;
-            case Node::Return:
-                emitCall(c,H::Return,0,n.args);c.drop();emitStatus(c,0);break;
-            case Node::AsyncBegin:
-                emitPc(c,n.next);emitCall(c,n.helper,n.binding,n.args);c.drop();emitStatus(c,1);break;
-            case Node::SoundBegin:
-                emitPc(c,n.next);emitCall(c,n.helper,n.binding,n.args);c.i32WrapI64();c.return_();break;
-            case Node::Terminal:
-                emitCall(c,n.helper,n.binding,n.args);c.drop();emitStatus(c,2);break;
-            case Node::DeleteClone:
-                emitCall(c,H::DeleteClone,0,{});c.i64Eqz();c.if_();
-                emitPc(c,n.next);emitStatus(c,0);c.else_();emitStatus(c,2);c.end();break;
+        auto& c=m.code(f);
+        c.local(ValType::I64); // 1: scratch bits / poll result
+        c.local(ValType::I32); // 2: mailbox base
+        c.local(ValType::F64); // 3: numeric scratch
+        c.local(ValType::F64); // 4: numeric scratch
+        c.local(ValType::I64); // 5: scratch bits B
+        c.localGet(0);c.i32Const(int32_t(registers_)*8);c.i32Add();c.localSet(2);
+        const uint32_t count=uint32_t(nodes_.size());
+        // Case planning. A node needs its own dispatch case when the host
+        // runtime can set PC to it (script/procedure entry, call resume,
+        // poll self), when several edges enter it, or when its only
+        // predecessor cannot fall through (branch/yield/boundary/barrier).
+        // Everything else fuses into its predecessor's straight-line chain.
+        std::vector<char> isHead(count,0),covered(count,0);
+        auto markHead=[&](uint32_t pc){if(pc<count)isHead[pc]=1;};
+        std::vector<uint32_t> indeg(count,0),solePred(count,uint32_t(-1));
+        for(uint32_t pc=0;pc<count;++pc) {
+            const Node& n=nodes_[pc];
+            auto edge=[&](uint32_t to){
+                if(to>=count)return;
+                if(indeg[to]==0)solePred[to]=pc;else solePred[to]=uint32_t(-1);
+                ++indeg[to];
+            };
+            if(n.kind==Node::Branch){edge(n.next);edge(n.other);}
+            else if(n.kind!=Node::Call&&n.kind!=Node::Return&&n.kind!=Node::Done)edge(n.next);
+        }
+        markHead(entry);
+        for(const auto& pr:procedures_)markHead(pr.second.entry);
+        for(const auto& call:calls_) {
+            markHead(uint32_t(call.get("resume").asNumber()));
+            markHead(uint32_t(call.get("entry").asNumber()));
+        }
+        for(uint32_t pc=0;pc<count;++pc)if(nodes_[pc].kind==Node::Poll)markHead(pc);
+        for(uint32_t pc=0;pc<count;++pc) {
+            if(isHead[pc]||indeg[pc]>1){markHead(pc);continue;}
+            if(indeg[pc]==1) {
+                const Node& pred=nodes_[solePred[pc]];
+                if(!chainableKind(pred.kind)||
+                   (pred.kind==Node::Helper&&returnsToHostAfter(pred.helper)))markHead(pc);
+            }
+        }
+        std::vector<int> planOf(count,-1);
+        std::vector<CasePlan> plans;
+        std::vector<uint32_t> work;
+        std::function<void(uint32_t)> planHead=[&](uint32_t head){
+            if(head>=count||planOf[head]>=0)return;
+            planOf[head]=int(plans.size());plans.emplace_back();
+            CasePlan& plan=plans.back();
+            covered[head]=1;
+            if(!chainableKind(nodes_[head].kind))return;
+            uint32_t cur=head;
+            for(;;) {
+                plan.chain.push_back(cur);covered[cur]=1;
+                const Node& cn=nodes_[cur];
+                uint32_t nxt=cn.next;
+                auto finish=[&](bool ret){
+                    plan.after=nxt;plan.afterIsReturn=ret;
+                    if(nxt<count){markHead(nxt);work.push_back(nxt);}
+                };
+                if(cn.kind==Node::Helper&&returnsToHostAfter(cn.helper)){finish(true);break;}
+                if(nxt>=count){plan.after=nxt;plan.afterIsReturn=true;break;}
+                if(isHead[nxt]){plan.after=nxt;break;}
+                if(!chainableKind(nodes_[nxt].kind)){finish(false);break;}
+                bool cycle=false;
+                for(uint32_t q:plan.chain)if(q==nxt){cycle=true;break;}
+                if(cycle){finish(true);break;}
+                if(plan.chain.size()>=32){finish(true);break;}
+                cur=nxt;
+            }
+        };
+        for(uint32_t pc=0;pc<count;++pc)if(isHead[pc])work.push_back(pc);
+        while(!work.empty()){uint32_t h=work.back();work.pop_back();planHead(h);}
+        for(uint32_t pc=0;pc<count;++pc)if(!covered[pc]){markHead(pc);work.push_back(pc);}
+        while(!work.empty()){uint32_t h=work.back();work.pop_back();planHead(h);}
+        std::vector<uint32_t> heads;
+        for(uint32_t pc=0;pc<count;++pc)if(planOf[pc]>=0)heads.push_back(pc);
+        // Dispatch loop: node-index segments of 256, each a br_table over
+        // nested case blocks, so block nesting stays bounded at any size.
+        // Case bodies sit behind their block end and end in br-to-loop or
+        // an explicit host return; PC is written only where control can
+        // leave the guest (yield/branch/call/return/poll/barrier/chain end
+        // that re-enters dispatch).
+        c.loop();
+        const uint32_t kSeg=256;
+        std::vector<int> segOrdinal(count,-1);
+        for(uint32_t lo=0;lo<count;lo+=kSeg) {
+            uint32_t hi=count<lo+kSeg?count:lo+kSeg;
+            std::vector<uint32_t> seg;
+            for(uint32_t h:heads)if(h>=lo&&h<hi){segOrdinal[h]=int(seg.size());seg.push_back(h);}
+            if(seg.empty())continue;
+            uint32_t m=uint32_t(seg.size());
+            c.block();
+            emitLoad(c,0);c.i64Const(int64_t(lo));c.i64LtS();
+            emitLoad(c,0);c.i64Const(int64_t(hi));c.i64GeS();
+            c.i32Or();c.brIf(0);
+            for(size_t i=0;i<seg.size();++i)c.block();
+            emitLoad(c,0);c.i64Const(int64_t(lo));c.i64Sub();c.i32WrapI64();
+            std::vector<uint32_t> depths;
+            depths.reserve(hi-lo);
+            for(uint32_t pc=lo;pc<hi;++pc) {
+                int ord=segOrdinal[pc];
+                depths.push_back(ord>=0?m-1-uint32_t(ord):m);
+            }
+            c.brTable(depths,m);
+            for(uint32_t j=m;j-->0;) {
+                c.end();
+                emitCaseBody(c,seg[j],plans[size_t(planOf[seg[j]])],j+1);
             }
             c.end();
         }
+        c.unreachable();c.end();
         c.unreachable();c.end();
         auto bytes=m.finish();static const char* hex="0123456789abcdef";std::string binary;
         binary.reserve(bytes.size()*2);for(auto b:bytes){binary+=hex[b>>4];binary+=hex[b&15];}
