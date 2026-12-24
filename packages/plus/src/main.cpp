@@ -6,7 +6,7 @@
 //   xyo dump <project.sb3>          ブロック一覧をダンプ
 //   xyo analyze <project.sb3>       実行せず構造を解析（並列性・warp候補・ループ内アンチパターン）
 //   xyo lint <project.sb3|dir> [check|stats|metrics|list]  Scratch プロジェクトを静的検査
-//   xyo build <in.sb3> [-o out] [-f sb3|native|obj|wasm]   SB3 最適化・縮小 / AOT / WASM ビルド
+//   xyo build <in.sb3> [-o out] [-f sb3|native|obj|wasm|wasm-full-aot]   SB3 最適化・縮小 / AOT / WASM ビルド
 //   xyo test <fixture.sb3|dir>      execute フィクスチャ（SAY pass/fail/end）
 //
 // 共通オプション:
@@ -167,11 +167,11 @@ static int usage() {
         "      --render-scale N (XYO_RENDER_SCALE; 0.25..1.0, DLSS-equivalent)\n"
         "  xyo build <project.sb3> [options]\n"
         "      -o, --outfile <path>      出力ファイルパス（省略時は <input>.<ext>）\n"
-        "      -f, --format <fmt>        出力形式: sb3 | native | obj | wasm\n"
+        "      -f, --format <fmt>        出力形式: sb3 | native | obj | wasm | wasm-full-aot\n"
         "                                （省略時は -o の拡張子から推論、既定 sb3）\n"
         "      --minify / --no-minify    SB3 の縮小（ID 短縮・未参照アセット削除・zip 圧縮）\n"
         "      --optimize / --no-optimize  SB3 の静的最適化パス（既定 ON）\n"
-        "      -O, --opt-level <0..3>    最適化レベル（wasm バックエンド向け、既定 1）\n"
+        "      -O, --opt-level <0..3>    最適化レベル（wasm / wasm-full-aot バックエンド向け、既定 1）\n"
         "      --metafile <path>         ビルドメタデータ JSON の出力先（wasm 向け）\n"
         "      --report                  最適化・ビルドの詳細ログを stderr へ出力\n"
         "      --no-progress             ビルド進捗ログを無効化 (XYO_AOT_PROGRESS=0)\n"
@@ -180,7 +180,8 @@ static int usage() {
         "                 --unroll-body-limit N --unroll-non-warp --inline-limit N\n"
         "                 --max-blocks N --minify-aggressive --strip-comments\n"
         "                 --keep-ids --keep-assets --keep-orphans --compression-level 0..9\n"
-        "      [wasm 詳細] --script ID --backend binaryen|builtin\n"
+        "      [wasm / wasm-full-aot 詳細] --script ID --backend binaryen|builtin\n"
+        "                                wasm-full-aot: 全スクリプトを full-AOT コンパイルし JSON バンドルへ出力\n"
         "  xyo gui [dir]                   ランチャー GUI（引数なしでも起動）\n"
         "  xyo dump <project.sb3>\n"
         "  xyo analyze <project.sb3> [--dot out.dot] [--top N] [--scripts N] [--type-flow]\n"
@@ -2282,6 +2283,7 @@ static std::string stripSb3Ext(const std::string& in) {
 static std::string inferBuildFormat(const std::string& outPath) {
     if (outPath.empty()) return "sb3";
     if (hasSuffix(outPath, ".sb3")) return "sb3";
+    if (hasSuffix(outPath, ".wasm-full-aot.json")) return "wasm-full-aot";
     if (hasSuffix(outPath, ".wasm")) return "wasm";
     if (hasSuffix(outPath, ".o") || hasSuffix(outPath, ".obj")) return "obj";
     return "native";
@@ -2355,15 +2357,18 @@ static int cmdBuild(int argc, char** argv) {
                 return 2;
             }
             wasmOpt.optimization = v[0] - '0';
+            usedWasmOpt = true;
         } else if (arg.size() == 3 && arg[0] == '-' && arg[1] == 'O' &&
                    arg[2] >= '0' && arg[2] <= '3') {
             wasmOpt.optimization = arg[2] - '0';
+            usedWasmOpt = true;
         } else if (takeValue(i, "--opt-level", val)) {
             if (val.size() != 1 || val[0] < '0' || val[0] > '3') {
                 std::fprintf(stderr, "build: --opt-level must be in 0..3\n");
                 return 2;
             }
             wasmOpt.optimization = val[0] - '0';
+            usedWasmOpt = true;
         } else if (takeValue(i, "--metafile", val)) {
             wasmOpt.manifest = val;
             usedWasmOpt = true;
@@ -2436,16 +2441,16 @@ static int cmdBuild(int argc, char** argv) {
 
     if (format.empty()) format = inferBuildFormat(out);
     if (format != "sb3" && format != "native" && format != "obj" &&
-        format != "wasm") {
+        format != "wasm" && format != "wasm-full-aot") {
         std::fprintf(stderr,
-            "build: invalid --format '%s' (expected sb3, native, obj, or wasm)\n",
+            "build: invalid --format '%s' (expected sb3, native, obj, wasm, or wasm-full-aot)\n",
             format.c_str());
         return 2;
     }
 
-    if (usedWasmOpt && format != "wasm") {
+    if (usedWasmOpt && format != "wasm" && format != "wasm-full-aot") {
         std::fprintf(stderr,
-            "build: --script/--backend/--metafile are only valid with --format wasm\n");
+            "build: --script/--backend/--metafile/-O are only valid with --format wasm or wasm-full-aot\n");
         return 2;
     }
     if (usedSb3Opt && format != "sb3") {
@@ -2458,6 +2463,11 @@ static int cmdBuild(int argc, char** argv) {
     if (format == "wasm") {
         wasmOpt.destination = out.empty() ? (stem + ".wasm") : out;
         return runWasmBuild(wasmOpt);
+    }
+
+    if (format == "wasm-full-aot") {
+        wasmOpt.destination = out.empty() ? (stem + ".wasm-full-aot.json") : out;
+        return runWasmFullAotBuild(wasmOpt);
     }
 
     if (format == "native" || format == "obj") {
