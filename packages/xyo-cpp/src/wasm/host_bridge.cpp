@@ -81,6 +81,7 @@ EM_JS(int, xyo___instantiate, (const void* ptr, int len, int optimize, int entry
         mathtable: Module['_xyo_wasm_math_table'],
         lettereq: Module['_xyo_wasm_letter_eq'],
         asciicache: Module['_xyo_wasm_ascii_cache'],
+        icallint: Module['_xyo_wasm_icall_int'],
         g: Module['_xyo_full_aot_g'],
       },
     });

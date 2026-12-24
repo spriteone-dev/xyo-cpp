@@ -186,7 +186,7 @@ if(EMSCRIPTEN)
       -sEXPORT_NAME=createXyo
       -sMAXIMUM_MEMORY=2147483648
       -sALLOW_TABLE_GROWTH=1
-      -sEXPORTED_FUNCTIONS=_main,_xyo_wasm_h,_xyo_wasm_now,_xyo_wasm_mod,_xyo_wasm_mathop,_xyo_wasm_math_table,_xyo_wasm_letter_eq,_xyo_wasm_ascii_cache,_xyo_wasm_selftest,_xyo_full_aot_g,_xyo_webgpu_warmup,_xyo_wasm_register_numeric_table,_xyo_wasm_register_hot_table)
+      -sEXPORTED_FUNCTIONS=_main,_xyo_wasm_h,_xyo_wasm_now,_xyo_wasm_mod,_xyo_wasm_mathop,_xyo_wasm_math_table,_xyo_wasm_letter_eq,_xyo_wasm_ascii_cache,_xyo_wasm_icall_int,_xyo_wasm_selftest,_xyo_full_aot_g,_xyo_webgpu_warmup,_xyo_wasm_register_numeric_table,_xyo_wasm_register_hot_table)
   endif()
   if(XYO_WASM_ASYNCIFY)
     target_link_options(xyo-cli PRIVATE -sASYNCIFY)

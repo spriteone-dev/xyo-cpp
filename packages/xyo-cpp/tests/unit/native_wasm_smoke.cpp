@@ -355,6 +355,79 @@ void buildProcedureModule(mlir::Module& m) {
     b.createTerminator("func.return", {});
 }
 
+
+void buildIcallModule(mlir::Module& m) {
+    mlir::AttrMap procAttrs{
+        {"proc", mlir::Attr::integer(1)},
+        {"warp", mlir::Attr::integer(1)},
+        {"ret", mlir::Attr::integer(0)}};
+    auto* proc = m.createFunction("icall_fn_p0",
+        {mlir::Type::ctx(), mlir::Type::i64()}, std::move(procAttrs));
+    {
+        mlir::Builder pb(m);
+        pb.setBlock(proc->body);
+        mlir::Op* arg = pb.create("xyo.arg", {}, {mlir::Type::value()},
+            {{"index", mlir::Attr::integer(0)}});
+        mlir::Value base = pb.lt(arg->result(0), pb.cstNum(2.0));
+        mlir::Op* branch = pb.create("xyo.if", {base}, {});
+        for (int arm = 0; arm < 2; ++arm) {
+            mlir::Region* region = branch->addRegion();
+            mlir::Block* body = region->addBlock();
+            mlir::Builder nb(m);
+            nb.setBlock(body);
+            if (arm == 0) {
+                mlir::Value next = nb.add(nb.getVar("vx", "x"), arg->result(0));
+                nb.setVar("vx", "x", next);
+            } else {
+                mlir::Value less1 = nb.sub(arg->result(0), nb.cstNum(1.0));
+                nb.create("xyo.call", {less1}, {},
+                    {{"callee", mlir::Attr::str("icall_fn_p0")}});
+                mlir::Value less2 = nb.sub(arg->result(0), nb.cstNum(2.0));
+                nb.create("xyo.call", {less2}, {},
+                    {{"callee", mlir::Attr::str("icall_fn_p0")}});
+            }
+            nb.createTerminator("xyo.yield", {});
+        }
+        pb.createTerminator("func.return", {});
+    }
+    auto* direct = m.createFunction("icall_direct_p0",
+        {mlir::Type::ctx(), mlir::Type::i64()}, mlir::AttrMap{
+            {"proc", mlir::Attr::integer(1)},
+            {"warp", mlir::Attr::integer(1)},
+            {"ret", mlir::Attr::integer(0)}});
+    {
+        mlir::Builder pb(m);
+        pb.setBlock(direct->body);
+        mlir::Op* arg = pb.create("xyo.arg", {}, {mlir::Type::value()},
+            {{"index", mlir::Attr::integer(0)}});
+        mlir::Value base = pb.lt(arg->result(0), pb.cstNum(2.0));
+        mlir::Op* branch = pb.create("xyo.if", {base}, {});
+        for (int arm = 0; arm < 2; ++arm) {
+            mlir::Region* region = branch->addRegion();
+            mlir::Block* body = region->addBlock();
+            mlir::Builder nb(m);
+            nb.setBlock(body);
+            if (arm == 0) {
+                nb.setVar("vx", "x", arg->result(0));
+            } else {
+                mlir::Value less = nb.sub(arg->result(0), nb.cstNum(1.0));
+                nb.create("xyo.call", {less}, {},
+                    {{"callee", mlir::Attr::str("icall_direct_p0")}});
+            }
+            nb.createTerminator("xyo.yield", {});
+        }
+        pb.createTerminator("func.return", {});
+    }
+    auto* fn = m.createFunction("icall_fn", {mlir::Type::ctx()});
+    mlir::Builder b(m);
+    b.setBlock(fn->body);
+    mlir::Op* hostArg = b.create("xyo.hostarg", {}, {mlir::Type::value()},
+        {{"index", mlir::Attr::integer(0)}});
+    b.create("xyo.call", {hostArg->result(0)}, {},
+        {{"callee", mlir::Attr::str("icall_fn_p0")}});
+    b.createTerminator("func.return", {});
+}
+
 void buildProcedureDefaultModule(mlir::Module& m) {
     mlir::AttrMap procAttrs{
         {"proc", mlir::Attr::integer(1)},
@@ -646,6 +719,7 @@ int main(int argc, char** argv) {
     ok = emitOne(dir, "days_fn", buildDaysModule) && ok;
     ok = emitOne(dir, "procedure_fn", buildProcedureModule, false) && ok;
     ok = emitOne(dir, "procedure_default_fn", buildProcedureDefaultModule, false) && ok;
+    ok = emitOne(dir, "icall_fn", buildIcallModule) && ok;
     ok = emitOne(dir, "procedure_early_fn", buildProcedureEarlyReturnModule) && ok;
     ok = emitOne(dir, "repeat_fn", buildRepeatModule) && ok;
     ok = emitOne(dir, "foreach_fn", buildForEachModule) && ok;

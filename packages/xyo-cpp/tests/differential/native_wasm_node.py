@@ -22,6 +22,7 @@ def main() -> int:
     emit_env = os.environ.copy()
     # Keep the rollback fixture small; production uses a much larger warp budget.
     emit_env.setdefault("XYO_NATIVE_WASM_FUEL", "4096")
+    emit_env.setdefault("XYO_NATIVE_WASM_ICALL_EXPORT", "1")
     emitter = subprocess.run([args.emitter, str(out)], env=emit_env)
     if emitter.returncode:
         return emitter.returncode
@@ -48,6 +49,7 @@ def main() -> int:
         str(out / "repeat_bail_fn.wasm"),
         str(out / "procedure_fn.wasm"),
         str(out / "procedure_default_fn.wasm"),
+        str(out / "icall_fn.wasm"),
         str(out / "divzero_fn.wasm"),
         str(out / "foreach_fn.wasm"),
         str(out / "list_search_fn.wasm"),
