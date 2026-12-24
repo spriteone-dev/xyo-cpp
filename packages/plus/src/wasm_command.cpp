@@ -85,51 +85,28 @@ bool writeManifest(const std::string& path, const std::string& target,
 
 } // namespace
 
-int cmdWasm(int argc, char** argv) {
+int runWasmBuild(const WasmBuildOptions& opt) {
     using xyo::wasm::WasmBackend;
-    if (argc < 4) {
-        std::fprintf(stderr, "usage: xyo wasm <project.sb3> -o <output.wasm> "
-                             "[--script TOP_ID] [--backend binaryen|builtin] "
-                             "[--opt 0|1|2|3]\n");
+    WasmBackend backend = WasmBackend::Binaryen;
+    if (opt.backend == "binaryen") backend = WasmBackend::Binaryen;
+    else if (opt.backend == "builtin") backend = WasmBackend::Builtin;
+    else {
+        std::fprintf(stderr, "wasm: invalid backend %s\n", opt.backend.c_str());
         return 2;
     }
-    const std::string project = argv[2];
-    std::string destination, scriptId, manifest;
-    WasmBackend backend = WasmBackend::Binaryen;
-    int optimization = 1;
-    for (int i = 3; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if ((arg == "-o" || arg == "--output") && i + 1 < argc)
-            destination = argv[++i];
-        else if (arg == "--script" && i + 1 < argc)
-            scriptId = argv[++i];
-        else if (arg == "--metadata" && i + 1 < argc)
-            manifest = argv[++i];
-        else if (arg == "--backend" && i + 1 < argc) {
-            const std::string value = argv[++i];
-            if (value == "binaryen") backend = WasmBackend::Binaryen;
-            else if (value == "builtin") backend = WasmBackend::Builtin;
-            else {
-                std::fprintf(stderr, "wasm: invalid backend %s\n", value.c_str());
-                return 2;
-            }
-        } else if (arg == "--opt" && i + 1 < argc) {
-            const std::string value = argv[++i];
-            if (value.size() != 1 || value[0] < '0' || value[0] > '3') {
-                std::fprintf(stderr, "wasm: --opt must be in 0..3\n");
-                return 2;
-            }
-            optimization = value[0] - '0';
-        } else {
-            std::fprintf(stderr, "wasm: unknown argument %s\n", arg.c_str());
-            return 2;
-        }
+    if (opt.optimization < 0 || opt.optimization > 3) {
+        std::fprintf(stderr, "wasm: optimization level must be in 0..3\n");
+        return 2;
     }
-    if (destination.empty()) {
+    if (opt.destination.empty()) {
         std::fprintf(stderr, "wasm: output path is required (-o)\n");
         return 2;
     }
-    if (manifest.empty()) manifest = destination + ".json";
+    const std::string& project = opt.project;
+    const std::string& destination = opt.destination;
+    const std::string& scriptId = opt.scriptId;
+    const int optimization = opt.optimization;
+    std::string manifest = opt.manifest.empty() ? (destination + ".json") : opt.manifest;
     if (manifest == destination) {
         std::fprintf(stderr, "wasm: metadata must not overwrite the wasm output\n");
         return 2;
@@ -203,4 +180,38 @@ int cmdWasm(int argc, char** argv) {
                 optimization, result.bytes.size(), selected.nSlots,
                 selectedTarget.c_str(), selectedScript.c_str());
     return 0;
+}
+
+int cmdWasm(int argc, char** argv) {
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: xyo wasm <project.sb3> -o <output.wasm> "
+                             "[--script TOP_ID] [--backend binaryen|builtin] "
+                             "[--opt 0|1|2|3]\n");
+        return 2;
+    }
+    WasmBuildOptions opt;
+    opt.project = argv[2];
+    for (int i = 3; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if ((arg == "-o" || arg == "--output") && i + 1 < argc)
+            opt.destination = argv[++i];
+        else if (arg == "--script" && i + 1 < argc)
+            opt.scriptId = argv[++i];
+        else if (arg == "--metadata" && i + 1 < argc)
+            opt.manifest = argv[++i];
+        else if (arg == "--backend" && i + 1 < argc) {
+            opt.backend = argv[++i];
+        } else if (arg == "--opt" && i + 1 < argc) {
+            const std::string value = argv[++i];
+            if (value.size() != 1 || value[0] < '0' || value[0] > '3') {
+                std::fprintf(stderr, "wasm: --opt must be in 0..3\n");
+                return 2;
+            }
+            opt.optimization = value[0] - '0';
+        } else {
+            std::fprintf(stderr, "wasm: unknown argument %s\n", arg.c_str());
+            return 2;
+        }
+    }
+    return runWasmBuild(opt);
 }

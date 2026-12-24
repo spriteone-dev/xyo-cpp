@@ -91,11 +91,9 @@ Windows は MSYS2 / MinGW-w64 でのビルドに対応しています。必要�
 | `xyo run project.sb3 --frames 120` | ヘッドレス実行                                               |
 | `xyo play project.sb3`             | ウィンドウで再生                                             |
 | `xyo gui [directory]`              | プロジェクトランチャー                                       |
-| `xyo aot project.sb3 -o app`       | 事前コンパイル                                               |
+| `xyo build project.sb3 [-o out]`   | ビルド（SB3 最適化・縮小 / ネイティブ AOT / WASM）           |
 | `xyo dump project.sb3`             | プロジェクト情報を出力                                       |
 | `xyo analyze project.sb3`          | スクリプト構造を解析                                         |
-| `xyo minify project.sb3`           | プロジェクトを縮小                                           |
-| `xyo optimize project.sb3`         | 最強の静的オプティマイザ（インライン・展開・漸化式・minify） |
 | `xyo test fixture.sb3`             | 検証用フィクスチャを実行                                     |
 
 JIT は `--jit=hotspot|eager|off` で切り替えられます。各コマンドの追加オプションや環境変数は [RUNNING.md](RUNNING.md) を参照してください。

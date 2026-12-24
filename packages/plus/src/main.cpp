@@ -6,8 +6,7 @@
 //   xyo dump <project.sb3>          ブロック一覧をダンプ
 //   xyo analyze <project.sb3>       実行せず構造を解析（並列性・warp候補・ループ内アンチパターン）
 //   xyo lint <project.sb3|dir> [check|stats|metrics|list]  Scratch プロジェクトを静的検査
-//   xyo minify <in.sb3> [-o out.sb3] sb3 を小さくする（zip 圧縮 + ID 短縮）
-//   xyo optimize <in.sb3> [-o out.sb3] 最強の静的オプティマイザ（手続きインライン・定数畳み込み・ループ展開・minify）
+//   xyo build <in.sb3> [-o out] [-f sb3|native|obj|wasm]   SB3 最適化・縮小 / AOT / WASM ビルド
 //   xyo test <fixture.sb3|dir>      execute フィクスチャ（SAY pass/fail/end）
 //
 // 共通オプション:
@@ -166,12 +165,22 @@ static int usage() {
         " --hot-save-frame N: save and exit after N frames\n"
         "      --high-quality-pen (XYO_HIGH_QUALITY_PEN=1; display pixel resolution)\n"
         "      --render-scale N (XYO_RENDER_SCALE; 0.25..1.0, DLSS-equivalent)\n"
-        "  xyo wasm <project.sb3> -o <out.wasm> [--script ID]\n"
-        "           [--backend binaryen|builtin] [--opt 0|1|2|3]\n"
-        "           生成 WASM は env.memory をインポートする (f(i32)->i32)\n"
-        "  xyo aot <project.sb3> (-o <out> | --obj <file>)  "
-        "事前コンパイル（実験的; 進捗は stderr）\n"
-        "  --no-progress  AOT 進捗ログを無効化 (XYO_AOT_PROGRESS=0)\n"
+        "  xyo build <project.sb3> [options]\n"
+        "      -o, --outfile <path>      出力ファイルパス（省略時は <input>.<ext>）\n"
+        "      -f, --format <fmt>        出力形式: sb3 | native | obj | wasm\n"
+        "                                （省略時は -o の拡張子から推論、既定 sb3）\n"
+        "      --minify / --no-minify    SB3 の縮小（ID 短縮・未参照アセット削除・zip 圧縮）\n"
+        "      --optimize / --no-optimize  SB3 の静的最適化パス（既定 ON）\n"
+        "      -O, --opt-level <0..3>    最適化レベル（wasm バックエンド向け、既定 1）\n"
+        "      --metafile <path>         ビルドメタデータ JSON の出力先（wasm 向け）\n"
+        "      --report                  最適化・ビルドの詳細ログを stderr へ出力\n"
+        "      --no-progress             ビルド進捗ログを無効化 (XYO_AOT_PROGRESS=0)\n"
+        "      [sb3 詳細] --no-warp --no-inline-temps --no-inline-procs --no-unroll\n"
+        "                 --no-fold --no-recurrence --warp-min N --unroll-limit N\n"
+        "                 --unroll-body-limit N --unroll-non-warp --inline-limit N\n"
+        "                 --max-blocks N --minify-aggressive --strip-comments\n"
+        "                 --keep-ids --keep-assets --keep-orphans --compression-level 0..9\n"
+        "      [wasm 詳細] --script ID --backend binaryen|builtin\n"
         "  xyo gui [dir]                   ランチャー GUI（引数なしでも起動）\n"
         "  xyo dump <project.sb3>\n"
         "  xyo analyze <project.sb3> [--dot out.dot] [--top N] [--scripts N] [--type-flow]\n"
@@ -191,26 +200,6 @@ static int usage() {
         "      -o, --output <file>       出力先 (既定: stdout)\n"
         "          --ignore-loose-blocks 未接続ブロックを無視して検査\n"
         "      list のグループ: all (既定), bugs, smells, perfumes, metrics\n"
-        "  xyo minify <in.sb3> [-o out.sb3] [--aggressive]"
-        " [--strip-comments]\n"
-        "  xyo optimize <in.sb3> [-o out.sb3] [--report] [--aggressive]\n"
-        "              [--no-warp] [--no-inline-temps] [--no-inline-procs]\n"
-        "              [--no-unroll] [--no-fold] [--no-recurrence] [--no-minify] [--unroll-non-warp]\n"
-        "              [--warp-min N] [--unroll-limit N] [--unroll-body-limit N]\n"
-        "              [--inline-limit N]\n"
-        "              [--max-blocks N]\n"
-        "      最強の静的オプティマイザ: warp 化・手続きインライン・定数畳み込み・\n"
-        "      定数ループ展開・線形漸化式の行列累乗化・一時変数インライン・minify\n"
-        "      を一括適用する。\n"
-        "      --unroll-limit: 展開する control_repeat の最大反復数（既定 64）\n"
-        "      --unroll-body-limit: 展開するループ本体の最大ブロック数（既定 64）\n"
-        "      --unroll-non-warp: 非 warp ループも展開（フレーム送りが変わる）\n"
-        "      --no-recurrence: 線形漸化式ループの行列累乗化を無効化\n"
-        "      --inline-limit: インライン化する手続き本体の最大ブロック数（既定 64）\n"
-        "      --max-blocks: 展開後の最大ブロック数（既定 30000）\n"
-        "      --aggressive: minify で未使用の変数/リスト/ブロードキャストも削除\n"
-        "  xyo minify: sb3 を小さくする（zip 圧縮 + ブロック ID 短縮 +"
-        " 未参照アセット削除）\n"
         "  xyo test <fixture.sb3|dir> [--aot obj]"
         " [--jit hotspot|eager|off] [--jit-lazy auto|on|off] [--danger]  （既定 eager）\n"
         "  --jit: hotspot=インタプリタ→ホットなスクリプトだけ JIT（既定）,\n"
@@ -2280,6 +2269,279 @@ static int runEmbedded(const std::vector<uint8_t>& sb3,
 }
 #endif // XYO_JIT
 
+static bool hasSuffix(const std::string& s, const char* suffix) {
+    const size_t n = std::strlen(suffix);
+    return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+}
+
+static std::string stripSb3Ext(const std::string& in) {
+    if (hasSuffix(in, ".sb3")) return in.substr(0, in.size() - 4);
+    return in;
+}
+
+static std::string inferBuildFormat(const std::string& outPath) {
+    if (outPath.empty()) return "sb3";
+    if (hasSuffix(outPath, ".sb3")) return "sb3";
+    if (hasSuffix(outPath, ".wasm")) return "wasm";
+    if (hasSuffix(outPath, ".o") || hasSuffix(outPath, ".obj")) return "obj";
+    return "native";
+}
+
+static int cmdBuild(int argc, char** argv) {
+    const char* in = argv[2];
+    std::string out;
+    std::string format;
+    bool optimize = true;
+    bool minify = true;
+    bool minifyExplicit = false;
+    bool optimizeExplicit = false;
+    bool report = false;
+
+    Sb3RewriteOptions rwOpt = defaultOptimizeOptions();
+    Sb3MinifyOptions minOpt;
+    bool usedSb3Opt = false;
+
+    WasmBuildOptions wasmOpt;
+    wasmOpt.project = in;
+    bool usedWasmOpt = false;
+
+    auto takeValue = [&](int& i, const char* longName, std::string& dst) -> bool {
+        const std::string arg = argv[i];
+        const std::string prefix = std::string(longName) + "=";
+        if (arg.rfind(prefix, 0) == 0) {
+            dst = arg.substr(prefix.size());
+            return true;
+        }
+        if (arg == longName && i + 1 < argc) {
+            dst = argv[++i];
+            return true;
+        }
+        return false;
+    };
+
+    for (int i = 3; i < argc; ++i) {
+        const std::string arg = argv[i];
+        std::string val;
+        if ((arg == "-o" && i + 1 < argc)) {
+            out = argv[++i];
+        } else if (takeValue(i, "--outfile", val) || takeValue(i, "--output", val)) {
+            out = val;
+        } else if (arg == "-f" && i + 1 < argc) {
+            format = argv[++i];
+        } else if (takeValue(i, "--format", val)) {
+            format = val;
+        } else if (arg == "--minify") {
+            minify = true;
+            minifyExplicit = true;
+        } else if (arg == "--no-minify") {
+            minify = false;
+            minifyExplicit = true;
+        } else if (arg == "--optimize") {
+            optimize = true;
+            optimizeExplicit = true;
+        } else if (arg == "--no-optimize") {
+            optimize = false;
+            optimizeExplicit = true;
+        } else if (arg == "--report") {
+            report = true;
+        } else if (arg == "--no-progress") {
+#ifdef XYO_JIT
+            g_aotProgress = false;
+#endif
+        } else if (arg == "-O" && i + 1 < argc) {
+            const std::string v = argv[++i];
+            if (v.size() != 1 || v[0] < '0' || v[0] > '3') {
+                std::fprintf(stderr, "build: -O must be in 0..3\n");
+                return 2;
+            }
+            wasmOpt.optimization = v[0] - '0';
+        } else if (arg.size() == 3 && arg[0] == '-' && arg[1] == 'O' &&
+                   arg[2] >= '0' && arg[2] <= '3') {
+            wasmOpt.optimization = arg[2] - '0';
+        } else if (takeValue(i, "--opt-level", val)) {
+            if (val.size() != 1 || val[0] < '0' || val[0] > '3') {
+                std::fprintf(stderr, "build: --opt-level must be in 0..3\n");
+                return 2;
+            }
+            wasmOpt.optimization = val[0] - '0';
+        } else if (takeValue(i, "--metafile", val)) {
+            wasmOpt.manifest = val;
+            usedWasmOpt = true;
+        } else if (takeValue(i, "--script", val)) {
+            wasmOpt.scriptId = val;
+            usedWasmOpt = true;
+        } else if (takeValue(i, "--backend", val)) {
+            wasmOpt.backend = val;
+            usedWasmOpt = true;
+        } else if (arg == "--minify-aggressive") {
+            rwOpt.minifyAggressive = true;
+            minOpt.dropUnusedVariables = true;
+            usedSb3Opt = true;
+        } else if (arg == "--strip-comments") {
+            minOpt.stripComments = true;
+            usedSb3Opt = true;
+        } else if (arg == "--keep-ids") {
+            minOpt.compactIds = false;
+            usedSb3Opt = true;
+        } else if (arg == "--keep-assets") {
+            minOpt.dropUnusedAssets = false;
+            usedSb3Opt = true;
+        } else if (arg == "--keep-orphans") {
+            minOpt.dropOrphanBlocks = false;
+            usedSb3Opt = true;
+        } else if (takeValue(i, "--compression-level", val)) {
+            minOpt.level = std::atoi(val.c_str());
+            usedSb3Opt = true;
+        } else if (arg == "--no-warp") {
+            rwOpt.warp = false;
+            usedSb3Opt = true;
+        } else if (arg == "--no-inline-temps") {
+            rwOpt.inlineTemps = false;
+            usedSb3Opt = true;
+        } else if (arg == "--no-inline-procs") {
+            rwOpt.inlineProcedures = false;
+            usedSb3Opt = true;
+        } else if (arg == "--no-unroll") {
+            rwOpt.unrollLoops = false;
+            usedSb3Opt = true;
+        } else if (arg == "--no-fold") {
+            rwOpt.foldConstants = false;
+            usedSb3Opt = true;
+        } else if (arg == "--no-recurrence") {
+            rwOpt.optimizeRecurrences = false;
+            usedSb3Opt = true;
+        } else if (arg == "--unroll-non-warp") {
+            rwOpt.unrollNonWarp = true;
+            usedSb3Opt = true;
+        } else if (takeValue(i, "--warp-min", val)) {
+            rwOpt.warpMinBlocks = size_t(std::atoi(val.c_str()));
+            usedSb3Opt = true;
+        } else if (takeValue(i, "--unroll-limit", val)) {
+            rwOpt.unrollLimit = size_t(std::atoi(val.c_str()));
+            usedSb3Opt = true;
+        } else if (takeValue(i, "--unroll-body-limit", val)) {
+            rwOpt.unrollBodyLimit = size_t(std::atoi(val.c_str()));
+            usedSb3Opt = true;
+        } else if (takeValue(i, "--inline-limit", val)) {
+            rwOpt.inlineLimitBlocks = size_t(std::atoi(val.c_str()));
+            usedSb3Opt = true;
+        } else if (takeValue(i, "--max-blocks", val)) {
+            rwOpt.maxBlocks = size_t(std::atoi(val.c_str()));
+            usedSb3Opt = true;
+        } else {
+            std::fprintf(stderr, "build: unknown option '%s'\n", arg.c_str());
+            return usage();
+        }
+    }
+
+    if (format.empty()) format = inferBuildFormat(out);
+    if (format != "sb3" && format != "native" && format != "obj" &&
+        format != "wasm") {
+        std::fprintf(stderr,
+            "build: invalid --format '%s' (expected sb3, native, obj, or wasm)\n",
+            format.c_str());
+        return 2;
+    }
+
+    if (usedWasmOpt && format != "wasm") {
+        std::fprintf(stderr,
+            "build: --script/--backend/--metafile are only valid with --format wasm\n");
+        return 2;
+    }
+    if (usedSb3Opt && format != "sb3") {
+        std::fprintf(stderr,
+            "build: sb3 optimization/minify options are only valid with --format sb3\n");
+        return 2;
+    }
+
+    const std::string stem = stripSb3Ext(in);
+    if (format == "wasm") {
+        wasmOpt.destination = out.empty() ? (stem + ".wasm") : out;
+        return runWasmBuild(wasmOpt);
+    }
+
+    if (format == "native" || format == "obj") {
+#ifdef XYO_JIT
+        if (format == "native") {
+            std::string dst = out.empty()
+                ? (hasSuffix(in, ".sb3") ? stem : (std::string(in) + ".out"))
+                : out;
+            return cmdAot(in, dst.c_str(), nullptr);
+        } else {
+            std::string dst = out.empty() ? (stem + ".o") : out;
+            return cmdAot(in, nullptr, dst.c_str());
+        }
+#else
+        std::fprintf(stderr,
+            "build: --format %s requires a build with XYO_JIT enabled\n",
+            format.c_str());
+        return 1;
+#endif
+    }
+
+    // format == "sb3"
+    (void)minifyExplicit;
+    (void)optimizeExplicit;
+    if (!optimize && minify) {
+        if (out.empty()) out = defaultMinifiedPath(in);
+        if (minOpt.level < 0) minOpt.level = 0;
+        if (minOpt.level > 9) minOpt.level = 9;
+        Sb3MinifyResult r = minifySb3File(in, out.c_str(), minOpt);
+        if (!r.ok) {
+            std::fprintf(stderr, "build failed: %s\n", r.error.c_str());
+            return 1;
+        }
+        const Sb3MinifyStats& s = r.stats;
+        const double pct = s.inputBytes
+                               ? 100.0 * double(s.outputBytes) / double(s.inputBytes)
+                               : 0.0;
+        std::printf("build (sb3/minify): %s -> %s\n", in, out.c_str());
+        std::printf("  size: %zu -> %zu bytes (%.1f%%)\n", s.inputBytes,
+                    s.outputBytes, pct);
+        std::printf("  project.json: %zu -> %zu bytes\n", s.projectJsonIn,
+                    s.projectJsonOut);
+        std::printf("  blocks: %zu -> %zu, comments: %zu -> %zu,"
+                    " variables: %zu -> %zu\n",
+                    s.blocksBefore, s.blocksAfter, s.commentsBefore,
+                    s.commentsAfter, s.variablesBefore, s.variablesAfter);
+        std::printf("  assets: %zu -> %zu (dropped %zu, deduped %zu),"
+                    " zip: %zu compressed / %zu stored\n",
+                    s.assetsBefore, s.assetsAfter, s.assetsDropped,
+                    s.assetsDeduped, s.zipCompressed, s.zipStored);
+        return 0;
+    }
+
+    if (out.empty()) out = stem + ".opt.sb3";
+    rwOpt.minify = minify;
+    if (!optimize) {
+        rwOpt.warp = false;
+        rwOpt.inlineTemps = false;
+        rwOpt.inlineProcedures = false;
+        rwOpt.unrollLoops = false;
+        rwOpt.foldConstants = false;
+        rwOpt.optimizeRecurrences = false;
+    }
+    Sb3RewriteResult r = rewriteSb3File(in, out.c_str(), rwOpt);
+    if (!r.ok) {
+        std::fprintf(stderr, "build failed: %s\n", r.error.c_str());
+        return 1;
+    }
+    const Sb3RewriteStats& st = r.stats;
+    std::printf("build (sb3): %s -> %s\n", in, out.c_str());
+    std::printf("  procedures: %zu scanned, %zu warped, %zu inlined\n",
+                st.procsScanned, st.procsWarped, st.procsInlined);
+    std::printf("  loops unrolled: %zu, constants folded: %zu, recurrences: %zu, temps inlined: %zu\n",
+                st.loopsUnrolled, st.foldOps, st.recurrencesOptimized,
+                st.tempsInlined);
+    std::printf("  blocks: %zu -> %zu\n", st.blocksBefore, st.blocksAfter);
+    std::printf("  project.json: %zu -> %zu bytes, output: %zu bytes\n",
+                st.projectJsonIn, st.projectJsonOut, st.outputBytes);
+    if (report)
+        for (const std::string& l : st.log)
+            std::fprintf(stderr, "  %s\n", l.c_str());
+    return 0;
+}
+
 #ifdef _WIN32
 namespace {
 /// Windows: コンソールを UTF-8 にし、コマンドライン引数を UTF-16 から
@@ -2662,8 +2924,13 @@ int main(int argc, char** argv) {
         return 2;
     }
 #endif
-    if (std::strcmp(cmd, "wasm") == 0)
+    if (std::strcmp(cmd, "build") == 0)
+        return cmdBuild(argc, argv);
+    if (std::strcmp(cmd, "wasm") == 0) {
+        std::fprintf(stderr,
+            "warning: 'xyo wasm' is deprecated; use 'xyo build -f wasm' instead\n");
         return cmdWasm(argc, argv);
+    }
     if (std::strcmp(cmd, "run") == 0 || std::strcmp(cmd, "play") == 0) {
         if (windowMode)
             return cmdPlay(argv[2], scale > 0 ? scale : 2, turbo, fps,
@@ -2672,6 +2939,8 @@ int main(int argc, char** argv) {
     }
 #ifdef XYO_JIT
     if (std::strcmp(cmd, "aot") == 0) {
+        std::fprintf(stderr,
+            "warning: 'xyo aot' is deprecated; use 'xyo build -f native' (or '-f obj') instead\n");
         const char* out = nullptr;
         const char* objOut = nullptr;
         for (int i = 3; i < argc; ++i) {
@@ -2688,8 +2957,16 @@ int main(int argc, char** argv) {
     if (std::strcmp(cmd, "dump") == 0) return cmdDump(argv[2]);
     if (std::strcmp(cmd, "analyze") == 0) return cmdAnalyze(argc, argv);
     if (std::strcmp(cmd, "lint") == 0) return cmdLint(argc, argv);
-    if (std::strcmp(cmd, "minify") == 0) return cmdMinify(argc, argv);
-    if (std::strcmp(cmd, "optimize") == 0) return cmdOptimize(argc, argv);
+    if (std::strcmp(cmd, "minify") == 0) {
+        std::fprintf(stderr,
+            "warning: 'xyo minify' is deprecated; use 'xyo build --no-optimize --minify' instead\n");
+        return cmdMinify(argc, argv);
+    }
+    if (std::strcmp(cmd, "optimize") == 0) {
+        std::fprintf(stderr,
+            "warning: 'xyo optimize' is deprecated; use 'xyo build' instead\n");
+        return cmdOptimize(argc, argv);
+    }
     if (std::strcmp(cmd, "test") == 0) return cmdTest(argv[2]);
     return usage();
 }
