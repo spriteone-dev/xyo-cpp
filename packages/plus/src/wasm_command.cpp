@@ -184,15 +184,43 @@ int runWasmBuild(const WasmBuildOptions& opt) {
     return 0;
 }
 
-int runWasmFullAotBuild(const WasmBuildOptions& opt) {
-    // The full-AOT compiler ignores the standalone-module backend and
-    // optimization level, but keep the same CLI validation as runWasmBuild
-    // so --backend/--opt-level mean the same thing for both wasm formats.
-    if (opt.backend != "binaryen" && opt.backend != "builtin") {
-        std::fprintf(stderr, "wasm-full-aot: invalid backend %s\n",
-                     opt.backend.c_str());
-        return 2;
+static std::string shellQuote(const std::string& s) {
+#ifdef _WIN32
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"') out += "\\\"";
+        else out.push_back(c);
     }
+    out.push_back('"');
+    return out;
+#else
+    std::string out = "'";
+    for (char c : s) {
+        if (c == '\'') out += "'\\''";
+        else out.push_back(c);
+    }
+    out.push_back('\'');
+    return out;
+#endif
+}
+
+static std::string findScratch2WasmBin() {
+    if (const char* env = std::getenv("XYO_SCRATCH2WASM_BIN")) {
+        if (env[0] != '\0') return std::string(env);
+    }
+    const char* candidates[] = {
+        "packages/wasm/zig-out/bin/scratch2wasm",
+        "../wasm/zig-out/bin/scratch2wasm",
+        "../../packages/wasm/zig-out/bin/scratch2wasm",
+    };
+    for (const char* cand : candidates) {
+        std::ifstream f(cand, std::ios::binary);
+        if (f.good()) return std::string(cand);
+    }
+    return "scratch2wasm";
+}
+
+int runWasmFullAotBuild(const WasmBuildOptions& opt) {
     if (opt.optimization < 0 || opt.optimization > 3) {
         std::fprintf(stderr, "wasm-full-aot: optimization level must be in 0..3\n");
         return 2;
@@ -201,87 +229,25 @@ int runWasmFullAotBuild(const WasmBuildOptions& opt) {
         std::fprintf(stderr, "wasm-full-aot: output path is required (-o)\n");
         return 2;
     }
-    const std::string& project = opt.project;
-    const std::string& destination = opt.destination;
-    const std::string& scriptId = opt.scriptId;
-
-    std::vector<uint8_t> bytes;
-    if (!readSb3(project.c_str(), bytes)) {
-        std::fprintf(stderr, "wasm-full-aot: cannot read SB3 (or input is oversized)\n");
+    const std::string bin = findScratch2WasmBin();
+    std::string cmd = shellQuote(bin) + " " + shellQuote(opt.project) +
+                      " -o " + shellQuote(opt.destination);
+    if (!opt.manifest.empty()) {
+        cmd += " --meta " + shellQuote(opt.manifest);
+    }
+    if (opt.optimization == 0) {
+        cmd += " --no-optimize";
+    }
+    const int rc = std::system(cmd.c_str());
+    if (rc != 0) {
+        std::fprintf(stderr,
+                     "wasm-full-aot: scratch2wasm failed (bin=%s, exit=%d). "
+                     "Build it via 'cd packages/wasm && zig build' or set XYO_SCRATCH2WASM_BIN.\n",
+                     bin.c_str(), rc);
         return 1;
     }
-
-    // Compilation is purely static: never execute the loaded project.
-    xyo::setJitMode(xyo::JitMode::Off);
-    xyo::Runtime runtime;
-    auto loaded = xyo::loadSb3File(runtime, bytes.data(), bytes.size());
-    if (!loaded.ok) {
-        std::fprintf(stderr, "wasm-full-aot: %s\n", loaded.error.c_str());
-        return 1;
-    }
-
-    xyo::JsonArray scripts;
-    size_t considered = 0;
-    for (size_t targetIndex = 0; targetIndex < runtime.targets.size(); ++targetIndex) {
-        auto* target = runtime.targets[targetIndex];
-        if (!target || !target->isOriginal || !target->blocks) continue;
-        for (const auto& id : target->blocks->getScripts()) {
-            if (!scriptId.empty() && scriptId != id) continue;
-            const auto* top = target->blocks->getBlock(id);
-            if (!top) {
-                std::fprintf(stderr,
-                             "wasm-full-aot: script %s (target %s) has no block\n",
-                             id.c_str(), target->id.c_str());
-                return 1;
-            }
-            // Without an explicit --script, detached stacks and other
-            // non-hat tops are editor objects, not executable entries
-            // (procedure bodies are compiled transitively from each hat).
-            if (scriptId.empty() && !runtime.getIsHat(top->opcode)) continue;
-            ++considered;
-            std::string error;
-            auto record = xyo::wasm::compileFullAot(*target->blocks, top, error);
-            if (record.isNull() || !error.empty()) {
-                std::fprintf(stderr,
-                             "wasm-full-aot: script %s (target %s): %s\n",
-                             id.c_str(), target->id.c_str(), error.c_str());
-                return 1;
-            }
-            xyo::JsonObject entry;
-            entry.emplace("target", xyo::JsonValue(target->id));
-            entry.emplace("targetIndex",
-                          xyo::JsonValue(static_cast<int>(targetIndex)));
-            entry.emplace("script", xyo::JsonValue(id));
-            entry.emplace("scriptId", xyo::JsonValue(id));
-            entry.emplace("record", record);
-            entry.emplace("code", std::move(record));
-            scripts.push_back(xyo::JsonValue(std::move(entry)));
-        }
-    }
-    if (considered == 0) {
-        if (!scriptId.empty()) {
-            std::fprintf(stderr, "wasm-full-aot: no script with id %s\n",
-                         scriptId.c_str());
-        } else {
-            std::fprintf(stderr, "wasm-full-aot: no hat scripts found\n");
-        }
-        return 1;
-    }
-
-    xyo::JsonObject bundle{
-        {"version", 1},
-        {"format", std::string("wasm-full-aot")},
-        {"scripts", std::move(scripts)},
-    };
-    std::string text = xyo::jsonStringifyPretty(xyo::JsonValue(std::move(bundle)));
-    text.push_back('\n');
-    const std::vector<uint8_t> output(text.begin(), text.end());
-    if (!writeBytes(destination, output)) {
-        std::fprintf(stderr, "wasm-full-aot: cannot write %s\n", destination.c_str());
-        return 1;
-    }
-    std::printf("wasm-full-aot: %s scripts=%zu bytes=%zu\n",
-                destination.c_str(), considered, output.size());
+    std::printf("wasm-full-aot: %s (via %s -O%d)\n",
+                opt.destination.c_str(), bin.c_str(), opt.optimization);
     return 0;
 }
 

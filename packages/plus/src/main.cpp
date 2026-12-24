@@ -181,7 +181,7 @@ static int usage() {
         "                 --max-blocks N --minify-aggressive --strip-comments\n"
         "                 --keep-ids --keep-assets --keep-orphans --compression-level 0..9\n"
         "      [wasm / wasm-full-aot 詳細] --script ID --backend binaryen|builtin\n"
-        "                                wasm-full-aot: 全スクリプトを full-AOT コンパイルし JSON バンドルへ出力\n"
+        "                                wasm-full-aot: scratch2wasm でプロジェクト全体を単体 .wasm へフル AOT コンパイル\n"
         "  xyo gui [dir]                   ランチャー GUI（引数なしでも起動）\n"
         "  xyo dump <project.sb3>\n"
         "  xyo analyze <project.sb3> [--dot out.dot] [--top N] [--scripts N] [--type-flow]\n"
@@ -2283,7 +2283,7 @@ static std::string stripSb3Ext(const std::string& in) {
 static std::string inferBuildFormat(const std::string& outPath) {
     if (outPath.empty()) return "sb3";
     if (hasSuffix(outPath, ".sb3")) return "sb3";
-    if (hasSuffix(outPath, ".wasm-full-aot.json")) return "wasm-full-aot";
+    if (hasSuffix(outPath, ".full-aot.wasm")) return "wasm-full-aot";
     if (hasSuffix(outPath, ".wasm")) return "wasm";
     if (hasSuffix(outPath, ".o") || hasSuffix(outPath, ".obj")) return "obj";
     return "native";
@@ -2466,7 +2466,7 @@ static int cmdBuild(int argc, char** argv) {
     }
 
     if (format == "wasm-full-aot") {
-        wasmOpt.destination = out.empty() ? (stem + ".wasm-full-aot.json") : out;
+        wasmOpt.destination = out.empty() ? (stem + ".full-aot.wasm") : out;
         return runWasmFullAotBuild(wasmOpt);
     }
 
