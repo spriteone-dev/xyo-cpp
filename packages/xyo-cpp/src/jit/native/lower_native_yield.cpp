@@ -324,14 +324,7 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
     // コピーが +64 で進めるので位相不変）。warp 中は検査タイミングが
     // ずれるだけで観測動作は変わらない。
     if (warpChunkSuppress) {
-        std::vector<CopyItem> items;
-        const size_t n = op.resultTypes.size() < op.operands.size()
-                             ? op.resultTypes.size()
-                             : op.operands.size();
-        for (size_t i = 0; i < n; ++i)
-            items.push_back({slotOf(op.operands[i]),
-                             slotOf(op.result(static_cast<uint32_t>(i)))});
-        edgeCopy(items);
+        emitWarpPassThrough(op);
         xaReloadResults(op, &skipXaReload);
         return;
     }
@@ -460,16 +453,7 @@ void Lowerer::emitWarpYield(mlir::Op& op) {
     e().jmp(done);
     // ---- 非ハンドオフ: pass-through ----
     e().bind(noHand);
-    {
-        std::vector<CopyItem> items;
-        const size_t n = op.resultTypes.size() < op.operands.size()
-                             ? op.resultTypes.size()
-                             : op.operands.size();
-        for (size_t i = 0; i < n; ++i)
-            items.push_back({slotOf(op.operands[i]),
-                             slotOf(op.result(static_cast<uint32_t>(i)))});
-        edgeCopy(items);
-    }
+    emitWarpPassThrough(op);
     e().jmp(done);
     e().bind(done);
     // pass-through コピーはメモリ直書き（f64 影もスロットへ書かれる）。
@@ -635,7 +619,7 @@ void Lowerer::emitBcastWait(mlir::Op& op) {
 // xyo.wait（begin/poll/yield ループ）を emit する。op が xyo.wait でなければ false。
 
 bool Lowerer::emitWaitOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.wait") {
         mayYield = true;
         voluntaryYield = true;
@@ -680,7 +664,7 @@ bool Lowerer::emitWaitOp(mlir::Op& op) {
 // xyo.empty_repeat を emit する。
 
 bool Lowerer::emitEmptyRepeatOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.empty_repeat") {
         if (op.operands.empty()) {
             failOp(op, "empty_repeat needs count");

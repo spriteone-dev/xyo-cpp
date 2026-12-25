@@ -36,32 +36,47 @@ bool regionHasLoop(mlir::Block* blk, int depth) {
 // そのループ内部に閉じる !xyo.f64 値 + ループ運搬 phi。値は write-through
 // でメモリにも書くので、ここで割り付ける xmm は「常に正しい読みコピー」。
 // 使用数（ループ内 / ループ外）を関数全体から数える。
-static void countUsesIn(mlir::Block& blk, bool inloop,
-                        std::map<Key, int>& inU, std::map<Key, int>& outU,
+static void countUsesIn(mlir::Block& blk, KeyMap<int>& counts,
                         int depth, const Shared* sh = nullptr,
                         int inlineDepth = 0) {
     if (depth > 32) return;
     for (mlir::Op* op : blk.ops) {
         for (const mlir::Value& v : op->operands) {
             if (!v.valid()) continue;
-            (inloop ? inU : outU)[keyOf(v)]++;
+            counts[keyOf(v)]++;
         }
         for (auto& r : op->regions)
             if (r)
                 for (auto& b : r->blocks)
-                    countUsesIn(*b, inloop, inU, outU, depth + 1, sh,
+                    countUsesIn(*b, counts, depth + 1, sh,
                                 inlineDepth);
         // emit でインライン展開される call は、callee 本体の使用も
-        // この位置にあるものとして数える（inloop はそのまま伝播）。
+        // この位置にあるものとして数える。
         // emit 側と一致しないと「ループ内完結」の判定が歪む。
         if (callWillInline(*op, sh, inlineDepth) && sh->mod) {
             mlir::Module::Function* cf =
                 sh->mod->function(std::string(op->attrStr("callee")));
             if (cf && cf->body)
-                countUsesIn(*cf->body, inloop, inU, outU, depth + 1, sh,
+                countUsesIn(*cf->body, counts, depth + 1, sh,
                             inlineDepth + 1);
         }
     }
+}
+
+void Lowerer::AllocUses::prepare(mlir::Module::Function& f, mlir::Op& op,
+                                 const Shared* sh) {
+    if (fn != &f) {
+        fn = &f;
+        loop = nullptr;
+        all.clear();
+        countUsesIn(*f.body, all, 0, sh);
+    }
+    if (loop == &op) return;
+    loop = &op;
+    local.clear();
+    for (auto& r : op.regions)
+        if (r)
+            for (auto& b : r->blocks) countUsesIn(*b, local, 0, sh);
 }
 
 // ループ本体のトップレベルに「hot パスで helper/proc call を emit する
@@ -70,7 +85,7 @@ static void countUsesIn(mlir::Block& blk, bool inloop,
 // （boxed 演算・比較・リスト fast path の slow 側 call は cold ラベルの
 // 中にあるので hot パスを汚さない — ここでは数えない。）
 static bool opHasHotCall(const mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     // xyo.loop_yield / xyo.warp_yield は hot パスではカウンタ検査だけ
     // （call は 1/64 または譲るときだけの cold パスに出る）なので、
     // boxed 演算の slow 側 call と同じく hot 扱いしない。
@@ -202,23 +217,19 @@ void computeXmmAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
             std::fprintf(stderr, "[xa] %s: hotcall skip\n", mf->name.c_str());
         return;
     }
-    // 関数全体の使用数（allU）とループ region 内だけの使用数（loopU）
-    // を別々に数える。inloop フラグは再帰にそのまま伝播するので、ループ
-    // 内の入れ子 region の使用も「内側」に入る。
-    std::map<Key, int> allU, loopU;
-    countUsesIn(*mf->body, false, loopU, allU, 0, sh);
-    for (auto& r : loopOp.regions)
-        if (r)
-            for (auto& b : r->blocks)
-                countUsesIn(*b, true, loopU, loopU, 0, sh);
+    Lowerer::AllocUses fallback;
+    auto& uses = lowerer ? lowerer->allocUses : fallback;
+    uses.prepare(*mf, loopOp, sh);
     // ループ op 自身の operands は入口（外側）の使用。countUsesIn の
     // 全体走査では operands が allU 側に入っているので正しく外側。
     std::vector<std::pair<Key, int>> cands;
     auto consider = [&](const mlir::Value& v, bool isPhi) {
         if (!v.valid() || v.type != mlir::Type::f64()) return;
         Key k = keyOf(v);
-        const int inside = loopU.count(k) ? loopU[k] : 0;
-        const int total = allU.count(k) ? allU[k] : 0;
+        const auto lit = uses.local.find(k);
+        const int inside = lit == uses.local.end() ? 0 : lit->second;
+        const auto ait = uses.all.find(k);
+        const int total = ait == uses.all.end() ? 0 : ait->second;
         const int outside = total - inside;
         if (outside != 0) return;
         // write-through xmm は def 側の reg-reg copy が確実に増える一方、
@@ -321,18 +332,16 @@ void computeGprAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
                             const Shared* sh) {
     if (!mf || !mf->body) return;
     if (gprAllocOff()) return;
-    std::map<Key, int> allU, loopU;
-    countUsesIn(*mf->body, false, loopU, allU, 0, sh);
-    for (auto& r : loopOp.regions)
-        if (r)
-            for (auto& b : r->blocks)
-                countUsesIn(*b, true, loopU, loopU, 0, sh);
+    auto& uses = lowerer.allocUses;
+    uses.prepare(*mf, loopOp, sh);
     std::vector<std::pair<Key, int>> cands;
     for (const mlir::Value& v : defs) {
         if (!v.valid()) continue;
         Key k = keyOf(v);
-        const int inside = loopU.count(k) ? loopU[k] : 0;
-        const int total = allU.count(k) ? allU[k] : 0;
+        const auto lit = uses.local.find(k);
+        const int inside = lit == uses.local.end() ? 0 : lit->second;
+        const auto ait = uses.all.find(k);
+        const int total = ait == uses.all.end() ? 0 : ait->second;
         if (total - inside != 0) continue;
         if (inside < 1) continue;
         cands.push_back({k, inside});
@@ -392,7 +401,7 @@ static bool lsaIfOff() {
 // 3=r9）。デフォルトは全破壊（0xF、保守的）。emit がこれらの
 // レジスタを一切触らないと確認できる op だけ 0 以下を返す。
 static unsigned lsaCallerClobberMask(const mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.const" || n == "xyo.const.f64" || n == "xyo.const.i" ||
         n == "xyo.add.f" || n == "xyo.sub.f" || n == "xyo.mul.f" ||
         n == "xyo.div.f" || n == "xyo.add.i" || n == "xyo.sub.i" ||
@@ -418,7 +427,7 @@ static unsigned lsaCallerClobberMask(const mlir::Op& op) {
 // fence ではない。xmm/gpr どちらの割付でも同じ破壊なので共通。
 static bool opLsaFence(const mlir::Op& op, const Shared* sh,
                        int inlineDepth) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     // 構造化制御フローは内部に何を含むか分からないので fence。
     if (!op.regions.empty()) return true;
     // inline 展開される call は本体へ潜った op 列だけを見る（本体は
@@ -455,7 +464,7 @@ static bool opLsaFence(const mlir::Op& op, const Shared* sh,
 // reg から正しく読める。
 static bool opLsaReadSafe(const mlir::Op& op, const Shared* sh,
                           int inlineDepth) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (!op.regions.empty()) {
         // 制御フロー op 自身のオペランド（if の条件、repeat の回数、
         // while の入口）は region 実行の前に読む。
@@ -482,12 +491,12 @@ struct LsaScan {
     // 位置で読む（emit と同じ）— 展開末尾近似は interval を過小評価
     // して fence 跨ぎを見逃すため禁止。
     std::vector<std::vector<Key>> uses;
-    std::map<Key, int> defPos;      // 値 → 定義 op の位置
-    std::map<Key, int> dupDef;      // 複数 def（多重 inline 展開）検出
-    // 疑似使用（inline 実引数読み）と call operand としての使用の
+    KeyMap<int> defPos;      // 値 → 定義 op の位置
+    KeyMap<int> dupDef;      // 複数 def（多重 inline 展開）検出
+    // 疑似使用（inline 実引数・変換前のリスト添字）と call operand としての使用の
     // キー別カウント。countUsesIn との帳尻合わせに使う。
-    std::map<Key, int> pseudo;
-    std::map<Key, int> callUse;
+    KeyMap<int> pseudo;
+    KeyMap<int> callUse;
     // inline 展開の本体先頭 op の位置集合。emit では xyo.call 自身への
     // invalidateVarFw が展開に先立って走るため、ストア転送模倣では
     // この位置で転送キャッシュをクリアする。
@@ -587,7 +596,21 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         const bool f = opLsaFence(*op, sh, 0);
         fence[p] = f ? 1 : 0;
         readSafe[p] = opLsaReadSafe(*op, sh, 0) ? 1 : 0;
-        const std::string& n = op->name;
+        const mlir::OpName& n = op->name;
+        // list lowering は box.f / from_int を飛ばして変換前の添字を
+        // 再読する。RHS の評価中にそのレジスタを再利用しないよう、
+        // IR の使用数は変えず、リスト op まで生存区間を延ばす。
+        if (lowerer && op->operands.size() >= 2 &&
+            (n == "xyo.list.replace" || n == "xyo.list.item" ||
+             n == "xyo.list.item.i" || n == "xyo.list.item.num" ||
+             n == "xyo.list.item.num.i")) {
+            const auto plan = lowerer->planListIndex(op->operands[1]);
+            if (const auto* src = plan.f64v ? plan.f64v : plan.intv) {
+                const Key k = keyOf(*src);
+                sc.uses[p].push_back(k);
+                ++sc.pseudo[k];
+            }
+        }
         // edge copy / pass-through など、メモリ経由でしか operand を
         // 読まない op。これらの operand は reg 常駐にできない。
         // xyo.yield / xyo.condition も同じ: ループのバックエッジ/出口の
@@ -611,21 +634,19 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
     // call op の位置で 1 回）で all/loop 内を集計し、stream 内の使用数
     // （flatten 使用 + inline 疑似使用）と一致するものだけ候補にする。
     // 一致しなければループ外や入れ子 region に使用がある。
-    std::map<Key, int> allU, loopU;
-    countUsesIn(*mf->body, false, loopU, allU, 0, sh);
-    for (auto& r : loopOp.regions)
-        if (r)
-            for (auto& b : r->blocks)
-                countUsesIn(*b, true, loopU, loopU, 0, sh);
+    Lowerer::AllocUses fallback;
+    auto& uses = lowerer ? lowerer->allocUses : fallback;
+    uses.prepare(*mf, loopOp, sh);
     // 値ごとの第一/最終使用位置と使用数（flatten stream 基準）。
     struct UseInfo {
         int first = -1;
         int last = -1;
         int count = 0;
         bool atMemUse = false;
+        bool atFence = false;
         bool atUnsafeFence = false;
     };
-    std::map<Key, UseInfo> ui;
+    KeyMap<UseInfo> ui;
     for (int p = 0; p < npos; ++p) {
         for (const Key& k : sc.uses[p]) {
             UseInfo& u = ui[k];
@@ -633,6 +654,7 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
             u.last = p;
             u.count++;
             if (memUse[p]) u.atMemUse = true;
+            if (fence[p]) u.atFence = true;
             if (fence[p] && !readSafe[p]) u.atUnsafeFence = true;
         }
     }
@@ -662,21 +684,18 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
     {
         // 変数キー（id+name+isList=false は slotFor と同じ構成）。
         auto varKeyOf = [](const mlir::Op& op) {
-            std::string key(op.attrStr("id"));
-            key += '\x03';
-            key += std::string(op.attrStr("name"));
-            key += '\x02';
-            return key;
+            // 属性の文字列は op が持つので、この解析の間は view で足りる。
+            return std::pair(op.attrStr("id"), op.attrStr("name"));
         };
-        std::map<std::string, Key> fw;  // varFw 相当（SSA キーで保持）
+        std::map<std::pair<std::string_view, std::string_view>, Key> fw;  // varFw 相当（SSA キーで保持）
         std::vector<std::pair<Key, int>> fwdReads;
         for (int p = 0; p < npos; ++p) {
             mlir::Op* op = sc.ops[p];
-            const std::string& n = op->name;
+            const mlir::OpName& n = op->name;
             // inline 展開の先頭: emit では xyo.call 自身への
             // invalidateVarFw（call は全クリア）が先に走る。
             if (p < static_cast<int>(sc.inlineStart.size()) &&
-                sc.inlineStart[p]) {
+                sc.inlineStart[p] && !vfwKeepInlineCalls()) {
                 fw.clear();
             }
             // invalidateVarFw の模倣（emitOp 冒頭で op の処理より先）。
@@ -691,15 +710,14 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
                     n == "xyo.matpow.try" || n == "xyo.procret") {
                     fw.clear();
                 } else if (n.compare(0, 9, "xyo.list.") == 0) {
-                    // リスト系は該当変数エントリだけ消す。emit 側の
-                    // スロットキー不一致（\x1f vs \x03）で実質全消去に
-                    // 近い保守的挙動になるため、ここではリスト op を
-                    // 全クリア扱いにする（安全側）。
-                    fw.clear();
+                    // emit 側と同じ規則。読み取り専用リスト op は
+                    // 転送を維持する（A/B は XYO_NATIVE_VFW_KEEP_READS）。
+                    if (!(vfwKeepListReads() && listReadPreservesVarFw(n)))
+                        fw.clear();
                 }
             }
             if (n == "xyo.getvar") {
-                const std::string vk = varKeyOf(*op);
+                const auto vk = varKeyOf(*op);
                 auto it = fw.find(vk);
                 // emit 側は「forward 値の型が value」のときだけ転送
                 // する。ここで保持しているのは Key なので型は後で
@@ -716,7 +734,7 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
                     break;
                 }
             } else if (n == "xyo.setvar") {
-                const std::string vk = varKeyOf(*op);
+                const auto vk = varKeyOf(*op);
                 if (!op->operands.empty() &&
                     op->operands[0].valid() &&
                     op->operands[0].type == mlir::Type::value()) {
@@ -752,12 +770,15 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         unsigned clobMask = 0;   // caller-saved pool の破壊マスク
     };
     std::vector<Cand> cands;
-    for (const auto& kv : sc.defPos) {
-        const Key& k = kv.first;
-        if (sc.dupDef.count(k)) continue;
-        if (k.blockArg) continue;               // phi は pin/メモリに任せる
-        const int d = kv.second;
+    // phi（block argument）は op の結果ではないのでここには現れない
+    // （pin/メモリに任せる）。
+    for (int d = 0; d < npos; ++d)
+    for (uint32_t ri = 0; ri < sc.ops[d]->resultTypes.size(); ++ri) {
         if (!defOk[d]) continue;
+        const mlir::Value dv = sc.ops[d]->result(ri);
+        if (!dv.valid()) continue;
+        const Key k = keyOf(dv);
+        if (sc.dupDef.count(k)) continue;
         mlir::Op* defOp = sc.ops[d];
         if (lowerer && lowerer->elidedOps.count(defOp)) continue;
         // 結果 index に応じた型を得る（result は index 保持）。
@@ -780,8 +801,10 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         // 疑似使用を含まないので、stream カウントは疑似使用を差し引いて
         // 比較する。疑似使用数は uses ベクトルに含めてあるので、loopU
         // との差分ではなく「外側使用が 0」だけを見る。
-        const int inside = loopU.count(k) ? loopU[k] : 0;
-        const int total = allU.count(k) ? allU[k] : 0;
+        const auto lit = uses.local.find(k);
+        const int inside = lit == uses.local.end() ? 0 : lit->second;
+        const auto ait = uses.all.find(k);
+        const int total = ait == uses.all.end() ? 0 : ait->second;
         if (total - inside != 0) continue;
         if (inside < 1) continue;
         // stream 内の実使用（疑似使用を除く）が loopU と一致しなければ
@@ -789,8 +812,10 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         // 疑似使用数: xyo.arg での実引数読みは countUsesIn では call
         // operand として 1 回だけ数えられるので、両者を差し引いて
         // 突き合わせる。
-        const int pseudo = sc.pseudo.count(k) ? sc.pseudo.at(k) : 0;
-        const int callUse = sc.callUse.count(k) ? sc.callUse.at(k) : 0;
+        const auto pseudoIt = sc.pseudo.find(k);
+        const int pseudo = pseudoIt == sc.pseudo.end() ? 0 : pseudoIt->second;
+        const auto callUseIt = sc.callUse.find(k);
+        const int callUse = callUseIt == sc.callUse.end() ? 0 : callUseIt->second;
         if (u.count - pseudo != inside - callUse) continue;
         if (u.atMemUse) continue;
         if (u.atUnsafeFence) continue;
@@ -814,17 +839,15 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
             const char* v = std::getenv("XYO_NATIVE_LSA_PUREONLY");
             if (v) return v[0] == '1';
             const char* f = std::getenv("XYO_NATIVE_LSA_FENCE");
-            return !(f && f[0] == '1');
+            // Default: fence-contact candidates are allowed. The round-7
+            // miscompile was caused by boxed ops reading an f64 LSA value's
+            // stale slot (ldI) and by warp_yield/edge-copy slot copies; both
+            // are fixed. XYO_NATIVE_LSA_FENCE=0 or LSA_PUREONLY=1 restores
+            // the old pure-only behavior.
+            return f && f[0] == '0';
         }();
-        if (pureOnly) {
-            bool impure = fence[d] != 0;
-            for (int p = 0; p < npos && !impure; ++p)
-                for (const Key& uk : sc.uses[p])
-                    if (uk.owner == k.owner && uk.index == k.index &&
-                        uk.blockArg == k.blockArg && fence[p])
-                        impure = true;
-            if (impure) continue;
-        }
+        const bool fenceTouched = fence[d] || u.atFence;
+        if (pureOnly && fenceTouched) continue;
         static const bool noDefFence = [] {
             const char* v = std::getenv("XYO_NATIVE_LSA_NODEF");
             return v && v[0] == '1';
@@ -842,15 +865,7 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
             const char* v = std::getenv("XYO_NATIVE_LSA_NOUSE");
             return v && v[0] == '1';
         }();
-        if (noUseFence) {
-            bool uf = false;
-            for (int p = 0; p < npos && !uf; ++p)
-                for (const Key& uk : sc.uses[p])
-                    if (uk.owner == k.owner && uk.index == k.index &&
-                        uk.blockArg == k.blockArg && fence[p])
-                        uf = true;
-            if (uf) continue;
-        }
+        if (noUseFence && u.atFence) continue;
         // デバッグ: fence 使用を特定 op 名だけに絞る許可リスト。
         static const std::string allowUseFence = [] {
             const char* v = std::getenv("XYO_NATIVE_LSA_USEOPS");
@@ -874,15 +889,6 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         // 破綻する — 純粋チェーン同士の再利用は正しい）。再利用を完全に
         // やめると割付数が激減するので、fence に触れる候補だけ「virgin
         // レジスタ専有」（再利用も被再利用もしない）に制限する。
-        bool fenceTouched = fence[d] != 0;
-        if (!fenceTouched) {
-            for (int p = 0; p < npos && !fenceTouched; ++p)
-                if (fence[p])
-                    for (const Key& uk : sc.uses[p])
-                        if (uk.owner == k.owner && uk.index == k.index &&
-                            uk.blockArg == k.blockArg)
-                            fenceTouched = true;
-        }
         // x86-64 では xmm は全て caller-saved。fence op の fast/slow 内部
         // ブランチは merge 位置でしか結果が確定しない op があり、位置
         // ベースの interval では「fence 位置での def」として扱えない
@@ -891,7 +897,7 @@ void computeLsaAlloc(mlir::Module::Function* mf, mlir::Op& loopOp,
         // xmm 割付から外す。gpr 側の list.item（boxed）は問題ない）。
         static const bool allowItemnumXmm = [] {
             const char* v = std::getenv("XYO_NATIVE_LSA_ITEMNUM_XMM");
-            return v && v[0] == '1';
+            return !(v && v[0] == '0');
         }();
         if (!allowItemnumXmm && isXmm && fence[d] &&
             (defOp->name == "xyo.list.item.num" ||

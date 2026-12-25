@@ -122,6 +122,10 @@ public:
     void subsd(Xmm dst, Xmm src);
     void mulsd(Xmm dst, Xmm src);
     void divsd(Xmm dst, Xmm src);
+    void addsdMem(Xmm dst, Reg base, int32_t disp);
+    void subsdMem(Xmm dst, Reg base, int32_t disp);
+    void mulsdMem(Xmm dst, Reg base, int32_t disp);
+    void divsdMem(Xmm dst, Reg base, int32_t disp);
     void xorpdZero(Xmm x);          // xorpd xmm,xmm (zero)
     void andpd(Xmm dst, Xmm src);   // 66 0F 54 /r
     void cmpordpd(Xmm dst, Xmm src); // cmppd imm=3 (ordered mask)
@@ -222,7 +226,15 @@ private:
     int symReg_[16] = {};
     int symXmm_[16] = {};
     int symMem_[32768] = {};
+    // Most basic blocks write only a few slots. Record each transition
+    // from unknown to known so bind/call need not clear the full 128 KiB.
+    std::vector<uint16_t> dirtySlots_;
+    void setSlotTag(int slot, int tag) {
+        if (!symMem_[slot]) dirtySlots_.push_back(static_cast<uint16_t>(slot));
+        symMem_[slot] = tag;
+    }
     std::vector<int64_t> immIds_;
+    std::vector<uint16_t> immIndex_; // immIds_ の逆引き（添字 + 1、0 は空き）
     // フレッシュタグ（値同一性の番号付け）。slot タグ (1..32759) も
     // imm タグ（kSymImmBase 以下の負値）も使わない正の区間を採番する。
     // 意味: タグ T を持つレジスタは「値 T」を保持する。mem[S]=T は

@@ -117,6 +117,12 @@ add_executable(xyo-numeric-binding-cache EXCLUDE_FROM_ALL
   bench/numeric_binding_cache.cpp)
 target_link_libraries(xyo-numeric-binding-cache PRIVATE xyo)
 
+add_executable(xyo-join-counter-smoke
+  unit/join_counter_smoke.cpp)
+target_link_libraries(xyo-join-counter-smoke PRIVATE xyo)
+add_test(NAME xyo-join-counter-smoke
+  COMMAND xyo-join-counter-smoke)
+
 add_executable(xyo-scratch-variable-slots-smoke
   platform/scratch_variable_slots_smoke.cpp)
 target_link_libraries(xyo-scratch-variable-slots-smoke PRIVATE xyo)

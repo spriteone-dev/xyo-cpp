@@ -242,6 +242,29 @@ int test_sstr_cons_main() {
         CHECK(Value{slot}.asStrPtr()->view() == expected);
     }
 
+    // Invalid decimal prefixes stay invalid under append, without flattening.
+    for (const char* prefix : {"1234a", "  00F", "0c", ".9b", "1e2D"}) {
+        SStr* rope = sstrCons(ns(prefix).asStrPtr(), ns("1234567890").asStrPtr());
+        CHECK(std::isnan(cast::toNumberOrNaN(Value::string(rope))));
+        CHECK(rope->body == nullptr);
+        SStr* next = sstrCons(rope, ns("0").asStrPtr());
+        CHECK((next->flags & SStr::kNumDeadValue) != 0);
+        CHECK(cast::toNumber(Value::string(next)) == 0.0);
+        CHECK(next->body == nullptr);
+    }
+    // A valid literal must survive every possible split, including the
+    // incomplete prefix before a radix marker or exponent digit.
+    for (std::u16string text : {u" \t0xAbCdEf", u"0XfF", u"0B101", u"0o17",
+                                u"0.1E-2", u".4e+3", u"0001", u"+Infinity", u"-Infinity"}) {
+        double expected = cast::toNumberOrNaN(Value::string(SStr::create(text)));
+        for (size_t i = 1; i < text.size(); ++i) {
+            SStr* left = SStr::create(text.substr(0, i));
+            CHECK(!left->numPrefixDefinitelyDead());
+            SStr* rope = sstrCons(left, SStr::create(text.substr(i)));
+            CHECK(cast::toNumberOrNaN(Value::string(rope)) == expected);
+        }
+    }
+
     // --- 数値変換・比較・検索は view 経由で flat と同じ ---------------
     {
         SStr* c = chain("12", 4);            // "12121212"

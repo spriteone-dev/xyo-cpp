@@ -3,6 +3,7 @@
 #include "../ir/value_abi.hpp"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <array>
 #include <cstdlib>
@@ -211,9 +212,12 @@ constexpr size_t kNumberStringCacheShards = 32;
 constexpr size_t kNumberStringCacheSlots = 256;
 struct NumberStringCacheShard {
     std::mutex mutex;
-    std::array<uint64_t, kNumberStringCacheSlots> bits{};
-    std::array<SStr*, kNumberStringCacheSlots> strings{};
-    std::array<uint8_t, kNumberStringCacheSlots> occupied{};
+    std::array<std::atomic<uint64_t>, kNumberStringCacheSlots> bits{};
+    std::array<std::atomic<SStr*>, kNumberStringCacheSlots> strings{};
+    std::array<std::atomic<uint8_t>, kNumberStringCacheSlots> occupied{};
+    // seqlock: authors write arrays under mutex between odd/even versions.
+    // Readers can probe without taking the mutex unless a store raced.
+    std::atomic<uint64_t> version{0};
     size_t nextReplacement = 0;
 };
 NumberStringCacheShard g_numberStringCache[kNumberStringCacheShards];
@@ -239,7 +243,8 @@ bool numberStringCacheRoots() {
             for (auto& shard : g_numberStringCache) {
                 std::lock_guard<std::mutex> lk(shard.mutex);
                 for (size_t i = 0; i < kNumberStringCacheSlots; ++i)
-                    if (shard.occupied[i]) g.markPtr(shard.strings[i]);
+                    if (shard.occupied[i].load(std::memory_order_relaxed))
+                        g.markPtr(shard.strings[i].load(std::memory_order_relaxed));
             }
         });
         return true;
@@ -259,11 +264,34 @@ std::pair<NumberStringCacheShard*, size_t> numberStringCacheLocation(
 SStr* lookupNumberStringCache(uint64_t key) {
     if (!numberStringCacheRoots()) return nullptr;
     const auto [shard, home] = numberStringCacheLocation(key);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const uint64_t v1 = shard->version.load(std::memory_order_acquire);
+        if (v1 & 1) continue;
+        size_t slot = home;
+        SStr* found = nullptr;
+        bool hit = false;
+        for (size_t probe = 0; probe < kNumberStringCacheSlots; ++probe) {
+            if (!shard->occupied[slot].load(std::memory_order_relaxed))
+                break;
+            if (shard->bits[slot].load(std::memory_order_relaxed) == key) {
+                found = shard->strings[slot].load(std::memory_order_relaxed);
+                hit = true;
+                break;
+            }
+            slot = (slot + 1) & (kNumberStringCacheSlots - 1);
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (shard->version.load(std::memory_order_relaxed) == v1)
+            return hit ? found : nullptr;
+    }
+    // A concurrent store kept changing the shard; fall back to the lock.
     std::lock_guard<std::mutex> lk(shard->mutex);
     size_t slot = home;
     for (size_t probe = 0; probe < kNumberStringCacheSlots; ++probe) {
-        if (!shard->occupied[slot]) return nullptr;
-        if (shard->bits[slot] == key) return shard->strings[slot];
+        if (!shard->occupied[slot].load(std::memory_order_relaxed))
+            return nullptr;
+        if (shard->bits[slot].load(std::memory_order_relaxed) == key)
+            return shard->strings[slot].load(std::memory_order_relaxed);
         slot = (slot + 1) & (kNumberStringCacheSlots - 1);
     }
     return nullptr;
@@ -273,15 +301,18 @@ void storeNumberStringCache(uint64_t key, SStr* s) {
     if (!s) return;
     const auto [shard, home] = numberStringCacheLocation(key);
     std::lock_guard<std::mutex> lk(shard->mutex);
+    const uint64_t v = shard->version.load(std::memory_order_relaxed);
+    shard->version.store(v + 1, std::memory_order_release);
     size_t slot = home;
     size_t empty = kNumberStringCacheSlots;
     for (size_t probe = 0; probe < kNumberStringCacheSlots; ++probe) {
-        if (!shard->occupied[slot]) {
+        if (!shard->occupied[slot].load(std::memory_order_relaxed)) {
             empty = slot;
             break;
         }
-        if (shard->bits[slot] == key) {
-            shard->strings[slot] = s;
+        if (shard->bits[slot].load(std::memory_order_relaxed) == key) {
+            shard->strings[slot].store(s, std::memory_order_relaxed);
+            shard->version.store(v + 2, std::memory_order_release);
             return;
         }
         slot = (slot + 1) & (kNumberStringCacheSlots - 1);
@@ -292,9 +323,10 @@ void storeNumberStringCache(uint64_t key, SStr* s) {
     const size_t target = empty < kNumberStringCacheSlots
         ? empty
         : shard->nextReplacement++ & (kNumberStringCacheSlots - 1);
-    shard->bits[target] = key;
-    shard->strings[target] = s;
-    shard->occupied[target] = 1;
+    shard->strings[target].store(s, std::memory_order_relaxed);
+    shard->bits[target].store(key, std::memory_order_relaxed);
+    shard->occupied[target].store(1, std::memory_order_relaxed);
+    shard->version.store(v + 2, std::memory_order_release);
 }
 
 SStr* const* smallIntTable() {
@@ -647,11 +679,39 @@ Rgba toRgbColorObject(Value v) {
                         int(c & 0xFF), int((c >> 24) & 0xFF)};
             }
             if (state == 0) {
-                if (s->len >= 1 && s->data()[0] == u'#') {
-                    std::string utf8 = SStr::toUtf8(s->view());
-                    auto rgb = color::hexToRgb(utf8);
-                    Rgba out = rgb ? Rgba{rgb->r, rgb->g, rgb->b, 255}
-                                   : Rgba{0, 0, 0, 255};
+                if (s->len >= 1 && s->unitAt(0) == u'#') {
+                    // Parse the 4/7-character hex form directly from the
+                    // UTF-16 units. Building a UTF-8 std::string flattened
+                    // fresh cons strings and allocated on every pen color.
+                    Rgba out{0, 0, 0, 255};
+                    if (s->len == 4 || s->len == 7) {
+                        uint32_t parsed = 0;
+                        bool ok = true;
+                        for (uint32_t i = 1; i < s->len; ++i) {
+                            const char16_t c = s->unitAt(i);
+                            int d;
+                            if (c >= u'0' && c <= u'9') d = int(c - u'0');
+                            else if (c >= u'a' && c <= u'f')
+                                d = int(c - u'a') + 10;
+                            else if (c >= u'A' && c <= u'F')
+                                d = int(c - u'A') + 10;
+                            else { ok = false; break; }
+                            parsed = (parsed << 4) | uint32_t(d);
+                        }
+                        if (ok) {
+                            if (s->len == 7) {
+                                out = Rgba{int((parsed >> 16) & 0xFF),
+                                           int((parsed >> 8) & 0xFF),
+                                           int(parsed & 0xFF), 255};
+                            } else {
+                                const int r = int((parsed >> 8) & 0xF);
+                                const int g = int((parsed >> 4) & 0xF);
+                                const int b = int(parsed & 0xF);
+                                out = Rgba{(r << 4) | r, (g << 4) | g,
+                                           (b << 4) | b, 255};
+                            }
+                        }
+                    }
                     uint32_t packed = uint32_t(out.a) << 24 |
                                   uint32_t(out.r) << 16 |
                                   uint32_t(out.g) << 8 |

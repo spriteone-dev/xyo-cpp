@@ -27,6 +27,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <map>
@@ -89,7 +90,8 @@ struct Attr {
     const std::string& asStr() const;
 };
 
-using AttrMap = std::map<std::string, Attr>;
+// 透過比較にして、文字列リテラルでの検索で std::string を作らない。
+using AttrMap = std::map<std::string, Attr, std::less<>>;
 
 // ======================================================== 値と操作 ====
 
@@ -137,8 +139,24 @@ struct Region {
     }
 };
 
+/// op 名。中身はただの std::string だが、文字列リテラルとの比較だけは長さを
+/// 先に見る形でその場に展開する。pass も lowering も `op->name == "xyo.…"` の
+/// 連鎖で分岐するため、比較のたびに strlen 付きの関数呼出しになると
+/// コンパイル時間の 2 割近くを占める。
+struct OpName : std::string {
+    using std::string::string;
+    OpName() = default;
+    OpName(const std::string& s) : std::string(s) {}
+    OpName(std::string&& s) noexcept : std::string(std::move(s)) {}
+
+    template <size_t N>
+    friend inline bool operator==(const OpName& a, const char (&b)[N]) {
+        return a.size() == N - 1 && std::memcmp(a.data(), b, N - 1) == 0;
+    }
+};
+
 struct Op {
-    std::string name;
+    OpName name;
     std::vector<Value> operands;
     std::vector<Type> resultTypes;
     AttrMap attrs;
@@ -150,18 +168,18 @@ struct Op {
     Region* region(size_t i) const {
         return i < regions.size() ? regions[i].get() : nullptr;
     }
-    bool hasAttr(const std::string& key) const {
+    bool hasAttr(std::string_view key) const {
         return attrs.find(key) != attrs.end();
     }
-    const Attr* attr(const std::string& key) const {
+    const Attr* attr(std::string_view key) const {
         auto it = attrs.find(key);
         return it == attrs.end() ? nullptr : &it->second;
     }
-    std::string_view attrStr(const std::string& key) const {
+    std::string_view attrStr(std::string_view key) const {
         const Attr* a = attr(key);
         return a && a->isStr() ? std::string_view(a->s) : std::string_view();
     }
-    int64_t attrInt(const std::string& key, int64_t fallback = 0) const {
+    int64_t attrInt(std::string_view key, int64_t fallback = 0) const {
         const Attr* a = attr(key);
         return a && a->isInt() ? a->i : fallback;
     }
@@ -228,6 +246,9 @@ public:
     void forEachOp(const std::function<void(Op&)>& fn) const;
     void forEachOp(const std::function<void(Op&)>& fn);
     size_t opCount() const;
+    /// これまでに確保した op の debugId の上限（排他的）。debugId は Module
+    /// 内で一意な連番なので、pass が op ごとの表を配列で持つのに使える。
+    size_t opIdLimit() const { return static_cast<size_t>(nextDebugId_); }
 
     /// 整数プロモーションの適格変数 id 集合（frontend が設定）。
     /// target-local・非 cloud・slider 非監視・全書き込みが整数値である
@@ -449,6 +470,9 @@ struct PassStats {
 /// （整数・範囲内・タグ域外）を使う。文字列の正準形検査はランタイム
 /// フック側の責務であり、純粋既定実装は文字列ビットを常に false にする。
 bool intLiteralBits(uint64_t bits, int64_t* out);
+
+/// Evaluate closed numeric warp loops before backend region selection.
+uint64_t foldNumericWarpLoops(Module& m);
 
 /// 定数畳み込み・自明な簡約（`truthy(const)` 等）。
 void canonicalize(Module& m, PassStats* stats = nullptr);

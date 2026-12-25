@@ -592,6 +592,20 @@ XYO_JIT_HELPER_ABI uint64_t xyo_mod(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
     const double n = cast::toNumber(toV(a));
     const double m = cast::toNumber(toV(b));
+    // Integral i32 operands: fmod is a libm call, while the Scratch modulo
+    // of exact integers is exact integer arithmetic (including the +-0 sign
+    // and the adjust-toward-divisor-sign rule below).
+    if (std::isfinite(n) && std::isfinite(m) && m != 0.0 &&
+        n >= -2147483648.0 && n <= 2147483647.0 &&
+        m >= -2147483648.0 && m <= 2147483647.0 &&
+        std::trunc(n) == n && std::trunc(m) == m) {
+        const int64_t ni = static_cast<int64_t>(n);
+        const int64_t mi = static_cast<int64_t>(m);
+        int64_t r = ni % mi;
+        if (r != 0 && ((r < 0) != (mi < 0))) r += mi;
+        if (r == 0) return toB(Value::num(std::copysign(0.0, n)));
+        return toB(Value::num(static_cast<double>(r)));
+    }
     // scratch-vm: r = n % m; if (r / m < 0) r += m;（-0 は保持）
     double r = std::fmod(n, m);
     if (r / m < 0) r += m;
@@ -654,6 +668,10 @@ static inline bool cachedNumericString(uint64_t bits, double& d) {
 }
 XYO_JIT_HELPER_ABI int32_t xyo_lt(uint64_t a, uint64_t b) {
     XYO_RT_PROF(kArith);
+    // Identical value bits compare equal (also NaN NaN falls back to "NaN"
+    // strings, and -0 == 0 is handled by the canonical bit encoding). Ropes
+    // and already-parsed numeric strings need not walk their contents.
+    if (a == b) return 0;
     const bool an = plainNumberBits(a), bn = plainNumberBits(b);
     if (an && bn) {
         const double x = toV(a).asNumberUnchecked();
@@ -678,8 +696,7 @@ XYO_JIT_HELPER_ABI int32_t xyo_lt(uint64_t a, uint64_t b) {
     if (cachedStringOrder(a, b, &order)) return order < 0 ? 1 : 0;
     return cast::compare(toV(a), toV(b)) < 0 ? 1 : 0;
 }
-XYO_JIT_HELPER_ABI int32_t xyo_gt(uint64_t a, uint64_t b) {
-    XYO_RT_PROF(kArith);
+XYO_JIT_HELPER_ABI int32_t xyo_gt(uint64_t a, uint64_t b) {    if (a == b) return 0;   // same early-out as xyo_lt
     const bool an = plainNumberBits(a), bn = plainNumberBits(b);
     if (an && bn) {
         const double x = toV(a).asNumberUnchecked();
@@ -1511,8 +1528,9 @@ static void broadcastWaitName(
                 : stage->lookupBroadcastMsg("", std::u16string(name));
         }
     }
+    std::shared_ptr<JoinCounter> joinCounter;
     std::vector<Thread*> started =
-        rt->startBroadcastAndWait(var ? var->name : name);
+        rt->startBroadcastAndWait(var ? var->name : name, &joinCounter);
 #if !defined(XYO_DISABLE_RT_PROF)
     auto& census = broadcastJoinCensus;
     const bool measure = census.enabled;
@@ -1532,6 +1550,9 @@ static void broadcastWaitName(
 #if !defined(XYO_DISABLE_RT_PROF)
         if (measure) ++census.testedPasses;
 #endif
+        // O(1) completion via the shared counter (also exits warp spins
+        // without rescanning the receiver list).
+        if (joinCounter && joinCounter->done()) break;
         bool waiting = false, allWaiting = true;
         for (Thread* t : started) {
             if (rt->containsThread(t)) {
@@ -1620,8 +1641,8 @@ static void broadcastWaitBegin(JitCtx* c, std::u16string_view name,
                 : stage->lookupBroadcastMsg("", std::u16string(name));
         }
     }
-    std::vector<Thread*> started =
-        rt->startBroadcastAndWait(var ? var->name : name);
+    std::vector<Thread*> started = rt->startBroadcastAndWait(
+        var ? var->name : name, &c->thread->coroJoinCounter_);
 #if !defined(XYO_DISABLE_RT_PROF)
     auto& census = broadcastJoinCensus;
     if (census.enabled) {
@@ -1634,6 +1655,7 @@ static void broadcastWaitBegin(JitCtx* c, std::u16string_view name,
     if (started.empty()) {
         c->joinRefs = nullptr;
         c->coroJoinRefs = nullptr;
+        c->thread->coroJoinCounter_.reset();
         return;
     }
     auto* list = new std::vector<Thread*>(std::move(started));
@@ -1645,13 +1667,19 @@ XYO_JIT_HELPER_ABI int32_t xyo_bcastwait_step(JitCtx* c) {
     if (!c->coroJoinRefs) return 0;
     Runtime* rt = c->runtime;
     bool waiting = false, allWaiting = true;
-    for (Thread* t : *c->coroJoinRefs) {
-        if (rt->containsThread(t)) {
-            waiting = true;
-            if (t->status != STATUS_PROMISE_WAIT &&
-                t->status != STATUS_YIELD_TICK &&
-                !t->stack.empty() && t->status != STATUS_DONE)
-                allWaiting = false;
+    // O(1) completion via the shared counter: skip the membership scan
+    // and fall into the !waiting cleanup below.
+    const bool counterDone =
+        c->thread->coroJoinCounter_ && c->thread->coroJoinCounter_->done();
+    if (!counterDone) {
+        for (Thread* t : *c->coroJoinRefs) {
+            if (rt->containsThread(t)) {
+                waiting = true;
+                if (t->status != STATUS_PROMISE_WAIT &&
+                    t->status != STATUS_YIELD_TICK &&
+                    !t->stack.empty() && t->status != STATUS_DONE)
+                    allWaiting = false;
+            }
         }
     }
     if (!waiting) {
@@ -1659,6 +1687,7 @@ XYO_JIT_HELPER_ABI int32_t xyo_bcastwait_step(JitCtx* c) {
         delete c->coroJoinRefs;
         c->coroJoinRefs = nullptr;
         c->joinRefs = nullptr;
+        c->thread->coroJoinCounter_.reset();
         c->thread->status = STATUS_RUNNING;
         return 0;
     }

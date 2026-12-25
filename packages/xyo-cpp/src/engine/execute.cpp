@@ -763,6 +763,10 @@ struct BroadcastWaitScan {
 
 BroadcastWaitScan scanBroadcastWait(Runtime& runtime, ExecContext& context) {
     BroadcastWaitScan scan;
+    // O(1) completion via the shared JoinCounter (all receivers left the
+    // join exactly once). The list scan below still computes allWaiting
+    // while receivers are pending.
+    if (context.joinCounter && context.joinCounter->done()) return scan;
     for (Thread* receiver : context.startedThreads) {
         if (!runtime.containsThread(receiver)) continue;
         scan.waiting = true;
@@ -939,7 +943,7 @@ bool executeFastLoopStatements(
         context.broadcastVar = broadcast;
         context.hasStartedThreads = true;
         context.startedThreads =
-            runtime.startBroadcastAndWait(broadcast->name);
+            runtime.startBroadcastAndWait(broadcast->name, &context.joinCounter);
         const BroadcastWaitScan scan = scanBroadcastWait(runtime, context);
         if (scan.waiting) {
             thread.status = scan.allWaiting

@@ -468,6 +468,11 @@ void resetReusedThread(Thread& t, const std::string& id) {
     t.fiber = nullptr;
     t.reusableBroadcastReceiver = false;
     t.executableHat = false;
+    // Belt-and-braces: a pooled thread already left its join in
+    // releaseFinished(); leaveJoin() is a no-op then and guarantees a
+    // recycled identity can never carry a stale pending increment.
+    t.leaveJoin();
+    t.coroJoinCounter_.reset();
     // Reset the compatibility ExecContext fields in place. Assigning a
     // fresh ExecContext{} was ~half of the per-receiver Thread reset cost.
     {
@@ -477,6 +482,7 @@ void resetReusedThread(Thread& t, const std::string& id) {
         ec.duration = 0;
         ec.broadcastVar = nullptr;
         ec.startedThreads.clear();
+        ec.joinCounter.reset();
         ec.hasStartedThreads = false;
         ec.executed = false;
         ec.returnValue = Value::undefined();
@@ -715,6 +721,7 @@ void resetEagerShortThread(Thread& t, const std::string& id, Target* target,
         ec.duration = 0;
         ec.broadcastVar = nullptr;
         ec.startedThreads.clear();
+        ec.joinCounter.reset();
         ec.hasStartedThreads = false;
         ec.executed = false;
         ec.returnValue = Value::undefined();
@@ -1706,8 +1713,23 @@ uint64_t bcastElapsedNs(BcastClock::time_point start) {
 }
 } // namespace
 
+std::shared_ptr<JoinCounter> Runtime::beginJoinCounter() {
+    static const bool enabled = [] {
+        const char* env = std::getenv("XYO_JOIN_COUNTER");
+        return !env || env[0] != '0';
+    }();
+    if (!enabled) return nullptr;
+    return std::make_shared<JoinCounter>();
+}
+
+void Runtime::attachJoinCounter(const std::shared_ptr<JoinCounter>& counter,
+                                Thread* receiver) {
+    if (counter && receiver) receiver->attachJoin(counter);
+}
+
 static std::vector<Thread*> startBroadcastAndWaitIndexed(
-    Runtime& rt, std::u16string_view name) {
+    Runtime& rt, std::u16string_view name,
+    const std::shared_ptr<JoinCounter>& joinCounter) {
     static const std::string opcode = "event_whenbroadcastreceived";
     const auto hat = rt.hats.find(opcode);
     if (hat == rt.hats.end()) return {};
@@ -1853,6 +1875,10 @@ static std::vector<Thread*> startBroadcastAndWaitIndexed(
                 profile.pushNs += bcastElapsedNs(start);
             }
         }
+        // Attach at spawn, before the synchronous hat-execution loop
+        // below: an instantly-finished receiver must already be counted
+        // so its leaveJoin() decrements this counter exactly once.
+        rt.attachJoinCounter(joinCounter, thread);
         started.push_back(thread);
     }
     if (spawnedNew) rt.invalidateSchedulerReadySet();
@@ -1874,7 +1900,9 @@ static std::vector<Thread*> startBroadcastAndWaitIndexed(
 }
 
 std::vector<Thread*> Runtime::startBroadcastAndWait(
-    std::u16string_view name) {
+    std::u16string_view name, std::shared_ptr<JoinCounter>* outJoin) {
+    std::shared_ptr<JoinCounter> joinCounter = beginJoinCounter();
+    if (outJoin) *outJoin = joinCounter;
     // The caller knows the exact receiver identities already. When the
     // one-receiver beta is enabled, skip invoking the JIT fusion scanner for
     // an ordinary synchronous receiver. This case dominates sched_pingpong;
@@ -1904,7 +1932,8 @@ std::vector<Thread*> Runtime::startBroadcastAndWait(
     if (!observableJournal) {
         std::vector<Thread*> started;
         if (indexed) {
-            started = startBroadcastAndWaitIndexed(*this, name);
+            // The indexed path attaches each receiver at spawn time.
+            started = startBroadcastAndWaitIndexed(*this, name, joinCounter);
         } else {
             std::map<std::string, std::u16string> fields{
                 {"BROADCAST_OPTION", std::u16string(name)}};
@@ -1912,6 +1941,12 @@ std::vector<Thread*> Runtime::startBroadcastAndWait(
         }
         // Must attach AFTER the runtime has selected and restarted the
         // precise identities. Never replace the join vector or its order.
+        // The indexed path already attached at spawn; attachJoin is
+        // idempotent for the same counter, and the legacy startHats path
+        // only spawns (bodies run in the scheduler), so attaching here is
+        // still before any receiver can finish.
+        for (Thread* receiver : started)
+            attachJoinCounter(joinCounter, receiver);
         const auto attachStart = bcastWaitProfile().enabled
             ? BcastClock::now() : BcastClock::time_point{};
         installReceivers(started);
@@ -1932,6 +1967,8 @@ std::vector<Thread*> Runtime::startBroadcastAndWait(
             ctx.started = ctx.runtime->startHats(
                 "event_whenbroadcastreceived", &fields, nullptr);
         }, &delivery);
+    for (Thread* receiver : delivery.started)
+        attachJoinCounter(joinCounter, receiver);
     installReceivers(delivery.started);
     return std::move(delivery.started);
 }
@@ -2076,6 +2113,7 @@ void Runtime::startBroadcastImmediate(std::u16string_view name) {
                         previous->numericSession &&
                         previous->numericSession->sourceUnchanged(*previous);
                     if (previous->reusableBroadcastReceiver &&
+                        !previous->inJoin() &&
                         (previous->isCompiled || reusableNumericSession) &&
                         !previous->isKilled &&
                         previous != sequencer->activeThread &&
@@ -3308,18 +3346,37 @@ void markFieldMap(Gc& g, const std::map<std::string, BlockField>& fields) {
 
 void markBlocks(Gc& g, Blocks* blocks) {
     if (!blocks) return;
-    for (auto& [id, b] : blocks->allBlocks()) {
-        markFieldMap(g, b.fields);
-        if (b.mutation) {
-            b.mutation->parseArgs();
-            for (const Value& v : b.mutation->argumentDefaults) g.markValue(v);
-        }
-    }
     auto& c = blocks->cache();
+    // Block::fields and mutation defaults are project data, changed only on a
+    // structural edit (which calls resetCacheNow()). Flatten just their
+    // string-tagged values once and reuse the vector on every GC. This avoids
+    // walking tens of thousands of std::map fields per collection (Glue3D has
+    // 41k runtime blocks and spent ~6-14ms per GC here).
+    if (c.blockStringRootsDirty) {
+        auto& roots = c.blockStringRoots;
+        roots.clear();
+        for (auto& [id, b] : blocks->allBlocks()) {
+            for (auto& [k, f] : b.fields) {
+                if ((f.value.bits >> 48) == (val::kTagStr >> 48))
+                    roots.push_back(f.value.bits);
+            }
+            if (b.mutation) {
+                b.mutation->parseArgs();
+                for (const Value& v : b.mutation->argumentDefaults) {
+                    if ((v.bits >> 48) == (val::kTagStr >> 48))
+                        roots.push_back(v.bits);
+                }
+            }
+        }
+        std::sort(roots.begin(), roots.end());
+        roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
+        c.blockStringRootsDirty = false;
+    }
+    for (uint64_t bits : c.blockStringRoots) g.markValue(Value{bits});
     const auto markCached = [&](const BlockCached& bc) {
-        markFieldMap(g, bc.fields);
+        for (auto& [k, f] : bc.fields) g.markValue(f.value);
         g.markValue(bc.shadowValue);
-        markArgValues(g, bc.argValues);
+        for (auto& [k, v] : bc.argValues.vals) g.markValue(v);
         if (bc.ownedMutation) {
             bc.ownedMutation->parseArgs();
             for (const Value& v : bc.ownedMutation->argumentDefaults)

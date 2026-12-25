@@ -871,6 +871,10 @@ void SdlRenderer::freeSkin(Skin& s) {
     s.tex = nullptr;
     if (s.gpuStampFxTex) SDL_DestroyTexture(s.gpuStampFxTex);
     s.gpuStampFxTex = nullptr;
+    s.gpuStampFxKey.clear();
+    if (s.gpuStampFxTex2) SDL_DestroyTexture(s.gpuStampFxTex2);
+    s.gpuStampFxTex2 = nullptr;
+    s.gpuStampFxKey2.clear();
     for (auto& [k, v] : s.fx)
         if (v.tex) SDL_DestroyTexture(static_cast<SDL_Texture*>(v.tex));
     s.fx.clear();
@@ -3098,6 +3102,46 @@ bool SdlRenderer::initGlPen() {
     return true;
 }
 
+SDL_Texture* SdlRenderer::gpuStampFxTexture(
+        const Skin& skin, const GraphicEffects& effects) {
+    Skin* mut = const_cast<Skin*>(&skin);
+    std::string key = effectKey(effects);
+    if (mut->gpuStampFxTex && mut->gpuStampFxKey == key)
+        return mut->gpuStampFxTex;
+    if (mut->gpuStampFxTex2 && mut->gpuStampFxKey2 == key) {
+        std::swap(mut->gpuStampFxTex, mut->gpuStampFxTex2);
+        std::swap(mut->gpuStampFxKey, mut->gpuStampFxKey2);
+        return mut->gpuStampFxTex;
+    }
+    if (SDL_GL_MakeCurrent(window_, sdlGlCtx_) != 0) return nullptr;
+    if (!gpuEffects_) gpuEffects_ = std::make_unique<GlEffects>();
+    SDL_Texture** slotTex = nullptr;
+    std::string* slotKey = nullptr;
+    if (!mut->gpuStampFxTex) {
+        slotTex = &mut->gpuStampFxTex;
+        slotKey = &mut->gpuStampFxKey;
+    } else {
+        slotTex = &mut->gpuStampFxTex2;
+        slotKey = &mut->gpuStampFxKey2;
+    }
+    if (!*slotTex) {
+        *slotTex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32,
+                                     SDL_TEXTUREACCESS_TARGET,
+                                     skin.w, skin.h);
+    }
+    if (*slotTex && gpuEffects_->available(renderer_) &&
+        gpuEffects_->apply(renderer_, skin.tex, *slotTex,
+                           skin.w, skin.h, effects)) {
+        *slotKey = std::move(key);
+        if (slotTex == &mut->gpuStampFxTex2) {
+            std::swap(mut->gpuStampFxTex, mut->gpuStampFxTex2);
+            std::swap(mut->gpuStampFxKey, mut->gpuStampFxKey2);
+        }
+        return mut->gpuStampFxTex;
+    }
+    return nullptr;
+}
+
 // Fast stamping for a shared OpenGL pen FBO. This writes the same
 // premultiplied composited pixels as penBlendPx without transferring the
 // pen layer back to CPU.
@@ -3181,24 +3225,18 @@ bool SdlRenderer::penStampGpu(const Drawable& d, const Skin& skin) {
         SDL_GL_MakeCurrent(window_, sdlGlCtx_);
         return false;
     }
-    bool materializeFx = rawColor != 0.0 || fxBrightness != 0.0f || spatialFx;
+    static const bool stampDirectFx = [] {
+        const char* v = std::getenv("XYO_PEN_STAMP_DIRECTFX");
+        return !(v && v[0] == '0');
+    }();
+    bool materializeFx = spatialFx ||
+        (!stampDirectFx && (rawColor != 0.0 || fxBrightness != 0.0f));
     SDL_Texture* sourceTex = skin.tex;
     if (materializeFx) {
-        if (SDL_GL_MakeCurrent(window_, sdlGlCtx_) != 0) return false;
-        if (!gpuEffects_) gpuEffects_ = std::make_unique<GlEffects>();
-        Skin* mutSkin = const_cast<Skin*>(&skin);
-        if (!mutSkin->gpuStampFxTex) {
-            mutSkin->gpuStampFxTex = SDL_CreateTexture(
-                renderer_, SDL_PIXELFORMAT_RGBA32,
-                SDL_TEXTUREACCESS_TARGET, skin.w, skin.h);
-        }
-        if (mutSkin->gpuStampFxTex && gpuEffects_->available(renderer_) &&
-            gpuEffects_->apply(renderer_, skin.tex, mutSkin->gpuStampFxTex,
-                               skin.w, skin.h, effects)) {
-            sourceTex = mutSkin->gpuStampFxTex;
-        } else {
+        if (SDL_Texture* fx = gpuStampFxTexture(skin, effects))
+            sourceTex = fx;
+        else
             materializeFx = false;
-        }
     }
     // Before querying SDL's GL handle, finish its queued drawing commands.
     SDL_RenderFlush(renderer_);
@@ -6194,6 +6232,18 @@ void SdlRenderer::penStamp(int skin, int drawableID) {
 // ================================================================ 描画 ===
 
 void SdlRenderer::draw() {
+    // Offscreen/dummy playback has no display consumer. Skip the display
+    // composition and present entirely unless a frame capture was requested.
+    // Scratch-observable state (pen FBO, skins, colour sensing) is maintained
+    // by the pen/sensor paths, not by this presentation pass.
+    static const bool skipHeadlessDraw = [] {
+        const char* v = std::getenv("XYO_HEADLESS_DRAW");
+        if (v && v[0] == '0') return false;
+        const char* drv = SDL_GetCurrentVideoDriver();
+        return drv && (std::strcmp(drv, "offscreen") == 0 ||
+                       std::strcmp(drv, "dummy") == 0);
+    }();
+    if (skipHeadlessDraw && !embedded_ && !frameCapture_) return;
     if (std::getenv("XYO_DLSS_REAL_DEBUG")) {
         static bool reported = false;
         if (!reported) {
@@ -6219,12 +6269,10 @@ void SdlRenderer::draw() {
     if (!embedded_) {
         SDL_SetRenderDrawColor(renderer_, 0x6e, 0x80, 0x8f, 255);
         SDL_RenderClear(renderer_);
-    } else {
-        // 埋め込み: ステージ領域へだけ描く（周囲の UI を上書きしない）
-        SDL_Rect clip{stageRect_.x, stageRect_.y, stageRect_.w,
-                      stageRect_.h};
-        SDL_RenderSetClipRect(renderer_, &clip);
     }
+    // ステージ領域へだけ描く。埋め込みでは周囲の UI を、単体ウィンドウでは
+    // アスペクト比の違いで生じる余白（レターボックス）を上書きしない。
+    clipToStage();
     // DLSS-equivalent: stage content at reduced internal resolution, then
     // reconstructed at display resolution. Bubbles/ask/monitors stay native.
     if (renderScale_ < 0.999 && stageRect_.w > 0 && stageRect_.h > 0)
@@ -6248,7 +6296,7 @@ void SdlRenderer::draw() {
     drawAskBar();
     if (!embedded_) drawUiChrome();
     drawMonitors();
-    if (embedded_) SDL_RenderSetClipRect(renderer_, nullptr);
+    SDL_RenderSetClipRect(renderer_, nullptr);
     if (frameCapture_) frameCapture_();
     if (!embedded_) {
         RenderProfileTimer timingPresent(profileActive_, frameProfile_.presentMs);
@@ -6259,6 +6307,16 @@ void SdlRenderer::draw() {
 
 static SDL_Rect sdlRect(const IRect& r) {
     return {r.x, r.y, r.w, r.h};
+}
+
+void SdlRenderer::clipToStage(const SDL_Rect* inner) {
+    SDL_Rect clip = sdlRect(stageRect_);
+    if (inner) {
+        const SDL_Rect stage = clip;
+        // 交差が無ければ w/h=0 の矩形になり、何も描かれない。
+        if (!SDL_IntersectRect(&stage, inner, &clip)) clip.w = clip.h = 0;
+    }
+    SDL_RenderSetClipRect(renderer_, &clip);
 }
 
 void SdlRenderer::drawStageContent() {
@@ -6331,11 +6389,7 @@ void SdlRenderer::drawScaledStage() {
     SDL_RenderSetClipRect(renderer_, nullptr);
     if (SDL_SetRenderTarget(renderer_, stageTarget_) != 0) {
         SDL_SetRenderTarget(renderer_, previous);
-        if (embedded_) {
-            SDL_Rect clip{stageRect_.x, stageRect_.y, stageRect_.w,
-                          stageRect_.h};
-            SDL_RenderSetClipRect(renderer_, &clip);
-        }
+        clipToStage();
         drawStageContent();
         return;
     }
@@ -6448,12 +6502,7 @@ void SdlRenderer::drawScaledStage() {
     stageRasterJitterX_ = stageRasterJitterY_ = 0;
     stageRect_ = saved;
     SDL_SetRenderTarget(renderer_, previous);
-    if (embedded_) {
-        SDL_Rect clip{saved.x, saved.y, saved.w, saved.h};
-        SDL_RenderSetClipRect(renderer_, &clip);
-    } else {
-        SDL_RenderSetClipRect(renderer_, nullptr);
-    }
+    clipToStage();
 
     const int ow = std::max(1, static_cast<int>(std::lround(
         iw / renderScale_)));
@@ -7400,7 +7449,7 @@ void SdlRenderer::drawMonitors() {
 
             // 本体: 行 24px、はみ出す分はクリップ + スクロールバー
             SDL_Rect body{mx + 1, my + 1 + band, w - 2, h - 2 - 2 * band};
-            SDL_RenderSetClipRect(renderer_, &body);
+            clipToStage(&body);
             if (rows == 0) {
                 int ew2 = 0, eh2 = 0;
                 SDL_Texture* et =
@@ -7439,12 +7488,13 @@ void SdlRenderer::drawMonitors() {
                 SDL_Texture* tt =
                     textTexture(item, fontPx, 0xFF, 0xFF, 0xFF, &tw, &th);
                 SDL_Rect clip{vb.x + 1, vb.y, std::max(1, vb.w - 2), vb.h};
-                SDL_RenderSetClipRect(renderer_, &clip);
+                SDL_IntersectRect(&clip, &body, &clip);
+                clipToStage(&clip);
                 blit(tt, vb.x + innerPad + 1, vb.y + (chipH - th) / 2,
                      std::min(tw, std::max(1, vb.w - 2 * innerPad - 2)), th);
-                SDL_RenderSetClipRect(renderer_, &body);
+                clipToStage(&body);
             }
-            SDL_RenderSetClipRect(renderer_, nullptr);
+            clipToStage();
             if (scroll) {
                 const int trackX = body.x + body.w - sbW;
                 SDL_Rect tr{trackX, body.y, sbW, body.h};

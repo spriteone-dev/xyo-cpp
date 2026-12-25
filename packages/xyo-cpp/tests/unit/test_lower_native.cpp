@@ -21,6 +21,7 @@
 #include "load/sb3.hpp"
 #include "core/cast.hpp"
 #include "core/sstr.hpp"
+#include "core/slist.hpp"
 
 namespace {
 
@@ -266,7 +267,7 @@ struct Fixture {
     Fixture() {
         const auto loaded = loadSb3(runtime,
             "{\"targets\":[{\"isStage\":true,\"name\":\"Stage\","
-            "\"variables\":{\"vx\":[\"x\",0],\"vy\":[\"y\",0]},\"lists\":{},"
+            "\"variables\":{\"vx\":[\"x\",0],\"vy\":[\"y\",0]},\"lists\":{\"vl\":[\"L\",[0,0]]},"
             "\"broadcasts\":{},\"blocks\":{},\"comments\":{},"
             "\"currentCostume\":0,\"costumes\":[],\"sounds\":[],"
             "\"volume\":100,\"layerOrder\":0,\"tempo\":60,"
@@ -362,6 +363,84 @@ int test_lower_native_main() {
         CHECK(var->value.isNumber());
         if (var->value.isNumber())
             CHECK(cast::toNumber(var->value) == 4.0);
+    }
+
+    // Two comparisons must reuse the same letter, including helper results.
+    {
+        mlir::Module letters;
+        mlir::Builder ir(letters);
+        ir.setBlock(letters.createFunction("letter_test", {mlir::Type::ctx()})->body);
+        auto str = [&](const char16_t* s) {
+            return ir.cst(Value::string(SStr::create(s, 1)).bits);
+        };
+        auto source = ir.cst(Value::string(SStr::create(u"+-", 2)).bits);
+        auto letter = ir.binary("xyo.letterof", ir.getVar("vx", "x"), source,
+                                mlir::Type::value());
+        auto plus = ir.eq(str(u"+"), letter);
+        auto minus = ir.eq(letter, str(u"-"));
+        ir.setVar("vx", "x", ir.unary("xyo.boolval", plus, mlir::Type::value()));
+        ir.setVar("vy", "y", ir.unary("xyo.boolval", minus, mlir::Type::value()));
+        ir.createTerminator("func.return", {});
+        ExecMem code;
+        auto cmp = lowerNative(letters, "letter_test", code);
+        CHECK(cmp.ok);
+        if (cmp.ok && var) {
+            code.finalize();
+            for (Value idx : {Value::num(1), Value::string(SStr::create(u"1", 1)),
+                              Value::num(2), Value::num(3)}) {
+                var->value = idx;
+                reinterpret_cast<Fn>(cmp.entry)(&fx.ctx);
+                CHECK(cast::toNumber(var->value) == (cast::toNumber(idx) == 1));
+                auto* y = fx.thread->jitVarSlots[1];
+                CHECK(y && cast::toNumber(y->value) == (cast::toNumber(idx) == 2));
+            }
+        }
+    }
+
+    // Early constant evaluation: an SSA read survives a later store. The
+    // temporary y needs no initial value because each trip defines it first.
+    mlir::ensureRuntimeEvalHooks();
+    enum class Case { Closed, Dynamic, NonWarp, Clock, OverBudget };
+    for (auto which : {Case::Closed, Case::Dynamic, Case::NonWarp,
+                       Case::Clock, Case::OverBudget}) {
+        mlir::Module mod;
+        auto* top = mod.createFunction("early", {mlir::Type::ctx()})->body;
+        mlir::Builder ir(mod);
+        ir.setBlock(top);
+        if (which != Case::Dynamic) ir.setVar("vx", "x", ir.cstNum(16));
+        auto count = ir.cstNum(which == Case::OverBudget ? 1000000 : 2);
+        auto* loop = ir.create("xyo.repeat", {count}, {},
+            {{"warp", mlir::Attr::integer(which != Case::NonWarp)}});
+        ir.setBlock(loop->addRegion()->addBlock());
+        auto old = ir.getVar("vx", "x");
+        ir.setVar("vx", "x", ir.cstNum(0));
+        auto root = ir.unary("xyo.mathop", old, mlir::Type::value(),
+                             {{"op", mlir::Attr::integer(3)}});
+        ir.setVar("vy", "y", root);
+        ir.setVar("vx", "x", ir.getVar("vy", "y"));
+        if (which == Case::Clock) ir.create("xyo.timer", {}, {mlir::Type::value()});
+        ir.createTerminator("xyo.loop_yield", {});
+        ir.createTerminator("xyo.yield", {});
+        ir.setBlock(top);
+        ir.createTerminator("func.return", {});
+        auto before = mod.print();
+        auto n = mlir::dialect::foldNumericWarpLoops(mod);
+        if (which != Case::Closed) {
+            CHECK(n == 0);
+            CHECK(mod.print() == before);
+            continue;
+        }
+        CHECK(n == 1);
+        CHECK(mlir::verify(mod));
+        CHECK(mod.print().find("xyo.repeat") == std::string::npos);
+        int stores = 0;
+        for (auto* op : top->ops) {
+            if (op->name != "xyo.setvar") continue;
+            if (++stores == 1) continue;
+            CHECK(op->attrStr("name") == (op->attrStr("id") == "vx" ? "x" : "y"));
+            CHECK(uint64_t(op->operands[0].op->attrInt("bits")) == Value::num(2).bits);
+        }
+        CHECK(stores == 3);
     }
 
     // ---- repeat ループ: x=0; repeat(5){ change x by 3 } → 15 ----
@@ -574,7 +653,8 @@ int test_lower_native_main() {
 
     // A healed numeric shadow of a nonnumber may be 0. The comparison
     // must still distinguish it from an actual number, on either side.
-    {
+    // In particular, "" < 0 is true but 0 < "" is false.
+    for (bool argFirst : {false, true}) {
         mlir::Module mod;
         auto* f = mod.createFunction("guarded_cmp", {mlir::Type::ctx(), mlir::Type::i64()});
         mlir::Builder nb(mod);
@@ -586,8 +666,10 @@ int test_lower_native_main() {
         auto dz = nb.cstF64(0);
         auto eq = nb.create("xyo.cmp.guarded", {arg, zero, d, dz}, {mlir::Type::boolean()},
                             {{"pred", mlir::Attr::integer(4)}})->result(0);
-        auto lt = nb.create("xyo.cmp.guarded", {zero, arg, dz, d}, {mlir::Type::boolean()},
-                            {{"pred", mlir::Attr::integer(0)}})->result(0);
+        auto lt = nb.create("xyo.cmp.guarded",
+                            {argFirst ? arg : zero, argFirst ? zero : arg,
+                             argFirst ? d : dz, argFirst ? dz : d},
+                            {mlir::Type::boolean()}, {{"pred", mlir::Attr::integer(0)}})->result(0);
         nb.setVar("vx", "x", nb.unary("xyo.boolval", eq, mlir::Type::value()));
         nb.setVar("vy", "y", nb.unary("xyo.boolval", lt, mlir::Type::value()));
         nb.createTerminator("func.return", {});
@@ -607,7 +689,50 @@ int test_lower_native_main() {
                 auto* x = fx.thread->jitVarSlots[0];
                 auto* y = fx.thread->jitVarSlots[1];
                 CHECK(x && x->value == Value::boolean(cast::compare(v, Value::num(0)) == 0));
-                CHECK(y && y->value == Value::boolean(cast::compare(Value::num(0), v) < 0));
+                const double cmp = argFirst ? cast::compare(v, Value::num(0))
+                                            : cast::compare(Value::num(0), v);
+                CHECK(y && y->value == Value::boolean(cmp < 0));
+            }
+        }
+    }
+
+    // 041: list.replace re-reads the unboxed index after evaluating the RHS.
+    // Reusing its XMM register for the product writes L[2] instead of L[1].
+    {
+        mlir::Module mod;
+        auto* f = mod.createFunction("list_index_lifetime", {mlir::Type::ctx()});
+        mlir::Builder nb(mod);
+        nb.setBlock(f->body);
+        auto* loop = nb.create("xyo.repeat", {nb.cstNum(1)}, {});
+        nb.setBlock(loop->addRegion()->addBlock());
+        auto list = nb.create("xyo.list.ptr", {}, {mlir::Type::ptr()},
+                              {{"id", mlir::Attr::str("vl")}, {"name", mlir::Attr::str("L")}})->result();
+        auto one = nb.cstF64(1);
+        auto two = nb.cstF64(2);
+        auto idx = nb.create("xyo.sub.f", {two, one}, {mlir::Type::f64()})->result();
+        auto boxed = nb.unary("xyo.box.f", idx, mlir::Type::value());
+        nb.setVar("vx", "x", boxed); // Keep box.f materialized, as in the f64 loop.
+        auto product = nb.create("xyo.mul.f", {two, one}, {mlir::Type::f64()})->result();
+        auto sum = nb.create("xyo.add.f", {product, one}, {mlir::Type::f64()})->result();
+        nb.create("xyo.list.replace", {list, boxed, nb.unary("xyo.box.f", sum, mlir::Type::value())}, {});
+        nb.createTerminator("xyo.loop_yield", {});
+        nb.createTerminator("xyo.yield", {});
+        nb.setBlock(f->body);
+        nb.createTerminator("func.return", {});
+        CHECK(mlir::verify(mod));
+        ExecMem code;
+        auto l = lowerNative(mod, "list_index_lifetime", code);
+        CHECK(l.ok);
+        if (l.ok) {
+            code.finalize();
+            Fixture fx;
+            reinterpret_cast<ScriptFn>(l.entry)(&fx.ctx);
+            driveCoro(l, fx.ctx);
+            auto* v = fx.target->lookupVariableById("vl");
+            CHECK(v && v->list && v->list->len == 2);
+            if (v && v->list && v->list->len == 2) {
+                CHECK(v->list->get0(0) == Value::num(3));
+                CHECK(v->list->get0(1) == Value::num(0));
             }
         }
     }

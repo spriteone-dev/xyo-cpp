@@ -4,6 +4,7 @@
 // 環境変数 XYO_JIT_BACKEND=native でのみ選択。
 #include "../backend.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -72,6 +73,10 @@ public:
         const std::string& topId = thread.topBlock;
         const std::string entryName = "xyo_native_" + std::to_string(serial);
 
+        const auto compileStart = std::chrono::steady_clock::now();
+        const auto elapsedMs = [](auto from, auto to) {
+            return std::chrono::duration<double, std::milli>(to - from).count();
+        };
         mlir::Module m;
         m.singleSpawn = top->opcode == "event_whenflagclicked";
         m.scriptRootId = topId;
@@ -91,8 +96,6 @@ public:
             (lazy == JitLazyMode::On ||
              (lazy == JitLazyMode::Auto && jitMode() == JitMode::HotSpot));
 #endif
-        if (!localOnly)
-            mlir::computeIntEligibilityForBackend(runtime, thread.target, blocks, m);
         // coroMode=true だと builder が循環呼出しに rec 属性を付ける。
         // この backend はコルーチン化できないため rec 付き呼出しは
         // lowering が unsupported として落とし、スクリプト全体が
@@ -125,8 +128,12 @@ public:
                              topId.c_str(), built.reason.c_str());
             return {};
         }
-        if (!localOnly)
+        // どちらも IR 構築には影響しない。構築できないスクリプトや変数に
+        // 触れないスクリプトで解析を省けるよう、構築後に行う。
+        if (!localOnly) {
+            mlir::computeIntEligibilityForBackend(runtime, thread.target, blocks, m);
             mlir::computeNumericTypesForBackend(runtime, thread.target, blocks, m);
+        }
         std::vector<mlir::Diagnostic> errors;
         if (!mlir::verify(m, &errors)) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
@@ -151,6 +158,7 @@ public:
 
         if (std::getenv("XYO_NATIVE_DUMP_PRE"))
             std::fprintf(stderr, "%s\n", m.print().c_str());
+        const auto afterBuild = std::chrono::steady_clock::now();
         mlir::PassStats stats;
         // 小さな純粋手続き（sha256 の ROTR/SHR/AND 系）を呼出し側へ
         // inline してから標準 pipeline を回す。xyo.call は
@@ -159,14 +167,20 @@ public:
         // 手続き境界を消せば昇格が効き、両方の最適化が活きる。
         // inline+昇格を統合しても sha256 は改善しなかった（27-28ms 横ばい。
         // lowering の mem traffic 削減だけでは regalloc 不在の差を埋められ
-        // ない）。部分 inline（デフォルト上限）は悪化させるため既定 OFF。
-        // XYO_NATIVE_INLINE=1 で有効化できる（上限は XYO_MLIR_INLINE_MAX /
-        // XYO_MLIR_INLINE_FMAX）。
+        // ない）。一方 1201938491 の RISC-V エミュレータでは 20F の
+        // ゲスト命令数が約 +6.8% 改善したため、native backend では既定で
+        // 有効にする（XYO_NATIVE_INLINE=0 で無効化、上限は
+        // XYO_MLIR_INLINE_MAX / XYO_MLIR_INLINE_FMAX）。
         static const bool inlineOn = [] {
             const char* e = std::getenv("XYO_NATIVE_INLINE");
-            return e && e[0] == '1';
+            return !(e && e[0] == '0');
         }();
         if (inlineOn) mlir::inlineSmallProcedures(m);
+        // Region selection hides scalar stores and the original loop body.
+        // Evaluate closed loops while those dependencies are still explicit.
+        const char* noFold = std::getenv("XYO_MLIR_NOCONSTLOOP");
+        if (!noFold || noFold[0] != '1')
+            stats.folded += mlir::dialect::foldNumericWarpLoops(m);
         // Region kernels share the generated script's W^X allocation/lifetime.
         auto mem = std::make_unique<native::ExecMem>();
 #if defined(__x86_64__) && !defined(_WIN32)
@@ -189,6 +203,7 @@ public:
 #if defined(__x86_64__) && !defined(_WIN32)
         native::icall::run(m, *mem);
 #endif
+        const auto afterPasses = std::chrono::steady_clock::now();
         if (const char* dump = std::getenv("XYO_NATIVE_DUMP");
             dump && dump[0] == '1')
             std::fprintf(stderr, "%s\n", m.print().c_str());
@@ -249,6 +264,16 @@ public:
         // 生成コード用の実行メモリ。スクリプトキャッシュはエンジン寿命
         // まで生きるので、このバックエンドが append-only で保持する。
         native::NativeLowered lowered = native::lowerNative(m, entryName, *mem);
+        if (const char* dbg = std::getenv("XYO_NATIVE_TIMING");
+            dbg && dbg[0] == '1') {
+            const auto done = std::chrono::steady_clock::now();
+            std::fprintf(stderr,
+                "[native-timing] %s build=%.1f passes=%.1f lower=%.1f total=%.1f ms\n",
+                topId.c_str(), elapsedMs(compileStart, afterBuild),
+                elapsedMs(afterBuild, afterPasses),
+                elapsedMs(afterPasses, done),
+                elapsedMs(compileStart, done));
+        }
         if (!lowered.ok || !lowered.entry) {
             if (const char* dbg = std::getenv("XYO_NATIVE_VERBOSE");
                 dbg && dbg[0] == '1')

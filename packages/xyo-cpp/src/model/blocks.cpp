@@ -186,25 +186,29 @@ const Block* customBlockInternal(Blocks& blocks, const Block* block) {
 } // namespace
 
 std::string Blocks::getProcedureDefinition(const std::string& proccode) {
-    auto it = cache_.procedureDefinitions.find(proccode);
-    if (it != cache_.procedureDefinitions.end()) {
-        return it->second;   // 空文字列 = null キャッシュ
+    // 全定義を 1 パスで索引化する。proccode ごとに blocks_ を走査すると
+    // 「手続き数 × ブロック数」になり、大きなプロジェクトの初回コンパイルが
+    // 数百 ms 止まる。
+    if (!cache_.definitionsPopulated) {
+        // 同一 proccode の定義が複数ある場合、TW は「最初の出現」を選ぶ。
+        // blocks_ は unordered_map でイテレーション順が実装依存（libstdc++ と
+        // libc++ で異なる）なので、ロード順 seq の最小を選んで決定的にする。
+        std::unordered_map<std::string, const Block*> best;
+        for (auto& [id, block] : blocks_) {
+            if (block.opcode != "procedures_definition") continue;
+            const Block* inner = customBlockInternal(*this, &block);
+            if (!inner || !inner->mutation) continue;
+            auto [it, inserted] =
+                best.emplace(inner->mutation->attr("proccode"), &block);
+            if (!inserted && block.seq < it->second->seq) it->second = &block;
+        }
+        for (const auto& [code, block] : best)
+            cache_.procedureDefinitions.emplace(code, block->id);
+        cache_.definitionsPopulated = true;
     }
-    // 同一 proccode の定義が複数ある場合、TW は「最初の出現」を選ぶ。
-    // blocks_ は unordered_map でイテレーション順が実装依存（libstdc++ と
-    // libc++ で異なる）なので、ロード順 seq の最小を選んで決定的にする。
-    const Block* best = nullptr;
-    for (auto& [id, block] : blocks_) {
-        if (block.opcode != "procedures_definition") continue;
-        const Block* inner = customBlockInternal(*this, &block);
-        if (!inner || !inner->mutation ||
-            inner->mutation->attr("proccode") != proccode)
-            continue;
-        if (!best || block.seq < best->seq) best = &block;
-    }
-    std::string result = best ? best->id : std::string{};
-    cache_.procedureDefinitions[proccode] = result;
-    return result;
+    const auto it = cache_.procedureDefinitions.find(proccode);
+    return it == cache_.procedureDefinitions.end() ? std::string{}
+                                                   : it->second;
 }
 
 bool Blocks::getProcedureParamNamesIdsAndDefaults(
@@ -514,6 +518,7 @@ void Blocks::resetCacheNow() {
     if (runtime) runtime->invalidateBroadcastIndex();
     cache_.inputs.clear();
     cache_.procedureDefinitions.clear();
+    cache_.definitionsPopulated = false;
     cache_.procedurePrototypes.clear();
     if (!cache_.executeCached.empty())
         cache_.retiredExecuteCached.push_back(
@@ -522,6 +527,7 @@ void Blocks::resetCacheNow() {
     cache_.scripts.clear();
     cache_.monitored.reset();
     cache_.proceduresPopulated = false;
+    cache_.blockStringRootsDirty = true;
 }
 
 void Blocks::runAllMonitored(Runtime& rt) {

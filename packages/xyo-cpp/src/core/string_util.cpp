@@ -339,6 +339,7 @@ const char16_t* SStr::latin1Body() const {
     auto access = std::atomic_ref<char16_t*>(self->body);
     if (char16_t* cached = access.load(std::memory_order_acquire))
         return cached;
+    Gc::get().noteSlabBody(self);
     const size_t n = len;
     auto* wide = static_cast<char16_t*>(std::malloc((n + 1) * sizeof(char16_t)));
     if (!wide) std::abort();
@@ -519,6 +520,7 @@ const char16_t* SStr::appendBody() const {
     if (auto* ready = std::atomic_ref<char16_t*>(self->body)
                           .load(std::memory_order_acquire))
         return ready;
+    Gc::get().noteSlabBody(self);
     const size_t n = len;
     auto* buf = static_cast<char16_t*>(std::malloc((n + 1) * sizeof(char16_t)));
     if (!buf) std::abort();
@@ -787,6 +789,7 @@ const char16_t* SStr::consBody() const {
     if (char16_t* done = std::atomic_ref<char16_t*>(self->body)
                              .load(std::memory_order_acquire))
         return done;
+    Gc::get().noteSlabBody(self);
     if (strDebug().on) ++strDebug().flat;
     const size_t n = self->len;
     auto* buf = static_cast<char16_t*>(
@@ -879,6 +882,9 @@ char16_t SStr::unitAt(uint32_t index) const {
 SStr* sstrCons(SStr* a, SStr* b) {
     if (strDebug().on) ++strDebug().cons;
 #if defined(XYO_STRING_CONS_POOL)
+    // Cons nodes contain child pointers and may own a flattened body. They
+    // must live in the dedicated Cons slabs: the General slab fast sweep
+    // assumes leaf strings only and would leak a composite's flattened body.
     auto* s = static_cast<SStr*>(Gc::get().allocCons(sizeof(SStr)));
 #else
     auto* s = static_cast<SStr*>(
@@ -1754,6 +1760,11 @@ bool SStr::numPrefixDefinitelyDead() {
     // appending more characters, so the "dead" result is monotonic.
     bool leading = true;
     bool dead = false;
+    // Hex letters are only possible after an initial 0x (or in Infinity,
+    // exponents and the 0b marker). A growing decimal-looking rope such as
+    // "1234abcd..." otherwise gets scanned AND flattened on every cast.
+    bool initialZero = false;
+    bool decimalOnly = false;
     auto checkUnit = [&](char16_t c) {
         if (dead) return;
         if (leading) {
@@ -1762,9 +1773,22 @@ bool SStr::numPrefixDefinitelyDead() {
             const bool startOk = (c >= u'0' && c <= u'9') || c == u'.' ||
                                  c == u'+' || c == u'-' || c == u'I';
             if (!startOk) { dead = true; return; }
+            initialZero = c == u'0';
+            decimalOnly = (c >= u'1' && c <= u'9') || c == u'.';
+            return;
+        }
+        if (initialZero) {
+            initialZero = false;
+            decimalOnly = c != u'x' && c != u'X' && c != u'b' && c != u'B' &&
+                          c != u'o' && c != u'O';
         }
         if (jsnum::isStrWhiteSpace(c)) return;
         const bool digit = c >= u'0' && c <= u'9';
+        if (decimalOnly) {
+            dead = !digit && c != u'.' && c != u'+' && c != u'-' &&
+                   c != u'e' && c != u'E';
+            return;
+        }
         const bool hexLetter = (c >= u'a' && c <= u'f') ||
                                (c >= u'A' && c <= u'F');
         const bool infLetter = c == u'n' || c == u'f' || c == u'i' ||

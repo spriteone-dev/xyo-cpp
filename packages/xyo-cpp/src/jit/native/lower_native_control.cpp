@@ -215,6 +215,11 @@ void Lowerer::emitCondJump(const CondTreePlan& plan, bool whenTrue,
                 emitCmpGuardedBranch(*plan.cmpOp, whenTrue, target);
             return;
         }
+        case CondTreePlan::Kind::CmpValue: {
+            if (plan.cmpOp)
+                emitCompareValueBranch(*plan.cmpOp, whenTrue, target);
+            return;
+        }
         case CondTreePlan::Kind::CmpI: {
             const int64_t pred = plan.pred;
             if (pred < 0 || pred >= 7) return;
@@ -271,6 +276,111 @@ void Lowerer::emitCondJump(const CondTreePlan& plan, bool whenTrue,
             }
             return;
     }
+}
+
+void Lowerer::emitCompareValueBranch(mlir::Op& op, bool whenTrue,
+                                     Emitter::Label target) {
+    const bool isLt = op.name == "xyo.lt";
+    const bool isEq = op.name == "xyo.eq";
+    const int64_t pred = isLt ? 0 : isEq ? 4 : 1;
+    auto invert = [](Cond c) -> Cond {
+        switch (c) {
+            case Cond::e: return Cond::ne;
+            case Cond::ne: return Cond::e;
+            case Cond::l: return Cond::ge;
+            case Cond::ge: return Cond::l;
+            case Cond::le: return Cond::g;
+            case Cond::g: return Cond::le;
+            case Cond::b: return Cond::ae;
+            case Cond::ae: return Cond::b;
+            case Cond::be: return Cond::a;
+            case Cond::a: return Cond::be;
+            case Cond::s: return Cond::ns;
+            case Cond::ns: return Cond::s;
+            case Cond::p: return Cond::np;
+            case Cond::np: return Cond::p;
+            default: return c;
+        }
+    };
+    void* sym = isLt ? (void*)&xyo_lt : isEq ? (void*)&xyo_eq : (void*)&xyo_gt;
+    Emitter::Label slow = e().newLabel();
+    Emitter::Label done = e().newLabel();
+    Emitter::Label helper = e().newLabel();
+    Emitter::Label checkNum = e().newLabel();
+    Emitter::Label numericDone = e().newLabel();
+    static const bool noCmpGuardSkip = [] {
+        const char* e = std::getenv("XYO_NATIVE_NO_CMP_GUARD_SKIP");
+        return e && e[0] == '1';
+    }();
+    static const bool noZeroCmp = [] {
+        const char* e = std::getenv("XYO_NATIVE_NO_ZERO_CMP");
+        return e && e[0] == '1';
+    }();
+    const bool zero0 = !noZeroCmp && !noCmpGuardSkip &&
+                       zeroComparisonConst(op.operands[0]);
+    const bool zero1 = !noZeroCmp && !noCmpGuardSkip &&
+                       zeroComparisonConst(op.operands[1]);
+    if (!zero0) ldBitsConstNumeric(op.operands[0], Reg::r8);
+    if (!zero1) ldBitsConstNumeric(op.operands[1], Reg::r9);
+    const bool g0 =
+        !noCmpGuardSkip && comparisonNumericBitsGuaranteed(op.operands[0]);
+    const bool g1 =
+        !noCmpGuardSkip && comparisonNumericBitsGuaranteed(op.operands[1]);
+    if (!g0 || !g1) {
+        e().movImm64(Reg::rcx, kNumBitsLimit);
+        if (!g0) {
+            e().cmpRR(Reg::r8, Reg::rcx);
+            e().jcc(Cond::ae, checkNum);
+        }
+        if (!g1) {
+            e().cmpRR(Reg::r9, Reg::rcx);
+            e().jcc(Cond::ae, checkNum);
+        }
+    }
+    if (zero0) e().xorpdZero(Xmm::xmm0);
+    else e().movqToXmm(Xmm::xmm0, Reg::r8);
+    if (zero1) e().xorpdZero(Xmm::xmm1);
+    else e().movqToXmm(Xmm::xmm1, Reg::r9);
+    e().bind(numericDone);
+    e().ucomisd(Xmm::xmm0, Xmm::xmm1);
+    {
+        Cond cc = isLt ? Cond::b : isEq ? Cond::e : Cond::a;
+        if (!whenTrue) cc = invert(cc);
+        e().jcc(cc, target);
+        e().jmp(done);
+    }
+    e().bind(checkNum);
+    emitNumericComparablePair(op.operands[0], op.operands[1], slow,
+                              numericDone);
+    e().bind(slow);
+    {
+        Emitter::Label notEmpty = e().newLabel();
+        Emitter::Label finished = e().newLabel();
+        emitEmptyStringCompare(op.operands[0], op.operands[1], pred, false,
+                               finished, notEmpty);
+        e().bind(finished);
+        e().testRR(Reg::rax, Reg::rax);
+        e().jcc(whenTrue ? Cond::ne : Cond::e, target);
+        e().jmp(done);
+        e().bind(notEmpty);
+    }
+    if (isEq) {
+        Emitter::Label eqDone = e().newLabel();
+        emitStringEqFast(op.operands[0], op.operands[1], false, helper,
+                         eqDone);
+        e().bind(eqDone);
+        e().testRR(Reg::rax, Reg::rax);
+        e().jcc(whenTrue ? Cond::ne : Cond::e, target);
+        e().jmp(done);
+    }
+    e().bind(helper);
+    ldI(op.operands[0], Reg::rdi);
+    ldI(op.operands[1], Reg::rsi);
+    callSym(sym);
+    e().movsxd(Reg::rax, Reg::rax);
+    e().testRR(Reg::rax, Reg::rax);
+    e().jcc(whenTrue ? Cond::ne : Cond::e, target);
+    e().bind(done);
 }
 
 void Lowerer::emitCmpGuardedBranch(mlir::Op& op, bool whenTrue,
@@ -354,6 +464,37 @@ void Lowerer::emitCmpGuardedBranch(mlir::Op& op, bool whenTrue,
     e().jcc((whenTrue != invCmp) ? cc : invert(cc), target);
     e().jmp(done);
     e().bind(slow);
+    {
+        Emitter::Label notEmpty = e().newLabel();
+        Emitter::Label finished = e().newLabel();
+        if (f.x0 || f.x1) {
+            e().jmp(notEmpty);
+        } else {
+            emitEmptyStringCompare(op.operands[0], op.operands[1], pred,
+                                   invCmp, finished, notEmpty);
+        }
+        e().bind(finished);
+        e().testRR(Reg::rax, Reg::rax);
+        e().jcc(whenTrue ? Cond::ne : Cond::e, target);
+        e().jmp(done);
+        e().bind(notEmpty);
+    }
+    // 数値文字列（numCache 済みや 1 文字数字）との比較は、分岐形でも
+    // boxed helper を呼ばずに inline 比較する。from_int 融合がある
+    // オペランドは helper 側の変換に任せる。
+    Emitter::Label helper = e().newLabel();
+    if (!f.x0 && !f.x1) {
+        Emitter::Label numDone = e().newLabel();
+        emitNumericComparablePair(op.operands[0], op.operands[1], helper,
+                                   numDone);
+        e().bind(numDone);
+        e().ucomisd(Xmm::xmm0, Xmm::xmm1);
+        e().jcc((whenTrue != invCmp) ? cc : invert(cc), target);
+        e().jmp(done);
+    } else {
+        e().jmp(helper);
+    }
+    e().bind(helper);
     void* sym = pred == 0 ? (void*)&xyo_lt
               : pred == 1 ? (void*)&xyo_gt
               : (void*)&xyo_eq;
@@ -742,13 +883,12 @@ void Lowerer::emitWhile(mlir::Op& op) {
         //    回避）。invariant（self pass-through）はコピー自体が
         //    skip されるため許可
         //  - f64 型で pin されていない before arg
-        // macOS arm64/x86_64 でのアーキテクチャ依存性を測る A/B 候補。
-        // 現行 x86-64 の同一バイナリ計測では全面無効化は compute total を
-        // 悪化させたため、採否は CI 結果を見て決める（実験用:
-        // XYO_NATIVE_RESIDENT_PHI=1）。
+        // 実プロジェクト 1201938491 の 20F ゲストスループットは 10 ペア
+        // 平均で約 +1.1%（7/10 ペアで正）だったため既定有効。
+        // XYO_NATIVE_RESIDENT_PHI=0 で A/B・切り戻し可能。
         static const bool residentPhiEnabled = [] {
             const char* e = std::getenv("XYO_NATIVE_RESIDENT_PHI");
-            return e && e[0] == '1';
+            return !(e && e[0] == '0');
         }();
         static const bool noRes = [] {
             const char* v = std::getenv("XYO_NATIVE_NORES");
@@ -962,7 +1102,7 @@ bool chunkLeafOk(const std::string& n) {
 // W-fill repeat 16 が 160KB の dead chunk を生んでいた）。
 static bool repeatCountNeverChunks(const mlir::Value& v) {
     if (!v.valid() || !v.op) return false;
-    const std::string& n = v.op->name;
+    const mlir::OpName& n = v.op->name;
     double d = 0.0;
     if (n == "xyo.const.f64") {
         const mlir::Attr* a = v.op->attr("d");

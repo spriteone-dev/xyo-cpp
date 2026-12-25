@@ -187,10 +187,16 @@ namespace {
 constexpr int kSymImmBase = -(1 << 30);
 }
 int Emitter::immTag(int64_t imm) {
-    for (size_t i = 0; i < immIds_.size(); ++i)
-        if (immIds_[i] == imm) return kSymImmBase - static_cast<int>(i);
+    constexpr size_t kIndexSize = 4096; // 上限 1024 件に対して疎に保つ
+    if (immIndex_.empty()) immIndex_.assign(kIndexSize, 0);
+    size_t at = static_cast<size_t>(
+        (static_cast<uint64_t>(imm) * 0x9E3779B97F4A7C15ull) >> 52);
+    for (; immIndex_[at]; at = (at + 1) % kIndexSize)
+        if (immIds_[immIndex_[at] - 1] == imm)
+            return kSymImmBase - static_cast<int>(immIndex_[at] - 1);
     if (immIds_.size() < 1024) {
         immIds_.push_back(imm);
+        immIndex_[at] = static_cast<uint16_t>(immIds_.size());
         return kSymImmBase - static_cast<int>(immIds_.size() - 1);
     }
     return 0; // 追跡しきれない — タグなし扱い
@@ -203,9 +209,12 @@ int Emitter::slotTagOf(Reg base, int32_t disp) const {
 void Emitter::resetSym() {
     std::memset(symReg_, 0, sizeof(symReg_));
     std::memset(symXmm_, 0, sizeof(symXmm_));
-    std::memset(symMem_, 0, sizeof(symMem_));
+    resetSymMem();
 }
-void Emitter::resetSymMem() { std::memset(symMem_, 0, sizeof(symMem_)); }
+void Emitter::resetSymMem() {
+    for (uint16_t slot : dirtySlots_) symMem_[slot] = 0;
+    dirtySlots_.clear();
+}
 void Emitter::symClobberReg(Reg r) { symReg_[idx(r) & 15] = 0; }
 void Emitter::symClobberXmm(Xmm x) { symXmm_[xidx(x) & 15] = 0; }
 void Emitter::symClobberCall() {
@@ -312,7 +321,7 @@ void Emitter::movRM(Reg base, int32_t disp, Reg src) {
             tag = freshTag();
             symReg_[idx(src) & 15] = tag;
         }
-        symMem_[slot] = tag;
+        setSlotTag(slot, tag);
     }
 }
 
@@ -758,7 +767,7 @@ void Emitter::movsdStore(Reg base, int32_t disp, Xmm src) {
             tag = freshTag();
             symXmm_[xidx(src) & 15] = tag;
         }
-        symMem_[slot] = tag;
+        setSlotTag(slot, tag);
     }
 }
 
@@ -772,6 +781,22 @@ void Emitter::subsd(Xmm dst, Xmm src) {
 }
 void Emitter::mulsd(Xmm dst, Xmm src) {
     emitSseRR(0xF2, 0x59, dst, src);
+    symClobberXmm(dst);
+}
+void Emitter::addsdMem(Xmm dst, Reg base, int32_t disp) {
+    emitSseMemLoad(0xF2, 0x58, dst, base, disp);
+    symClobberXmm(dst);
+}
+void Emitter::subsdMem(Xmm dst, Reg base, int32_t disp) {
+    emitSseMemLoad(0xF2, 0x5C, dst, base, disp);
+    symClobberXmm(dst);
+}
+void Emitter::mulsdMem(Xmm dst, Reg base, int32_t disp) {
+    emitSseMemLoad(0xF2, 0x59, dst, base, disp);
+    symClobberXmm(dst);
+}
+void Emitter::divsdMem(Xmm dst, Reg base, int32_t disp) {
+    emitSseMemLoad(0xF2, 0x5E, dst, base, disp);
     symClobberXmm(dst);
 }
 void Emitter::divsd(Xmm dst, Xmm src) {

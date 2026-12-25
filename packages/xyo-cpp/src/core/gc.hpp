@@ -24,7 +24,9 @@ struct GcHeader {
     GcHeader* next;    // 全オブジェクト侵入リスト
     uint32_t size;     // ヘッダ除くペイロードバイト数
     GcType type;
-    uint16_t mark;     // GC マークビット
+    uint16_t mark;     // bit0=GC mark, bit1=slab-backed allocation
+    static constexpr uint16_t kMarkBit = 1;
+    static constexpr uint16_t kSlabBit = 2;
 };
 
 /// ポインタ/整数キーのフラットな集合（オープンアドレッシング、線形探査）。
@@ -164,6 +166,10 @@ public:
     // common two-argument allocation ABI identical in the baseline variant.
     void* allocCons(uint32_t bytes);
 #endif
+    /// A string in a slab allocated an external (malloc) flattened body.
+    /// The slab must then use the payload-destroying sweep path; slabs that
+    /// never materialize a body can sweep from liveBits alone.
+    void noteSlabBody(const void* payload);
 
     /// ルートプロバイダ登録: fn(gc) 内で gc.markValue/markPtr を呼ぶ。
     /// owner は removeRootProvider での解除キー（例: Runtime*）。
@@ -286,9 +292,10 @@ private:
         uint32_t nextFreeCell;
         uint32_t freeRunEnd;
         uint64_t allocated[16];
-        // Mark-phase live cells for General slabs; swept into allocated
-        // without touching every dead flat string.
+        // Mark-phase live cells; fast sweep turns these into allocated bits
+        // without touching every dead cell. Bodies force the slow path.
         uint64_t liveBits[16];
+        uint32_t hasBody;
     };
     static constexpr size_t kSlabDataOffset = (sizeof(SmallSlab) + 15) & ~size_t(15);
     static constexpr size_t kSlabsPerArena = 32;

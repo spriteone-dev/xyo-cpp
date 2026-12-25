@@ -124,7 +124,8 @@ void setCostumeArg(Target* target, Value requestedCostume, bool optZeroIndex) {
 
 // _setBackdrop — stage 対象。開始されたスレッドを返す。
 std::vector<Thread*> setBackdropArg(Runtime& rt, Target* stage,
-                                  Value requestedBackdrop, bool optZeroIndex) {
+                                  Value requestedBackdrop, bool optZeroIndex,
+                                  std::shared_ptr<JoinCounter>* outJoin) {
     if (requestedBackdrop.isNumber()) {
         stage->setCostume(optZeroIndex ? requestedBackdrop.asNumberUnchecked()
                                        : requestedBackdrop.asNumberUnchecked() - 1);
@@ -154,7 +155,13 @@ std::vector<Thread*> setBackdropArg(Runtime& rt, Target* stage,
     std::u16string newName;
     if (const Costume* c = stage->getCurrentCostume()) newName = c->name;
     std::map<std::string, std::u16string> m{{"BACKDROP", newName}};
-    return rt.startHats("event_whenbackdropswitchesto", &m, nullptr);
+    std::vector<Thread*> started =
+        rt.startHats("event_whenbackdropswitchesto", &m, nullptr);
+    std::shared_ptr<JoinCounter> joinCounter = rt.beginJoinCounter();
+    for (Thread* receiver : started)
+        rt.attachJoinCounter(joinCounter, receiver);
+    if (outJoin) *outJoin = joinCounter;
+    return started;
 }
 
 double clampEffect(const std::u16string& effect, double value) {
@@ -1186,8 +1193,8 @@ Value evBroadcastAndWait(const ArgValues& a, BlockUtility& u) {
     }
     if (sf.broadcastVar) {
         if (!sf.hasStartedThreads) {
-            sf.startedThreads =
-                u.runtime()->startBroadcastAndWait(sf.broadcastVar->name);
+            sf.startedThreads = u.runtime()->startBroadcastAndWait(
+                sf.broadcastVar->name, &sf.joinCounter);
             // Start exactly once. On any subsequent tick, only the stable
             // receiver Thread* set is polled; replaying the journal would
             // accidentally duplicate side effects.
@@ -1196,6 +1203,13 @@ Value evBroadcastAndWait(const ArgValues& a, BlockUtility& u) {
         }
         Runtime* rt = u.runtime();
         bool waiting = false, allWaiting = true;
+        if (sf.joinCounter && sf.joinCounter->done()) {
+            // O(1) completion: every receiver left the join exactly once.
+            // Skip the O(N*M) membership scan; allWaiting is irrelevant
+            // once nothing is pending.
+            xyo_release_joined_short_threads(*rt, sf.startedThreads);
+            return Value::undefined();
+        }
         for (Thread* t : sf.startedThreads) {
             if (rt->containsThread(t)) {
                 waiting = true;
@@ -1432,10 +1446,12 @@ Value looksSwitchBackdropAndWait(const ArgValues& a, BlockUtility& u) {
     if (!sf.hasStartedThreads) {
         Target* stage = u.runtime()->getTargetForStage();
         if (!stage) return Value::undefined();
-        sf.startedThreads = setBackdropArg(*u.runtime(), stage, v(a, "BACKDROP"), false);
+        sf.startedThreads = setBackdropArg(*u.runtime(), stage, v(a, "BACKDROP"),
+                                           false, &sf.joinCounter);
         sf.hasStartedThreads = true;
         if (sf.startedThreads.empty()) return Value::undefined();
     }
+    if (sf.joinCounter && sf.joinCounter->done()) return Value::undefined();
     Runtime* rt = u.runtime();
     bool waiting = false, allWaiting = true;
     for (Thread* t : sf.startedThreads) {

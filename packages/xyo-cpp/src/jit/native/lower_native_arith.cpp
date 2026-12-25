@@ -4,8 +4,37 @@
 
 namespace xyo::native {
 
+void Lowerer::loadFusedModX(const ModFloorDivMatch& m,
+                            bool xIsElidedGetvar) {
+    if (xIsElidedGetvar) {
+        const uint32_t vidx = slotFor(
+            std::string(m.x.op->attrStr("id")),
+            std::string(m.x.op->attrStr("name")), false);
+        static const bool noModXCache = [] {
+            const char* e = std::getenv("XYO_NATIVE_NO_MOD_X_CACHE");
+            return e && e[0] == '1';
+        }();
+        auto fwit = noModXCache ? varFw.end() : varFw.find(vidx);
+        if (fwit != varFw.end() && fwit->second.valid() &&
+            fwit->second.type == mlir::Type::value()) {
+            ldBitsConst(fwit->second, Reg::rax);
+        } else {
+            loadVarPtr(vidx, Reg::r8);
+            e().movMR(Reg::rax, Reg::r8,
+                      static_cast<int32_t>(offsetof(Variable, value)));
+            if (!noModXCache && m.x.valid() && m.x.op &&
+                !m.x.op->resultTypes.empty()) {
+                stI(m.x, Reg::rax);
+                varFw[vidx] = m.x;
+            }
+        }
+    } else {
+        ldBitsConst(m.x, Reg::rax);
+    }
+}
+
 bool Lowerer::emitArithOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.add" || n == "xyo.sub" || n == "xyo.mul" ||
         n == "xyo.div" || n == "xyo.mod") {
         void* sym = n == "xyo.add" ? (void*)&xyo_add
@@ -58,56 +87,135 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
             if (matchModFloorDiv(op, &m)) {
                 fused = true;
                 Emitter::Label generic = e().newLabel();
-                // Accept finite doubles with 0 < |x| < 2^52 (including
-                // negatives: the emulator's address arithmetic is mostly
-                // negative). Tags, NaN, Inf, ±0 and huge values fall back.
-                ldBitsConst(m.x, Reg::rax);
-                e().movRR(Reg::rdx, Reg::rax);
-                e().movImm64(Reg::rcx,
-                             static_cast<int64_t>(0x7fffffffffffffffull));
-                e().andRR(Reg::rdx, Reg::rcx);
-                e().testRR(Reg::rdx, Reg::rdx);
-                e().jcc(Cond::z, generic);
-                e().movImm64(Reg::rcx,
-                             static_cast<int64_t>(0x4330000000000000ull));
-                e().cmpRR(Reg::rdx, Reg::rcx);
-                e().jcc(Cond::ae, generic);
+                // Accept finite doubles with |x| < 2^52 (including
+                // negatives and ±0). Tags, NaN, Inf and huge values fall
+                // back to the generic path.
+                const bool xIsElidedGetvar =
+                    m.x.valid() && m.x.op &&
+                    m.x.op->name == "xyo.getvar" &&
+                    elidedOps.count(m.x.op) != 0;
+                loadFusedModX(m, xIsElidedGetvar);
+                static const bool oldModGuard = [] {
+                    const char* e = std::getenv("XYO_NATIVE_OLD_MOD_GUARD");
+                    return e && e[0] == '1';
+                }();
+                if (oldModGuard) {
+                    e().movRR(Reg::rdx, Reg::rax);
+                    e().movImm64(Reg::rcx,
+                                 static_cast<int64_t>(0x7fffffffffffffffull));
+                    e().andRR(Reg::rdx, Reg::rcx);
+                    e().testRR(Reg::rdx, Reg::rdx);
+                    e().jcc(Cond::z, generic);
+                    e().movImm64(Reg::rcx,
+                                 static_cast<int64_t>(0x4330000000000000ull));
+                    e().cmpRR(Reg::rdx, Reg::rcx);
+                    e().jcc(Cond::ae, generic);
+                } else {
+                    // 指数部だけを見る: 0x433 未満なら |x| < 2^52。
+                    // タグ (0x7ff8...) は指数 0x7ff なのでここで落ちる。
+                    // ±0 は下の符号補正付き高速経路で正しく扱える。
+                    e().movRR(Reg::rdx, Reg::rax);
+                    e().shrImm(Reg::rdx, 52);
+                    e().andImm(Reg::rdx, 0x7ff);
+                    e().cmpImm(Reg::rdx, 0x433);
+                    e().jcc(Cond::ae, generic);
+                }
                 e().movqToXmm(Xmm::xmm0, Reg::rax);
                 // floor(x) first: truncation would differ for negative
                 // non-integers (x=-0.5, K=2 => floor=-1, trunc=0).
                 e().roundsd(Xmm::xmm0, Xmm::xmm0, 1);
                 e().cvttsd2si(Reg::rax, Xmm::xmm0);
                 if (m.shift > 0) e().sarImm(Reg::rax, m.shift);
-                if (m.mask <= 0x7fffffffULL) {
-                    if (m.mask != 0)
-                        e().andImm(Reg::rax,
-                                   static_cast<int32_t>(m.mask));
+                if (m.mask == 0) {
+                    e().xorRR(Reg::rax, Reg::rax);
+                } else if (m.mask <= 0x7fffffffULL) {
+                    e().andImm(Reg::rax,
+                               static_cast<int32_t>(m.mask));
                 } else {
                     e().movImm64(Reg::rdx,
                                  static_cast<int64_t>(m.mask));
                     e().andRR(Reg::rax, Reg::rdx);
                 }
-                e().cvtsi2sd(Xmm::xmm0, Reg::rax);
-                e().movqFromXmm(Reg::rax, Xmm::xmm0);
                 // Scratch mod returns -0 when a negative dividend is an
                 // exact multiple of the (power-of-two) divisor.
-                Emitter::Label nonZeroResult = e().newLabel();
-                e().testRR(Reg::rax, Reg::rax);
-                e().jcc(Cond::nz, nonZeroResult);
-                ldBitsConst(m.x, Reg::rdx);
-                e().testRR(Reg::rdx, Reg::rdx);
-                e().jcc(Cond::ns, nonZeroResult);
-                e().movImm64(Reg::rax,
-                             static_cast<int64_t>(0x8000000000000000ull));
-                e().bind(nonZeroResult);
-                storeResult(op.result(0));
-                e().jmp(fusedDone);
+                static const bool modZeroSlow = [] {
+                    const char* e = std::getenv("XYO_NATIVE_MOD_ZEROSLOW");
+                    return e && e[0] == '1';
+                }();
+                if (modZeroSlow) {
+                    e().cvtsi2sd(Xmm::xmm0, Reg::rax);
+                    e().movqFromXmm(Reg::rax, Xmm::xmm0);
+                    Emitter::Label nonZeroResult = e().newLabel();
+                    e().testRR(Reg::rax, Reg::rax);
+                    e().jcc(Cond::nz, nonZeroResult);
+                    if (xIsElidedGetvar) {
+                        const uint32_t vidx = slotFor(
+                            std::string(m.x.op->attrStr("id")),
+                            std::string(m.x.op->attrStr("name")), false);
+                        loadVarPtr(vidx, Reg::r8);
+                        e().movMR(Reg::rdx, Reg::r8,
+                                  static_cast<int32_t>(
+                                      offsetof(Variable, value)));
+                        e().xorRR(Reg::rax, Reg::rax);
+                    } else {
+                        ldBitsConst(m.x, Reg::rdx);
+                    }
+                    e().testRR(Reg::rdx, Reg::rdx);
+                    e().jcc(Cond::ns, nonZeroResult);
+                    e().movImm64(Reg::rax,
+                                 static_cast<int64_t>(
+                                     0x8000000000000000ull));
+                    e().bind(nonZeroResult);
+                    storeResult(op.result(0));
+                    e().jmp(fusedDone);
+                } else {
+                    static const bool noModPreTest = [] {
+                        const char* e = std::getenv(
+                            "XYO_NATIVE_NO_MOD_PRETEST");
+                        return e && e[0] == '1';
+                    }();
+                    Emitter::Label zeroResult = e().newLabel();
+                    Emitter::Label zeroSignDone = e().newLabel();
+                    if (noModPreTest) {
+                        e().cvtsi2sd(Xmm::xmm0, Reg::rax);
+                        e().movqFromXmm(Reg::rax, Xmm::xmm0);
+                    }
+                    e().testRR(Reg::rax, Reg::rax);
+                    e().jcc(Cond::z, zeroResult);
+                    if (!noModPreTest) {
+                        e().cvtsi2sd(Xmm::xmm0, Reg::rax);
+                        e().movqFromXmm(Reg::rax, Xmm::xmm0);
+                    }
+                    storeResult(op.result(0));
+                    e().jmp(fusedDone);
+                    e().bind(zeroResult);
+                    if (xIsElidedGetvar) {
+                        const uint32_t vidx = slotFor(
+                            std::string(m.x.op->attrStr("id")),
+                            std::string(m.x.op->attrStr("name")), false);
+                        loadVarPtr(vidx, Reg::r8);
+                        e().movMR(Reg::rdx, Reg::r8,
+                                  static_cast<int32_t>(
+                                      offsetof(Variable, value)));
+                        e().xorRR(Reg::rax, Reg::rax);
+                    } else {
+                        ldBitsConst(m.x, Reg::rdx);
+                    }
+                    e().testRR(Reg::rdx, Reg::rdx);
+                    e().jcc(Cond::ns, zeroSignDone);
+                    e().movImm64(Reg::rax,
+                                 static_cast<int64_t>(
+                                     0x8000000000000000ull));
+                    e().bind(zeroSignDone);
+                    storeResult(op.result(0));
+                    e().jmp(fusedDone);
+                }
                 e().bind(generic);
                 // div/floor が elide されている場合、冷たい generic 経路で
                 // floor(div(x,K)) を helper により再構成して mod 汎用
                 // コードへ渡す（x の型・符号・範囲は何でも正しく扱う）。
                 if (m.mathOp && elidedOps.count(m.mathOp)) {
-                    ldBitsConst(m.x, Reg::rax);
+                    if (!xIsElidedGetvar) ldBitsConst(m.x, Reg::rax);
                     e().movRR(Reg::rdi, Reg::rax);
                     uint64_t kbits = 0;
                     std::memcpy(&kbits, &m.kd, 8);
@@ -230,8 +338,20 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
         // 第 1 オペランドは rax に置く。直前の boxed 算術の結果が rax に
         // 残っている場合、Emitter のシンボリック追跡でスロット load が
         // srem を省ける（p10 の div→floor→mod→mul→add 連鎖）。
+        bool memConst1 = false;
+        uint64_t memBits1 = 0;
+#if defined(__x86_64__) && !defined(_WIN32)
+        static const bool noMemConstArith = [] {
+            const char* e = std::getenv("XYO_NATIVE_NO_MEMCONST_ARITH");
+            return e && e[0] == '1';
+        }();
+        if (!noMemConstArith && !aotMode() && c1) {
+            std::memcpy(&memBits1, &d1, 8);
+            memConst1 = true;
+        }
+#endif
         ldBitsConst(op.operands[0], Reg::rax);
-        ldBitsConst(op.operands[1], Reg::r9);
+        if (!memConst1) ldBitsConst(op.operands[1], Reg::r9);
         // 数値文字列定数は ldBitsConst が既に数値 bits へ畳んでいるため
         // タグ検査不要。
         const bool g0 = boxedNumericBitsGuaranteed(op.operands[0]) || c0 ||
@@ -264,11 +384,29 @@ bool Lowerer::emitArithOp(mlir::Op& op) {
             }
         }
         if (!pow2DivDone) {
-            e().movqToXmm(Xmm::xmm1, Reg::r9);
-            if (n == "xyo.add") e().addsd(Xmm::xmm0, Xmm::xmm1);
-            else if (n == "xyo.sub") e().subsd(Xmm::xmm0, Xmm::xmm1);
-            else if (n == "xyo.mul") e().mulsd(Xmm::xmm0, Xmm::xmm1);
-            else e().divsd(Xmm::xmm0, Xmm::xmm1);
+#if defined(__x86_64__) && !defined(_WIN32)
+            if (memConst1) {
+                const std::vector<uint64_t> words{memBits1};
+                const uint8_t* cp = internConstWords(words);
+                e().movImm64(Reg::r9,
+                             reinterpret_cast<int64_t>(cp));
+                if (n == "xyo.add")
+                    e().addsdMem(Xmm::xmm0, Reg::r9, 0);
+                else if (n == "xyo.sub")
+                    e().subsdMem(Xmm::xmm0, Reg::r9, 0);
+                else if (n == "xyo.mul")
+                    e().mulsdMem(Xmm::xmm0, Reg::r9, 0);
+                else
+                    e().divsdMem(Xmm::xmm0, Reg::r9, 0);
+            } else
+#endif
+            {
+                e().movqToXmm(Xmm::xmm1, Reg::r9);
+                if (n == "xyo.add") e().addsd(Xmm::xmm0, Xmm::xmm1);
+                else if (n == "xyo.sub") e().subsd(Xmm::xmm0, Xmm::xmm1);
+                else if (n == "xyo.mul") e().mulsd(Xmm::xmm0, Xmm::xmm1);
+                else e().divsd(Xmm::xmm0, Xmm::xmm1);
+            }
         }
         // 有限非零定数での除算は NaN を作らない（toNumber(NaN)=0 も
         // あり、分子が NaN/非数でも 0/const になる）。box の NaN 分岐を

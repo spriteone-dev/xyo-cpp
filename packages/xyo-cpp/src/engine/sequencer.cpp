@@ -5096,6 +5096,12 @@ void Sequencer::retireThread(Thread& thread) {
     if (thread.jitCtx && thread.jitCtx->joinRefs == &thread.megaJoinRefs)
         thread.jitCtx->joinRefs = nullptr;
     thread.megaJoinRefs.clear();
+    // Activation ended (kill/restart replacement/stop): release any
+    // broadcast-and-wait sender counting this thread, exactly once. This
+    // mirrors scratch-vm removing the thread immediately and keeps the
+    // counter prompt for threads filtered out of Runtime::threads without
+    // a later releaseFinished() call.
+    thread.leaveJoin();
     thread.megaBroadcastPending = false;
     thread.megaReturnDepth = 0;
     runtime.untrackWaitDependencies(thread);

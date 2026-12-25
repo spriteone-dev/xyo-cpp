@@ -291,7 +291,7 @@ void Lowerer::emitParForTry(mlir::Op& op) {
 // xyo.parfor.try / pfctr / pfwrite（parfor 関連 op の emit）。
 
 bool Lowerer::emitPfOps(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.parfor.try") {
         emitParForTry(op);
         return true;
@@ -365,7 +365,7 @@ bool emitParForBody(Emitter& e, Shared& sh, mlir::Region* region,
                 *error = "parfor body: region op";
                 return false;
             }
-            const std::string& on = op->name;
+            const mlir::OpName& on = op->name;
             if (on == "xyo.loop_yield" || on == "xyo.warp_yield" ||
                 on == "xyo.stop" || on == "xyo.wait" ||
                 on == "xyo.bcastwait" || on == "xyo.procret" ||

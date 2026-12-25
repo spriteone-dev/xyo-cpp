@@ -5,7 +5,7 @@
 namespace xyo::native {
 
 bool Lowerer::emitConvOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.const") {
         emitConstBits(op, Reg::rax);
         storeResult(op.result(0));

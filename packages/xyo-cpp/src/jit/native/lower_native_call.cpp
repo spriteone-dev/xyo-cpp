@@ -465,7 +465,7 @@ void Lowerer::emitCall(mlir::Op& op) {
 // xyo.arg（手続き仮引数/インライン実引数の読み出し）。
 
 bool Lowerer::emitArgOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.arg") {
         const uint32_t ai = static_cast<uint32_t>(op.attrInt("index"));
         if (!inlineStack.empty()) {
@@ -511,7 +511,7 @@ bool Lowerer::emitArgOp(mlir::Op& op) {
 // xyo.procret（reporter の return / インライン展開中の ret 代入）。
 
 bool Lowerer::emitProcRetOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.procret") {
         // インライン展開中: 結果値を retSlot へ代入して done へ抜ける。
         // outptr 経由のメモリ受け渡しは消える。
@@ -540,7 +540,7 @@ bool Lowerer::emitProcRetOp(mlir::Op& op) {
 // xyo.direct / xyo.direct.get（名前つきランタイム helper 直呼び）。
 
 bool Lowerer::emitDirectOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.direct" || n == "xyo.direct.get") {
         const std::string sym(op.attrStr("sym"));
         const CoroBlockingDirect kind = coroBlockingDirectOf(sym);
@@ -695,6 +695,39 @@ bool Lowerer::emitDirectOp(mlir::Op& op) {
         if (markedYield) {
             mayYield = true;
             voluntaryYield = true;
+        }
+        // Constant pen color parameter ("color"/"saturation"/...): avoid
+        // rebuilding a u16string_view and matching its text on every block
+        // execution. The numeric kind helper has the same semantics
+        // (toNumber on VALUE, wrap for color, clamp for the others).
+        if (n == "xyo.direct" && op.operands.size() == 2 &&
+            (sym == "xyo_pen_changeparam" || sym == "xyo_pen_setparam")) {
+            const mlir::Value& p = op.operands[0];
+            if (p.valid() && p.op && p.op->name == "xyo.const") {
+                const uint64_t bits =
+                    static_cast<uint64_t>(p.op->attrInt("bits"));
+                if ((bits >> 48) == (val::kTagStr >> 48)) {
+                    SStr* s = reinterpret_cast<SStr*>(bits & val::kPtrMask);
+                    int32_t kind = -1;
+                    if (s) {
+                        const std::u16string_view sv = s->view();
+                        if (sv == u"color") kind = 0;
+                        else if (sv == u"saturation") kind = 1;
+                        else if (sv == u"brightness") kind = 2;
+                        else if (sv == u"transparency") kind = 3;
+                    }
+                    if (kind >= 0) {
+                        ldI(op.operands[1], Reg::rdi);
+                        callSym((void*)&xyo_to_num);
+                        e().movRR(Reg::rdi, Reg::rbx);
+                        e().movImm(Reg::rsi, kind);
+                        e().movImm(Reg::rdx,
+                                   sym == "xyo_pen_changeparam" ? 1 : 0);
+                        callSym((void*)&xyo_pen_paramnum);
+                        return true;
+                    }
+                }
+            }
         }
         static const Reg argRegs[6] = {Reg::rdi, Reg::rsi, Reg::rdx,
                                        Reg::rcx, Reg::r8, Reg::r9};

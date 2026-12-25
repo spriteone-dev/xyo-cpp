@@ -49,6 +49,10 @@ Thread::Thread(std::string firstBlock) : topBlock(std::move(firstBlock)) {
 }
 
 Thread::~Thread() {
+    // Last-resort exactly-once decrement for activations destroyed without
+    // retire/release (runtime teardown, pool overflow erase). No-op when
+    // any normal end path already left the join.
+    leaveJoin();
     if (ir001SourceTraceEnabled())
         ir::NativeSourceEffectTimelineRegistry::get().erase(this);
     FiberPool::release(fiber);
@@ -71,7 +75,36 @@ const std::string& Thread::getId() const {
     return idCache_;
 }
 
+void Thread::attachJoin(const std::shared_ptr<JoinCounter>& counter) {
+    if (joinCounter_ == counter) return;
+    leaveJoin();
+    joinCounter_ = counter;
+    if (joinCounter_)
+        joinCounter_->pending.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void Thread::leaveJoin() {
+    if (!joinCounter_) return;
+    std::shared_ptr<JoinCounter> counter = std::move(joinCounter_);
+    joinCounter_.reset();
+    const int32_t prev =
+        counter->pending.fetch_sub(1, std::memory_order_acq_rel);
+    if (prev <= 0) {
+        // Defensive: an over-decrement would release the sender early.
+        // Clamp back to zero and report under the debug flag.
+        counter->pending.fetch_add(1, std::memory_order_acq_rel);
+        static const bool debug = [] {
+            const char* env = std::getenv("XYO_JOIN_COUNTER_DEBUG");
+            return env && env[0] == '1';
+        }();
+        if (debug)
+            std::fprintf(stderr, "[join-counter] over-decrement clamped\n");
+    }
+}
+
 void Thread::releaseFinished() {
+    leaveJoin();
+    coroJoinCounter_.reset();
     megaDispatch.reset();
     megaPc = 0;
     megaRemaining = 0;
@@ -175,6 +208,8 @@ void Thread::releaseFinished() {
 }
 
 void Thread::releaseFinishedShortWasm() {
+    leaveJoin();
+    coroJoinCounter_.reset();
     pendingShortBroadcast = false;
     if (ir001SourceTraceEnabled())
         ir::NativeSourceEffectTimelineRegistry::get().erase(this);

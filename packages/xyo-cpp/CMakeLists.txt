@@ -85,7 +85,7 @@ option(XYO_FULL_BUILD "Require all supported native rendering and JIT features (
 
 # Factorial experiment toggles for string/cons optimization. These are private
 # compile-time switches so each variant has a fixed runtime and JIT path.
-option(XYO_STRING_CONS_POOL "Separate cons allocations into dedicated GC slabs" ${_xyo_opt_in_default})
+option(XYO_STRING_CONS_POOL "Separate cons allocations into dedicated GC slabs" ON)
 option(XYO_STRING_JOIN_SPECIALIZED "Lower dynamic string/string joins through a typed helper" ${_xyo_opt_in_default})
 # Production binaries should not pay an instrumentation branch on every
 # runtime helper call. Profile builds retain XYO_PROF=1 diagnostics; pass

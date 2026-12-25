@@ -5,6 +5,7 @@
 // docs/notes/jit/native-plugin-arch-2026-12-16.md。
 #pragma once
 
+#include "jit/native/flat_map.hpp"
 #include "../jit_rt_abi.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -105,6 +106,7 @@ XYO_JIT_HELPER_ABI uint64_t xyo_native_canonical_number(uint64_t);
 XYO_JIT_HELPER_ABI void xyo_stop_all_begin(xyo::JitCtx*);
 XYO_JIT_HELPER_ABI void xyo_var_monitor(xyo::JitCtx*, const char*, int32_t);
 XYO_JIT_HELPER_ABI void xyo_pen_setsize(xyo::JitCtx*, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_pen_paramnum(xyo::JitCtx*, int32_t, int32_t, double);
 XYO_JIT_HELPER_ABI uint64_t xyo_snd_getvolume(xyo::JitCtx*);
 XYO_JIT_HELPER_ABI void xyo_snd_setvolume(xyo::JitCtx*, uint64_t);
 XYO_JIT_HELPER_ABI void xyo_snd_changevolume(xyo::JitCtx*, uint64_t);
@@ -117,7 +119,8 @@ XYO_JIT_HELPER_ABI void xyo_list_delete(xyo::JitCtx*, xyo::Variable*, uint64_t);
 XYO_JIT_HELPER_ABI void xyo_list_deleteall(xyo::JitCtx*, xyo::Variable*);
 XYO_JIT_HELPER_ABI void xyo_list_insert(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
 XYO_JIT_HELPER_ABI void xyo_list_insert_delete(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t, uint32_t);
-XYO_JIT_HELPER_ABI void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);void xyo_list_fill(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t,
+XYO_JIT_HELPER_ABI void xyo_list_replace(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t);
+XYO_JIT_HELPER_ABI void xyo_list_fill(xyo::JitCtx*, xyo::Variable*, uint64_t, uint64_t,
                    uint64_t, uint64_t);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_item(xyo::JitCtx*, xyo::Variable*, uint64_t);
 XYO_JIT_HELPER_ABI uint64_t xyo_list_itemnum(xyo::JitCtx*, xyo::Variable*, uint64_t);
@@ -245,7 +248,7 @@ constexpr int64_t kNumBitsLimit = static_cast<int64_t>(val::kNan);
 
 inline bool numericBitsGuaranteed(const mlir::Value& v) {
     if (!v.op) return false;
-    const std::string& n = v.op->name;
+    const mlir::OpName& n = v.op->name;
     if (n == "xyo.from_int") return true;
     if (n == "xyo.const") {
         const mlir::Attr* a = v.op->attr("bits");
@@ -269,7 +272,7 @@ inline bool numericBitsGuaranteed(const mlir::Value& v) {
 // 入力なら非 NaN。これらはタグ検査・boxXmm0ToRax の NaN 分岐を省ける。
 inline bool nonNanNumberBitsGuaranteed(const mlir::Value& v, int depth = 0) {
     if (depth > 16 || !v.op) return false;
-    const std::string& n = v.op->name;
+    const mlir::OpName& n = v.op->name;
     if (n == "xyo.from_int") return true;
     if (n == "xyo.list.length") return true;
     // list.item.num(.i) は toNumber 意味論で f64 を返す（NaN は 0、空/不正
@@ -326,6 +329,32 @@ const char* internCStr(const std::string& s);
 // 読み取り専用の定数配列（matpow の行列/型/書戻し情報）を安定アドレスで
 // 保持する。words は 8 バイト単位で、呼出し後は内容を変更しないこと。
 const uint8_t* internConstWords(const std::vector<uint64_t>& words);
+
+// 読み取り専用のリスト op は変数値を書き換えず、ホットな list.item の
+// 前後で getvar のストア転送を保てる（1201938491 の 20F スループット
+// 10 ペア平均 +0.6%）。書き込み・文字列走査系は従来どおり varFw を
+// 全クリアする（安全側）。A/B: XYO_NATIVE_VFW_KEEP_READS=0。
+inline bool listReadPreservesVarFw(const mlir::OpName& n) {
+    return n == "xyo.list.item" || n == "xyo.list.item.i" ||
+           n == "xyo.list.item.num" ||
+           n == "xyo.list.item.num.i" ||
+           n == "xyo.list.item.h" || n == "xyo.list.length" ||
+           n == "xyo.list.ptr" || n == "xyo.list.header";
+}
+inline bool vfwKeepListReads() {
+    static const bool on = [] {
+        const char* v = std::getenv("XYO_NATIVE_VFW_KEEP_READS");
+        return !(v && v[0] == '0');
+    }();
+    return on;
+}
+inline bool vfwKeepInlineCalls() {
+    static const bool on = [] {
+        const char* v = std::getenv("XYO_NATIVE_NO_VFW_KEEP_INLINE_CALLS");
+        return !(v && v[0] == '1');
+    }();
+    return on;
+}
 
 // ---- AOT helper symbol resolution (aot_native.cpp) ----
 // callSym が埋め込むホストアドレスを AOT ではシンボル名へ逆引きする。
@@ -424,7 +453,17 @@ struct Key {
         if (index != o.index) return index < o.index;
         return blockArg < o.blockArg;
     }
+    bool operator==(const Key& o) const {
+        return owner == o.owner && index == o.index && blockArg == o.blockArg;
+    }
 };
+struct KeyHash {
+    size_t operator()(const Key& k) const {
+        return hashPointer(k.owner) + k.index * 2 + (k.blockArg ? 1 : 0);
+    }
+};
+template<class V>
+using KeyMap = FlatMap<Key, V, KeyHash>;
 
 inline Key keyOf(const mlir::Value& v) {
     if (v.isBlockArg()) return Key{v.block, v.argIndex, true};
@@ -435,6 +474,15 @@ struct Lowerer {
     Emitter* ep = nullptr;
     Shared* sh = nullptr;
     mlir::Module::Function* curFn = nullptr;
+    // One Lowerer per function. LSA, XMM and GPR allocation inspect the
+    // same immutable IR; only keep loop-local counts for the latest loop.
+    struct AllocUses {
+        const mlir::Module::Function* fn = nullptr;
+        const mlir::Op* loop = nullptr;
+        KeyMap<int> all, local;
+        void prepare(mlir::Module::Function& f, mlir::Op& op, const Shared* sh);
+    };
+    mutable AllocUses allocUses;
     std::string error;
     bool mayYield = false;
     bool voluntaryYield = false;
@@ -474,7 +522,7 @@ struct Lowerer {
     Emitter& e() { return *ep; }
 
     // ---- スロット管理（rbp 相対の負オフセット） ----
-    std::map<Key, int32_t> slots;
+    KeyMap<int32_t> slots;
     // スロットは保存済み callee-saved レジスタ（rbp-8 〜 rbp-48）を
     // 避けて [rbp-48] から下へ配置する。
     int32_t nextOff = -48;
@@ -614,6 +662,27 @@ struct Lowerer {
     // call/compat/yield 境界で全クリアする（保守的）。
     std::unordered_map<uint32_t, mlir::Value> varFw;
     void varFwClear() { varFw.clear(); }
+    // setvar で書き込んだ変数と同一の実 Variable に解決され得るスロット
+    // （id が同じ、または id 不在時の name フォールバックで同じ name）だけを
+    // 無効化し、無関係な変数の転送を残す。
+    void varFwInvalidateForVar(uint32_t idx) {
+        if (!sh || idx >= sh->slotDefs.size()) {
+            varFw.clear();
+            return;
+        }
+        const SlotDef& target = sh->slotDefs[idx];
+        for (auto it = varFw.begin(); it != varFw.end();) {
+            bool same = it->first == idx;
+            if (!same && it->first < sh->slotDefs.size()) {
+                const SlotDef& d = sh->slotDefs[it->first];
+                same = (d.id == target.id) || (d.name == target.name);
+            }
+            if (same)
+                it = varFw.erase(it);
+            else
+                ++it;
+        }
+    }
     // 同一基本ブロック内の定数索引 list.item / list.item.num の CSE。
     // 値がスロット常駐（レジスタ割付なし）のときだけ再利用する。
     std::unordered_map<std::string, mlir::Value> listReadCache;
@@ -652,7 +721,7 @@ struct Lowerer {
             "xyo.or", "xyo.bnot", "xyo.not", "xyo.select",
             "xyo.select.f64", "xyo.truthy", "xyo.boolval",
         };
-        if (!keep.count(op.name)) listReadCache.clear();
+        if (!keep.count(op.name)) listReadCacheClear();
     }
     // ---- 関数 prologue で準備する変数/不変値のキャッシュ ----
     // scan は IR のみの決定論的な走査（probe/emit 両パスで一致）。
@@ -717,7 +786,7 @@ struct Lowerer {
     struct CondTreePlan;
     using CondTreePtr = std::shared_ptr<CondTreePlan>;
     struct CondTreePlan {
-        enum class Kind { Leaf, CmpI, CmpGuarded, Not, And, Or, AlwaysTrue };
+        enum class Kind { Leaf, CmpI, CmpGuarded, CmpValue, Not, And, Or, AlwaysTrue };
         Kind kind = Kind::Leaf;
         mlir::Value value;       // Leaf（emit 済みの bool 結果）
         mlir::Op* cmpOp = nullptr; // CmpI
@@ -736,6 +805,33 @@ struct Lowerer {
     bool strongNonNanProof(const mlir::Value& v) const {
         return nonNanNumberBitsGuaranteed(v) ||
                isNonNanNormalizedResult(v);
+    }
+    // 比較 fast path がタグ検査なしで数値として扱えるオペランドか。
+    // 非 NaN 数値証明に加え、ldBitsConstNumeric が実際に数値 bits を
+    // 即値化する xyo.const を含む。
+    // 比較 fast path で +0.0 として即値化できる定数か。
+    bool zeroComparisonConst(const mlir::Value& v) const {
+        if (!v.valid() || !v.op || v.op->name != "xyo.const")
+            return false;
+        if (!comparisonNumericBitsGuaranteed(v)) return false;
+        double d = 0.0;
+        return constNum(v, &d) && d == 0.0 && !std::signbit(d);
+    }
+    bool comparisonNumericBitsGuaranteed(const mlir::Value& v) const {
+        if (strongNonNanProof(v)) return true;
+        if (!v.valid() || !v.op || v.op->name != "xyo.const") return false;
+        const uint64_t bits = static_cast<uint64_t>(v.op->attrInt("bits"));
+        if (static_cast<int64_t>(bits) < kNumBitsLimit) {
+            double d = 0.0;
+            std::memcpy(&d, &bits, 8);
+            return !std::isnan(d);
+        }
+        const uint64_t nb = xyo_native_canonical_number(bits);
+        if (nb == bits || static_cast<int64_t>(nb) >= kNumBitsLimit)
+            return false;
+        double d = 0.0;
+        std::memcpy(&d, &nb, 8);
+        return !std::isnan(d);
     }
     struct CmpFromIntFuse {
         const mlir::Value* x0 = nullptr;
@@ -1147,6 +1243,17 @@ struct Lowerer {
             if (gr != r) e().movRR(r, gr);
             return;
         }
+        bool lx = false;
+        Xmm lxx = lsaXmmOf(v, &lx);
+        if (lx) {
+            // f64 値を boxed 演算などのビット経路が読む場合、LSA xmm が
+            // 正本（スロットは書かれていない）なので bitcast で取り出す。
+            if (lsaSlotRead())
+                e().movMR(r, Reg::rbp, slotOf(v));
+            else
+                e().movqFromXmm(r, lxx);
+            return;
+        }
         e().movMR(r, Reg::rbp, slotOf(v));
     }
     // i32 値のロード＋符号拡張を 1 命令に（mem→reg は movsxd 直接）。
@@ -1221,6 +1328,13 @@ struct Lowerer {
         return off;
     }
     void stI(const mlir::Value& v, Reg r) {
+        bool lx = false;
+        Xmm lxm = lsaXmmOf(v, &lx);
+        if (lx) {
+            e().movqToXmm(lxm, r);
+            if (lsaWriteThrough()) e().movRM(Reg::rbp, slotOf(v), r);
+            return;
+        }
         bool la = false;
         Reg lr = lsaGprOf(v, &la);
         if (la) {
@@ -1330,7 +1444,7 @@ struct Lowerer {
     // 定数同士の add/sub/mul/div・abs/floor/ceil も畳む（NaN は畳まない）。
     bool constNum(const mlir::Value& v, double* out, int depth = 0) const {
         if (depth > 16 || !v.valid() || !v.op) return false;
-        const std::string& n = v.op->name;
+        const mlir::OpName& n = v.op->name;
         if (n == "xyo.arg" && !inlineStack.empty()) {
             for (auto it = inlineStack.rbegin();
                  it != inlineStack.rend(); ++it) {
@@ -1497,6 +1611,16 @@ struct Lowerer {
         return true;
     }
 
+    // mod 入力 x を rax へ（単一使用 getvar なら変数直読み+varFwキャッシュ）。
+    void loadFusedModX(const ModFloorDivMatch& m, bool xIsElidedGetvar);
+    // list.item の boxed 添字 add(mod(floor(div(x,K)),M), const) を
+    // 整数のまま評価し、mod/add のボクシングを省く計画。
+    struct ModIndexPlan {
+        ModFloorDivMatch m;
+        int64_t offset = 0;
+        mlir::Op* modOp = nullptr;
+    };
+    std::unordered_map<const mlir::Op*, ModIndexPlan> modIndexPlans;
     // ---- Scratch mod の f64 インライン実装（lower_llvm.cpp の
     // emitModF64 の移植）。入力 xmm0 = n（f64）、除数は定数 d。
     // 結果は xmm0。破壊: rax/rcx/rdx/r10/r11, xmm1..xmm3。
@@ -1757,12 +1881,72 @@ struct Lowerer {
         e().jcc(Cond::l, done);
     }
 
+    // Flat 1-character string at ptrReg: if it is an ASCII digit, convert
+    // it to a double in dst and jump done; otherwise jump slow. Only rdx/rdi
+    // are clobbered (ptrReg must not be rdx/rdi). Used to avoid the
+    // xyo_to_num helper for freshly joined single-digit strings whose
+    // numState cache is still empty.
+    void emitSmallDigitString(Reg ptrReg, Xmm dst, Emitter::Label slow,
+                              Emitter::Label done) {
+        Emitter& em = e();
+        static const bool disabled = [] {
+            const char* v = std::getenv("XYO_NATIVE_NO_SMALLDIGIT");
+            return v && v[0] == '1';
+        }();
+        if (disabled) {
+            em.jmp(slow);
+            return;
+        }
+        Emitter::Label latin = em.newLabel();
+        Emitter::Label check = em.newLabel();
+        em.movMR32(Reg::rdx, ptrReg,
+                   static_cast<int32_t>(offsetof(SStr, flags)));
+        em.testImm(Reg::rdx, SStr::kConsFlag | SStr::kAppendFlag);
+        em.jcc(Cond::ne, slow);
+        em.movMR32(Reg::rdi, ptrReg,
+                   static_cast<int32_t>(offsetof(SStr, len)));
+        em.cmpImm(Reg::rdi, 1);
+        em.jcc(Cond::ne, slow);
+        em.testImm(Reg::rdx, SStr::kLatin1Flag);
+        em.jcc(Cond::ne, latin);
+        em.movZX16MR(Reg::rdi, ptrReg, sizeof(SStr));
+        em.jmp(check);
+        em.bind(latin);
+        em.movMR8(Reg::rdi, ptrReg, sizeof(SStr));
+        em.bind(check);
+        em.subImm(Reg::rdi, static_cast<int32_t>('0'));
+        em.cmpImm(Reg::rdi, 9);
+        em.jcc(Cond::a, slow);
+        em.cvtsi2sd(dst, Reg::rdi);
+#if defined(__x86_64__) && !defined(_WIN32)
+        // 一度パースした 1 文字数字列を SStr::numCache に publish する。
+        // 同じ文字列を繰り返し比較/算術へ使うときの numState fast path が
+        // 効く。x86 の store-store 順序とアラインメントで cache→state の
+        // 順に書く。A/B: XYO_NATIVE_NO_CACHE_SMALLDIGIT=1。
+        static const bool cacheSmallDigit = [] {
+            const char* v = std::getenv("XYO_NATIVE_NO_CACHE_SMALLDIGIT");
+            return !(v && v[0] == '1');
+        }();
+        if (cacheSmallDigit) {
+            em.movsdStore(ptrReg,
+                          static_cast<int32_t>(offsetof(SStr, numCache)),
+                          dst);
+            em.movImm32signext(Reg::rdx, 1);
+            em.movRM32(ptrReg,
+                       static_cast<int32_t>(offsetof(SStr, numState)),
+                       Reg::rdx);
+        }
+#endif
+        em.jmp(done);
+    }
+
     // bits→toNumber 意味論で xmm0 へ。plain double は bitcast、数値文字列は
     // numCache 直読み、未キャッシュ/非数値は xyo_to_num へ。全経路 done へ。
     void emitToNumFromBits(Emitter::Label done) {
         Emitter& em = e();
         Emitter::Label nonStr = em.newLabel();
         Emitter::Label zero = em.newLabel();
+        Emitter::Label smallNum = em.newLabel();
         branchIfPlainNumber(done);
         em.movRR(Reg::rcx, Reg::rax);
         em.shrImm(Reg::rcx, 48);
@@ -1779,7 +1963,7 @@ struct Lowerer {
                    static_cast<int32_t>(offsetof(SStr, numState)));
         // 0 は未計算、2 は NaN。その他は numCache を直接読む。
         em.testRR(Reg::rdx, Reg::rdx);
-        em.jcc(Cond::e, nonStr);
+        em.jcc(Cond::e, smallNum);
         em.cmpImm(Reg::rdx, 2);
         em.jcc(Cond::e, zero);
         em.movsdLoad(Xmm::xmm0, Reg::rcx,
@@ -1788,10 +1972,49 @@ struct Lowerer {
         em.bind(zero);
         em.xorpdZero(Xmm::xmm0);
         em.jmp(done);
+        em.bind(smallNum);
+        emitSmallDigitString(Reg::rcx, Xmm::xmm0, nonStr, done);
         em.bind(nonStr);
         em.movRR(Reg::rdi, Reg::rax);
         callSym((void*)&xyo_to_num);
         em.jmp(done);
+    }
+    // Convert boxed index bits in rax to f64 in xmm0 for inline list access.
+    // Plain numbers and strings whose numCache is already valid convert
+    // inline; anything else branches to slow (full toNumber semantics).
+    // Clobbers rcx/rdx/xmm0 only (rsi list pointer stays live).
+    void emitIndexBitsToXmm(Emitter::Label slow) {
+        Emitter& em = e();
+        Emitter::Label numOk = em.newLabel();
+        Emitter::Label done = em.newLabel();
+        Emitter::Label smallNum = em.newLabel();
+        em.movImm64(Reg::rdx, kNumBitsLimit);
+        em.cmpRR(Reg::rax, Reg::rdx);
+        em.jcc(Cond::l, numOk); // plain number (negative doubles too)
+        em.movRR(Reg::rcx, Reg::rax);
+        em.shrImm(Reg::rcx, 48);
+        em.cmpImm(Reg::rcx,
+                  static_cast<int32_t>(val::kTagStr >> 48));
+        em.jcc(Cond::ne, slow);
+        em.movRR(Reg::rcx, Reg::rax);
+        em.shlImm(Reg::rcx, 16);
+        em.shrImm(Reg::rcx, 16);
+        em.testRR(Reg::rcx, Reg::rcx);
+        em.jcc(Cond::e, slow);
+        em.movMR32(Reg::rdx, Reg::rcx,
+                   static_cast<int32_t>(offsetof(SStr, numState)));
+        em.testRR(Reg::rdx, Reg::rdx);
+        em.jcc(Cond::e, smallNum);
+        em.cmpImm(Reg::rdx, 2);
+        em.jcc(Cond::e, slow);
+        em.movsdLoad(Xmm::xmm0, Reg::rcx,
+                     static_cast<int32_t>(offsetof(SStr, numCache)));
+        em.jmp(done);
+        em.bind(smallNum);
+        emitSmallDigitString(Reg::rcx, Xmm::xmm0, slow, done);
+        em.bind(numOk);
+        em.movqToXmm(Xmm::xmm0, Reg::rax);
+        em.bind(done);
     }
     void storeResult(const mlir::Value& v) {
         if (v.type == mlir::Type::f64())
@@ -1836,7 +2059,7 @@ struct Lowerer {
     // healed input as lowered by loadF64Healed.
     bool f64AbsBound(const mlir::Value& v, double& bound, int depth = 0) const {
         if (depth > 32 || !v.valid() || !v.op) return false;
-        const std::string& n = v.op->name;
+        const mlir::OpName& n = v.op->name;
         if (n == "xyo.const.f64") {
             const mlir::Attr* a = v.op->attr("d");
             if (!a) return false;
@@ -1927,7 +2150,7 @@ struct Lowerer {
         if (depth > 32 || !v.valid() || !v.op) return false;
         double bound = 0.0;
         if (f64AbsBound(v, bound, depth)) return true;
-        const std::string& n = v.op->name;
+        const mlir::OpName& n = v.op->name;
         if (n == "xyo.days2000.f64") return true;  // 有限な経過 days
         if (n == "xyo.to_num" || n == "xyo.to_num.d") {
             if (v.op->operands.empty() || !v.op->operands[0].valid())
@@ -1949,7 +2172,7 @@ struct Lowerer {
     // NaN/Inf は範囲検査側で落ちるので、ここでは有限性までは要求しない。
     bool f64IsIntegerValued(const mlir::Value& v, int depth = 0) const {
         if (depth > 32 || !v.valid() || !v.op) return false;
-        const std::string& n = v.op->name;
+        const mlir::OpName& n = v.op->name;
         if (n == "xyo.const.f64") {
             const mlir::Attr* a = v.op->attr("d");
             if (!a) return false;
@@ -1999,7 +2222,7 @@ struct Lowerer {
         if (numericBitsGuaranteed(v)) return true;
         if (isNonNanNormalizedResult(v)) return true;
         if (!v.valid() || !v.op) return false;
-        const std::string& n = v.op->name;
+        const mlir::OpName& n = v.op->name;
         if ((n == "xyo.box.f" || n == "xyo.from_num") &&
             v.op->operands.size() == 1 &&
             f64IsNonNan(v.op->operands[0]))
@@ -2016,7 +2239,7 @@ struct Lowerer {
             return false;
         }
         if (!v.op) return false;
-        const std::string& n = v.op->name;
+        const mlir::OpName& n = v.op->name;
         if (n == "xyo.to_num" || n == "xyo.to_num.d" ||
             n == "xyo.days2000" || n == "xyo.days2000.f64" ||
             n == "xyo.list.item.num" || n == "xyo.list.item.num.i")
@@ -2176,7 +2399,6 @@ struct Lowerer {
         e().movImm64(Reg::rax, static_cast<int64_t>(bits));
         e().movqToXmm(x, Reg::rax);
     }
-
     // リスト索引オペランドのコンパイル時解析。LLVM lower_llvm.cpp の
     // indexF と同じく、(1) xyo.const は to_num をコンパイル時に畳んで
     // trunc(idx)-1 を定数化、(2) xyo.box.f producer は数値影 f64 を直接
@@ -2273,7 +2495,7 @@ struct Lowerer {
         scanBlk = [&](mlir::Block& b, int depth) -> bool {
             if (depth > 16) return true;
             for (mlir::Op* op : b.ops) {
-                const std::string& n = op->name;
+                const mlir::OpName& n = op->name;
                 if (n == "xyo.yield" || n == "xyo.loop_yield" ||
                     n == "xyo.warp_yield" || n == "xyo.wait" ||
                     n == "xyo.wait_until" || n == "xyo.bcastwait" ||
@@ -2678,6 +2900,9 @@ struct Lowerer {
         bool la = false;
         lsaGprOf(v, &la);
         if (la) return true;
+        bool lx = false;
+        lsaXmmOf(v, &lx);
+        if (lx) return true;
         bool ga = false;
         gaRegOf(v, &ga);
         return ga;
@@ -2895,6 +3120,55 @@ struct Lowerer {
         for (const auto& ri : regItems) {
             loadIntNorm(ri.first, Reg::rax);
             e().movRM(Reg::rbp, ri.second, Reg::rax);
+        }
+    }
+
+    // xyo.warp_yield の pass-through コピー。スロット共有が使えない
+    // LSA（xmm/gpr）常駐の src/dst は、ソース値を一時スロットへ退避して
+    // から dst へ書き戻す（LSA 値はスロットが更新されないため、生の
+    // slot コピーでは stale な値を運んでしまう）。
+    void emitWarpPassThrough(const mlir::Op& op) {
+        const size_t n = op.operands.size() < op.resultTypes.size()
+                             ? op.operands.size()
+                             : op.resultTypes.size();
+        std::vector<CopyItem> items;
+        struct Special {
+            int32_t tmp;
+            mlir::Value dst;
+        };
+        std::vector<Special> special;
+        for (size_t i = 0; i < n; ++i) {
+            const mlir::Value& src = op.operands[i];
+            const mlir::Value& dst = op.result(static_cast<uint32_t>(i));
+            if (!src.valid() || !dst.valid()) continue;
+            bool sx = false, sg = false, dx = false, dg = false;
+            lsaXmmOf(src, &sx);
+            lsaGprOf(src, &sg);
+            lsaXmmOf(dst, &dx);
+            lsaGprOf(dst, &dg);
+            if (sx || sg || dx || dg) {
+                const int32_t tmp = allocSlot();
+                if (src.type == mlir::Type::f64()) {
+                    ldD(src, Xmm::xmm0);
+                    e().movqFromXmm(Reg::rax, Xmm::xmm0);
+                } else {
+                    loadIntNorm(src, Reg::rax);
+                }
+                e().movRM(Reg::rbp, tmp, Reg::rax);
+                special.push_back({tmp, dst});
+            } else {
+                items.push_back({slotOf(src), slotOf(dst)});
+            }
+        }
+        edgeCopy(items);
+        for (const auto& sp : special) {
+            e().movMR(Reg::rax, Reg::rbp, sp.tmp);
+            if (sp.dst.type == mlir::Type::f64()) {
+                e().movqToXmm(Xmm::xmm0, Reg::rax);
+                stD(sp.dst, Xmm::xmm0);
+            } else {
+                stI(sp.dst, Reg::rax);
+            }
         }
     }
 
@@ -3254,8 +3528,13 @@ struct Lowerer {
     // リスト系 helper は自分のリスト変数の遅延生成で value を書き得る
     // のでそのスロットだけ消す。
     void invalidateVarFw(const mlir::Op& op) {
-        const std::string& n = op.name;
+        const mlir::OpName& n = op.name;
         if (n == "xyo.getvar" || n == "xyo.setvar") return;
+        if (n == "xyo.call" && vfwKeepInlineCalls() &&
+            callWillInline(op, sh, static_cast<int>(inlineStack.size()))) {
+            // 展開本体の各 op が emitOp 経由で自分で無効化する。
+            return;
+        }
         if (!op.regions.empty() || n == "xyo.call" ||
             n == "xyo.compat.call" || n == "xyo.compat.get" ||
             n == "xyo.direct" || n == "xyo.direct.get" ||
@@ -3268,12 +3547,10 @@ struct Lowerer {
             return;
         }
         if (n.compare(0, 9, "xyo.list.") == 0) {
-            // リスト helper は遅延生成等で値を書き換え得る。以前は
-            // 誤ったキー書式（slotFor は id + '\x03' + name + kind）で
-            // 該当スロットを消そうとしていたが一度も一致していなかった。
-            // 実行時の id→name フォールバックで別スロットが同一 Variable
-            // を指す可能性もあるため、安全側で全クリアする。
-            varFwClear();
+            // 読み取り専用のリスト op は変数値を書き換えない。ホットな
+            // list.item の前後で getvar 転送を維持できる。
+            if (!(vfwKeepListReads() && listReadPreservesVarFw(n)))
+                varFwClear();
         }
     }
 
@@ -3282,6 +3559,8 @@ struct Lowerer {
                       Emitter::Label target);
     void emitCmpGuardedBranch(mlir::Op& op, bool whenTrue,
                               Emitter::Label target);
+    void emitCompareValueBranch(mlir::Op& op, bool whenTrue,
+                                Emitter::Label target);
     void emitIf(mlir::Op& op);
     void emitAllAtOnce(mlir::Op& op);
     /// If both boxed values are plain numbers or cached numeric strings
@@ -3289,6 +3568,15 @@ struct Lowerer {
     /// otherwise jump slow. Used for comparison fast paths.
     void emitNumericComparablePair(const mlir::Value& a, const mlir::Value& b,
                                    Emitter::Label slow, Emitter::Label done);
+    /// If either boxed operand is the empty string, compute the boolean
+    /// comparison result in rax (Scratch compares "" lexicographically:
+    /// less than every nonempty value, equal only to another empty string)
+    /// and jump finished; if neither is empty jump notEmpty. pred is
+    /// 0=lt, 1=gt, 4=eq; invCmp flips the boolean result.
+    void emitEmptyStringCompare(const mlir::Value& a, const mlir::Value& b,
+                                int64_t pred, bool invCmp,
+                                Emitter::Label finished,
+                                Emitter::Label notEmpty);
     /// letterof(idx, str) == <1 文字> の fused 比較（結果を result へ格納）。
     void emitLetterEqCompare(const CmpLetterEqFuse& f, bool invCmp,
                              const mlir::Value& result);

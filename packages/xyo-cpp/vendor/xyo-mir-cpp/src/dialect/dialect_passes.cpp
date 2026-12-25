@@ -7,6 +7,7 @@
 #include "xyo_mir/dialect_ir.hpp"
 #include "xyo_mir/int128_compat.hpp"
 #include "xyo_mir/value_bits.hpp"
+#include "dialect_util.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -88,19 +89,28 @@ inline uint64_t xyo_join(uint64_t a, uint64_t b) {
 
 int64_t repeatTripCount(double c);
 
+/// 定数ループ評価の追跡ログ（XYO_MLIR_FOLDDBG）。getenv は環境変数を線形に
+/// 探すので、op ごとに呼ぶ場所では一度だけ読む。
+bool foldDebug() {
+    static const bool on = std::getenv("XYO_MLIR_FOLDDBG") != nullptr;
+    return on;
+}
+
 bool blockTerminated(const Block& b) {
     return !b.ops.empty() && dialect::isTerminator(b.ops.back()->name);
 }
 
-/// Module 内の全 block（関数本体 + region 内）を列挙する。
-void walkBlocks(Module& m, const std::function<void(Block&)>& fn) {
-    std::function<void(Block&)> rec = [&](Block& b) {
-        fn(b);
-        for (Op* op : b.ops)
-            for (auto& r : op->regions)
-                for (auto& child : r->blocks) rec(*child);
-    };
-    for (auto& f : m.functions()) rec(*f.body);
+/// Module 内の全 block（関数本体 + region 内）を外側から列挙する。
+template <typename Fn>
+void walkBlockTree(Block& b, Fn&& fn) {
+    fn(b);
+    for (Op* op : b.ops)
+        for (auto& r : op->regions)
+            for (auto& child : r->blocks) walkBlockTree(*child, fn);
+}
+template <typename Fn>
+void walkBlocks(Module& m, Fn&& fn) {
+    for (auto& f : m.functions()) walkBlockTree(*f.body, fn);
 }
 
 Op* insertBefore(Module& m, Block& b, size_t index, Op* op) {
@@ -121,6 +131,36 @@ void replaceAllUses(Module& m, Op* from, uint32_t fromIndex,
                 operand = to;
     });
 }
+
+/// 「この op の結果 0 は別の値で置き換えた」を溜め、使用側を訪ねたときに
+/// 書き換える表。置換のたびに Module 全体を走査する replaceAllUses は
+/// 「置換数 × op 数」になる。値の定義は使用より先に訪ねられる（外側の
+/// block → 内側、block 内は前 → 後）ので、訪問時に引けば同じ結果になる。
+/// 置換先は常に解決済みの値なので連鎖しない。
+class PendingUses {
+public:
+    void replace(const Op* from, const Value& to) {
+        const size_t id = static_cast<size_t>(from->debugId);
+        if (to_.size() <= id) to_.resize(id + 1);
+        to_[id] = to;
+    }
+    void rewrite(Op& op) const {
+        if (to_.empty()) return;
+        for (Value& v : op.operands) {
+            if (!v.op || v.index != 0) continue;
+            const size_t id = static_cast<size_t>(v.op->debugId);
+            if (id < to_.size() && to_[id].valid()) v = to_[id];
+        }
+    }
+    /// 訪問順の都合で残った使用（あれば）を片付ける。
+    void finish(Module& m) const {
+        if (to_.empty()) return;
+        m.forEachOp([&](Op& op) { rewrite(op); });
+    }
+
+private:
+    std::vector<Value> to_;
+};
 
 void eraseFromBlock(Block& b, Op* op) {
     b.ops.erase(std::remove(b.ops.begin(), b.ops.end(), op), b.ops.end());
@@ -191,32 +231,28 @@ struct Folder {
     Module& m;
     PassStats* stats;
     uint64_t folded = 0;
+    PendingUses pending{};
 
-    // 現在の op の直前に定数 op を挿し、結果値で置換して op を消す。
-    bool replaceWithBoxed(Block& b, size_t index, Op* op, uint64_t bits) {
-        Value c = makeBoxedConst(m, bits);
-        insertBefore(m, b, index, c.op);
-        replaceAllUses(m, op, 0, c);
-        eraseFromBlock(b, op);
+    // 現在の op を定数 op に差し替え、以降の使用を結果値へ向ける。
+    bool replaceWith(Block& b, size_t index, Op* op, const Value& c) {
+        c.op->parent = &b;
+        b.ops[index] = c.op;
+        pending.replace(op, c);
         ++folded;
         return true;
+    }
+    bool replaceWithBoxed(Block& b, size_t index, Op* op, uint64_t bits) {
+        return replaceWith(b, index, op,
+                           makeBoxedConst(m, bits));
     }
     bool replaceWithF64(Block& b, size_t index, Op* op, double d) {
-        Value c = makeConstant(m, Type::f64(), "xyo.const.f64",
-                               {{"d", Attr::real(d)}});
-        insertBefore(m, b, index, c.op);
-        replaceAllUses(m, op, 0, c);
-        eraseFromBlock(b, op);
-        ++folded;
-        return true;
+        return replaceWith(b, index, op,
+                           makeConstant(m, Type::f64(), "xyo.const.f64",
+                                        {{"d", Attr::real(d)}}));
     }
     bool replaceWithBool(Block& b, size_t index, Op* op, bool v) {
-        Value c = makeBoxedConst(m, v ? kTrueBits : kFalseBits);
-        insertBefore(m, b, index, c.op);
-        replaceAllUses(m, op, 0, c);
-        eraseFromBlock(b, op);
-        ++folded;
-        return true;
+        return replaceWith(b, index, op,
+                           makeBoxedConst(m, v ? kTrueBits : kFalseBits));
     }
     static constexpr uint64_t kTrueBits = xyo::mir::val::kTrue;
     static constexpr uint64_t kFalseBits = xyo::mir::val::kFalse;
@@ -224,13 +260,14 @@ struct Folder {
     void run(Block& b) {
         for (size_t i = 0; i < b.ops.size();) {
             Op* op = b.ops[i];
-            if (foldOp(b, i, op)) continue;  // op が消えた
+            pending.rewrite(*op);
+            if (foldOp(b, i, op)) continue;  // op が定数に変わった
             ++i;
         }
     }
 
     bool foldOp(Block& b, size_t i, Op* op) {
-        const std::string& n = op->name;
+        const OpName& n = op->name;
         // xyo.int_exact_ok(xyo.const) / (xyo.const.f64) はコンパイル時に
         // 確定できる。lower_llvm と同じ条件（素の非 -0.0 double・整数・
         // nonneg 時は [0,2^20]、それ以外は |v|<=2^20）で畳む。
@@ -259,11 +296,7 @@ struct Folder {
                 Value c = makeConstant(
                     m, Type::boolean(), "xyo.const",
                     {{"bits", Attr::integer(ok ? 1 : 0)}});
-                insertBefore(m, b, i, c.op);
-                replaceAllUses(m, op, 0, c);
-                eraseFromBlock(b, op);
-                ++folded;
-                return true;
+                return replaceWith(b, i, op, c);
             }
         }
         // 数値定数だけを対象にする（文字列/GC パスには触れない）。
@@ -362,50 +395,61 @@ struct Folder {
 
 // ==================================================================== CSE ====
 
-std::string cseKey(Op& op) {
-    std::string key = op.name;
-    key += '(';
-    for (const Value& v : op.operands) {
-        if (v.op)
-            key += "o" + std::to_string(v.op->debugId) + ":" +
-                   std::to_string(v.index);
-        else
-            key += "b" + std::to_string(
-                             reinterpret_cast<uintptr_t>(v.block)) + ":" +
-                   std::to_string(v.argIndex);
-        key += ',';
+/// 「同じ計算か」を比べる鍵。人が読む必要は無いので、数値は十進へ直さず
+/// 生のバイト列で足す。可変長の部分は長さを前置して区切りの曖昧さを防ぐ。
+struct KeyBuilder {
+    std::string& out;
+
+    void raw(uint64_t v) {
+        char b[sizeof v];
+        std::memcpy(b, &v, sizeof v);
+        out.append(b, sizeof v);
     }
-    key += ')';
-    for (const auto& [k, a] : op.attrs) {
-        key += k;
-        key += '=';
-        switch (a.kind) {
-            case Attr::Kind::Double: {
-                // double 属性（xyo.const.f64 の d など）を鍵に含める。
-                // 以前は i/s しか連結しておらず、**同ブロックの別値の
-                // const.f64 が全部 1 個に畳まれて 0 になっていた**
-                // （mandel で 1957 → 556 の誤答として発覚）。
-                uint64_t bits = 0;
-                std::memcpy(&bits, &a.d, sizeof(bits));
-                key += "d" + std::to_string(bits);
-                break;
+    void text(std::string_view s) {
+        raw(s.size());
+        out.append(s);
+    }
+    void attrs(const Op& op) {
+        for (const auto& [k, a] : op.attrs) {
+            text(k);
+            out += static_cast<char>(a.kind);
+            switch (a.kind) {
+                case Attr::Kind::Double: {
+                    // double 属性（xyo.const.f64 の d など）を鍵に含める。
+                    // 以前は i/s しか連結しておらず、**同ブロックの別値の
+                    // const.f64 が全部 1 個に畳まれて 0 になっていた**
+                    // （mandel で 1957 → 556 の誤答として発覚）。
+                    uint64_t bits = 0;
+                    std::memcpy(&bits, &a.d, sizeof(bits));
+                    raw(bits);
+                    break;
+                }
+                case Attr::Kind::Int: raw(static_cast<uint64_t>(a.i)); break;
+                case Attr::Kind::Str: text(a.s); break;
+                case Attr::Kind::None: break;
             }
-            case Attr::Kind::Int:
-                key += "i" + std::to_string(a.i);
-                break;
-            case Attr::Kind::Str:
-                key += "s" + a.s;
-                break;
-            case Attr::Kind::None:
-                break;
         }
-        key += ';';
     }
-    return key;
+    /// SSA 上の位置で値を識別する。
+    void ssa(const Value& v) {
+        out += v.op ? 'o' : 'b';
+        raw(v.op ? reinterpret_cast<uintptr_t>(v.op)
+                 : reinterpret_cast<uintptr_t>(v.block));
+        raw(v.op ? v.index : v.argIndex);
+    }
+};
+
+void cseKey(const Op& op, std::string& key) {
+    key.clear();
+    KeyBuilder k{key};
+    k.text(op.name);
+    k.raw(op.operands.size());
+    for (const Value& v : op.operands) k.ssa(v);
+    k.attrs(op);
 }
 
 bool cseEligible(Op& op) {
-    static const std::unordered_set<std::string> kOk = {
+    static const NameSet kOk = {
         "xyo.const",  "xyo.const.f64", "xyo.add",     "xyo.sub",
         "xyo.mul",    "xyo.div",       "xyo.mod",     "xyo.add.f",
         "xyo.sub.f",  "xyo.mul.f",     "xyo.div.f",   "xyo.mod.f",
@@ -414,33 +458,43 @@ bool cseEligible(Op& op) {
         "xyo.const.i", "xyo.add.i",    "xyo.sub.i",   "xyo.mul.i",
         "xyo.mod.i",  "xyo.cmp.i",     "xyo.from_int", "xyo.to_int",
     };
-    return kOk.count(op.name) != 0;
+    return kOk.contains(op.name);
 }
 
 // ==================================================================== DCE ====
 
 void runDce(Module& m, uint64_t* removed) {
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        std::unordered_set<Op*> used;
-        m.forEachOp([&](Op& op) {
-            for (const Value& v : op.operands)
-                if (v.op) used.insert(v.op);
+    // 使用数を 1 回数え、0 になった純粋 op を芋づる式に消す。消えるものが
+    // 無くなるまで全体を走査し直すと、死んだ式の深さだけ走査が増える。
+    const size_t limit = m.opIdLimit();
+    std::vector<uint32_t> uses(limit, 0);
+    std::vector<uint8_t> state(limit, 0);  // 1 = Module 内, 2 = 削除
+    m.forEachOp([&](Op& op) {
+        state[static_cast<size_t>(op.debugId)] = 1;
+        for (const Value& v : op.operands)
+            if (v.op) ++uses[static_cast<size_t>(v.op->debugId)];
+    });
+    std::vector<Op*> dead;
+    auto consider = [&](Op* op) {
+        const size_t id = static_cast<size_t>(op->debugId);
+        if (state[id] != 1 || uses[id] != 0 || op->resultTypes.empty() ||
+            !dialect::isPure(op->name))
+            return;
+        state[id] = 2;
+        dead.push_back(op);
+    };
+    m.forEachOp([&](Op& op) { consider(&op); });
+    if (dead.empty()) return;
+    for (size_t i = 0; i < dead.size(); ++i)
+        for (const Value& v : dead[i]->operands)
+            if (v.op && --uses[static_cast<size_t>(v.op->debugId)] == 0)
+                consider(v.op);
+    *removed += dead.size();
+    walkBlocks(m, [&](Block& b) {
+        std::erase_if(b.ops, [&](const Op* op) {
+            return state[static_cast<size_t>(op->debugId)] == 2;
         });
-        std::vector<std::pair<Block*, Op*>> dead;
-        walkBlocks(m, [&](Block& b) {
-            for (Op* op : b.ops)
-                if (dialect::isPure(op->name) && !used.count(op) &&
-                    !op->resultTypes.empty())
-                    dead.push_back({&b, op});
-        });
-        for (auto& [b, op] : dead) {
-            eraseFromBlock(*b, op);
-            ++*removed;
-            changed = true;
-        }
-    }
+    });
 }
 
 // ====================================================== 数値 SSA 昇格 ====
@@ -474,7 +528,7 @@ struct LoopCandidate {
 
 /// 昇格できる「葉」の op（入れ子 region は xyo.if だけ別扱い）。
 bool promotableLeaf(const std::string& n) {
-    static const std::unordered_set<std::string> kOk = {
+    static const NameSet kOk = {
         "xyo.const",   "xyo.const.f64", "xyo.getvar",  "xyo.setvar",
         // 手続き引数の読み（pure — 呼出し時確定の値を fn arg から読む
         // だけ）。昇格の対象にも spill 対象にもならない葉。
@@ -505,7 +559,7 @@ bool promotableLeaf(const std::string& n) {
         // オペランド列を持つため昇格ループ内では未対応。
         "xyo.letterof", "xyo.strcontains", "xyo.join",
     };
-    return kOk.count(n) != 0;
+    return kOk.contains(n);
 }
 
 /// 内側ループを持つループの昇格（`XYO_MLIR_NONESTPROMOTE=1` で無効化）。
@@ -582,7 +636,7 @@ bool plainNestedLoop(Op* op, std::unordered_set<std::string>* writes) {
 /// と区別するために使う。
 inline const Value* stripToBlockArg(const Value* v) {
     while (v && v->op) {
-        const std::string& n = v->op->name;
+        const OpName& n = v->op->name;
         if ((n == "xyo.from_int" || n == "xyo.to_int" || n == "xyo.to_num" ||
              n == "xyo.box.f" || n == "xyo.from_num") &&
             v->op->operands.size() == 1)
@@ -892,7 +946,7 @@ struct Promoter {
     // 降格する（Target 1: dead value-shadow elimination）。
     bool allowWrittenDemote_ = false;
     bool pExprReadsVar(const Value& v, const std::string& id,
-                       const std::unordered_set<const Op*>& inside,
+                       const OpSet& inside,
                        int depth = 0) const {
         if (!v.op || depth > 12) return false;
         if (!inside.count(v.op)) return false;
@@ -903,9 +957,9 @@ struct Promoter {
         return false;
     }
     bool pBitsReadSafe(const std::string& id, std::vector<Op*>& loopOps,
-                       const std::unordered_set<const Op*>& inside) {
+                       const OpSet& inside) {
         for (Op* op : loopOps) {
-            const std::string& n = op->name;
+            const OpName& n = op->name;
             if (n == "xyo.getvar") continue;
             for (size_t i = 0; i < op->operands.size(); ++i) {
                 // 直接の被演算子が getvar の場合だけをその消費 op で判定
@@ -948,7 +1002,7 @@ struct Promoter {
                     ok = intOkOf(op->operands[i]).ok;
                 }
                 if (!ok) {
-                    if (std::getenv("XYO_MLIR_INTDBG"))
+                    if (intDebug())
                         std::fprintf(stderr,
                                      "[mlir-int] pRead reject %s op=%s i=%zu\n",
                                      id.c_str(), n.c_str(), i);
@@ -991,7 +1045,7 @@ struct Promoter {
         rawInit_.clear();
         const bool demoteOn = pDemoteEnabled();
         std::vector<Op*> loopOps;
-        std::unordered_set<const Op*> inside;
+        OpSet inside;
         for (auto& r : loop->regions) {
             if (!r) continue;
             std::function<void(Block&)> walk = [&](Block& blb) {
@@ -1041,7 +1095,7 @@ struct Promoter {
                         kinds_[id] = 'i';
                         rawInit_.insert(id);
                         continue;
-                    } else if (std::getenv("XYO_MLIR_INTDBG")) {
+                    } else if (intDebug()) {
                         std::fprintf(stderr,
                                      "[mlir-int] pKeep %s loop=%s demote=%d "
                                      "wr=%d wren=%d nested=%zu top=%d "
@@ -1250,7 +1304,7 @@ struct Promoter {
                 }
                 return Value{};
             }
-            const std::string& n = v.op->name;
+            const OpName& n = v.op->name;
             if (n == "xyo.from_int" && !v.op->operands.empty())
                 return v.op->operands[0];
             if (n == "xyo.add.i" || n == "xyo.sub.i" || n == "xyo.mul.i" ||
@@ -1541,7 +1595,7 @@ struct Promoter {
             *out = {c, c};
             return true;
         }
-        const std::string& n = v.op->name;
+        const OpName& n = v.op->name;
         if (n == "xyo.if") {
             if (v.op->regions.size() != 2) return false;
             Region* r0 = v.op->region(0);
@@ -1590,7 +1644,7 @@ struct Promoter {
                          int depth = 0) const {
         if (depth > 6) return false;
         for (Op* op : blk.ops) {
-            const std::string& n = op->name;
+            const OpName& n = op->name;
             if (n == "xyo.setvar") {
                 if (op->operands.empty()) continue;
                 std::string id(op->attrStr("id"));
@@ -1675,7 +1729,7 @@ struct Promoter {
                 std::fprintf(stderr, "[mlir-int]   [%zu] %s%s\n", k,
                              op->name.c_str(), extra.c_str());
             }
-            const std::string& n = op->name;
+            const OpName& n = op->name;
             if (n == "xyo.setvar") {
                 if (op->operands.empty()) continue;
                 std::string id(op->attrStr("id"));
@@ -1962,7 +2016,7 @@ struct Promoter {
             return intUnknown(false);
         }
         Op* op = v.op;
-        const std::string& n = op->name;
+        const OpName& n = op->name;
         if (n == "xyo.getvar") {
             std::string id(op->attrStr("id"));
             if (inLoopBody(op)) {
@@ -2242,7 +2296,7 @@ struct Promoter {
         // block 引数（'b' 運搬の生 bits）は文字列を持ち得るので不可。
         if (!v.op || depth > 8) return false;
         Op* op = v.op;
-        const std::string& n = op->name;
+        const OpName& n = op->name;
         if (n == "xyo.const") {
             uint64_t bits = 0;
             if (!constBits(op, &bits)) return false;
@@ -2426,7 +2480,7 @@ struct Promoter {
         std::function<bool(const Value&, bool)> walk =
             [&](const Value& v, bool wantTrue) -> bool {
             if (!v.op) return false;
-            const std::string& n = v.op->name;
+            const OpName& n = v.op->name;
             if (n == "xyo.bnot" || n == "xyo.not") {
                 return !v.op->operands.empty() &&
                        walk(v.op->operands[0], !wantTrue);
@@ -3209,7 +3263,7 @@ struct Promoter {
             std::function<bool(Op*, bool)> assumeEven =
                 [&](Op* condOp, bool condTrue) -> bool {
                 if (!condOp) return false;
-                const std::string& n = condOp->name;
+                const OpName& n = condOp->name;
                 int pred = -1;
                 std::vector<Value> ops;
                 if (n == "xyo.eq") {
@@ -3298,7 +3352,7 @@ struct Promoter {
                     if (condOp->name != "xyo.bnot" &&
                         condOp->name != "xyo.not")
                         assumeEven(condOp, condTrue);
-                    const std::string& n = condOp->name;
+                    const OpName& n = condOp->name;
                     if (n == "xyo.bnot" || n == "xyo.not") {
                         if (!condOp->operands.empty() &&
                             condOp->operands[0].op)
@@ -3603,7 +3657,7 @@ struct Promoter {
         // 入口ガードが値を検証するので許す。他関数（他スレッドが yield を
         // 跨いで書ける）は従来どおり一致を要求する。
         std::unordered_map<std::string, int> insideNonLiteral;
-        std::unordered_set<Op*> insideOps;
+        OpSet insideOps;
         walkIntBody(body, [&](Op* op) {
             insideOps.insert(op);
             if (op->name != "xyo.setvar" || op->operands.empty()) return;
@@ -3759,7 +3813,7 @@ struct Promoter {
             }();
             if (!noPrune) {
                 std::vector<Op*> loopOps;
-                std::unordered_set<const Op*> insideOps;
+                OpSet insideOps;
                 std::function<void(Block&)> collectOps = [&](Block& blk) {
                     for (Op* o : blk.ops) {
                         loopOps.push_back(o);
@@ -3953,7 +4007,7 @@ struct Promoter {
         // 反復内 inrange 検査を省略できる（入口検査で区間内、不変）。
         if (clampToBox_ && guardEntries_) {
             std::vector<Op*> wops;
-            std::unordered_set<const Op*> winside;
+            OpSet winside;
             for (auto& r : loop->regions) {
                 if (!r) continue;
                 std::function<void(Block&)> walk = [&](Block& blb) {
@@ -4087,7 +4141,7 @@ struct Promoter {
     void rewriteBlock(Block& b) {
         std::vector<Op*> out;
         for (Op* op : b.ops) {
-            const std::string& n = op->name;
+            const OpName& n = op->name;
             if (n == "xyo.getvar") {
                 auto it = cands.find(std::string(op->attrStr("id")));
                 if (it != cands.end()) {
@@ -6674,7 +6728,7 @@ struct Promoter {
     /// だけが後に続く場合に許す。
     bool hasMidBodyYield() {
         auto isPlumbing = [](const Op* o) {
-            const std::string& n = o->name;
+            const OpName& n = o->name;
             if (n == "xyo.getvar" || n == "xyo.to_num" ||
                 n == "xyo.box.f" || n == "xyo.from_int" ||
                 n == "xyo.to_int" || n == "xyo.const" ||
@@ -6963,7 +7017,7 @@ struct Promoter {
                                       thenB->ops.end(), intLoop);
                 auto emitT = [&](const std::string& n,
                                  std::vector<Value> ops, Type ty,
-                                 std::map<std::string, Attr> at = {}) {
+                                 AttrMap at = {}) {
                     Op* o = pi.make(n, std::move(ops), {ty}, at);
                     o->parent = thenB;
                     ipos = thenB->ops.insert(ipos, o) + 1;
@@ -7576,34 +7630,40 @@ struct Promoter {
 void canonicalize(Module& m, PassStats* stats) {
     Folder f{m, stats, 0};
     walkBlocks(m, [&](Block& b) { f.run(b); });
+    f.pending.finish(m);
     if (stats) stats->folded += f.folded;
 }
 
 void cse(Module& m, PassStats* stats) {
     uint64_t hits = 0;
+    PendingUses pending;
+    std::string key;
+    std::unordered_map<std::string, Value> table;
     walkBlocks(m, [&](Block& b) {
-        std::map<std::string, Value> table;
-        std::vector<Op*> dead;
+        table.clear();
+        size_t kept = 0;
         for (Op* op : b.ops) {
-            if (dialect::isTerminator(op->name)) continue;
-            const bool pure = cseEligible(*op);
-            if (!pure) {
-                // 副作用・メモリ読みの後では、同じ SSA でも値が変わり得る。
-                table.clear();
-                continue;
+            pending.rewrite(*op);
+            if (!dialect::isTerminator(op->name)) {
+                if (cseEligible(*op)) {
+                    cseKey(*op, key);
+                    const auto [it, fresh] =
+                        table.try_emplace(key, op->result(0));
+                    if (!fresh) {
+                        pending.replace(op, it->second);
+                        ++hits;
+                        continue;  // op を捨てる
+                    }
+                } else if (!table.empty()) {
+                    // 副作用・メモリ読みの後では、同じ SSA でも値が変わり得る。
+                    table.clear();
+                }
             }
-            std::string key = cseKey(*op);
-            auto it = table.find(key);
-            if (it != table.end()) {
-                replaceAllUses(m, op, 0, it->second);
-                dead.push_back(op);
-                ++hits;
-            } else {
-                table.emplace(std::move(key), op->result(0));
-            }
+            b.ops[kept++] = op;
         }
-        for (Op* op : dead) eraseFromBlock(b, op);
+        b.ops.resize(kept);
     });
+    pending.finish(m);
     if (stats) stats->cse += hits;
 }
 
@@ -7614,54 +7674,37 @@ void cse(Module& m, PassStats* stats) {
 /// 親ブロックには触らない（追加もしない＝投機実行なし）。
 void hoistIfDuplicates(Module& m, PassStats* stats) {
     uint64_t hits = 0;
+    static const bool debug = std::getenv("XYO_MLIR_HOISTDBG") != nullptr;
     // 値を一意に識別する（定数は値で、他は SSA 位置で）。
-    auto valKey = [&](const Value& v) -> std::string {
-        if (!v.op) {
-            if (!v.block) return "?";
-            return "b" + std::to_string((uintptr_t)v.block) + ":" +
-                   std::to_string(v.argIndex);
-        }
-        const std::string& n = v.op->name;
-        if (n == "xyo.const") {
-            const Attr* a = v.op->attr("bits");
-            if (a && a->isInt())
-                return "c:i" + std::to_string(a->i);
-            return "?";
-        }
-        if (n == "xyo.const.f64") {
-            const Attr* a = v.op->attr("d");
-            if (a && a->isDouble()) {
-                uint64_t u = 0;
-                double d = a->d;
-                static_assert(sizeof(u) == sizeof(d));
-                std::memcpy(&u, &d, sizeof(u));
-                return "c:d" + std::to_string(u);
+    auto valKey = [](KeyBuilder& k, const Value& v) {
+        if (v.op) {
+            const OpName& n = v.op->name;
+            if (n == "xyo.const") {
+                const Attr* a = v.op->attr("bits");
+                k.out += a && a->isInt() ? 'i' : '?';
+                if (a && a->isInt()) k.raw(static_cast<uint64_t>(a->i));
+                return;
             }
-            return "?";
+            if (n == "xyo.const.f64") {
+                const Attr* a = v.op->attr("d");
+                k.out += a && a->isDouble() ? 'd' : '?';
+                if (a && a->isDouble()) {
+                    uint64_t u = 0;
+                    std::memcpy(&u, &a->d, sizeof(u));
+                    k.raw(u);
+                }
+                return;
+            }
+            if (n == "xyo.const.i") {
+                k.out += 'I';
+                k.raw(static_cast<uint64_t>(v.op->attrInt("v")));
+                return;
+            }
+        } else if (!v.block) {
+            k.out += '?';
+            return;
         }
-        if (n == "xyo.const.i") {
-            return "c:I" + std::to_string(v.op->attrInt("v"));
-        }
-        return "o" + std::to_string((uintptr_t)v.op) + ":" +
-               std::to_string(v.index);
-    };
-    auto attrKey = [&](const Op* op) {
-        std::string k;
-        for (auto& [an, a] : op->attrs) {
-            k += an;
-            k += '=';
-            if (a.isInt())
-                k += std::to_string(a.i);
-            else if (a.isDouble()) {
-                uint64_t u = 0;
-                double d = a.d;
-                std::memcpy(&u, &d, sizeof(u));
-                k += std::to_string(u);
-            } else
-                k += a.s;
-            k += ';';
-        }
-        return k;
+        k.ssa(v);
     };
     // リスト id の取得（xyo.list.ptr のみ）。
     auto listIdOf = [&](const Value& v) -> std::string {
@@ -7669,15 +7712,97 @@ void hoistIfDuplicates(Module& m, PassStats* stats) {
         return std::string(v.op->attrStr("id")) + "\x1f" +
                std::string(v.op->attrStr("name"));
     };
+    // 計算の鍵。読みは list id を含める（同一 idx でも別リスト）。
+    std::string key;
+    auto makeKey = [&](const Op* o, const Value* args, size_t count,
+                       const std::string* lid) {
+        key.clear();
+        KeyBuilder k{key};
+        k.text(o->name);
+        k.raw(count);
+        for (size_t i = 0; i < count; ++i) valKey(k, args[i]);
+        k.attrs(*o);
+        if (lid) k.text(*lid);
+    };
+    auto isListStore = [](const std::string& n) {
+        return n == "xyo.list.replace" || n == "xyo.list.replace.i" ||
+               n == "xyo.list.add" || n == "xyo.list.insert" ||
+               n == "xyo.list.delete" || n == "xyo.list.deleteall";
+    };
+    auto isListRead = [](const std::string& n) {
+        return n == "xyo.list.item" || n == "xyo.list.item.i" ||
+               n == "xyo.list.item.num" || n == "xyo.list.item.num.i" ||
+               n == "xyo.list.itemnum" || n == "xyo.list.length" ||
+               n == "xyo.list.contains" || n == "xyo.list.contents";
+    };
+    // 親スコープ: if より前の純粋 op と読み（読みはストアで無効化）。
+    struct Read {
+        Value value;
+        std::string list;
+    };
+    struct Scope {
+        std::unordered_map<std::string, Value> pure;
+        std::unordered_map<std::string, Read> reads;
+    };
+    auto absorb = [&](Scope& scope, Op* po) {
+        const OpName& n = po->name;
+        if (dialect::isTerminator(n)) return;
+        if (isListStore(n)) {
+            const std::string lid =
+                po->operands.empty() ? std::string() : listIdOf(po->operands[0]);
+            // 不明なストアは読みの一致を全部捨てる。
+            if (lid.empty())
+                scope.reads.clear();
+            else
+                std::erase_if(scope.reads, [&](const auto& e) {
+                    return e.second.list == lid;
+                });
+            return;
+        }
+        if (isListRead(n)) {
+            // length/contents は operands[0]=list のみ。
+            const size_t args =
+                n == "xyo.list.length" || n == "xyo.list.contents" ? 0 : 1;
+            if (po->operands.size() < args + 1) return;
+            std::string lid = listIdOf(po->operands[0]);
+            if (lid.empty()) return;
+            makeKey(po, po->operands.data() + 1, args, &lid);
+            scope.reads.try_emplace(key, Read{po->result(0), std::move(lid)});
+            return;
+        }
+        if (dialect::isPure(n)) {
+            makeKey(po, po->operands.data(), po->operands.size(), nullptr);
+            scope.pure.try_emplace(key, po->result(0));
+            return;
+        }
+        // 副作用の可能性がある op の後では読み以外は有効。純粋計算は SSA
+        // 値で不変なので残す。呼び出し・リージョン付き・yield 系は読みも
+        // 捨てる。
+        if (!po->regions.empty() || n == "xyo.call" ||
+            n == "xyo.loop_yield" || n == "xyo.warp_yield")
+            scope.reads.clear();
+    };
+    // walk(b) の結果は b 以下の内容だけで決まる。一致が 1 件も出なかった
+    // block は、その後どこも書き換わっていなければ再訪しても何も起きない。
+    // walkBlocks と再帰の両方から同じ block へ来るので、これが無いと
+    // 入れ子の深さだけ同じ走査を繰り返す。
+    std::unordered_map<const Block*, uint64_t> settled;
     std::function<void(Block&)> walk = [&](Block& b) {
+        if (auto it = settled.find(&b);
+            it != settled.end() && it->second == hits)
+            return;
+        const uint64_t hitsBefore = hits;
+        // b の op 自体はこの走査で変わらない（書き換えは領域内だけ）ので、
+        // 親スコープは if ごとに作り直さず前から継ぎ足す。
+        Scope scope;
+        size_t absorbed = 0;
         for (size_t bi = 0; bi < b.ops.size(); ++bi) {
             Op* op = b.ops[bi];
             for (auto& r : op->regions)
                 if (r)
                     for (auto& cb : r->blocks) walk(*cb);
             if (op->name != "xyo.if" || op->regions.size() != 2) continue;
-            if (std::getenv("XYO_MLIR_HOISTDBG"))
-                std::fprintf(stderr, "[mlir-hoist] if found\n");
+            if (debug) std::fprintf(stderr, "[mlir-hoist] if found\n");
             Block* rb[2] = {nullptr, nullptr};
             bool okShape = true;
             for (int r = 0; r < 2; ++r) {
@@ -7688,136 +7813,13 @@ void hoistIfDuplicates(Module& m, PassStats* stats) {
                 rb[r] = op->region(r)->entry();
             }
             if (!okShape) continue;
-            // 親スコープ: if より前の純粋 op と読み（読みはストアで無効化）。
-            std::map<std::string, Value> scope;
-            std::map<std::string, std::string> readLists;  // key -> list id
-            auto listStoreId = [&](Op* o) -> std::string {
-                if (o->name != "xyo.list.replace" &&
-                    o->name != "xyo.list.replace.i" &&
-                    o->name != "xyo.list.add" &&
-                    o->name != "xyo.list.insert" &&
-                    o->name != "xyo.list.delete" &&
-                    o->name != "xyo.list.deleteall")
-                    return std::string();
-                if (o->operands.empty()) return std::string();
-                // 不明なリストへの書き込みは "" ではなく特殊扱いする
-                // ため、空文字は返さない（呼び出し側で区別）。
-                std::string id = listIdOf(o->operands[0]);
-                return id.empty() ? std::string("\xff") : id;
-            };
-            auto scopeKey = [&](Op* o,
-                                const std::vector<Value>& args) -> std::string {
-                std::string k = o->name;
-                k += '(';
-                for (auto& a : args) {
-                    k += valKey(a);
-                    k += ',';
-                }
-                k += ')';
-                k += attrKey(o);
-                return k;
-            };
-            for (Op* po : b.ops) {
-                if (po == op) break;
-                if (dialect::isTerminator(po->name)) continue;
-                if (po->name == "xyo.list.replace" ||
-                    po->name == "xyo.list.replace.i" ||
-                    po->name == "xyo.list.add" ||
-                    po->name == "xyo.list.insert" ||
-                    po->name == "xyo.list.delete" ||
-                    po->name == "xyo.list.deleteall") {
-                    std::string lid = listStoreId(po);
-                    if (lid.empty() || lid == "\xff") {
-                        // 不明なストア: 読みの一致を全部捨てる。
-                        for (auto it = scope.begin(); it != scope.end();) {
-                            auto jt = readLists.find(it->first);
-                            if (jt != readLists.end()) {
-                                readLists.erase(jt);
-                                it = scope.erase(it);
-                            } else
-                                ++it;
-                        }
-                    } else {
-                        for (auto it = scope.begin(); it != scope.end();) {
-                            auto jt = readLists.find(it->first);
-                            if (jt != readLists.end() && jt->second == lid) {
-                                readLists.erase(jt);
-                                it = scope.erase(it);
-                            } else
-                                ++it;
-                        }
-                    }
-                    continue;
-                }
-                if (po->name == "xyo.list.item" ||
-                    po->name == "xyo.list.item.i" ||
-                    po->name == "xyo.list.item.num" ||
-                    po->name == "xyo.list.item.num.i" ||
-                    po->name == "xyo.list.itemnum" ||
-                    po->name == "xyo.list.length" ||
-                    po->name == "xyo.list.contains" ||
-                    po->name == "xyo.list.contents") {
-                    // length/contents は operands[0]=list のみ。
-                    bool noIndex = (po->name == "xyo.list.length" ||
-                                    po->name == "xyo.list.contents");
-                    if (po->operands.size() < (noIndex ? 1u : 2u)) continue;
-                    std::string lid = listIdOf(po->operands[0]);
-                    if (lid.empty()) continue;
-                    std::vector<Value> args;
-                    if (!noIndex) args.push_back(po->operands[1]);
-                    std::string key = scopeKey(po, args);
-                    // list id もキーに含める（同一 idx でも別リスト）。
-                    key += "|L" + lid;
-                    auto r = scope.emplace(key, po->result(0));
-                    if (r.second) readLists[key] = lid;
-                    if (std::getenv("XYO_MLIR_HOISTDBG"))
-                        std::fprintf(stderr,
-                                     "[mlir-hoist] parent-item %.120s\n",
-                                     key.c_str());
-                    continue;
-                }
-                if (!dialect::isPure(po->name)) {
-                    // 副作用の可能性がある op の後では読み以外は有効。
-                    // 純粋計算は SSA 値で不変なので残す。呼び出し・
-                    // リージョン付き・yield 系は読みも捨てる。
-                    bool unknownEffect = !po->regions.empty() ||
-                                         po->name == "xyo.call" ||
-                                         po->name == "xyo.loop_yield" ||
-                                         po->name == "xyo.warp_yield";
-                    if (!unknownEffect) {
-                        bool mayStore = true;
-                        // 純粋 op はメモリに触れないので常に有効。
-                        if (dialect::isPure(po->name)) mayStore = false;
-                        if (!mayStore) {
-                            std::vector<Value> args;
-                            for (auto& a : po->operands) args.push_back(a);
-                            scope.emplace(scopeKey(po, args),
-                                          po->result(0));
-                        }
-                    } else {
-                        for (auto it = scope.begin();
-                             it != scope.end();) {
-                            if (readLists.count(it->first)) {
-                                auto jt = readLists.find(it->first);
-                                readLists.erase(jt);
-                                it = scope.erase(it);
-                            } else
-                                ++it;
-                        }
-                    }
-                    continue;
-                }
-                std::vector<Value> args;
-                for (auto& a : po->operands) args.push_back(a);
-                scope.emplace(scopeKey(po, args), po->result(0));
-            }
+            for (; absorbed < bi; ++absorbed) absorb(scope, b.ops[absorbed]);
             // 各領域を走査（読みの重複だけ除去。純粋計算の speculative
             // 持ち上げはしない）。
             for (int r = 0; r < 2; ++r) {
                 Block* blk = rb[r];
                 std::unordered_map<const Op*, Value> remap;
                 std::unordered_set<std::string> stored;
-                std::vector<Op*> dead;
                 // 選択的 bail: 未知 op・呼び出し・ネスト制御・yield を
                 // 見たら以降の読み hoist を止めるが、純粋計算は続行する
                 // （純粋式は関数的なので位置によらず安全）。
@@ -7837,7 +7839,7 @@ void hoistIfDuplicates(Module& m, PassStats* stats) {
                     return v;
                 };
                 for (Op* o : blk->ops) {
-                    const std::string& n = o->name;
+                    const OpName& n = o->name;
                     if (n == "xyo.yield") {
                         for (auto& u : o->operands) {
                             bool un = false;
@@ -7857,11 +7859,7 @@ void hoistIfDuplicates(Module& m, PassStats* stats) {
                     if (n == "xyo.getvar" || n == "xyo.list.ptr") {
                         continue;  // そのまま（getvar は解決しない）。
                     }
-                    if (n == "xyo.list.replace" ||
-                        n == "xyo.list.replace.i" ||
-                        n == "xyo.list.add" || n == "xyo.list.insert" ||
-                        n == "xyo.list.delete" ||
-                        n == "xyo.list.deleteall") {
+                    if (isListStore(n)) {
                         if (!o->operands.empty()) {
                             std::string lid = listIdOf(o->operands[0]);
                             if (!lid.empty())
@@ -7882,14 +7880,7 @@ void hoistIfDuplicates(Module& m, PassStats* stats) {
                         // 無効化は =0（A/B 用）。
                         return !(e && e[0] == '0');
                     }();
-                    bool isItem = (n == "xyo.list.item" ||
-                                   n == "xyo.list.item.i" ||
-                                   n == "xyo.list.item.num" ||
-                                   n == "xyo.list.item.num.i" ||
-                                   n == "xyo.list.itemnum" ||
-                                   n == "xyo.list.length" ||
-                                   n == "xyo.list.contains" ||
-                                   n == "xyo.list.contents");
+                    const bool isItem = isListRead(n);
                     bool isRead = isItem && hoistItems;
                     // 読みの hoist 無効時は getvar 同様に読み飛ばす
                     // （bail すると純粋式の重複除去まで止まる）。
@@ -7897,7 +7888,7 @@ void hoistIfDuplicates(Module& m, PassStats* stats) {
                     bool pureCompute =
                         dialect::isPure(n) && !isRead;
                     if (!isRead && !pureCompute) {
-                        if (std::getenv("XYO_MLIR_HOISTDBG"))
+                        if (debug)
                             std::fprintf(stderr,
                                          "[mlir-hoist] block reads on %s\n",
                                          n.c_str());
@@ -7926,7 +7917,7 @@ void hoistIfDuplicates(Module& m, PassStats* stats) {
                         // ブロック後は読みを hoist しない（純粋式は継続）。
                         if (readsBlocked) continue;
                         lid = listIdOf(o->operands[0]);
-                        if (std::getenv("XYO_MLIR_HOISTDBG"))
+                        if (debug)
                             std::fprintf(stderr,
                                          "[mlir-hoist] read %s lid=%s stored=%d\n",
                                          n.c_str(), lid.c_str(),
@@ -7953,69 +7944,49 @@ void hoistIfDuplicates(Module& m, PassStats* stats) {
                     if (unres) continue;
                     // キーを作る（読みは list id を含める。親スコープと
                     // 同じ形式にする）。
-                    std::string key;
+                    makeKey(o, rargs.data(), rargs.size(),
+                            isRead ? &lid : nullptr);
+                    if (debug && isRead)
+                        std::fprintf(stderr, "[mlir-hoist] lookup %s\n",
+                                     n.c_str());
+                    Value match;
                     if (isRead) {
-                        key = scopeKey(o, rargs);
-                        key += "|L" + lid;
+                        auto f = scope.reads.find(key);
+                        if (f == scope.reads.end()) continue;
+                        match = f->second.value;
                     } else {
-                        key = scopeKey(o, rargs);
+                        auto f = scope.pure.find(key);
+                        if (f == scope.pure.end()) continue;
+                        match = f->second;
                     }
-                    if (std::getenv("XYO_MLIR_HOISTDBG") && isRead)
-                        std::fprintf(stderr,
-                                     "[mlir-hoist] lookup %s key=%.120s\n",
-                                     n.c_str(), key.c_str());
-                    auto f = scope.find(key);
-                    if (f == scope.end()) continue;
                     // 一致: 後段で全 use を差し替える（今は記録だけ）。
-                    if (std::getenv("XYO_MLIR_HOISTDBG"))
+                    if (debug)
                         std::fprintf(stderr, "[mlir-hoist] match %s\n",
                                      o->name.c_str());
-                    remap[o] = f->second;
-                    dead.push_back(o);
+                    remap[o] = match;
                     ++hits;
                 }
+                if (remap.empty()) continue;
                 // 全 use を親の値へ差し替える（全 remap は検証済み）。
                 // 読みは readsBlocked で止めているので安全。
                 // 入れ子 region（if/loop の本体）の operand も書き換える。
                 // ここを見落とすと、入れ子の中でだけ使われている重複 op を
                 // 「未使用」と誤判定して消し、lowering が未定義値参照で
                 // 失敗する（実測: sched の 6018 op スクリプトで発生）。
-                std::function<void(Op*, const std::function<void(Op*)>&)>
-                    visitDeep = [&](Op* root,
-                                    const std::function<void(Op*)>& fn) {
-                        fn(root);
-                        for (auto& rg : root->regions) {
-                            if (!rg) continue;
-                            for (auto& cb : rg->blocks)
-                                for (Op* o : cb->ops) visitDeep(o, fn);
-                        }
-                    };
-                for (auto& [o, pv] : remap) {
-                    for (Op* top : blk->ops) {
-                        visitDeep(top, [&](Op* u) {
-                            for (auto& uu : u->operands)
-                                if (uu.op == o) uu = pv;
-                        });
-                    }
-                }
-                // 使われなくなった重複を消す（入れ子 region 内の use も数える）。
-                for (Op* o : dead) {
-                    bool used = false;
-                    for (Op* top : blk->ops) {
-                        visitDeep(top, [&](Op* u) {
-                            if (used || u == o) return;
-                            for (auto& uu : u->operands)
-                                if (uu.op == o) {
-                                    used = true;
-                                    return;
-                                }
-                        });
-                        if (used) break;
-                    }
-                    if (!used) eraseFromBlock(*blk, o);
-                }
+                visitOps(*blk, [&](Op& u) {
+                    for (Value& v : u.operands)
+                        if (v.op)
+                            if (auto it = remap.find(v.op); it != remap.end())
+                                v = it->second;
+                });
+                // 領域の値は領域の外から見えないので、重複は全て未使用に
+                // なった。
+                std::erase_if(blk->ops, [&](const Op* o) {
+                    return remap.count(o) != 0;
+                });
             }
         }
+        if (hits == hitsBefore) settled[&b] = hits;
     };
     walkBlocks(m, walk);
     if (stats) stats->cse += hits;
@@ -8055,7 +8026,7 @@ void dce(Module& m, PassStats* stats) {
 namespace {
 
 bool inlineSafeCalleeOp(const Op* op) {
-    const std::string& n = op->name;
+    const OpName& n = op->name;
     if (!op->regions.empty()) return false;
     if (n == "func.return") return true;
     if (n == "xyo.yield" || n == "xyo.condition" || n == "xyo.loop_yield" ||
@@ -8356,15 +8327,32 @@ bool staticallyWarpLoop(const Op& op) {
 
 /// 本体の読み書きを集める。解釈不能なら false。
 bool scanInterpBody(Block& b, std::unordered_set<std::string>* reads,
-                    std::unordered_set<std::string>* writes, int depth = 0) {
-    if (depth > 4) return false;
+                    std::unordered_set<std::string>* writes, int depth = 0,
+                    std::unordered_map<std::string, Op*>* numeric = nullptr) {
+    if (depth > 6) return false;
     for (Op* op : b.ops) {
+        if (numeric) {
+            // Before region selection: only unpromoted, scalar operations.
+            if (op->name == "xyo.join" || op->name == "xyo.matpow.try" ||
+                op->name == "xyo.for_each" || op->name == "xyo.warp_yield" ||
+                op->resultTypes.size() > 1) return false;
+            if (op->name == "xyo.mathop" && op->attrInt("op", -1) >= 0 &&
+                op->attrInt("op") <= 3 && op->regions.empty()) continue;
+            if (op->name == "xyo.setvar" || op->name == "xyo.getvar") {
+                const std::string id(op->attrStr("id"));
+                if (id.empty()) return false;
+                auto [it, inserted] = numeric->emplace(id, op);
+                if (!inserted && it->second->attrStr("name") != op->attrStr("name"))
+                    return false;
+                if (op->name == "xyo.setvar") it->second = op;
+            }
+        }
         // 入れ子の定数ループ・if は再帰的に解釈できる。
         if (op->name == "xyo.if") {
             if (op->regions.size() != 2) return false;
             for (auto& r : op->regions) {
                 if (!r || r->blocks.size() != 1) return false;
-                if (!scanInterpBody(*r->entry(), reads, writes, depth + 1))
+                if (!scanInterpBody(*r->entry(), reads, writes, depth + 1, numeric))
                     return false;
             }
             continue;
@@ -8374,7 +8362,7 @@ bool scanInterpBody(Block& b, std::unordered_set<std::string>* reads,
             if (op->regions.empty()) return false;
             for (auto& r : op->regions) {
                 if (!r || r->blocks.size() != 1) return false;
-                if (!scanInterpBody(*r->entry(), reads, writes, depth + 1))
+                if (!scanInterpBody(*r->entry(), reads, writes, depth + 1, numeric))
                     return false;
             }
             continue;
@@ -8427,14 +8415,27 @@ struct ConstInterp {
     }
     void set(const std::string& id, uint64_t bits) { vars[id] = bits; }
 
+    // SSA results are snapshots: a getvar used after a store still denotes
+    // the old value. Never replay an expression tree at each use (which also
+    // makes a shared DAG exponential despite the instruction budget).
+    std::unordered_map<const Op*, uint64_t> values;
+    uint64_t valueOf(Op& op) {
+        if (op.name == "xyo.const" || op.name == "xyo.const.f64")
+            return evalOp(op);
+        auto it = values.find(&op);
+        if (it != values.end()) return it->second;
+        ok = false; // captured non-constant or missing definition
+        return 0;
+    }
+
     uint64_t evalOp(Op& op) {
-        const std::string& n = op.name;
+        const OpName& n = op.name;
         auto arg = [&](size_t i) {
             if (i >= op.operands.size() || !op.operands[i].op) {
                 ok = false;
                 return uint64_t{0};
             }
-            return evalOp(*op.operands[i].op);
+            return valueOf(*op.operands[i].op);
         };
         if (n == "xyo.const") {
             uint64_t bits = 0;
@@ -8458,6 +8459,16 @@ struct ConstInterp {
         if (n == "xyo.mul") return xyo_mul(arg(0), arg(1));
         if (n == "xyo.div") return xyo_div(arg(0), arg(1));
         if (n == "xyo.mod") return xyo_mod(arg(0), arg(1));
+        if (n == "xyo.mathop") {
+            const double x = xyo_to_num(arg(0));
+            switch (op.attrInt("op", -1)) {
+            case 0: return xyo_num(std::fabs(x));
+            case 1: return xyo_num(std::floor(x));
+            case 2: return xyo_num(std::ceil(x));
+            case 3: return xyo_num(std::sqrt(x));
+            default: ok = false; return 0;
+            }
+        }
         if (n == "xyo.round") return xyo_num(xyo_round(xyo_to_num(arg(0))));
         if (n == "xyo.to_num") return xyo_num(xyo_to_num(arg(0)));
         if (n == "xyo.from_num") return xyo_num(xyo_to_num(arg(0)));
@@ -8525,7 +8536,7 @@ struct ConstInterp {
                 return 0;
             }
             if (!xyo::mir::val::isStringBits(r)) {
-                if (std::getenv("XYO_MLIR_FOLDDBG"))
+                if (foldDebug())
                     std::fprintf(stderr,
                                  "[fold] join not string a=%llx b=%llx r=%llx\n",
                                  (unsigned long long)a,
@@ -8546,7 +8557,7 @@ struct ConstInterp {
             const uint32_t len = 0;
             concatBytes += len;
             if (len > 1u << 20 || concatBytes > 2ull * 1024u * 1024u * 1024u) {
-                if (std::getenv("XYO_MLIR_FOLDDBG"))
+                if (foldDebug())
                     std::fprintf(stderr,
                                  "[fold] concat budget: len=%u total=%llu\n",
                                  len, (unsigned long long)concatBytes);
@@ -8564,7 +8575,7 @@ struct ConstInterp {
         if (n == "xyo.loop_yield" || n == "xyo.warp_yield" ||
             n == "xyo.yield" || n == "xyo.condition")
             return 0;  // 値に影響しない
-        if (std::getenv("XYO_MLIR_FOLDDBG"))
+        if (foldDebug())
             std::fprintf(stderr, "[fold] unknown op in interp: %s\n",
                          n.c_str());
         ok = false;
@@ -8581,7 +8592,7 @@ struct ConstInterp {
                 return;
             }
             --*budget;
-            const std::string& n = op->name;
+            const OpName& n = op->name;
             if (n == "xyo.if") {
                 if (op->regions.size() != 2 || op->operands.empty() ||
                     !op->operands[0].op) {
@@ -8589,7 +8600,7 @@ struct ConstInterp {
                     return;
                 }
                 const bool go =
-                    evalOp(*op->operands[0].op) == xyo::mir::val::kTrue;
+                    valueOf(*op->operands[0].op) == xyo::mir::val::kTrue;
                 if (!ok) return;
                 runBlock(*op->region(go ? 0 : 1)->entry(), budget);
                 continue;
@@ -8665,7 +8676,7 @@ struct ConstInterp {
                         ok = false;
                         return;
                     }
-                    const bool go = evalOp(*term->operands[0].op) ==
+                    const bool go = valueOf(*term->operands[0].op) ==
                                     xyo::mir::val::kTrue;
                     if (!ok) return;
                     if (!go) break;
@@ -8679,12 +8690,12 @@ struct ConstInterp {
             }
             if (n == "xyo.setvar") {
                 if (op->operands.empty() || !op->operands[0].op) {
-                    if (std::getenv("XYO_MLIR_FOLDDBG"))
+                    if (foldDebug())
                         std::fprintf(stderr, "[fold] setvar no operand\n");
                     ok = false;
                     return;
                 }
-                const uint64_t v = evalOp(*op->operands[0].op);
+                const uint64_t v = valueOf(*op->operands[0].op);
                 if (!ok) return;
                 set(std::string(op->attrStr("id")), v);
                 continue;
@@ -8692,12 +8703,104 @@ struct ConstInterp {
             if (n == "xyo.yield" || n == "xyo.loop_yield" ||
                 n == "xyo.warp_yield" || n == "xyo.condition")
                 continue;
-            (void)evalOp(*op);
+            if (n == "xyo.const" || n == "xyo.const.f64") continue;
+            values[op] = evalOp(*op);
         }
     }
 };
 
 }  // namespace
+
+// Run before native regions consume straight-line initializers. Unlike the
+// late pass, this accepts temporaries initialized *inside* a loop: a read of
+// an unknown value aborts the entire trial, including any preceding stores.
+uint64_t foldNumericWarpLoops(Module& m) {
+    uint64_t remaining = 2000000, folded = 0;
+    walkBlocks(m, [&](Block& block) {
+        struct Initial { uint64_t bits; std::string_view name; };
+        std::unordered_map<std::string, Initial> known;
+        for (size_t i = 0; i < block.ops.size() && remaining; ) {
+            Op* op = block.ops[i];
+            if (op->name == "xyo.setvar" && op->operands.size() == 1) {
+                const std::string id(op->attrStr("id"));
+                Op* rhs = op->operands[0].op;
+                uint64_t bits;
+                if (rhs && rhs->name == "xyo.const" && constBits(rhs, &bits))
+                    known[id] = {bits, op->attrStr("name")};
+                else
+                    known.erase(id);
+                ++i;
+                continue;
+            }
+            if ((op->name != "xyo.repeat" && op->name != "xyo.while") ||
+                !op->resultTypes.empty() || !staticallyWarpLoop(*op)) {
+                if (!isPure(op->name) && !isReadOnly(op->name)) known.clear();
+                ++i;
+                continue;
+            }
+            Block trial;
+            trial.ops.push_back(op);
+            std::unordered_set<std::string> reads, writes;
+            std::unordered_map<std::string, Op*> refs;
+            ConstInterp in;
+            if (!scanInterpBody(trial, &reads, &writes, 0, &refs) || writes.empty()) {
+                known.clear();
+                ++i;
+                continue;
+            }
+            for (const auto& id : reads) {
+                auto it = known.find(id);
+                if (it != known.end() && it->second.name == refs.at(id)->attrStr("name"))
+                    in.set(id, it->second.bits);
+            }
+            const uint64_t limit = std::min<uint64_t>(remaining, 500000);
+            uint64_t budget = limit;
+            in.runBlock(trial, &budget);
+            remaining -= limit - budget;
+            std::vector<Op*> replacement;
+            if (in.ok) {
+                for (const auto& id : writes) {
+                    auto it = in.vars.find(id);
+                    if (it == in.vars.end()) continue; // zero trips or untaken branch
+                    const auto bits = it->second;
+                    if (!isNumericBits(bits) && !xyo::mir::val::isBoolBits(bits) &&
+                        !canPinHeapString(bits)) {
+                        in.ok = false;
+                        break;
+                    }
+                }
+            }
+            if (!in.ok) {
+                known.clear();
+                ++i;
+                continue;
+            }
+            for (const auto& id : writes) {
+                auto it = in.vars.find(id);
+                if (it == in.vars.end()) continue;
+                const auto bits = it->second;
+                auto* ref = refs.at(id);
+                if (canPinHeapString(bits)) m.pinnedStrings.push_back(heapStringPtr(bits));
+                auto* c = m.create("xyo.const", {}, {Type::value()},
+                                   {{"bits", Attr::integer(static_cast<int64_t>(bits))}});
+                auto* store = m.create("xyo.setvar", {c->result()}, {}, ref->attrs);
+                c->parent = store->parent = &block;
+                replacement.push_back(c);
+                replacement.push_back(store);
+                known[id] = {bits, ref->attrStr("name")};
+            }
+            if (foldDebug())
+                std::fprintf(stderr, "[fold] early %s work=%llu stores=%zu\n",
+                             op->name.c_str(), (unsigned long long)(limit-budget),
+                             replacement.size()/2);
+            auto pos = block.ops.erase(block.ops.begin() + i);
+            block.ops.insert(pos, replacement.begin(), replacement.end());
+            i += replacement.size();
+            ++folded;
+        }
+    });
+    return folded;
+}
 
 uint64_t foldConstantRepeatLoops(Module& m) {
     uint64_t folded = 0;
@@ -8858,7 +8961,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 reads.erase(indexId);
                 if (!indexId.empty()) writes.insert(indexId);
             }
-            if (std::getenv("XYO_MLIR_FOLDDBG"))
+            if (foldDebug())
                 std::fprintf(stderr,
                              "[fold] loop %s scan=%d reads=%zu writes=%zu known=%zu\n",
                              op->name.c_str(), (int)scanOk, reads.size(),
@@ -8882,7 +8985,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
             for (const std::string& id : reads)
                 if (!known.count(id)) allKnown = false;
             if (!allKnown) {
-                if (std::getenv("XYO_MLIR_FOLDDBG")) {
+                if (foldDebug()) {
                     std::string miss;
                     for (const std::string& id : reads)
                         if (!known.count(id)) miss += id + " ";
@@ -8893,7 +8996,7 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                 ++i;
                 continue;
             }
-            if (std::getenv("XYO_MLIR_FOLDDBG")) {
+            if (foldDebug()) {
                 std::string bodyOps;
                 for (Op* o : body->ops) bodyOps += o->name + " ";
                 std::fprintf(stderr, "[fold]   body: %s\n", bodyOps.c_str());
@@ -8957,13 +9060,13 @@ uint64_t foldConstantRepeatLoops(Module& m) {
                         break;
                     }
                     const bool go =
-                        in.evalOp(*term->operands[0].op) == xyo::mir::val::kTrue;
+                        in.valueOf(*term->operands[0].op) == xyo::mir::val::kTrue;
                     if (!in.ok) break;
                     if (!go) break;
                     in.runBlock(*bodyB, &budget);
                 }
             }
-            if (std::getenv("XYO_MLIR_FOLDDBG")) {
+            if (foldDebug()) {
                 std::string vals;
                 for (const std::string& id : writes) {
                     auto it = in.vars.find(id);
@@ -9082,7 +9185,7 @@ uint64_t hoistInvariantListSearch(Module& m) {
         std::function<void(Block&)> scan = [&](Block& blk) {
             for (Op* op : blk.ops) {
                 inside.insert(op);
-                const std::string& n = op->name;
+                const OpName& n = op->name;
                 if (isSearch(n) && op->operands.size() >= 2 &&
                     op->resultTypes.size() == 1)
                     searches.push_back(op);
@@ -9121,7 +9224,7 @@ uint64_t hoistInvariantListSearch(Module& m) {
                 if (!inside.count(v.op)) return v;
                 if (auto it = remat.find(v.op); it != remat.end())
                     return it->second;
-                const std::string& n = v.op->name;
+                const OpName& n = v.op->name;
                 const bool cloneable =
                     n == "xyo.list.ptr" || cseEligible(*v.op) ||
                     n == "xyo.cmp.f" || n == "xyo.cmp.guarded" ||
@@ -9166,18 +9269,7 @@ uint64_t fuseNumericListToNum(Module& m) {
         return e && e[0] == '1';
     }();
     if (off) return 0;
-    std::unordered_map<Op*, int> uses;
-    std::function<void(Block&)> countUses = [&](Block& b) {
-        for (Op* op : b.ops) {
-            for (const Value& v : op->operands)
-                if (v.op) ++uses[v.op];
-            for (auto& r : op->regions)
-                if (r)
-                    for (auto& cb : r->blocks) countUses(*cb);
-        }
-    };
-    for (auto& f : m.functions())
-        if (f.body) countUses(*f.body);
+    const UseCounts uses(m);
     uint64_t fused = 0;
     std::vector<Op*> toErase;
     std::function<void(Block&)> scan = [&](Block& b) {
@@ -9228,18 +9320,7 @@ uint64_t fuseNumericListToNum(Module& m) {
 /// 昇格ループの外（非昇格ループや直線コード）でも toNumber のタグ検査を
 /// まとめて消す。数値と証明できた値だけを対象にし、失敗したら何もしない。
 uint64_t promoteNumericArith(Module& m) {
-    std::unordered_map<Op*, int> uses;
-    std::function<void(Block&)> countUses = [&](Block& b) {
-        for (Op* op : b.ops) {
-            for (const Value& v : op->operands)
-                if (v.op) ++uses[v.op];
-            for (auto& r : op->regions)
-                if (r)
-                    for (auto& cb : r->blocks) countUses(*cb);
-        }
-    };
-    for (auto& f : m.functions())
-        if (f.body) countUses(*f.body);
+    const UseCounts uses(m);
     auto numericListPtr = [&](const Value& v) {
         return v.op && v.op->name == "xyo.list.ptr" &&
                v.op->attrInt("numeric") != 0;

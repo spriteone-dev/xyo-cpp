@@ -27,7 +27,7 @@ extern "C" XYO_JIT_HELPER_ABI uint64_t xyo_native_canonical_number(uint64_t bits
 }
 
 bool Lowerer::emitVarOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.getvar") {
         const uint32_t idx = slotFor(std::string(op.attrStr("id")),
                                      std::string(op.attrStr("name")), false);
@@ -76,7 +76,15 @@ bool Lowerer::emitVarOp(mlir::Op& op) {
         // はスロットではなく実 Variable に束縛されるので、この書込みで
         // 他スロットの転送は全て破棄する。同一スロットへの書戻し転送だけ
         // 残す（value 型オペランドのみ safe: i32/i64 は ldI が箱化する）。
-        varFw.clear();
+        static const bool keepOtherVars = [] {
+            const char* v = std::getenv(
+                "XYO_NATIVE_NO_VFW_KEEP_OTHER_VARS");
+            return !(v && v[0] == '1');
+        }();
+        if (keepOtherVars)
+            varFwInvalidateForVar(idx);
+        else
+            varFw.clear();
         if (!op.operands.empty() &&
             op.operands[0].type == mlir::Type::value()) {
             varFw[idx] = op.operands[0];

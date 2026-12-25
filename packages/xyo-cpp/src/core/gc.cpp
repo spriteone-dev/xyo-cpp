@@ -338,6 +338,7 @@ Gc::SmallSlab* Gc::acquireSlabLocked(unsigned cls, PoolKind pool) {
     slab->classIndex = cls;
     slab->pool = pool;
     slab->capacity = uint32_t((kSlabBytes - kSlabDataOffset) / kCellBytes[cls]);
+    slab->hasBody = 0;
     slab->live = 0;
     slab->firstFreeWord = 0;
     slab->nextFreeCell = 0;
@@ -442,9 +443,8 @@ GcHeader* Gc::allocSmallTls(size_t total, PoolKind pool) {
         auto* h = reinterpret_cast<GcHeader*>(reinterpret_cast<char*>(slab) +
             kSlabDataOffset + size_t(index) * kCellBytes[cls]);
         if (collecting_.load(std::memory_order_relaxed)) {
-            h->mark = 1;
-            if (pool == PoolKind::General && slab->pool == PoolKind::General &&
-                index < slab->capacity)
+            h->mark = GcHeader::kSlabBit | GcHeader::kMarkBit;
+            if (index < slab->capacity)
                 slab->liveBits[index / 64] |= uint64_t(1) << (index % 64);
         }
         GC_UNPOISON(h, total);
@@ -463,7 +463,10 @@ void Gc::sweepSmallSlabs(size_t& live) {
 #if defined(XYO_GC_ASAN)
         const bool fastSweep = false;
 #else
-        const bool fastSweep = slab->pool == PoolKind::General;
+        // liveBits are tracked for both pools. A slab whose strings ever
+        // materialized a malloc body needs destroyPayload on dead cells;
+        // slabs without bodies can rebuild allocated directly from liveBits.
+        const bool fastSweep = slab->hasBody == 0;
 #endif
         if (fastSweep) {
             uint32_t liveCells = 0;
@@ -476,7 +479,7 @@ void Gc::sweepSmallSlabs(size_t& live) {
                     bits &= bits - 1;
                     const size_t index = size_t(word) * 64 + bit;
                     auto* h = reinterpret_cast<GcHeader*>(base + index * stride);
-                    h->mark = 0;
+                    h->mark = GcHeader::kSlabBit;
                     live += sizeof(GcHeader) + h->size;
                     ++liveCells;
                 }
@@ -492,8 +495,8 @@ void Gc::sweepSmallSlabs(size_t& live) {
                     const size_t index = size_t(word) * 64 + bit;
                     if (index >= slab->capacity) break;
                     auto* h = reinterpret_cast<GcHeader*>(base + index * stride);
-                    if (h->mark) {
-                        h->mark = 0;
+                    if (h->mark & GcHeader::kMarkBit) {
+                        h->mark &= ~GcHeader::kMarkBit;
                         live += sizeof(GcHeader) + h->size;
                     } else {
                         destroyPayload(h);
@@ -574,6 +577,22 @@ bool Gc::isObject(void* p) const {
     return validHeader(reinterpret_cast<uintptr_t>(p));
 }
 
+// Objects that can reach other GC payloads need the iterative drain pass.
+// Flat strings, append-log payloads and leaf-only objects do not.
+static inline bool gcHeaderNeedsDrain(const GcHeader* h) {
+    static const bool filterEnabled = [] {
+        const char* v = std::getenv("XYO_GC_NEEDDRAIN");
+        return !(v && v[0] == '0');
+    }();
+    if (!filterEnabled) return true;
+    if (h->type == GcType::List) return true;
+    if (h->type == GcType::Str) {
+        const auto* s = reinterpret_cast<const SStr*>(h + 1);
+        return s->isComposite();
+    }
+    return false;
+}
+
 void Gc::markHeader(uintptr_t address) {
     if (address < sizeof(GcHeader)) return;
     SmallSlab* slab = slabBase(address);
@@ -588,11 +607,10 @@ void Gc::markHeader(uintptr_t address) {
             !(slab->allocated[index / 64] & (uint64_t(1) << (index % 64))))
             return;
         auto* h = reinterpret_cast<GcHeader*>(address);
-        if (!h->mark) {
-            h->mark = 1;
-            if (slab->pool == PoolKind::General)
-                slab->liveBits[index / 64] |= uint64_t(1) << (index % 64);
-            pending_.push_back(h);
+        if (!(h->mark & GcHeader::kMarkBit)) {
+            h->mark |= GcHeader::kMarkBit;
+            slab->liveBits[index / 64] |= uint64_t(1) << (index % 64);
+            if (gcHeaderNeedsDrain(h)) pending_.push_back(h);
         }
         return;
     }
@@ -600,9 +618,9 @@ void Gc::markHeader(uintptr_t address) {
          pageSet_.count((address + sizeof(GcHeader)) >> 12)) &&
         objSet_.count(address)) {
         auto* h = reinterpret_cast<GcHeader*>(address);
-        if (!h->mark) {
-            h->mark = 1;
-            pending_.push_back(h);
+        if (!(h->mark & GcHeader::kMarkBit)) {
+            h->mark |= GcHeader::kMarkBit;
+            if (gcHeaderNeedsDrain(h)) pending_.push_back(h);
         }
     }
 }
@@ -664,7 +682,9 @@ void* Gc::alloc(GcType type, uint32_t bytes) {
             h->next = nullptr;
             h->size = bytes;
             h->type = type;
-            h->mark = collecting_.load(std::memory_order_relaxed) ? 1 : 0;
+            h->mark = GcHeader::kSlabBit |
+                      (collecting_.load(std::memory_order_relaxed)
+                           ? GcHeader::kMarkBit : 0);
             return static_cast<void*>(h + 1);
         }
         // Slab alignment unavailable: fall through to the malloc path below.
@@ -698,7 +718,7 @@ void* Gc::allocLeafFast(uint32_t bytes) {
     h->next = nullptr;
     h->size = bytes;
     h->type = GcType::Str;
-    h->mark = 0;
+    h->mark = GcHeader::kSlabBit;
     GC_UNPOISON(h, total);
     return static_cast<void*>(h + 1);
 }
@@ -720,7 +740,8 @@ void* Gc::allocUnpooled(GcType type, uint32_t bytes) {
     // ルート走査（Mutation::parseArgs 等）が作った生存オブジェクト
     // —— mark=0 のままだと同じ sweep で即座に解放されてしまうため
     // 黒色割当（割当時に生扱い）にする。
-    h->mark = collecting_.load(std::memory_order_relaxed) ? 1 : 0;
+    h->mark = collecting_.load(std::memory_order_relaxed)
+                  ? GcHeader::kMarkBit : 0;
     allObjects_ = h;
     objSet_.insert(reinterpret_cast<uintptr_t>(h));
     uintptr_t p1 = reinterpret_cast<uintptr_t>(h) >> 12;
@@ -735,7 +756,7 @@ void* Gc::allocUnpooled(GcType type, uint32_t bytes) {
 void* Gc::allocCons(uint32_t bytes) {
     const size_t total = sizeof(GcHeader) + size_t(bytes);
     if (!poolEnabled_ || total > kCellBytes[2])
-        return alloc(GcType::Str, bytes);
+        return allocUnpooled(GcType::Str, bytes);
 
     // This is deliberately a separate entry point rather than a third defaulted
     // alloc argument: the ordinary allocation ABI and call sites stay unchanged.
@@ -758,14 +779,24 @@ void* Gc::allocCons(uint32_t bytes) {
         }
     }
     GcHeader* h = allocSmallTls(total, PoolKind::Cons);
-    if (!h) return alloc(GcType::Str, bytes);
+    if (!h) return allocUnpooled(GcType::Str, bytes);
     h->next = nullptr;
     h->size = bytes;
     h->type = GcType::Str;
-    h->mark = collecting_.load(std::memory_order_relaxed) ? 1 : 0;
+    h->mark = GcHeader::kSlabBit |
+              (collecting_.load(std::memory_order_relaxed)
+                   ? GcHeader::kMarkBit : 0);
     return static_cast<void*>(h + 1);
 }
 #endif
+
+void Gc::noteSlabBody(const void* payload) {
+    const uintptr_t address = reinterpret_cast<uintptr_t>(payload) -
+                              sizeof(GcHeader);
+    SmallSlab* slab = slabBase(address);
+    if (slabBases_.count(reinterpret_cast<uintptr_t>(slab)))
+        slab->hasBody = 1;
+}
 
 void Gc::markValue(Value v) {
     if ((v.bits >> 48) == val::kTagStr >> 48) {
@@ -787,6 +818,10 @@ void Gc::markObject(GcHeader* h) {
 }
 
 void Gc::drainPending() {
+    static const bool slabFlagFast = [] {
+        const char* v = std::getenv("XYO_GC_SLABFLAG_FAST");
+        return !(v && v[0] == '0');
+    }();
     while (!pending_.empty()) {
         GcHeader* h = pending_.back();
         pending_.pop_back();
@@ -802,17 +837,34 @@ void Gc::drainPending() {
                     if (!child) return;
                     if (fastConsChildMark_) {
                         // Known cons edges always reference exact SStr payloads.
-                        // Within our slab, bypass expensive candidate/membership
-                        // validation done for arbitrary conservative roots.
-                        // Other collectors / malloc-backed cells use the
-                        // original, exact membership-checked path.
+                        // Slab cells carry kSlabBit in their header, so the
+                        // membership hash lookup is unnecessary for them.
                         uintptr_t address = uintptr_t(child) - sizeof(GcHeader);
-                        SmallSlab* slab = slabBase(address);
-                        if (slabBases_.count(uintptr_t(slab))) {
-                            auto* header = reinterpret_cast<GcHeader*>(address);
-                            if (!header->mark) {
-                                header->mark = 1;
-                                if (slab->pool == PoolKind::General) {
+                        auto* header = reinterpret_cast<GcHeader*>(address);
+                        if (slabFlagFast && (header->mark & GcHeader::kSlabBit)) {
+                            if (!(header->mark & GcHeader::kMarkBit)) {
+                                header->mark |= GcHeader::kMarkBit;
+                                SmallSlab* slab = slabBase(address);
+                                const size_t rel = address -
+                                    reinterpret_cast<uintptr_t>(slab) -
+                                    kSlabDataOffset;
+                                const size_t index =
+                                    rel / kCellBytes[slab->classIndex];
+                                if (index < slab->capacity)
+                                    slab->liveBits[index / 64] |=
+                                        uint64_t(1) << (index % 64);
+                                if (gcHeaderNeedsDrain(header))
+                                    pending_.push_back(header);
+                            }
+                            return;
+                        }
+                        if (!slabFlagFast) {
+                            // A/B fallback: original membership-checked path.
+                            SmallSlab* slab = slabBase(address);
+                            if (slabBases_.count(uintptr_t(slab))) {
+                                auto* header = reinterpret_cast<GcHeader*>(address);
+                                if (!(header->mark & GcHeader::kMarkBit)) {
+                                    header->mark |= GcHeader::kMarkBit;
                                     const size_t rel = address -
                                         reinterpret_cast<uintptr_t>(slab) -
                                         kSlabDataOffset;
@@ -821,10 +873,11 @@ void Gc::drainPending() {
                                     if (index < slab->capacity)
                                         slab->liveBits[index / 64] |=
                                             uint64_t(1) << (index % 64);
+                                    if (gcHeaderNeedsDrain(header))
+                                        pending_.push_back(header);
                                 }
-                                pending_.push_back(header);
+                                return;
                             }
-                            return;
                         }
                     }
                     markPtr(child);
@@ -1066,8 +1119,8 @@ void Gc::collect() {
     size_t liveObjects = 0;
     for (GcHeader* h = allObjects_; h; ) {
         GcHeader* next = h->next;
-        if (h->mark) {
-            h->mark = 0;
+        if (h->mark & GcHeader::kMarkBit) {
+            h->mark &= ~GcHeader::kMarkBit;
             *prev = h;
             prev = &h->next;
             live += sizeof(GcHeader) + h->size;

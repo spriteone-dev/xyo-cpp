@@ -53,8 +53,27 @@ void Lowerer::emitNumericComparablePair(const mlir::Value& a,
                                                 const mlir::Value& b,
                                                 Emitter::Label slow,
                                                 Emitter::Label done) {
+    static const bool noCmpPairFast = [] {
+        const char* e = std::getenv("XYO_NATIVE_NO_CMP_PAIRFAST");
+        return e && e[0] == '1';
+    }();
     auto emitSide = [&](const mlir::Value& v, Xmm dst,
                         Emitter::Label next) {
+        if (!noCmpPairFast && comparisonNumericBitsGuaranteed(v)) {
+            static const bool noZeroCmp2 = [] {
+                const char* e = std::getenv("XYO_NATIVE_NO_ZERO_CMP");
+                return e && e[0] == '1';
+            }();
+            if (!noZeroCmp2 && zeroComparisonConst(v)) {
+                e().xorpdZero(dst);
+                e().jmp(next);
+                return;
+            }
+            ldBitsConstNumeric(v, Reg::r8);
+            e().movqToXmm(dst, Reg::r8);
+            e().jmp(next);
+            return;
+        }
         Emitter::Label strCheck = e().newLabel();
         Emitter::Label hit = e().newLabel();
         ldI(v, Reg::r8);
@@ -78,7 +97,10 @@ void Lowerer::emitNumericComparablePair(const mlir::Value& a,
         e().cmpImm(Reg::rdx, 1);
         e().jcc(Cond::e, hit);
         e().cmpImm(Reg::rdx, 4);
+        e().jcc(Cond::e, hit);
+        e().testRR(Reg::rdx, Reg::rdx);
         e().jcc(Cond::ne, slow);
+        emitSmallDigitString(Reg::rax, dst, slow, next);
         e().bind(hit);
         e().movsdLoad(dst, Reg::rax,
                       static_cast<int32_t>(offsetof(SStr, numCache)));
@@ -90,14 +112,90 @@ void Lowerer::emitNumericComparablePair(const mlir::Value& a,
     emitSide(b, Xmm::xmm1, done);
 }
 
+void Lowerer::emitEmptyStringCompare(const mlir::Value& a,
+                                     const mlir::Value& b,
+                                     int64_t pred, bool invCmp,
+                                     Emitter::Label finished,
+                                     Emitter::Label notEmpty) {
+    if (pred != 0 && pred != 1 && pred != 4) {
+        e().jmp(notEmpty);
+        return;
+    }
+    Emitter::Label aEmpty = e().newLabel();
+    Emitter::Label checkB = e().newLabel();
+    Emitter::Label bothEmpty = e().newLabel();
+    Emitter::Label leftEmpty = e().newLabel();
+    Emitter::Label rightEmpty = e().newLabel();
+    Emitter::Label finish = e().newLabel();
+    auto isEmpty = [&](Reg r, Emitter::Label empty,
+                       Emitter::Label nonEmpty) {
+        e().movImm64(Reg::rax, static_cast<int64_t>(val::kEmptyStr));
+        e().cmpRR(r, Reg::rax);
+        e().jcc(Cond::e, empty);
+        e().movRR(Reg::rax, r);
+        e().shrImm(Reg::rax, 48);
+        e().cmpImm(Reg::rax, static_cast<int32_t>(val::kTagStr >> 48));
+        e().jcc(Cond::ne, nonEmpty);
+        e().movRR(Reg::rax, r);
+        e().shlImm(Reg::rax, 16);
+        e().shrImm(Reg::rax, 16);
+        e().testRR(Reg::rax, Reg::rax);
+        e().jcc(Cond::z, empty);
+        e().movMR32(Reg::rax, Reg::rax,
+                    static_cast<int32_t>(offsetof(SStr, len)));
+        e().testRR(Reg::rax, Reg::rax);
+        e().jcc(Cond::e, empty);
+        e().jmp(nonEmpty);
+    };
+    ldI(a, Reg::rdi);
+    isEmpty(Reg::rdi, aEmpty, checkB);
+    e().bind(checkB);
+    ldI(b, Reg::rdi);
+    isEmpty(Reg::rdi, rightEmpty, notEmpty);
+    e().bind(aEmpty);
+    ldI(b, Reg::rdi);
+    isEmpty(Reg::rdi, bothEmpty, leftEmpty);
+    e().bind(bothEmpty);
+    e().movImm(Reg::rax, pred == 4 ? 1 : 0);
+    e().jmp(finish);
+    e().bind(leftEmpty);
+    e().movImm(Reg::rax, pred == 0 ? 1 : 0);
+    e().jmp(finish);
+    e().bind(rightEmpty);
+    e().movImm(Reg::rax, pred == 1 ? 1 : 0);
+    e().bind(finish);
+    if (invCmp) e().xorImm(Reg::rax, 1);
+    e().jmp(finished);
+}
+
 // letterof(idx, str) == <1 文字定数> の fused 比較。lower_llvm.cpp の
 // emitLetterEqFast と同じ判定（flat 文字列の char16 直接比較、端ケースは
 // xyo_letter_eq(_i) helper）を native へ移植。
 void Lowerer::emitLetterEqCompare(const CmpLetterEqFuse& f, bool invCmp,
                                   const mlir::Value& result) {
+    const int32_t ch = f.ch & 0xFFFF;
+#if defined(__x86_64__) && !defined(_WIN32)
+    // A shared letterof has already produced a canonical ASCII leaf (also
+    // on the helper path). Compare the tagged result, not the source string
+    // and index again. Letters still need Unicode folding, e.g. Kelvin sign.
+    if (!aotMode() && ((ch | 32) < 'a' || (ch | 32) > 'z')) {
+        for (int side = 0; side < 2; ++side) {
+            const auto& letter = result.op->operands[side];
+            if (!letter.op || letter.op->name != "xyo.letterof" ||
+                elidedOps.count(letter.op)) continue;
+            ldI(letter, Reg::rax);
+            const auto cached = xyo::Value::string(xyo_ascii_cache()[ch]);
+            e().movImm64(Reg::rcx, static_cast<int64_t>(cached.bits));
+            e().cmpRR(Reg::rax, Reg::rcx);
+            e().setcc(invCmp ? Cond::ne : Cond::e, Reg::rax);
+            e().movzx8to64(Reg::rax, Reg::rax);
+            storeResult(result);
+            return;
+        }
+    }
+#endif
     Emitter::Label slow = e().newLabel();
     Emitter::Label done = e().newLabel();
-    const int32_t ch = f.ch & 0xFFFF;
     if (f.idxI32) {
         // i32 添字: sext(idx) - 1（LLVM と同じ i64 減算）
         loadIntNorm(f.idx, Reg::r8);
@@ -332,7 +430,7 @@ void Lowerer::emitStringEqFast(const mlir::Value& a, const mlir::Value& b,
 }
 
 bool Lowerer::emitCmpOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.lt" || n == "xyo.gt" || n == "xyo.eq") {
         auto lfit = cmpLetterEqFuse.find(&op);
         if (lfit != cmpLetterEqFuse.end()) {
@@ -375,17 +473,41 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
         Emitter::Label helper = e().newLabel();
         Emitter::Label checkNum = e().newLabel();
         Emitter::Label numericDone = e().newLabel();
-        ldBitsConstNumeric(op.operands[0], Reg::r8);
-        ldBitsConstNumeric(op.operands[1], Reg::r9);
-        e().movImm64(Reg::rcx, kNumBitsLimit);
-        e().cmpRR(Reg::r8, Reg::rcx);
-        e().jcc(Cond::ae, checkNum);
-        e().cmpRR(Reg::r9, Reg::rcx);
-        e().jcc(Cond::ae, checkNum);
+        static const bool noCmpGuardSkip = [] {
+            const char* e = std::getenv("XYO_NATIVE_NO_CMP_GUARD_SKIP");
+            return e && e[0] == '1';
+        }();
+        static const bool noZeroCmp = [] {
+            const char* e = std::getenv("XYO_NATIVE_NO_ZERO_CMP");
+            return e && e[0] == '1';
+        }();
+        const bool zero0 = !noZeroCmp && !noCmpGuardSkip &&
+                           zeroComparisonConst(op.operands[0]);
+        const bool zero1 = !noZeroCmp && !noCmpGuardSkip &&
+                           zeroComparisonConst(op.operands[1]);
+        if (!zero0) ldBitsConstNumeric(op.operands[0], Reg::r8);
+        if (!zero1) ldBitsConstNumeric(op.operands[1], Reg::r9);
+        const bool g0 =
+            !noCmpGuardSkip && comparisonNumericBitsGuaranteed(op.operands[0]);
+        const bool g1 =
+            !noCmpGuardSkip && comparisonNumericBitsGuaranteed(op.operands[1]);
+        if (!g0 || !g1) {
+            e().movImm64(Reg::rcx, kNumBitsLimit);
+            if (!g0) {
+                e().cmpRR(Reg::r8, Reg::rcx);
+                e().jcc(Cond::ae, checkNum);
+            }
+            if (!g1) {
+                e().cmpRR(Reg::r9, Reg::rcx);
+                e().jcc(Cond::ae, checkNum);
+            }
+        }
         // fast: ucomisd。素の double は生 NaN になり得ないので
         // unordered は起きず、フラグは ordered のみ。
-        e().movqToXmm(Xmm::xmm0, Reg::r8);
-        e().movqToXmm(Xmm::xmm1, Reg::r9);
+        if (zero0) e().xorpdZero(Xmm::xmm0);
+        else e().movqToXmm(Xmm::xmm0, Reg::r8);
+        if (zero1) e().xorpdZero(Xmm::xmm1);
+        else e().movqToXmm(Xmm::xmm1, Reg::r9);
         e().bind(numericDone);
         e().ucomisd(Xmm::xmm0, Xmm::xmm1);
         if (n == "xyo.lt") e().setcc(Cond::b, Reg::rax);
@@ -397,6 +519,13 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
         emitNumericComparablePair(op.operands[0], op.operands[1], slow,
                                   numericDone);
         e().bind(slow);
+        {
+            const int64_t pred = n == "xyo.lt" ? 0 : (n == "xyo.gt" ? 1 : 4);
+            Emitter::Label notEmpty = e().newLabel();
+            emitEmptyStringCompare(op.operands[0], op.operands[1], pred,
+                                   false, done, notEmpty);
+            e().bind(notEmpty);
+        }
         if (n == "xyo.eq")
             emitStringEqFast(op.operands[0], op.operands[1], false,
                              helper, done);
@@ -638,6 +767,12 @@ bool Lowerer::emitCmpOp(mlir::Op& op) {
         e().jmp(ordered);
         // slow: bits どうしを helper へ（Scratch 比較の全意味論）。
         e().bind(slow);
+        {
+            Emitter::Label notEmpty = e().newLabel();
+            emitEmptyStringCompare(op.operands[0], op.operands[1], pred,
+                                   invCmp, done, notEmpty);
+            e().bind(notEmpty);
+        }
         void* sym = pred == 0 ? (void*)&xyo_lt
                   : pred == 1 ? (void*)&xyo_gt
                   : pred == 4 ? (void*)&xyo_eq

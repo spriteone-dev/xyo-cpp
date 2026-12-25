@@ -634,7 +634,17 @@ public:
     // while preserving the exact Thread* join set across scheduler yields.
     // Waiting/continuation remains owned by interpreter ExecContext or
     // the JIT Fiber; the journal only commits one initial start.
-    std::vector<Thread*> startBroadcastAndWait(std::u16string_view name);
+    // When outJoin is given, *outJoin receives the shared JoinCounter that
+    // every returned receiver was attached to (null when disabled via
+    // XYO_JOIN_COUNTER=0); the sender polls counter->done() in O(1).
+    std::vector<Thread*> startBroadcastAndWait(
+        std::u16string_view name,
+        std::shared_ptr<JoinCounter>* outJoin = nullptr);
+    // JoinCounter plumbing for broadcast/backdrop joins. begin returns
+    // nullptr when XYO_JOIN_COUNTER=0 (callers keep the legacy list scan).
+    std::shared_ptr<JoinCounter> beginJoinCounter();
+    void attachJoinCounter(const std::shared_ptr<JoinCounter>& counter,
+                           Thread* receiver);
     // Exact tagged Value host effect at a *non-speculative* safe boundary.
     // Renderer/looks/pen adapters provide a synchronous, non-yielding
     // callback; no generated WASM/LLVM code can emit an effect before

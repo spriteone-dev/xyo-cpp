@@ -244,7 +244,6 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
             mlir::Module m;
             m.singleSpawn = top->opcode == "event_whenflagclicked";
             m.scriptRootId = sid;
-            mlir::computeIntEligibilityForBackend(rt, t, t->blocks, m);
             mlir::BuildOptions buildOpts;
             buildOpts.coroMode = true;
             buildOpts.target = t;
@@ -266,6 +265,7 @@ bool compileProjectAot(Runtime& rt, uint64_t projectHash,
                                  sid.c_str(), built.reason.c_str());
                 continue;
             }
+            mlir::computeIntEligibilityForBackend(rt, t, t->blocks, m);
             mlir::computeNumericTypesForBackend(rt, t, t->blocks, m);
             std::vector<mlir::Diagnostic> errors;
             if (!mlir::verify(m, &errors)) {

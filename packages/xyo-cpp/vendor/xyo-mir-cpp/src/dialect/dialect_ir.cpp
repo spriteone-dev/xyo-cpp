@@ -12,6 +12,7 @@
 
 #include "xyo_mir/cast.hpp"
 #include "xyo_mir/value_bits.hpp"
+#include "dialect_util.hpp"
 
 namespace xyo::mir::dialect {
 
@@ -64,7 +65,7 @@ bool isTerminator(std::string_view name) {
 
 bool isPure(std::string_view name) {
     // メモリにも観測可能な状態にも触れない op。DCE/畳み込みの対象。
-    static const std::unordered_set<std::string_view> kPure = {
+    static const NameSet kPure = {
         "xyo.const",    "xyo.const.f64", "xyo.add",   "xyo.sub",
         "xyo.mul",      "xyo.div",       "xyo.mod",   "xyo.add.f",
         "xyo.sub.f",    "xyo.mul.f",     "xyo.div.f", "xyo.mod.f",
@@ -84,7 +85,7 @@ bool isPure(std::string_view name) {
         // CSE 対象（cseEligible）には入れない。
         "xyo.days2000", "xyo.days2000.f64",
     };
-    return kPure.count(name) != 0;
+    return kPure.contains(name);
 }
 
 bool isReadOnly(std::string_view name) {
@@ -338,14 +339,7 @@ Module::Function* Module::function(std::string_view name) {
 }
 
 void Module::forEachOp(const std::function<void(Op&)>& fn) {
-    std::function<void(Block&)> walkBlock = [&](Block& b) {
-        for (Op* op : b.ops) {
-            fn(*op);
-            for (auto& r : op->regions)
-                for (auto& child : r->blocks) walkBlock(*child);
-        }
-    };
-    for (auto& f : functions_) walkBlock(*f.body);
+    for (auto& f : functions_) visitOps(*f.body, fn);
 }
 
 void Module::forEachOp(const std::function<void(Op&)>& fn) const {

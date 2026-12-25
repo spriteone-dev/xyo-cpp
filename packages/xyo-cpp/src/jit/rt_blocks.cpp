@@ -118,10 +118,12 @@ SList* listOfVar(Variable* v) {
 namespace {
 
 /// broadcast/背景切替等の startedThreads 待機ループ（JS waitThreads 相当）
-void waitThreads(JitCtx* c, std::vector<Thread*>& started) {
+void waitThreads(JitCtx* c, std::vector<Thread*>& started,
+                 const std::shared_ptr<JoinCounter>& joinCounter = nullptr) {
     if (started.empty()) return;
     Runtime* rt = c->runtime;
     for (;;) {
+        if (joinCounter && joinCounter->done()) break;
         bool waiting = false, allWaiting = true;
         for (Thread* t : started) {
             bool inList = false;
@@ -224,23 +226,6 @@ XYO_JIT_HELPER_ABI uint64_t xyo_join(uint64_t a, uint64_t b) {
         const size_t totalLen = size_t(s1->len) + s2->len;
         if (totalLen < 16)
             return toB(Value::string(sstrConcatStrings(s1, s2)));
-        if (stringStorageMode() == StringStorageMode::Rope &&
-            totalLen <= UINT32_MAX) {
-            auto* s = static_cast<SStr*>(
-                Gc::get().allocUnpooled(GcType::Str, sizeof(SStr)));
-            s->len = static_cast<uint32_t>(totalLen);
-            s->hash = 0;
-            s->initCaches();
-            s->flags = SStr::kConsFlag;
-            const uint32_t af = std::atomic_ref<uint32_t>(s1->flags)
-                                    .load(std::memory_order_acquire);
-            if ((af & (SStr::kNumDeadKnown | SStr::kNumDeadValue)) ==
-                (SStr::kNumDeadKnown | SStr::kNumDeadValue))
-                s->flags |= SStr::kNumDeadKnown | SStr::kNumDeadValue;
-            s->left = s1;
-            s->right = s2;
-            return toB(Value::string(s));
-        }
         return toB(Value::string(sstrConsOrAppend(s1, s2)));
     }
     uint64_t result = 0;
@@ -855,8 +840,8 @@ XYO_JIT_HELPER_ABI void xyo_looks_backdropbegin(JitCtx* c, uint64_t backdrop) {
     XYO_RT_PROF(kBlocks);
     Target* stage = c->runtime->getTargetForStage();
     if (!stage) return;
-    std::vector<Thread*> started =
-        setBackdropArg(*c->runtime, stage, toV(backdrop), false);
+    std::vector<Thread*> started = setBackdropArg(
+        *c->runtime, stage, toV(backdrop), false, &c->thread->coroJoinCounter_);
     if (started.empty()) return;
     auto* list = new std::vector<Thread*>(std::move(started));
     c->coroJoinRefs = list;
@@ -867,16 +852,21 @@ XYO_JIT_HELPER_ABI int32_t xyo_looks_backdropstep(JitCtx* c) {
     if (!c->coroJoinRefs) return 0;
     Runtime* rt = c->runtime;
     bool waiting = false, allWaiting = true;
-    for (Thread* t : *c->coroJoinRefs) {
-        if (rt->containsThread(t)) {
-            waiting = true;
-            if (!rt->isWaitingThread(t)) allWaiting = false;
+    const bool counterDone =
+        c->thread->coroJoinCounter_ && c->thread->coroJoinCounter_->done();
+    if (!counterDone) {
+        for (Thread* t : *c->coroJoinRefs) {
+            if (rt->containsThread(t)) {
+                waiting = true;
+                if (!rt->isWaitingThread(t)) allWaiting = false;
+            }
         }
     }
     if (!waiting) {
         delete c->coroJoinRefs;
         c->coroJoinRefs = nullptr;
         c->joinRefs = nullptr;
+        c->thread->coroJoinCounter_.reset();
         c->thread->status = STATUS_RUNNING;
         return 0;
     }
@@ -889,9 +879,10 @@ XYO_JIT_HELPER_ABI void xyo_looks_switchbackdropwait(JitCtx* c, uint64_t backdro
     XYO_RT_PROF(kBlocks);
     Target* stage = c->runtime->getTargetForStage();
     if (!stage) return;
-    std::vector<Thread*> started =
-        setBackdropArg(*c->runtime, stage, toV(backdrop), false);
-    waitThreads(c, started);
+    std::shared_ptr<JoinCounter> joinCounter;
+    std::vector<Thread*> started = setBackdropArg(
+        *c->runtime, stage, toV(backdrop), false, &joinCounter);
+    waitThreads(c, started, joinCounter);
 }
 XYO_JIT_HELPER_ABI void xyo_looks_changeeffect(JitCtx* c, uint64_t change, uint64_t effect) {
     XYO_RT_PROF(kBlocks);

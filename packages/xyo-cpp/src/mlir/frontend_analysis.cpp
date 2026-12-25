@@ -5,13 +5,16 @@
 // computeIntEligibilityForBackend/computeNumericTypesForBackend を提供する。
 #include "frontend.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include <atomic>
 #include <cstdarg>
@@ -21,6 +24,7 @@
 #include "../engine/runtime.hpp"
 #include "../jit/jit.hpp"
 #include "../core/cast.hpp"
+#include "../core/slist.hpp"
 #include "../core/sstr.hpp"
 #include "../model/blocks.hpp"
 #include "ir.hpp"
@@ -174,15 +178,135 @@ bool blockIntLiteral(const xyo::Block* b) {
     int64_t c = 0;
     return intLiteralBits(it->second.value.bits, &c);
 }
+} // namespace
+
+// ---------------------------------------------------------------------------
+// プロジェクト全体の静的事実表
+//
+// 整数/数値の適格性は「全ターゲットの到達可能な書き込み」を見て決まるが、
+// ブロック木から得られる部分（到達性・書き込み式の依存先・リテラル値）は
+// ソース編集まで不変である。スクリプト 1 本のコンパイルごとに全ブロックを
+// 文字列ハッシュで歩き直すと、大きなプロジェクトではコンパイル時間の
+// ほとんどがここで消える（実測で 1 本 800ms 超）。そこで静的部分を
+// 整数添字の表へ一度だけ落とし、`Blocks::revision()` の列をキーに再利用
+// する（revision はプロセス全体で一意なので、Runtime や Blocks のアドレス
+// が再利用されても誤ヒットしない）。
+//
+// 変数の現在値・リスト要素・slider 監視・clone の数は実行中に変わるため
+// 表には入れず、コンパイルごとに読む。
+// ---------------------------------------------------------------------------
+namespace {
+
+constexpr uint32_t kNoId = UINT32_MAX;
+
+struct ProjectFacts {
+    /// 式が整数になる条件: possible かつ vars が全て clean、lists が全て
+    /// 整数リスト。blockIntExpr は連言しか作らないのでこれで表し切れる。
+    struct IntExpr {
+        bool possible = false;
+        std::vector<uint32_t> vars;
+        std::vector<uint32_t> lists;
+    };
+    /// 式の storage type が数値になる条件。
+    enum class Num : uint8_t { Never, Always, IfVar, IfList };
+    enum class Kind : uint8_t { Set, Change, ForEach, ListStore };
+    struct Write {
+        Kind kind = Kind::Set;
+        Num num = Num::Never;
+        bool literal = false;      // ListStore: 値が整数リテラル
+        uint32_t blocks = 0;       // blockSets の添字
+        uint32_t id = kNoId;       // 書き込み先の変数/リスト
+        uint32_t numId = kNoId;    // num が IfVar/IfList のときの依存先
+        /// 到達元ルート。利用側は「空か」「自分だけか」しか見ないので
+        /// 異なる 2 件まで覚えれば十分（2 件 = 2 つ以上）。
+        uint32_t roots[2] = {kNoId, kNoId};
+        int64_t lit = 0;
+        IntExpr expr;
+    };
+    /// トップレベルスタック（実行ルートまたは手続き定義）。
+    struct Node {
+        bool isRoot = false;
+        uint32_t roots[2] = {kNoId, kNoId};
+        std::vector<uint32_t> callees;
+        std::vector<uint32_t> lists;   // 本体が参照するリスト
+    };
+    struct BlockSet {
+        uint64_t revision = 0;
+        std::unordered_map<std::string, uint32_t> nodeByTop;
+        std::vector<Node> nodes;
+    };
+
+    std::vector<uint64_t> key;          // 一意な Blocks の revision（出現順）
+    std::vector<BlockSet> blockSets;    // key と同じ並び
+    std::vector<std::string> names;     // 添字 → id 文字列
+    std::unordered_map<std::string, uint32_t> index;
+    std::vector<Write> writes;
+    std::vector<uint8_t> listInIntExpr; // 書き込み式の整数条件に現れるリスト
+
+    uint32_t intern(const std::string& s) {
+        const auto [it, fresh] =
+            index.emplace(s, static_cast<uint32_t>(names.size()));
+        if (fresh) names.push_back(s);
+        return it->second;
+    }
+    uint32_t find(const std::string& s) const {
+        auto it = index.find(s);
+        return it == index.end() ? kNoId : it->second;
+    }
+
+    /// `topId` のスクリプト（推移的に呼ぶ手続きを含む）が参照するリストへ
+    /// 印を付ける。スクリプトが特定できなければ false（全リスト扱い）。
+    bool markScriptLists(uint64_t revision, const std::string& topId,
+                         std::vector<uint8_t>& mark) const {
+        if (topId.empty()) return false;
+        for (const BlockSet& bs : blockSets) {
+            if (bs.revision != revision) continue;
+            auto it = bs.nodeByTop.find(topId);
+            if (it == bs.nodeByTop.end()) return false;
+            std::vector<uint8_t> seen(bs.nodes.size(), 0);
+            std::vector<uint32_t> work{it->second};
+            seen[it->second] = 1;
+            while (!work.empty()) {
+                const Node& n = bs.nodes[work.back()];
+                work.pop_back();
+                for (uint32_t l : n.lists) mark[l] = 1;
+                for (uint32_t c : n.callees)
+                    if (!seen[c]) {
+                        seen[c] = 1;
+                        work.push_back(c);
+                    }
+            }
+            return true;
+        }
+        return false;
+    }
+};
+
+/// roots の集合和（異なる 2 件で飽和）。変化したら true。
+bool mergeRoots(uint32_t (&dst)[2], const uint32_t (&src)[2]) {
+    bool changed = false;
+    for (uint32_t r : src) {
+        if (r == kNoId || r == dst[0] || r == dst[1]) continue;
+        if (dst[0] == kNoId) dst[0] = r;
+        else if (dst[1] == kNoId) dst[1] = r;
+        else break;
+        changed = true;
+    }
+    return changed;
+}
+
+const std::string* fieldId(const xyo::Block& b, const char* name) {
+    auto it = b.fields.find(name);
+    return it == b.fields.end() || it->second.id.empty() ? nullptr
+                                                         : &it->second.id;
+}
+
 /// 整数値を作る式か（ブロック木の再帰）。リテラル整数・四則・mod・
 /// round と clean 集合に入った変数読み・clean リストの要素読みを認める
-/// （除算・文字列は不可）。clean 集合は呼び出し側の fixpoint が育てる。
-bool blockIntExpr(const Blocks& tb, const xyo::Block* b,
-                  const std::unordered_set<std::string>& cleanVars,
-                  const std::unordered_map<std::string,
-                                           std::pair<int64_t, int64_t>>&
-                      cleanLists,
-                  int depth = 0) {
+/// （除算・文字列は不可）。依存先を out に集め、clean 集合は利用側の
+/// fixpoint が育てる。
+bool collectIntExpr(const Blocks& tb, const xyo::Block* b, ProjectFacts& pf,
+                    ProjectFacts::IntExpr& out, int depth = 0) {
     if (!b || depth > 8) return false;
     const std::string& op = b->opcode;
     if (op == "math_number" || op == "math_integer" ||
@@ -194,82 +318,76 @@ bool blockIntExpr(const Blocks& tb, const xyo::Block* b,
         // round(div(X, 非零定数)) は有限値の丸めなので整数になる
         // （div 自体は整数でなくてよい）。k_acc += round(k_i/7) 典型形。
         if (num && num->opcode == "operator_divide") {
-            const xyo::Block* den =
-                resolveInputBlock(tb, *num, "NUM2");
-            const xyo::Block* dvd =
-                resolveInputBlock(tb, *num, "NUM1");
+            const xyo::Block* den = resolveInputBlock(tb, *num, "NUM2");
+            const xyo::Block* dvd = resolveInputBlock(tb, *num, "NUM1");
             if (den && dvd && blockIntLiteral(den)) {
                 int64_t kk = 0;
                 auto itf = den->fields.find("NUM");
                 if (itf != den->fields.end() &&
                     intLiteralBits(itf->second.value.bits, &kk) && kk != 0)
-                    return blockIntExpr(tb, dvd, cleanVars, cleanLists,
-                                        depth + 1);
+                    return collectIntExpr(tb, dvd, pf, out, depth + 1);
             }
         }
-        return blockIntExpr(tb, num, cleanVars, cleanLists, depth + 1);
+        return collectIntExpr(tb, num, pf, out, depth + 1);
     }
-    if (op == "operator_divide") {
-        // 除算は整数値ではない。Scratch の x/m は実数（例: 5/2 = 2.5）で、
-        // 整数表現（floor）に落とすと後で実数として使う箇所が変わる。
-        // 「正の定数除数なら floor でよい」は floor をそのまま使う文脈
-        // （リスト索引の切り捨て等）でしか成り立たず、変数/リストへの
-        // 書き込みや mathop 入力には使えないので昇格対象から外す。
-        return false;
-    }
+    // 除算は整数値ではない。Scratch の x/m は実数（例: 5/2 = 2.5）で、
+    // 整数表現（floor）に落とすと後で実数として使う箇所が変わる。
+    // 「正の定数除数なら floor でよい」は floor をそのまま使う文脈
+    // （リスト索引の切り捨て等）でしか成り立たず、変数/リストへの
+    // 書き込みや mathop 入力には使えないので昇格対象から外す。
     if (op == "operator_add" || op == "operator_subtract" ||
-        op == "operator_multiply" || op == "operator_mod") {
-        return blockIntExpr(tb, resolveInputBlock(tb, *b, "NUM1"), cleanVars,
-                            cleanLists, depth + 1) &&
-               blockIntExpr(tb, resolveInputBlock(tb, *b, "NUM2"), cleanVars,
-                            cleanLists, depth + 1);
-    }
+        op == "operator_multiply" || op == "operator_mod")
+        return collectIntExpr(tb, resolveInputBlock(tb, *b, "NUM1"), pf, out,
+                              depth + 1) &&
+               collectIntExpr(tb, resolveInputBlock(tb, *b, "NUM2"), pf, out,
+                              depth + 1);
     if (op == "data_variable") {
-        auto it = b->fields.find("VARIABLE");
-        return it != b->fields.end() && cleanVars.count(it->second.id) != 0;
+        const std::string* id = fieldId(*b, "VARIABLE");
+        if (!id) return false;
+        out.vars.push_back(pf.intern(*id));
+        return true;
     }
     if (op == "data_itemoflist") {
-        auto it = b->fields.find("LIST");
-        return it != b->fields.end() && cleanLists.count(it->second.id) != 0;
+        const std::string* id = fieldId(*b, "LIST");
+        if (!id) return false;
+        out.lists.push_back(pf.intern(*id));
+        return true;
     }
     return false;
 }
-/// 常に数値（素の double）を生成する式か（ブロック木の再帰）。
-/// 算術/比較系の演算子は Scratch では常に数値（NaN 含む）を返すので、
-/// オペランドの型は問わない。変数読みは集合に含まれるときだけ数値。
-/// 数値要素リストの item 参照・リスト長・リスト内位置も数値。
-bool blockNumericExpr(const Blocks& tb, const xyo::Block* b,
-                      const std::unordered_set<std::string>& vars,
-                      const std::unordered_set<std::string>& lists,
-                      int depth = 0) {
-    if (!b || depth > 8) return false;
+
+/// 常に数値（素の double）を生成する式か。算術/比較系の演算子は Scratch
+/// では常に数値（NaN 含む）を返すので、オペランドの型は問わない。変数・
+/// リスト要素の読みは、読み元が数値候補に残っている間だけ数値。
+ProjectFacts::Num classifyNumericExpr(const xyo::Block* b, ProjectFacts& pf,
+                                      uint32_t* dep) {
+    using Num = ProjectFacts::Num;
+    if (!b) return Num::Never;
     const std::string& op = b->opcode;
     if (op == "operator_add" || op == "operator_subtract" ||
         op == "operator_multiply" || op == "operator_divide" ||
         op == "operator_mod" || op == "operator_round" ||
-        op == "operator_mathop" || op == "operator_length")
-        return true;
+        op == "operator_mathop" || op == "operator_length" ||
+        op == "data_lengthoflist" || op == "data_itemnumoflist")
+        return Num::Always;
     if (op == "math_number" || op == "math_integer" ||
         op == "math_whole_number" || op == "math_positive_number" ||
         op == "math_angle") {
         auto it = b->fields.find("NUM");
-        if (it == b->fields.end()) return false;
         // data_setvariableto は shadow の生の Value を保存する。project.json
         // 由来の NUM="1" は数値に読めても文字列 "1" なので、set の結果を
         // 数値専用変数の証明には使えない（算術 op 側は常に数値を返すため
         // ここで文字列 literal を数値式へ扱う必要はない）。
-        return it->second.value.isNumber();
+        return it != b->fields.end() && it->second.value.isNumber()
+                   ? Num::Always : Num::Never;
     }
     if (op == "data_variable") {
-        auto it = b->fields.find("VARIABLE");
-        return it != b->fields.end() && vars.count(it->second.id) != 0;
+        const std::string* id = fieldId(*b, "VARIABLE");
+        if (!id) return Num::Never;
+        *dep = pf.intern(*id);
+        return Num::IfVar;
     }
-    if (op == "data_lengthoflist")
-        return true;
-    if (op == "data_itemnumoflist")
-        return true;
     if (op == "data_itemoflist") {
-        // 読み元リスト自体が数値候補に残っている間は読みも数値とみなす。
         // swap パターン（tmp = item(L); replace(L, tmp)）のような循環は
         // 不動点反復で収束する。ホストが実行の合間に非数値を挿入しても
         // lowering 側の実行時ガード（item.num のタグ検査・数値キャッシュ・
@@ -281,128 +399,273 @@ bool blockNumericExpr(const Blocks& tb, const xyo::Block* b,
             const char* e = std::getenv("XYO_MLIR_NONUMITEM");
             return e && e[0] == '1';
         }();
-        if (noNumItem) return false;
-        auto it = b->fields.find("LIST");
-        return it != b->fields.end() && lists.count(it->second.id) != 0;
+        const std::string* id = noNumItem ? nullptr : fieldId(*b, "LIST");
+        if (!id) return Num::Never;
+        *dep = pf.intern(*id);
+        return Num::IfList;
     }
-    return false;
+    return Num::Never;
+}
+
+/// 書き込みブロックなら事実を 1 件作る（ルートは呼出し側が埋める）。
+bool describeWrite(const Blocks& tb, const xyo::Block& blk, ProjectFacts& pf,
+                   ProjectFacts::Write& w) {
+    using Kind = ProjectFacts::Kind;
+    const std::string& op = blk.opcode;
+    if (op == "data_setvariableto") w.kind = Kind::Set;
+    else if (op == "data_changevariableby") w.kind = Kind::Change;
+    else if (op == "control_for_each") w.kind = Kind::ForEach;
+    else if (op == "data_addtolist" || op == "data_insertatlist" ||
+             op == "data_replaceitemoflist") w.kind = Kind::ListStore;
+    else return false;
+    const bool isList = w.kind == Kind::ListStore;
+    const std::string* id = fieldId(blk, isList ? "LIST" : "VARIABLE");
+    if (!id) return false;
+    w.id = pf.intern(*id);
+    if (w.kind == Kind::ForEach) return true;
+    const xyo::Block* vin =
+        resolveInputBlock(tb, blk, isList ? "ITEM" : "VALUE");
+    w.expr.possible = collectIntExpr(tb, vin, pf, w.expr);
+    // change は x = x + delta に展開されるため、書き込み先自身も
+    // clean でなければならない。
+    if (w.kind == Kind::Change) w.expr.vars.push_back(w.id);
+    w.num = classifyNumericExpr(vin, pf, &w.numId);
+    if (isList && blockIntLiteral(vin))
+        w.literal = intLiteralBits(
+            vin->fields.find("NUM")->second.value.bits, &w.lit);
+    return true;
+}
+
+/// 1 つの Blocks について、手続き呼び出しグラフを辿って到達可能な書き込み
+/// を集める。手続き定義を独立したルートとして扱うと、実行されない手続きの
+/// 非整数書き込みが他のループの i32 昇格を妨げてしまうため、（推移的な）
+/// 呼び出し元ルートへ帰属させる（健全性: 手続きは呼び出し元スレッド上で
+/// 実行され、どのルートからも呼ばれない手続きは実行されない）。
+void collectBlocks(Blocks& tb, ProjectFacts& pf) {
+    const uint32_t setIndex = static_cast<uint32_t>(pf.blockSets.size());
+    ProjectFacts::BlockSet& bs = pf.blockSets.emplace_back();
+    bs.revision = tb.revision();
+    std::vector<const xyo::Block*> starts;
+    for (const auto& [bid, blk] : tb.allBlocks()) {
+        (void)bid;
+        if (!blk.topLevel) continue;
+        const auto [it, fresh] = bs.nodeByTop.emplace(
+            blk.id, static_cast<uint32_t>(bs.nodes.size()));
+        (void)it;
+        if (!fresh) continue;
+        ProjectFacts::Node& n = bs.nodes.emplace_back();
+        if (blk.opcode == "procedures_definition") {
+            // 手続き本体は custom_block プロトタイプではなく next に続く。
+            starts.push_back(blk.next.empty() ? nullptr
+                                              : tb.getBlock(blk.next));
+        } else {
+            n.isRoot = true;
+            n.roots[0] = pf.intern(blk.id);
+            starts.push_back(tb.getBlock(blk.id));
+        }
+    }
+    // 各スタックの本体を歩き、呼び出し辺・参照リスト・書き込みを集める。
+    // 呼び先の本体へは降りない。
+    const size_t firstWrite = pf.writes.size();
+    std::vector<std::vector<uint32_t>> writeNodes;
+    std::unordered_map<const xyo::Block*, uint32_t> writeOf;
+    std::unordered_set<const xyo::Block*> seen;
+    std::vector<const xyo::Block*> stack;
+    for (uint32_t ni = 0; ni < bs.nodes.size(); ++ni) {
+        ProjectFacts::Node& n = bs.nodes[ni];
+        seen.clear();
+        stack.assign(1, starts[ni]);
+        while (!stack.empty()) {
+            const xyo::Block* b = stack.back();
+            stack.pop_back();
+            if (!b || !seen.insert(b).second) continue;
+            if (b->opcode == "procedures_call" && b->mutation) {
+                const std::string defId =
+                    tb.getProcedureDefinition(b->mutation->attr("proccode"));
+                auto it = bs.nodeByTop.find(defId);
+                if (!defId.empty() && it != bs.nodeByTop.end())
+                    n.callees.push_back(it->second);
+            }
+            if (const std::string* lid = fieldId(*b, "LIST"))
+                n.lists.push_back(pf.intern(*lid));
+            const auto known = writeOf.find(b);
+            if (known != writeOf.end()) {
+                writeNodes[known->second].push_back(ni);
+            } else {
+                ProjectFacts::Write w;
+                if (describeWrite(tb, *b, pf, w)) {
+                    w.blocks = setIndex;
+                    writeOf.emplace(
+                        b, static_cast<uint32_t>(writeNodes.size()));
+                    writeNodes.push_back({ni});
+                    pf.writes.push_back(std::move(w));
+                }
+            }
+            for (const auto& [name, in] : b->inputs.items) {
+                (void)name;
+                if (!in.block.empty()) stack.push_back(tb.getBlock(in.block));
+                if (!in.shadow.empty() && in.shadow != in.block)
+                    stack.push_back(tb.getBlock(in.shadow));
+            }
+            if (!b->next.empty()) stack.push_back(tb.getBlock(b->next));
+        }
+        auto dedupe = [](std::vector<uint32_t>& v) {
+            std::sort(v.begin(), v.end());
+            v.erase(std::unique(v.begin(), v.end()), v.end());
+        };
+        dedupe(n.callees);
+        dedupe(n.lists);
+    }
+    // 呼び出しグラフの不動点: 呼び出し元の実行ルート集合を呼び先へ。
+    std::vector<uint32_t> work;
+    for (uint32_t ni = 0; ni < bs.nodes.size(); ++ni)
+        if (bs.nodes[ni].isRoot) work.push_back(ni);
+    while (!work.empty()) {
+        const uint32_t ni = work.back();
+        work.pop_back();
+        for (uint32_t c : bs.nodes[ni].callees)
+            if (mergeRoots(bs.nodes[c].roots, bs.nodes[ni].roots))
+                work.push_back(c);
+    }
+    // 到達しない手続きの書き込みは実行されないので捨てる。
+    size_t kept = firstWrite;
+    for (size_t i = 0; i < writeNodes.size(); ++i) {
+        ProjectFacts::Write& w = pf.writes[firstWrite + i];
+        for (uint32_t ni : writeNodes[i])
+            mergeRoots(w.roots, bs.nodes[ni].roots);
+        if (w.roots[0] == kNoId) continue;
+        if (kept != firstWrite + i) pf.writes[kept] = std::move(w);
+        ++kept;
+    }
+    pf.writes.resize(kept);
+}
+
+/// 現在の全ターゲットに対する事実表と、Blocks ごとの共有ターゲット数。
+struct FactsView {
+    std::shared_ptr<const ProjectFacts> facts;
+    std::vector<int> sharers;
+};
+
+FactsView projectFacts(Runtime& runtime) {
+    static std::mutex mutex;
+    static std::shared_ptr<const ProjectFacts> cached;
+
+    FactsView view;
+    std::vector<uint64_t> key;
+    std::vector<Blocks*> unique;
+    std::unordered_map<const Blocks*, size_t> slot;
+    for (Target* t : runtime.targets) {
+        if (!t || !t->blocks) continue;
+        const auto [it, fresh] = slot.emplace(t->blocks, unique.size());
+        if (fresh) {
+            // clone は sprite の Blocks を共有する。
+            unique.push_back(t->blocks);
+            key.push_back(t->blocks->revision());
+            view.sharers.push_back(0);
+        }
+        ++view.sharers[it->second];
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!cached || cached->key != key) {
+        auto pf = std::make_shared<ProjectFacts>();
+        pf->key = std::move(key);
+        pf->blockSets.reserve(unique.size());
+        for (Blocks* tb : unique) collectBlocks(*tb, *pf);
+        pf->listInIntExpr.assign(pf->names.size(), 0);
+        for (const auto& w : pf->writes)
+            if (w.expr.possible)
+                for (uint32_t l : w.expr.lists) pf->listInIntExpr[l] = 1;
+        cached = std::move(pf);
+    }
+    view.facts = cached;
+    return view;
+}
+
+/// 全要素が素の数値か。
+bool isNumericList(const SList& list) {
+    // numericOnly は「一度も非数値が書かれていない」単調フラグで、全ての
+    // 書き込み経路が維持する。真なら走査は要らない。偽でも非数値が既に
+    // 消えていることがあるので、そのときだけ要素を見る。
+    if (list.numericOnly) return true;
+    for (uint32_t i = 0; i < list.len; ++i)
+        if (!list.get0(i).isNumber()) return false;
+    return true;
+}
+
+/// 全要素が正準整数か。真なら [lo,hi]（空リストは [0,0]）を返す。
+/// 数千万要素のリストでもコンパイルを止めないよう、素の double は塊ごとに
+/// 分岐なしで判定し、文字列等が混ざる塊だけ intLiteralBits で見直す。
+bool scanIntList(const SList& list, int64_t* lo, int64_t* hi) {
+    *lo = *hi = 0;
+    if (list.len == 0) return true;
+    int64_t c = 0;
+    // 混合リストは末尾を先に見ると早く棄却できることが多い。
+    if (!intLiteralBits(list.get0(list.len - 1).bits, &c)) return false;
+    *lo = *hi = c;
+    const bool flat = list.isContiguous();
+    double dlo = static_cast<double>(c), dhi = dlo;
+    constexpr uint32_t kChunk = 512;
+    for (uint32_t base = 0; base < list.len; base += kChunk) {
+        const uint32_t end = std::min(list.len - base, kChunk) + base;
+        if (flat) {
+            const xyo::Value* items = list.items;
+            double clo = dlo, chi = dhi;
+            unsigned bad = 0;
+            for (uint32_t i = base; i < end; ++i) {
+                double d;
+                std::memcpy(&d, &items[i].bits, sizeof d);
+                // intLiteralBits と同じく符号ビット付き（負数と -0.0）は
+                // 受理しない。-0.0 を整数にすると符号が失われる。タグ値は
+                // ビット表現が NaN なので範囲比較で落ちる。
+                const bool inRange =
+                    (static_cast<int64_t>(items[i].bits) >= 0) &
+                    (d <= 2147483647.0);
+                const double safe = inRange ? d : 0.5;
+                bad |= static_cast<double>(static_cast<int32_t>(safe)) != safe;
+                clo = safe < clo ? safe : clo;
+                chi = safe > chi ? safe : chi;
+            }
+            if (!bad) {
+                dlo = clo;
+                dhi = chi;
+                continue;
+            }
+        }
+        for (uint32_t i = base; i < end; ++i) {
+            if (!intLiteralBits(list.get0(i).bits, &c)) return false;
+            dlo = std::min(dlo, static_cast<double>(c));
+            dhi = std::max(dhi, static_cast<double>(c));
+        }
+    }
+    *lo = static_cast<int64_t>(dlo);
+    *hi = static_cast<int64_t>(dhi);
+    return true;
+}
+
+/// 型解析の結果を使うのは変数・リストを読み書きする IR だけ。IR 構築前に
+/// 呼ばれた場合は判断できないので true。
+bool touchesVariables(Module& m) {
+    if (m.functions().empty()) return true;
+    bool found = false;
+    m.forEachOp([&](Op& o) {
+        found = found || o.name == "xyo.getvar" || o.name == "xyo.setvar" ||
+                o.name == "xyo.list.ptr";
+    });
+    return found;
+}
+
+/// slider 監視の変数は UI スレッドが concurrent に書く。
+std::unordered_set<std::string> sliderVariables(const Runtime& runtime) {
+    std::unordered_set<std::string> sliders;
+    for (const auto& [id, rec] : runtime.monitorState.records)
+        if (rec.mode == "slider" && rec.opcode == "data_variable") {
+            sliders.insert(id);
+            sliders.insert(rec.id);
+        }
+    return sliders;
 }
 
 } // namespace
-
-/// ブロック → そのブロックへ到達し得る実行ルート（トップレベル hat の
-/// ブロック id）の集合。手続き定義の本体は、その手続きを（推移的に）
-/// 呼ぶ実行ルートへ帰属させる。どのルートからも呼ばれない手続きの
-/// ブロックは含まれない（実際には実行されない）。
-struct ReachableRoots {
-    std::unordered_map<const xyo::Block*, std::unordered_set<std::string>>
-        byBlock;
-    const std::unordered_set<std::string>* of(const xyo::Block& b) const {
-        auto it = byBlock.find(&b);
-        return it == byBlock.end() ? nullptr : &it->second;
-    }
-};
-
-/// プロジェクト全体の静的手続き呼び出しグラフを構築し、各実行ルートから
-/// 到達できるブロックへルート集合を伝播する。手続き定義を独立した
-/// スクリプトルートとして扱うと、実行されない手続きの非整数書き込みが
-/// 他のループの i32 昇格を妨げてしまうため、呼び出し元ルートへ正しく
-/// 帰属させる（健全性: 手続きは呼び出し元スレッド上で実行される）。
-void computeReachableRoots(Runtime& runtime, ReachableRoots* out) {
-    for (Target* t : runtime.targets) {
-        if (!t || !t->blocks) continue;
-        Blocks& tb = *t->blocks;
-        struct Node {
-            std::string id;
-            const xyo::Block* start = nullptr;
-            bool isRoot = false;
-            std::vector<const xyo::Block*> blocks;
-            std::unordered_set<std::string> callees;
-            std::unordered_set<std::string> rootIds;
-        };
-        std::unordered_map<std::string, Node> nodes;
-        for (const auto& [bid, blk] : tb.allBlocks()) {
-            if (!blk.topLevel) continue;
-            Node n;
-            n.id = blk.id;
-            if (blk.opcode == "procedures_definition") {
-                // 手続き本体は custom_block プロトタイプではなく next に続く。
-                n.start = blk.next.empty() ? nullptr : tb.getBlock(blk.next);
-            } else {
-                n.isRoot = true;
-                n.start = tb.getBlock(blk.id);
-            }
-            nodes.emplace(blk.id, std::move(n));
-        }
-        // 各トップレベルスタック（ルート / 手続き定義）の本体ブロックと
-        // 手続き呼び出し辺を集める。呼び先の本体へは降りない。
-        for (auto& [id, n] : nodes) {
-            (void)id;
-            if (!n.start) continue;
-            std::unordered_set<const xyo::Block*> seen;
-            std::vector<const xyo::Block*> stack{n.start};
-            while (!stack.empty()) {
-                const xyo::Block* b = stack.back();
-                stack.pop_back();
-                if (!b || !seen.insert(b).second) continue;
-                n.blocks.push_back(b);
-                if (b->opcode == "procedures_call" && b->mutation) {
-                    const std::string code = b->mutation->attr("proccode");
-                    const std::string defId = tb.getProcedureDefinition(code);
-                    if (!defId.empty()) n.callees.insert(defId);
-                }
-                for (const auto& [name, in] : b->inputs.items) {
-                    (void)name;
-                    if (!in.block.empty()) {
-                        if (const xyo::Block* cb = tb.getBlock(in.block))
-                            stack.push_back(cb);
-                    }
-                    if (!in.shadow.empty()) {
-                        if (const xyo::Block* sb = tb.getBlock(in.shadow))
-                            stack.push_back(sb);
-                    }
-                }
-                if (!b->next.empty()) {
-                    if (const xyo::Block* nb = tb.getBlock(b->next))
-                        stack.push_back(nb);
-                }
-            }
-        }
-        // 呼び出しグラフの不動点: 呼び出し元の実行ルート集合を呼び先へ。
-        std::vector<std::string> work;
-        std::unordered_set<std::string> inWork;
-        for (auto& [id, n] : nodes) {
-            if (!n.isRoot) continue;
-            n.rootIds.insert(n.id);
-            work.push_back(id);
-            inWork.insert(id);
-        }
-        while (!work.empty()) {
-            const std::string id = work.back();
-            work.pop_back();
-            inWork.erase(id);
-            auto it = nodes.find(id);
-            if (it == nodes.end()) continue;
-            for (const std::string& callee : it->second.callees) {
-                auto cit = nodes.find(callee);
-                if (cit == nodes.end()) continue;
-                bool changed = false;
-                for (const std::string& r : it->second.rootIds)
-                    changed |= cit->second.rootIds.insert(r).second;
-                if (changed && inWork.insert(callee).second)
-                    work.push_back(callee);
-            }
-        }
-        for (auto& [id, n] : nodes) {
-            (void)id;
-            if (n.rootIds.empty()) continue;
-            for (const xyo::Block* b : n.blocks) {
-                auto& dst = out->byBlock[b];
-                dst.insert(n.rootIds.begin(), n.rootIds.end());
-            }
-        }
-    }
-}
 
 /// 変数とリストの「常に数値」を不動点で求める。
 void computeNumericTypes(Runtime& runtime, Target* target, Blocks* blocks,
@@ -413,113 +676,82 @@ void computeNumericTypes(Runtime& runtime, Target* target, Blocks* blocks,
         return e && e[0] == '1';
     }();
     if (off || !target || !blocks) return;
-    std::unordered_set<std::string> sliders;
-    for (const auto& [id, rec] : runtime.monitorState.records)
-        if (rec.mode == "slider" && rec.opcode == "data_variable")
-            sliders.insert(id);
-    std::unordered_set<std::string> vars, lists;
+    if (!touchesVariables(m)) return;
+    using Num = ProjectFacts::Num;
+    using Kind = ProjectFacts::Kind;
+    const std::unordered_set<std::string> sliders = sliderVariables(runtime);
+    const FactsView view = projectFacts(runtime);
+    const ProjectFacts& pf = *view.facts;
+    const size_t n = pf.names.size();
+
+    // 書き込みにも式にも現れない（= 表に無い）変数は初期値だけで決まる。
+    std::vector<uint8_t> vars(n, 0), lists(n, 0);
+    // リスト要素の走査は全長に比例するので、静的に棄却されるリストと、
+    // このスクリプトにも他リスト/変数の証明にも関係しないリストは
+    // 読まない。
+    std::vector<uint8_t> need(n, 0), rejected(n, 0);
+    const bool needAll =
+        !pf.markScriptLists(blocks->revision(), m.scriptRootId, need);
+    for (const auto& w : pf.writes) {
+        if (w.num == Num::IfList) need[w.numId] = 1;
+        if (w.kind == Kind::ListStore && w.num == Num::Never)
+            rejected[w.id] = 1;
+    }
     for (const auto& [vid, var] : target->variables) {
         if (var.isCloud || sliders.count(vid)) continue;
+        const uint32_t id = pf.find(vid);
         if (var.type == Variable::kListType) {
             // set/add は生の Value を保存するので、初期要素に文字列や
             // boolean が混ざるリストは数値専用と証明できない。空リストは
             // この時点では vacuous に数値専用だが、後続の全ストアも
             // 不動点で検査する。
-            bool numericInit = true;
-            if (var.list) {
-                for (uint32_t i = 0; i < var.list->len; ++i) {
-                    if (!var.list->items[i].isNumber()) {
-                        numericInit = false;
-                        break;
-                    }
-                }
+            if (id == kNoId) {
+                if (!needAll) continue;
+            } else if (rejected[id] || (!needAll && !need[id])) {
+                continue;
             }
-            if (numericInit) lists.insert(vid);
-        } else {
+            if (var.list && !isNumericList(*var.list)) continue;
+            if (id == kNoId) m.numericLists.insert(vid);
+            else lists[id] = 1;
+        } else if (var.value.isNumber()) {
             // 初期値が素の数値であること（数値文字列・bool・空文字は不可）。
-            if (var.value.isNumber()) vars.insert(vid);
+            if (id == kNoId) m.numericVars.insert(vid);
+            else vars[id] = 1;
         }
     }
-    // 未知の opcode（compat 経路）があるプロジェクトでは安全側に倒す。
-    bool unknownOp = false;
-    for (Target* t : runtime.targets) {
-        if (!t || !t->blocks) continue;
-        (void)t->blocks;
-    }
-    if (unknownOp || (vars.empty() && lists.empty())) return;
-    // 到達不能な手続き内の書き込みは実行されないので、数値型の判定から
-    // 除外する（インライン化されないデッドなカーネルが別カーネルの
-    // 数値変数に文字列を代入しているだけで i32 昇格が止まるのを防ぐ）。
-    ReachableRoots reach;
-    computeReachableRoots(runtime, &reach);
-    bool numericFixedPoint = false;
-    for (int round = 0; round < 8; ++round) {
-        std::unordered_set<std::string> badVars, badLists;
-        for (Target* t : runtime.targets) {
-            if (!t || !t->blocks) continue;
-            const Blocks& tb = *t->blocks;
-            for (const auto& [bid, blk] : tb.allBlocks()) {
-                if (!reach.of(blk)) continue;
-                const std::string& op = blk.opcode;
-                if (op == "data_setvariableto" ||
-                    op == "data_changevariableby") {
-                    auto it = blk.fields.find("VARIABLE");
-                    if (it == blk.fields.end() || it->second.id.empty())
-                        continue;
-                    if (!vars.count(it->second.id)) continue;
-                    // change-by は入力の storage type に関係なく結果を
-                    // 数値へ coercion して書く。set だけは生の入力型を残す。
-                    if (op == "data_changevariableby") continue;
-                    const xyo::Block* vin =
-                        resolveInputBlock(tb, blk, "VALUE");
-                    if (!blockNumericExpr(tb, vin, vars, lists)) badVars.insert(it->second.id);
-                    continue;
-                }
-                if (op == "control_for_each") {
-                    // for-each は反復開始時に VARIABLE へ要素を暗黙代入する。
-                    // 要素型を証明できないばかりか、0 回反復では入口型が
-                    // 残るため、単一の storage type 証明には使えない。
-                    auto it = blk.fields.find("VARIABLE");
-                    if (it != blk.fields.end() && !it->second.id.empty() &&
-                        vars.count(it->second.id))
-                        badVars.insert(it->second.id);
-                    continue;
-                }
-                if (op == "data_addtolist" || op == "data_insertatlist" ||
-                    op == "data_replaceitemoflist") {
-                    auto it = blk.fields.find("LIST");
-                    if (it == blk.fields.end() || it->second.id.empty())
-                        continue;
-                    if (!lists.count(it->second.id)) continue;
-                    const xyo::Block* vin =
-                        resolveInputBlock(tb, blk, "ITEM");
-                    if (!blockNumericExpr(tb, vin, vars, lists))
-                        badLists.insert(it->second.id);
-                    continue;
-                }
-            }
+    // 候補の削除だけを行うので必ず最大不動点へ収束する。
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& w : pf.writes) {
+            std::vector<uint8_t>& set =
+                w.kind == Kind::ListStore ? lists : vars;
+            if (!set[w.id]) continue;
+            // change-by は入力の storage type に関係なく結果を数値へ
+            // coercion して書く。set だけは生の入力型を残す。
+            if (w.kind == Kind::Change) continue;
+            // for-each は反復開始時に VARIABLE へ要素を暗黙代入する。
+            // 要素型を証明できないばかりか、0 回反復では入口型が残る
+            // ため、単一の storage type 証明には使えない。
+            if (w.kind != Kind::ForEach &&
+                (w.num == Num::Always ||
+                 (w.num == Num::IfVar && vars[w.numId]) ||
+                 (w.num == Num::IfList && lists[w.numId])))
+                continue;
+            set[w.id] = 0;
+            changed = true;
         }
-        if (badVars.empty() && badLists.empty()) {
-            numericFixedPoint = true;
-            break;
-        }
-        for (const auto& id : badVars) vars.erase(id);
-        for (const auto& id : badLists) lists.erase(id);
-        if (vars.empty() && lists.empty()) return;
     }
-    // 反復は候補削除だけを行うため本来は必ず固定点へ収束するが、
-    // 8 回で打ち切ったまま残った候補を証明済みとみなすと、長い
-    // list copy chain の末尾を数値専用と誤認する。収束しなかった
-    // 場合は最適化を全部諦める（証明精度を落とすだけで結果は変えない）。
-    if (!numericFixedPoint) return;
+    for (uint32_t i = 0; i < n; ++i) {
+        if (vars[i]) m.numericVars.insert(pf.names[i]);
+        if (lists[i]) m.numericLists.insert(pf.names[i]);
+    }
     if (getenv("XYO_MLIR_NUMDBG")) {
         std::fprintf(stderr, "[mlir-num] vars=%zu lists=%zu\n",
-                     vars.size(), lists.size());
-        for (const auto& id : lists)
+                     m.numericVars.size(), m.numericLists.size());
+        for (const auto& id : m.numericLists)
             std::fprintf(stderr, "[mlir-num] list %s\n", id.c_str());
     }
-    m.numericVars = std::move(vars);
-    m.numericLists = std::move(lists);
+    if (m.numericVars.empty() && m.numericLists.empty()) return;
     // list.ptr op に印を付ける（lowering がタグ検査を省く）。
     // intvalued=1 は要素が全て整数（NaN なし）と証明できた場合に付け、
     // lowering が NaN 正規化を省くのに使う。
@@ -550,15 +782,9 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
         const char* e = std::getenv("XYO_MLIR_NOINT");
         return e && e[0] == '1';
     }();
-    // Stage 変数も対象にする（スプライトから書けるので、書き込み走査は
-    // 全ターゲットのブロックを見る）。
-    if (noInt || !target || !blocks) return;
-    // slider 監視の変数は UI スレッドが concurrent に書く。
-    std::unordered_set<std::string> sliders;
-    for (const auto& [id, rec] : runtime.monitorState.records) {
-        if (rec.mode == "slider" && rec.opcode == "data_variable")
-            sliders.insert(rec.id);
-    }
+    if (noInt || !target || !blocks || !touchesVariables(m)) return;
+    using Kind = ProjectFacts::Kind;
+    const std::unordered_set<std::string> sliders = sliderVariables(runtime);
     for (const auto& [vid, var] : target->variables) {
         if (var.isCloud) continue;
         if (sliders.count(vid)) continue;
@@ -570,253 +796,164 @@ void computeIntEligibility(Runtime& runtime, Target* target, Blocks* blocks,
         m.intEligibleVars.insert(vid);
     }
     if (m.intEligibleVars.empty()) return;
-    // 実行ルート（トップレベル hat）からの到達性。到達不能な手続き本体内の
-    // 書き込みは実際には走らないので、clean 判定・非整数書き込み数・
-    // ルート集合のすべてから除外する（健全性: 手続きは呼び出し元
-    // スレッド上で実行され、到達しない手続きは実行されない）。
-    ReachableRoots reach;
-    computeReachableRoots(runtime, &reach);
-    if (getenv("XYO_MLIR_INTDBG")) {
-        size_t nblocks = blocks->allBlocks().size();
-        size_t nwrites = 0, nav = 0;
-        for (const auto& [bid, blk] : blocks->allBlocks()) {
-            if (blk.opcode == "data_setvariableto" ||
-                blk.opcode == "data_changevariableby") {
-                ++nwrites;
-                auto it = blk.fields.find("VARIABLE");
-                if (it != blk.fields.end() && !it->second.id.empty()) ++nav;
-            }
-        }
-        std::fprintf(stderr, "[mlir-int] eligible=%zu nonlit=%zu blocks=%zu writes=%zu withid=%zu\n",
-                     m.intEligibleVars.size(), m.intNonLiteralWrites.size(),
-                     nblocks, nwrites, nav);
-    }
-    // 全ブロック走査: 非リテラル書き込みを変数ごとに数える。
-    // （promoter がループ内の内訳と突き合わせ、ループ外の非整数書き込みが
-    // あれば整数化しない）
-    // 書き込みの整数性は clean fixpoint で判定する: 全書き込みが
-    // リテラル整数・四則・mod・round・clean 変数読みから成る変数だけが
-    // clean に残る。clean 変数への書き込みは実行順序・スレッド交錯に
-    // よらず整数を保つ（初期値整数＋各書き込みが整数保存）ため数えない。
-    // 変数 id はプロジェクト全体で一意なので、全ターゲットのブロックを
-    // 走査すれば「誰が書くか」を正しく数えられる。
-    auto writeIsCleanInt =
-        [&](const Blocks& tb, const xyo::Block& blk,
-            const std::unordered_set<std::string>& cleanVars,
-            const std::unordered_map<std::string, std::pair<int64_t, int64_t>>& cleanLists) {
-            auto it = blk.fields.find("VARIABLE");
-            if (it == blk.fields.end() || it->second.id.empty()) return true;
-            const xyo::Block* vin = resolveInputBlock(tb, blk, "VALUE");
-            if (!vin ||
-                !blockIntExpr(tb, vin, cleanVars, cleanLists))
-                return false;
-            // change は x = x + delta に展開されるため、書き込み先自身も
-            // clean でなければならない。
-            if (blk.opcode == "data_changevariableby")
-                return cleanVars.count(it->second.id) != 0;
-            return true;
-        };
+    const bool debug = getenv("XYO_MLIR_INTDBG") != nullptr;
+    const FactsView view = projectFacts(runtime);
+    const ProjectFacts& pf = *view.facts;
+    const size_t n = pf.names.size();
+    if (debug)
+        std::fprintf(stderr, "[mlir-int] eligible=%zu blocks=%zu writes=%zu\n",
+                     m.intEligibleVars.size(), blocks->allBlocks().size(),
+                     pf.writes.size());
+
+    // このスクリプトが参照するリストだけ実際の要素を調べる。整数式の
+    // 証明に現れるリストは cleanVars を通じて間接的に効くので含める。
+    std::vector<uint8_t> scriptLists(n, 0);
+    const bool allLists =
+        !pf.markScriptLists(blocks->revision(), m.scriptRootId, scriptLists);
+
     // リストの整数レンジ: 初期要素と全ストアが整数リテラルのリストだけ
     // [lo,hi] を持つ。範囲外読みは ""→0 になるので 0 で広げる。
     // 空リスト＋ストアなしは [0,0]（常に範囲外→常に 0）。
     // 変数読みのストアがあるリストは対象外（範囲が分からない）。
-    // 単一パスで求まる（リテラルは自己完結し、変数側への依存は無い）。
     // XYO_MLIR_NOITEMRANGE=1 で無効化（A/B 用）。
     static const bool noItemRange = [] {
         const char* e = std::getenv("XYO_MLIR_NOITEMRANGE");
         return e && e[0] == '1';
     }();
+    std::vector<uint8_t> literalOnly(n, 1);  // 全ストアが整数リテラル
+    std::vector<uint8_t> intStores(n, 1);    // 全ストアが整数証明可能
+    std::vector<int64_t> storeLo(n, 0), storeHi(n, 0);
+    for (const auto& w : pf.writes) {
+        if (w.kind != Kind::ListStore) continue;
+        if (!w.expr.possible) intStores[w.id] = 0;
+        if (!w.literal) {
+            literalOnly[w.id] = 0;
+            continue;
+        }
+        storeLo[w.id] = std::min(storeLo[w.id], w.lit);
+        storeHi[w.id] = std::max(storeHi[w.id], w.lit);
+    }
+    // 要素走査の結果は同じ解析内で使い回す（レンジと整数値リストの両方が
+    // 同じ全要素走査を必要とする）。
+    struct Scan { bool ok; int64_t lo, hi; };
+    std::unordered_map<const SList*, Scan> scans;
+    const auto scan = [&](const SList& list) -> const Scan& {
+        const auto [it, fresh] = scans.try_emplace(&list);
+        if (fresh)
+            it->second.ok =
+                scanIntList(list, &it->second.lo, &it->second.hi);
+        return it->second;
+    };
+    std::vector<uint8_t> intLists(n, 0);
     if (!noItemRange)
+        for (Target* t : runtime.targets) {
+            if (!t) continue;
+            for (const auto& [vid, var] : t->variables) {
+                if (var.type != Variable::kListType || !var.list ||
+                    var.isCloud)
+                    continue;
+                const uint32_t id = pf.find(vid);
+                if (id == kNoId) {
+                    if (!allLists) continue;
+                } else if (!literalOnly[id] ||
+                           (!allLists && !scriptLists[id] &&
+                            !pf.listInIntExpr[id])) {
+                    continue;
+                }
+                const Scan& s = scan(*var.list);
+                if (!s.ok) continue;
+                int64_t lo = std::min<int64_t>(s.lo, 0);
+                int64_t hi = std::max<int64_t>(s.hi, 0);
+                if (id != kNoId) {
+                    lo = std::min(lo, storeLo[id]);
+                    hi = std::max(hi, storeHi[id]);
+                    intLists[id] = 1;
+                }
+                m.intListRanges[vid] = {lo, hi};
+            }
+        }
+
+    // clean fixpoint: 全書き込みがリテラル整数・四則・mod・round・clean
+    // 変数読みから成る変数だけが残る。clean 変数への書き込みは実行順序・
+    // スレッド交錯によらず整数を保つ（初期値整数＋各書き込みが整数保存）。
+    // 変数 id はプロジェクト全体で一意なので、全ターゲットの書き込みを
+    // 見れば「誰が書くか」を正しく数えられる。
+    std::vector<uint8_t> clean(n, 0);
+    for (const std::string& vid : m.intEligibleVars)
+        if (const uint32_t id = pf.find(vid); id != kNoId) clean[id] = 1;
+    const auto isInt = [&](const ProjectFacts::IntExpr& e) {
+        if (!e.possible) return false;
+        for (uint32_t v : e.vars) if (!clean[v]) return false;
+        for (uint32_t l : e.lists) if (!intLists[l]) return false;
+        return true;
+    };
+    // for_each の添字代入は要素型が不定（文字列があり得る）なので、
+    // clean には入れない（読み側の信頼を広げない）。
+    for (const auto& w : pf.writes)
+        if (w.kind == Kind::ForEach) clean[w.id] = 0;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& w : pf.writes) {
+            if (w.kind != Kind::Set && w.kind != Kind::Change) continue;
+            if (!clean[w.id] || isInt(w.expr)) continue;
+            clean[w.id] = 0;
+            changed = true;
+        }
+    }
+
+    // 「非整数になり得る書き込み」を変数ごとに数え、そのブロックへ到達
+    // し得る実行ルート（トップレベル hat）を添える。promoter がループ内の
+    // 内訳と突き合わせ、交錯し得る外側の書き込みがあれば整数化しない。
+    // clone は同じ Blocks を共有するので、ターゲット数だけ重ねて数える。
+    // ルートは異なる 2 件で飽和させる（「自分だけか」の判定に十分）。
+    for (const auto& w : pf.writes) {
+        if (w.kind != Kind::Set && w.kind != Kind::Change) continue;
+        if (isInt(w.expr)) continue;
+        const std::string& vid = pf.names[w.id];
+        m.intNonLiteralWrites[vid] += view.sharers[w.blocks];
+        auto& roots = m.intNonLiteralWriteRoots[vid];
+        for (uint32_t r : w.roots)
+            if (r != kNoId && roots.size() < 2) roots.insert(pf.names[r]);
+    }
+
+    // 整数値のみを持つリスト（NaN チェック省略用）。初期要素が全て整数
+    // かつ全ストアが整数証明可能なら登録する。intListRanges より緩い
+    // （変数 append を許す、範囲は追跡しない）。印を付ける先はこの
+    // スクリプトの list.ptr だけなので、参照しないリストは調べない。
+    for (const auto& w : pf.writes)
+        if (w.kind == Kind::ListStore && intStores[w.id] && !isInt(w.expr))
+            intStores[w.id] = 0;
     for (Target* t : runtime.targets) {
         if (!t) continue;
         for (const auto& [vid, var] : t->variables) {
-            if (var.type != Variable::kListType || !var.list) continue;
-            if (var.isCloud) continue;
-            bool ok = true;
-            int64_t lo = 0, hi = 0;
-            for (uint32_t i = 0; i < var.list->len; ++i) {
-                int64_t c = 0;
-                if (!intLiteralBits(var.list->items[i].bits, &c)) {
-                    ok = false;
-                    break;
-                }
-                if (i == 0) {
-                    lo = hi = c;
-                } else {
-                    lo = std::min(lo, c);
-                    hi = std::max(hi, c);
-                }
-            }
-            if (ok)
-                m.intListRanges[vid] = {std::min<int64_t>(lo, 0),
-                                       std::max<int64_t>(hi, 0)};
-        }
-    }
-    for (Target* t : runtime.targets) {
-        if (!t || !t->blocks) continue;
-        const Blocks& tb = *t->blocks;
-        for (const auto& [bid, blk] : tb.allBlocks()) {
-            if (!reach.of(blk)) continue;  // 到達不能な手続き内の書き込み
-            const std::string& op = blk.opcode;
-            if (op != "data_addtolist" && op != "data_insertatlist" &&
-                op != "data_replaceitemoflist")
+            if (var.type != Variable::kListType || !var.list || var.isCloud)
                 continue;
-            auto it = blk.fields.find("LIST");
-            if (it == blk.fields.end() || it->second.id.empty()) continue;
-            auto lr = m.intListRanges.find(it->second.id);
-            if (lr == m.intListRanges.end()) continue;
-            const xyo::Block* vin = resolveInputBlock(tb, blk, "ITEM");
-            int64_t c = 0;
-            // リテラル整数（math_number 等）のみ exact を保つ。
-            if (vin && vin->opcode != "data_variable" &&
-                blockIntLiteral(vin) &&
-                intLiteralBits(
-                    vin->fields.find("NUM")->second.value.bits, &c)) {
-                lr->second.first = std::min(lr->second.first, c);
-                lr->second.second = std::max(lr->second.second, c);
-                lr->second.first = std::min<int64_t>(lr->second.first, 0);
-                lr->second.second = std::max<int64_t>(lr->second.second, 0);
-            } else {
-                m.intListRanges.erase(it->second.id);
-            }
+            const uint32_t id = pf.find(vid);
+            if (id == kNoId ? !allLists
+                            : !intStores[id] ||
+                                  (!allLists && !scriptLists[id]))
+                continue;
+            if (scan(*var.list).ok) m.intValuedLists.insert(vid);
         }
     }
-    std::unordered_set<std::string> cleanVars = m.intEligibleVars;
-    // for_each の添字代入は要素型が不定（文字列があり得る）なので、
-    // clean には入れない（読み側の信頼を広げない。数え方は従来どおり）。
-    for (Target* t : runtime.targets) {
-        if (!t || !t->blocks) continue;
-        for (const auto& [bid, blk] : t->blocks->allBlocks()) {
-            if (!reach.of(blk)) continue;
-            if (blk.opcode != "control_for_each") continue;
-            auto it = blk.fields.find("VARIABLE");
-            if (it != blk.fields.end() && !it->second.id.empty())
-                cleanVars.erase(it->second.id);
-        }
+
+    // 書き込みが 1 つも無い（表に無い）適格変数は自明に clean。
+    for (const std::string& vid : m.intEligibleVars) {
+        const uint32_t id = pf.find(vid);
+        if (id == kNoId || clean[id]) m.intCleanVars.insert(vid);
     }
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (Target* t : runtime.targets) {
-            if (!t || !t->blocks) continue;
-            const Blocks& tb = *t->blocks;
-            for (const auto& [bid, blk] : tb.allBlocks()) {
-                if (!reach.of(blk)) continue;
-                const std::string& op = blk.opcode;
-                if (op == "data_setvariableto" ||
-                    op == "data_changevariableby") {
-                    auto it = blk.fields.find("VARIABLE");
-                    if (it == blk.fields.end() || it->second.id.empty())
-                        continue;
-                    if (!cleanVars.count(it->second.id)) continue;
-                    if (!writeIsCleanInt(tb, blk, cleanVars, m.intListRanges)) {
-                        if (getenv("XYO_MLIR_INTDBG"))
-                            std::fprintf(stderr,
-                                         "[mlir-int] unclean var %s by %s\n",
-                                         it->second.id.c_str(),
-                                         blk.opcode.c_str());
-                        cleanVars.erase(it->second.id);
-                        changed = true;
-                    }
-                    continue;
-                }
-            }
-        }
-    }
-    if (getenv("XYO_MLIR_INTDBG")) {
+    if (debug) {
         std::string vs, ls, iv;
-        for (const auto& id : cleanVars) { vs += id; vs += " "; }
+        for (const auto& id : m.intCleanVars) { vs += id; vs += " "; }
         for (const auto& [id, box] : m.intListRanges) {
             ls += id + "[" + std::to_string(box.first) + "," +
                   std::to_string(box.second) + "] ";
         }
         for (const auto& id : m.intValuedLists) { iv += id; iv += " "; }
-        std::fprintf(stderr, "[mlir-int] clean vars=[%s] lists=[%s] intValued=[%s]\n",
+        std::fprintf(stderr,
+                     "[mlir-int] clean vars=[%s] lists=[%s] intValued=[%s]\n",
                      vs.c_str(), ls.c_str(), iv.c_str());
     }
-    for (Target* t : runtime.targets) {
-        if (!t || !t->blocks) continue;
-        const Blocks& tb = *t->blocks;
-        for (const auto& [bid, blk] : tb.allBlocks()) {
-            const auto* rr = reach.of(blk);
-            if (!rr) continue;  // 到達不能な手続き内の書き込みは数えない
-            const std::string& op = blk.opcode;
-            const char* field = nullptr;
-            if (op == "data_setvariableto" || op == "data_changevariableby")
-                field = "VARIABLE";
-            else if (op == "control_for_each")
-                field = "VARIABLE";
-            else
-                continue;
-            auto it = blk.fields.find(field);
-            if (it == blk.fields.end() || it->second.id.empty()) continue;
-            // for_each の添字代入は保守的に数えない（従来どおり）。
-            // 数えるのは「非整数になり得る書き込み」だけ。
-            if (op == "control_for_each") continue;
-            const bool clean =
-                writeIsCleanInt(tb, blk, cleanVars, m.intListRanges);
-            if (!clean)
-                m.intNonLiteralWrites[it->second.id]++;
-            // box-repeat の交錯解析用: 非整数になり得る書き込みを、
-            // そのブロックへ到達し得る実行ルート（トップレベル hat）ごとに
-            // 分類する。手続き本体の書き込みは呼び出し元スレッドで動くので
-            // 呼び出し元ルートへ帰属済み（reach）。到達不能な手続きは
-            // そもそもここへ来ない。
-            if (!clean) {
-                for (const std::string& r : *rr)
-                    m.intNonLiteralWriteRoots[it->second.id].insert(r);
-            }
-        }
-    }
-    // 整数値のみを持つリスト（NaN チェック省略用）。
-    // 初期要素が全て整数リテラルかつ全ストアが整数証明可能なら登録。
-    // intListRanges より緩い（変数 append を許す、範囲は追跡しない）。
-    for (Target* t : runtime.targets) {
-        if (!t) continue;
-        for (const auto& [vid, var] : t->variables) {
-            if (var.type != Variable::kListType || !var.list) continue;
-            if (var.isCloud) continue;
-            bool ok = true;
-            for (uint32_t i = 0; i < var.list->len; ++i) {
-                int64_t c = 0;
-                if (!intLiteralBits(var.list->items[i].bits, &c)) {
-                    ok = false;
-                    break;
-                }
-            }
-            if (ok) m.intValuedLists.insert(vid);
-            if (getenv("XYO_MLIR_INTDBG"))
-                std::fprintf(stderr, "[mlir-int] intValued init %s: %d\n",
-                             vid.c_str(), (int)ok);
-        }
-    }
-    for (Target* t : runtime.targets) {
-        if (!t || !t->blocks) continue;
-        const Blocks& tb = *t->blocks;
-        for (const auto& [bid, blk] : tb.allBlocks()) {
-            if (!reach.of(blk)) continue;
-            const std::string& op = blk.opcode;
-            if (op != "data_addtolist" && op != "data_insertatlist" &&
-                op != "data_replaceitemoflist")
-                continue;
-            auto it = blk.fields.find("LIST");
-            if (it == blk.fields.end() || it->second.id.empty()) continue;
-            if (m.intValuedLists.count(it->second.id) == 0) continue;
-            const xyo::Block* vin = resolveInputBlock(tb, blk, "ITEM");
-            if (!vin || !blockIntExpr(tb, vin, cleanVars, m.intListRanges)) {
-                // 整数証明できない書き込みがあれば除外（保守的）。
-                if (getenv("XYO_MLIR_INTDBG") && m.intValuedLists.count(it->second.id))
-                    std::fprintf(stderr, "[mlir-int] intValued erase %s by %s\n",
-                                 it->second.id.c_str(), op.c_str());
-                m.intValuedLists.erase(it->second.id);
-            }
-        }
-    }
-    if (getenv("XYO_MLIR_INTDBG")) {
-        std::string iv2;
-        for (const auto& id : m.intValuedLists) { iv2 += id; iv2 += " "; }
-        std::fprintf(stderr, "[mlir-int] intValued final=[%s]\n", iv2.c_str());
-    }
-    m.intCleanVars = std::move(cleanVars);
 }
 
 /// LLVM 非依存バックエンド向け公開ラッパ（frontend.hpp 宣言）。

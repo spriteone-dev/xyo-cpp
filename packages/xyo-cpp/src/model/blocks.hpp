@@ -294,6 +294,12 @@ private:
         std::unordered_map<std::string, std::vector<RuntimeScriptCache>> scripts;
         std::optional<std::vector<std::pair<std::string, std::string>>> monitored; // blockId → targetId
         bool proceduresPopulated = false;
+        bool definitionsPopulated = false;
+        // GC ルート用: Block::fields / mutation argumentDefaults の
+        // 文字列値だけを平坦化したキャッシュ。resetCacheNow() で dirty に
+        // なる。GC のたびに数万ブロックの std::map を走査するコストを避ける。
+        std::vector<uint64_t> blockStringRoots;
+        bool blockStringRootsDirty = true;
     };
 
 private:

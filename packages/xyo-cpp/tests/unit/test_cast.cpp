@@ -619,6 +619,23 @@ static void test_rt_list_search_simd() {
     nanList->push(n(2));
     CHECK(!rt::listContains(nanList, n(std::nan(""))));
     CHECK_EQ(rt::listIndexOf(nanList, n(std::nan(""))), 0);
+
+    // 非数値文字列（数値状態 2/3 と未解析）を数値ニードルで走査して
+    // 針の文字列化を1回に共有しても、Scratch の比較規則が変わらない。
+    auto* mixed = SList::create();
+    mixed->push(s("abc"));
+    mixed->push(s("  "));
+    mixed->push(s("19x"));
+    mixed->push(s("  19 "));
+    mixed->push(s("1E1"));
+    mixed->push(s("19"));
+    CHECK_EQ(rt::listIndexOf(mixed, n(19)), 4);
+    CHECK(rt::listContains(mixed, n(19)));
+    CHECK_EQ(rt::listIndexOf(mixed, n(10)), 5);
+    CHECK_EQ(rt::listIndexOf(mixed, n(12345)), 0);
+    CHECK(!rt::listContains(mixed, n(12345)));
+    CHECK_EQ(rt::listIndexOf(mixed, s("ABC")), 1);
+    CHECK_EQ(rt::listIndexOf(mixed, n(0)), 0);
 }
 
 static void test_rgb() {
@@ -702,6 +719,7 @@ extern int test_wasm_block_swap_main();
 extern int test_minify_main();
 extern int test_deps_main();
 extern int test_analysis_main();
+extern int test_compile_tables_main();
 extern int test_complexity_main();
 extern int test_parfor_main();
 extern int test_matpow_main();
@@ -793,6 +811,7 @@ int main() {
     int minifyFail = test_minify_main();
     int depsFail = test_deps_main();
     int analysisFail = test_analysis_main();
+    int compileTablesFail = test_compile_tables_main();
     int complexityFail = test_complexity_main();
 #ifdef XYO_JIT_BACKEND_NATIVE
     int parforFail = 0;  // native 構成ではスキップ: parfor は LLVM codegen 専用の特殊化
@@ -886,7 +905,7 @@ int main() {
     int gpuCpuSimdFail = 0;
 #endif
     return (g_fail + e2eFail + penFail + aotFail + wasmEmitFail +
-            wasmCompileFail + wasmBlockSwapFail + minifyFail + depsFail + analysisFail + complexityFail + parforFail + penHoistFail + rewriteFail +
+            wasmCompileFail + wasmBlockSwapFail + minifyFail + depsFail + analysisFail + compileTablesFail + complexityFail + parforFail + penHoistFail + rewriteFail +
             parallelStringsFail + schedulerFail + matpowFail + dpFail +
             equalityLiteralFail + colorFastFail + motionNumericFail + slotHoistFail +
             listCodegenBoundsFail + nanCodegenFail + literalContextFail + numericPromotionFail + typeProfileFail + dangerFail + listStringInternFail +

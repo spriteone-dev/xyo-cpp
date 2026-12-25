@@ -19,8 +19,12 @@
 // lower_native_{yield,control,call,list,arith,cmp,conv,vars,string,parfor}.cpp、
 // ループ単位の regalloc 解析は lower_native_regalloc.cpp へ分割済み。
 // 新しい最適化の追加手順は docs/notes/jit/native-plugin-arch-2026-12-16.md。
+#include <chrono>
 #include <cstdlib>
 #include "lower_native_internal.hpp"
+#if defined(__x86_64__) && !defined(_WIN32)
+#include "native_ascii.hpp"
+#endif
 #include "native_coro.hpp"
 #if defined(__x86_64__) && !defined(_WIN32)
 #include "native_fixed_point.hpp"
@@ -92,7 +96,7 @@ void Lowerer::emitOp(mlir::Op& op) {
     if (!emittingHoist && loopHoistedOps.count(&op)) return;
     if (!emittingHoist && chunkSkipOps.count(&op)) return;
     if (!emittingHoist) invalidateListReadCache(op);
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
 #if defined(__x86_64__) && !defined(_WIN32)
     if (n == "xyo.int_region.try") {
         if (coroFn || aotMode()) {
@@ -412,7 +416,7 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                     !(oi == 0 && op->name.compare(0, 9, "xyo.list.") == 0))
                     nonDirect.insert(v.op);
             }
-            const std::string& n = op->name;
+            const mlir::OpName& n = op->name;
             // Constants are hoisted before lowering. Only a pure list.ptr may
             // separate the edits: never cross an observer, yield or region.
             // The insert operands stay at their original use point. Consume
@@ -526,18 +530,19 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
     // use を走査し、数値比較・算術などの型非依存な consumer だけに使われて
     // いる arg を「数値正準化してよい」ものとして集める。
     std::vector<mlir::Op*> numOrder;
-    std::unordered_map<const mlir::Op*, int> useCount;
+    FlatMap<const mlir::Op*, int, PointerHash> useCount;
+    FlatMap<const mlir::Op*, bool, PointerHash> constHasNonFoldUse;
     std::vector<mlir::Op*> fromIntNumCandidates;
     std::unordered_set<const mlir::Op*> foldedFromInt;
     std::unordered_set<const mlir::Op*> otherFromInt;
-    std::unordered_set<const mlir::Op*> nonNumericUse;
+    FlatMap<const mlir::Op*, bool, PointerHash> nonNumericUse;
     std::unordered_set<const mlir::Op*> numericArgOps = argOps;
-    auto isFoldedListIndexOp = [](const std::string& n) {
+    auto isFoldedListIndexOp = [](const mlir::OpName& n) {
         return n == "xyo.list.item" || n == "xyo.list.item.i" ||
                n == "xyo.list.item.num" || n == "xyo.list.item.num.i" ||
                n == "xyo.list.replace";
     };
-    auto argConsumerNumericSafe = [](const std::string& cn) {
+    auto argConsumerNumericSafe = [](const mlir::OpName& cn) {
         return cn == "xyo.to_num" || cn == "xyo.to_num.d" ||
                cn == "xyo.cmp.guarded" || cn == "xyo.lt" ||
                cn == "xyo.gt" || cn == "xyo.eq" ||
@@ -559,12 +564,25 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                 const mlir::Value& v = op->operands[oi];
                 if (!v.valid() || !v.op) continue;
                 ++useCount[v.op];
+                if (v.op->name == "xyo.const") {
+                    const mlir::OpName& un = op->name;
+                    const bool foldsConst =
+                        un == "xyo.add" || un == "xyo.sub" ||
+                        un == "xyo.mul" || un == "xyo.div" ||
+                        un == "xyo.mod" || un == "xyo.mathop" ||
+                        un == "xyo.round" || un == "xyo.to_num" ||
+                        un == "xyo.to_int" || un == "xyo.lt" ||
+                        un == "xyo.gt" || un == "xyo.eq" ||
+                        un == "xyo.procret" || un == "xyo.return" ||
+                        un == "xyo.if";
+                    if (!foldsConst) constHasNonFoldUse[v.op] = true;
+                }
                 {
                     // boxed 演算/mathop/round/to_num/to_int のオペランドは
                     // toNumber 境界の numeric consumer。それ以外の consumer
                     // （setvar/yield/call/list 書き込み/比較/truthy 等）は
                     // 生の boxed 値を観測し得るので numeric-only としない。
-                    const std::string& cn = op->name;
+                    const mlir::OpName& cn = op->name;
                     const bool numC =
                         cn == "xyo.add" || cn == "xyo.sub" ||
                         cn == "xyo.mul" || cn == "xyo.div" ||
@@ -577,7 +595,7 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                         cn == "xyo.list.item.i" ||
                         cn == "xyo.list.item.num" ||
                         cn == "xyo.list.item.num.i";
-                    if (!numC) nonNumericUse.insert(v.op);
+                    if (!numC) nonNumericUse[v.op] = true;
                 }
                 if (v.op->name == "xyo.from_int") {
                     if (oi == 1 && isFoldedListIndexOp(op->name))
@@ -690,6 +708,46 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                             useCount[m.divOp] == 1) {
                             l.elidedOps.insert(m.mathOp);
                             l.elidedOps.insert(m.divOp);
+                            static const bool noModVarFuse = [] {
+                                const char* e = std::getenv(
+                                    "XYO_NATIVE_NO_MOD_VARFUSE");
+                                return e && e[0] == '1';
+                            }();
+                            // mod の入力 x が単一使用の getvar で、getvar と
+                            // mod の間が const / elide 済み div・mathop だけ
+                            // なら、getvar のロードとスロット store を省き、
+                            // mod 側で変数値を直接読む。
+                            if (!noModVarFuse && m.x.valid() && m.x.op &&
+                                m.x.op->name == "xyo.getvar") {
+                                const mlir::Op* gv = m.x.op;
+                                const auto xit = useCount.find(gv);
+                                if (xit != useCount.end() &&
+                                    xit->second == 1 &&
+                                    l.elidedOps.count(m.mathOp) &&
+                                    l.elidedOps.count(m.divOp)) {
+                                    size_t gi = b.ops.size(),
+                                           mi = b.ops.size();
+                                    for (size_t i = 0; i < b.ops.size();
+                                         ++i) {
+                                        if (b.ops[i] == gv) gi = i;
+                                        if (b.ops[i] == op) mi = i;
+                                    }
+                                    bool safe = gi < mi;
+                                    for (size_t i = gi + 1;
+                                         safe && i < mi; ++i) {
+                                        const mlir::Op* o = b.ops[i];
+                                        if (o == m.divOp || o == m.mathOp)
+                                            continue;
+                                        if (o->name == "xyo.const" ||
+                                            o->name == "xyo.const.f64" ||
+                                            o->name == "xyo.const.i")
+                                            continue;
+                                        safe = false;
+                                    }
+                                    if (safe)
+                                        l.elidedOps.insert(gv);
+                                }
+                            }
                         }
                     }
                     for (auto& r : op->regions)
@@ -698,6 +756,105 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                 }
             };
         walkModFuse(body);
+    }
+    // list.item の boxed 添字が add(mod(floor(div(x,K)),M), 整数定数)
+    // （または mod そのもの）なら、mod/add を整数のまま計算して
+    // インデックスへ渡す。mod と add の box 化・unbox を省く。
+    {
+        static const bool noModIndexFuse = [] {
+            const char* e = std::getenv("XYO_NATIVE_NO_MOD_INDEX_FUSE");
+            return e && e[0] == '1';
+        }();
+        if (!noModIndexFuse) {
+            std::function<void(mlir::Block&)> walkModIdx =
+                [&](mlir::Block& b) {
+                    for (size_t li = 0; li < b.ops.size(); ++li) {
+                        mlir::Op* op = b.ops[li];
+                        if (op->name == "xyo.list.item" &&
+                            op->operands.size() >= 2 &&
+                            !l.modIndexPlans.count(op)) {
+                            const mlir::Value& idxv = op->operands[1];
+                            mlir::Op* modOp = nullptr;
+                            mlir::Op* addOp = nullptr;
+                            int64_t offset = 0;
+                            if (idxv.valid() && idxv.op &&
+                                idxv.op->name == "xyo.mod") {
+                                modOp = idxv.op;
+                            } else if (idxv.valid() && idxv.op &&
+                                       idxv.op->name == "xyo.add" &&
+                                       idxv.op->operands.size() == 2) {
+                                addOp = idxv.op;
+                                for (int side = 0; side < 2; ++side) {
+                                    const mlir::Value& a =
+                                        addOp->operands[side];
+                                    const mlir::Value& c =
+                                        addOp->operands[1 - side];
+                                    if (!a.valid() || !a.op ||
+                                        a.op->name != "xyo.mod")
+                                        continue;
+                                    double cd = 0.0;
+                                    if (!l.constNum(c, &cd) ||
+                                        !std::isfinite(cd) ||
+                                        std::floor(cd) != cd ||
+                                        cd < -4503599627370496.0 ||
+                                        cd > 4503599627370496.0)
+                                        continue;
+                                    modOp = a.op;
+                                    offset = static_cast<int64_t>(cd);
+                                    break;
+                                }
+                            }
+                            Lowerer::ModIndexPlan plan;
+                            bool ok = modOp != nullptr;
+                            if (ok) {
+                                auto mc = useCount.find(modOp);
+                                ok = mc != useCount.end() &&
+                                     mc->second == 1;
+                            }
+                            if (ok && addOp) {
+                                auto ac = useCount.find(addOp);
+                                ok = ac != useCount.end() &&
+                                     ac->second == 1;
+                            }
+                            if (ok && !l.matchModFloorDiv(*modOp,
+                                                           &plan.m))
+                                ok = false;
+                            if (ok) plan.modOp = modOp;
+                            if (ok) plan.offset = offset;
+                            size_t mi = b.ops.size();
+                            size_t ai = b.ops.size();
+                            if (ok) {
+                                for (size_t i = 0; i < b.ops.size(); ++i) {
+                                    if (b.ops[i] == modOp) mi = i;
+                                    if (addOp && b.ops[i] == addOp)
+                                        ai = i;
+                                }
+                                ok = mi < li;
+                                if (ok && addOp) ok = mi < ai && ai < li;
+                                for (size_t i = mi + 1;
+                                     ok && i < li; ++i) {
+                                    const mlir::Op* o = b.ops[i];
+                                    if (addOp && o == addOp) continue;
+                                    if (o->name != "xyo.const" &&
+                                        o->name != "xyo.const.f64" &&
+                                        o->name != "xyo.const.i")
+                                        ok = false;
+                                }
+                            }
+                            if (ok) {
+                                l.modIndexPlans[op] = plan;
+                                l.elidedOps.insert(modOp);
+                                if (addOp) l.elidedOps.insert(addOp);
+                            }
+                        }
+                        for (auto& r : op->regions)
+                            if (r)
+                                for (auto& rb : r->blocks)
+                                    walkModIdx(*rb);
+                    }
+                };
+            walkModIdx(body);
+        }
     }
     // cmp.guarded(abox,bbox, to_num(a), to_num(b)) で影 to_num が比較専用
     // なら、両 to_num を省いて fast path は bits を直接 bitcast 比較する。
@@ -998,7 +1155,7 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                                     return -1;
                                 }
                                 mlir::Op* o = v.op;
-                                const std::string& nm = o->name;
+                                const mlir::OpName& nm = o->name;
                                 int64_t cval = 0;
                                 if (nm == "xyo.const.f64") {
                                     if (!constF64Int(v, &cval)) {
@@ -1150,7 +1307,8 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
             auto planHasCmpI = [](const Lowerer::CondTreePtr& p,
                                   auto&& self) -> bool {
                 if (!p) return false;
-                if (p->kind == Lowerer::CondTreePlan::Kind::CmpI)
+                if (p->kind == Lowerer::CondTreePlan::Kind::CmpI ||
+                    p->kind == Lowerer::CondTreePlan::Kind::CmpValue)
                     return true;
                 return self(p->l, self) || self(p->r, self);
             };
@@ -1173,14 +1331,47 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                     }
                     mlir::Op* op = v.op;
                     if (l.elidedOps.count(op)) return nullptr;
-                    const std::string& n = op->name;
+                    const mlir::OpName& n = op->name;
                     const bool sameBlock = op->parent == &b;
+                    static const bool cmpIfFuse = [] {
+                        const char* e =
+                            std::getenv("XYO_NATIVE_NO_CMP_IF_FUSE");
+                        return !(e && e[0] == '1');
+                    }();
+                    static const bool eqIfFuse = [] {
+                        const char* e =
+                            std::getenv("XYO_NATIVE_NO_EQ_IF_FUSE");
+                        return !(e && e[0] == '1');
+                    }();
+                    bool eqSpecial = false;
+                    if (n == "xyo.eq") {
+                        eqSpecial = l.cmpLetterEqFuse.count(op) != 0;
+#if defined(__x86_64__) && !defined(_WIN32)
+                        if (!eqSpecial && !l.aotMode()) {
+                            for (int side = 0; side < 2; ++side) {
+                                const SStr* literal =
+                                    ascii::literal(op->operands[side]);
+                                if (!literal || literal->len != 1) continue;
+                                const int ch = ascii::lower(literal->unitAt(0));
+                                if (ch >= '!' && ch <= '~' &&
+                                    !(ch >= '0' && ch <= '9')) {
+                                    eqSpecial = true;
+                                    break;
+                                }
+                            }
+                        }
+#endif
+                    }
                     const bool tree = n == "xyo.bnot" || n == "xyo.not" ||
                                       n == "xyo.and" || n == "xyo.or" ||
                                       n == "xyo.band" || n == "xyo.bor" ||
                                       n == "xyo.cmp.i" ||
                                       (n == "xyo.cmp.guarded" &&
-                                       l.cmpFromIntFuse.count(op) != 0);
+                                       l.cmpFromIntFuse.count(op) != 0) ||
+                                      (cmpIfFuse &&
+                                       (n == "xyo.lt" || n == "xyo.gt" ||
+                                        (eqIfFuse && n == "xyo.eq" &&
+                                         !eqSpecial)));
                     if (tree && sameBlock && useCount[op] == 1) {
                         if (n == "xyo.bnot" || n == "xyo.not") {
                             if (op->operands.size() == 1 &&
@@ -1238,6 +1429,23 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                                 node->a = op->operands[0];
                                 node->b = op->operands[1];
                                 node->pred = op->attrInt("pred");
+                                toElide.push_back(op);
+                                return node;
+                            }
+                        } else if (n == "xyo.lt" || n == "xyo.gt" ||
+                                   (n == "xyo.eq" && eqIfFuse &&
+                                    !eqSpecial)) {
+                            if (op->operands.size() == 2 &&
+                                op->resultTypes.size() == 1 &&
+                                op->resultTypes[0] ==
+                                    mlir::Type::boolean()) {
+                                auto node = std::make_shared<
+                                    Lowerer::CondTreePlan>();
+                                node->kind =
+                                    Lowerer::CondTreePlan::Kind::CmpValue;
+                                node->cmpOp = op;
+                                node->pred = n == "xyo.lt" ? 0
+                                             : n == "xyo.eq" ? 4 : 1;
                                 toElide.push_back(op);
                                 return node;
                             }
@@ -1355,11 +1563,12 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
         };
         walkBnot(body);
     }
-    // region を持たない葉/ラッパー手続きでは、単一使用（または未使用）の
-    // 定数を prologue でスロットへ materialize せず使用点で即値展開する。
-    // パラメータ多数の sha256 の小関数で const 初期化が数十命令に及ぶ。
-    // （region 関数では制御 op の入口コピーが slot を生読みする経路が
-    //  残るため対象外。）
+    // 単一使用（または未使用）の定数を prologue でスロットへ
+    // materialize せず使用点で即値展開する。region を持たない関数では
+    // 従来通り全 constant 種を対象にする。region 関数では制御 op の
+    // 入口コピーがスロットを生読みする経路があるため、単一使用の数値
+    // xyo.const で、かつ使用先が region を持たない通常 op の場合だけ
+    // elide する（ldI が xyo.const を即値展開する）。
     {
         bool hasRegions = false;
         std::function<void(mlir::Block&)> scanReg =
@@ -1372,10 +1581,15 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                 }
             };
         scanReg(body);
-        if (!hasRegions) {
-            std::function<void(mlir::Block&)> scanC =
-                [&](mlir::Block& b) {
-                    for (mlir::Op* op : b.ops) {
+        static const bool noRegionConstDce = [] {
+            const char* e =
+                std::getenv("XYO_NATIVE_NO_REGION_CONST_DCE");
+            return e && e[0] == '1';
+        }();
+        std::function<void(mlir::Block&)> scanC =
+            [&](mlir::Block& b) {
+                for (mlir::Op* op : b.ops) {
+                    if (!hasRegions) {
                         if (op->name == "xyo.const" ||
                             op->name == "xyo.const.f64" ||
                             op->name == "xyo.const.i") {
@@ -1384,10 +1598,23 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
                                 it == useCount.end() ? 0 : it->second;
                             if (uc <= 1) l.elidedOps.insert(op);
                         }
+                    } else if (!noRegionConstDce &&
+                               op->name == "xyo.const") {
+                        // 使用先が全て const 畳み込み対応の演算なら、
+                        // 実行時点でスロットを読まれない。エントリでの
+                        // materialize/store を省く（使用点は従来通り
+                        // ldBitsConst が即値を積むので追加コストなし）。
+                        if (constHasNonFoldUse.find(op) !=
+                            constHasNonFoldUse.end())
+                            continue;
+                        l.elidedOps.insert(op);
                     }
-                };
-            scanC(body);
-        }
+                    for (auto& r : op->regions)
+                        if (r)
+                            for (auto& rb : r->blocks) scanC(*rb);
+                }
+            };
+        scanC(body);
     }
     // リスト索引としてだけ使われる xyo.from_int は、list fast path が
     // i32 オペランドから直接 offset を作るため emission を省ける
@@ -1594,7 +1821,7 @@ void preparePrologue(Lowerer& l, mlir::Block& body) {
             scanMut = [&](mlir::Block& b, int depth) {
                 if (depth > 8) return;
                 for (mlir::Op* op : b.ops) {
-                    const std::string& n = op->name;
+                    const mlir::OpName& n = op->name;
                     if (n == "xyo.list.add" || n == "xyo.list.insert" ||
                         n == "xyo.list.delete" ||
                         n == "xyo.list.deleteall") {
@@ -1694,7 +1921,7 @@ bool emitOneFunction(
     std::function<void(mlir::Block&)> scanFlags;
     scanFlags = [&](mlir::Block& b) {
         for (mlir::Op* op : b.ops) {
-            const std::string& on = op->name;
+            const mlir::OpName& on = op->name;
             if (selfTailSafe) {
                 if (on == "xyo.call") {
                     callsSelf = true;
@@ -2133,7 +2360,7 @@ bool emitOneFunction(
 namespace {
 
 static bool opInlineSafe(const mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (!op.regions.empty()) return false;
     if (n == "xyo.call" || n == "xyo.arg" || n == "xyo.procret" ||
         n == "func.return")
@@ -2169,7 +2396,7 @@ void computeNoStop(mlir::Module& m, Shared& sh) {
     std::function<void(mlir::Block&, Info&)> scan = [&](mlir::Block& b,
                                                         Info& info) {
         for (mlir::Op* op : b.ops) {
-            const std::string& n = op->name;
+            const mlir::OpName& n = op->name;
             if (n == "xyo.stop" || n == "xyo.compat.call" ||
                 n == "xyo.compat.get" || n == "xyo.direct" ||
                 n == "xyo.direct.get" || n == "xyo.wait" ||
@@ -2415,7 +2642,7 @@ struct CoroFnFacts {
 void collectCoroBlockFacts(const mlir::Block& b, CoroFnFacts& f) {
     for (mlir::Op* op : b.ops) {
         if (!op) continue;
-        const std::string& n = op->name;
+        const mlir::OpName& n = op->name;
         bool skipRegions = false;
         if (n == "xyo.loop_yield" || n == "xyo.warp_yield" ||
             n == "xyo.wait" || n == "xyo.wait_until" ||
@@ -2534,6 +2761,95 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
                           ExecMem& mem, AotBuild* aotBuild,
                           AotScriptOut* aotOut, uint32_t aotTargetIndex) {
     hoistNativeConstants(source);
+    {
+        // Fuse to_num(list.item[.i](ptr, index)) -> list.item.num[.i] when
+        // the read has a single use. xyo.list.item.num returns toNumber(item)
+        // directly, which is exactly what to_num(list.item(...)) computes
+        // (including OOB/empty -> 0 and cached numeric strings), so the hot
+        // loop does not box and unbox the item.
+        static const bool off = [] {
+            const char* v = std::getenv("XYO_NATIVE_NO_LISTNUMFUSE");
+            return v && v[0] == '1';
+        }();
+        if (!off) {
+            std::unordered_map<const mlir::Op*, int> uses;
+            std::function<void(mlir::Block&)> countUses =
+                [&](mlir::Block& b) {
+                    for (mlir::Op* op : b.ops) {
+                        for (const mlir::Value& v : op->operands)
+                            if (v.valid() && v.op) ++uses[v.op];
+                        for (auto& r : op->regions)
+                            if (r)
+                                for (auto& rb : r->blocks) countUses(*rb);
+                    }
+                };
+            for (auto& f : source.functions())
+                if (f.body) countUses(*f.body);
+            std::vector<mlir::Op*> dead;
+            struct Rewrite { mlir::Op* toNum; mlir::Op* item; };
+            std::vector<Rewrite> rewrites;
+            std::function<void(mlir::Block&)> scan = [&](mlir::Block& b) {
+                for (mlir::Op* op : b.ops) {
+                    for (auto& r : op->regions)
+                        if (r)
+                            for (auto& rb : r->blocks) scan(*rb);
+                    if (op->name != "xyo.to_num" ||
+                        op->operands.size() != 1 ||
+                        op->resultTypes.size() != 1 ||
+                        op->resultTypes[0] != mlir::Type::f64())
+                        continue;
+                    mlir::Op* src = op->operands[0].op;
+                    if (!src || src->operands.size() != 2) continue;
+                    // Typed-index fusion is opt-in: on algo100 it was
+                    // neutral on 043/067/050 and ~3-6% slower on 042.
+                    static const bool typedIdxOn = [] {
+                        const char* v = std::getenv("XYO_NATIVE_LISTNUM_IFUSE");
+                        return v && v[0] == '1';
+                    }();
+                    const bool valIdx = src->name == "xyo.list.item";
+                    const bool intIdx = src->name == "xyo.list.item.i";
+                    if ((!valIdx && !(typedIdxOn && intIdx)) ||
+                        src->operands.size() != 2 || uses[src] != 1)
+                        continue;
+                    mlir::Op* lp = src->operands[0].op;
+                    if (!lp || lp->name != "xyo.list.ptr")
+                        continue;
+                    rewrites.push_back({op, src});
+                }
+            };
+            for (auto& f : source.functions())
+                if (f.body) scan(*f.body);
+            for (auto& rw : rewrites) {
+                rw.toNum->name =
+                    rw.item->name == "xyo.list.item.i"
+                        ? "xyo.list.item.num.i"
+                        : "xyo.list.item.num";
+                rw.toNum->operands = rw.item->operands;
+                rw.toNum->resultTypes = {mlir::Type::f64()};
+                dead.push_back(rw.item);
+            }
+            if (!dead.empty()) {
+                std::unordered_set<const mlir::Op*> deadSet(dead.begin(),
+                                                            dead.end());
+                std::function<void(mlir::Block&)> remove =
+                    [&](mlir::Block& b) {
+                        for (size_t i = b.ops.size(); i-- > 0;) {
+                            if (deadSet.count(b.ops[i])) {
+                                b.ops[i]->parent = nullptr;
+                                b.ops.erase(
+                                    b.ops.begin() + static_cast<ptrdiff_t>(i));
+                            }
+                        }
+                        for (mlir::Op* op : b.ops)
+                            for (auto& r : op->regions)
+                                if (r)
+                                    for (auto& rb : r->blocks) remove(*rb);
+                    };
+                for (auto& f : source.functions())
+                    if (f.body) remove(*f.body);
+            }
+        }
+    }
     NativeLowered out;
     mlir::Module::Function* mf = source.function(entryName);
     if (!mf || !mf->body) {
@@ -2541,6 +2857,10 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
         return out;
     }
 
+    const auto lowerStart = std::chrono::steady_clock::now();
+    const auto lowerElapsed = [](auto from, auto to) {
+        return std::chrono::duration<double, std::milli>(to - from).count();
+    };
     Shared sh;
     sh.mod = &source;
     sh.aotTargetIndex = aotTargetIndex;
@@ -2577,7 +2897,14 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
     // ---- probe パス: 変数スロット index の全集と op の対応可否を確定
     // する。emit は破棄する（スロットオフセットは決定的に再現される）。
     // 未対応 op はここで検出してコンパイル全体を fallback させる ----
-    {
+    // ただし probe が必須なのは coroutine の frame サイズだけ（parfor 本体は
+    // 直前の専用 probe で妥当性を確定済み）。coroutine を使わないモジュール
+    // では本番 emit がプロローグを patch して frame を確定し、共有変数
+    // スロットは下の事前登録で entry プロローグより先に揃うため、全関数を
+    // 2 回 emit する必要がない（Glue3D の Tick は lower の半分を probe が
+    // 占めていた）。未対応 op は本番 emit が error を返し呼び出し側が
+    // interpreter へフォールバックする。
+    if (sh.coroEntry) {
         Emitter probeE;
         if (kWin64) sh.win64shim = probeE.newLabel();
         std::unordered_map<std::string, Emitter::Label> probeLabels;
@@ -2601,6 +2928,10 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
         int32_t probeEntryNpush = 0;
         for (auto& f : source.functions()) {
             if (!f.body) continue;
+            // Only coroutine functions need the probe emitter's frame size;
+            // ordinary functions are emitted once by the real pass.
+            auto cfit = sh.coroFn.find(f.name);
+            if (cfit == sh.coroFn.end() || !cfit->second) continue;
             std::string err;
             bool my = false, vy = false;
             EmitFrameInfo fi;
@@ -2639,7 +2970,73 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
             }
         }
     }
+    {
+        // Register every shared variable/list slot up front so the entry
+        // prologue's varslot_init sees the complete slotDefs list.  Frame
+        // slots are function-local and are allocated again by the real
+        // emit; only sh.slotIndex/slotDefs are shared.
+        for (auto& f : source.functions()) {
+            if (!f.body) continue;
+            Emitter dummyE;
+            Lowerer l;
+            l.ep = &dummyE;
+            l.sh = &sh;
+            l.curFn = const_cast<mlir::Module::Function*>(&f);
+            l.warpFn = f.warp();
+            if (f.op && f.op->attrInt("ret") != 0) l.argBase = 2;
+            preparePrologue(l, *f.body);
+            std::function<void(mlir::Block&)> registerExtra =
+                [&](mlir::Block& b) {
+                    for (mlir::Op* op : b.ops) {
+                        const mlir::OpName& n = op->name;
+                        if (n == "xyo.for_each") {
+                            l.slotFor(std::string(op->attrStr("id")),
+                                      std::string(op->attrStr("name")), false);
+                        } else if (n == "xyo.int_region.try") {
+                            auto slot = [&](std::string suffix, bool list) {
+                                l.slotFor(std::string(op->attrStr("id" + suffix)),
+                                          std::string(op->attrStr("name" + suffix)),
+                                          list);
+                            };
+                            const size_t vars = size_t(op->attrInt("vars"));
+                            const size_t lists = size_t(op->attrInt("lists"));
+                            const bool nested = op->hasAttr("lists");
+                            if (!nested) slot("", true);
+                            for (size_t i = 0; i < vars; ++i)
+                                slot(std::to_string(i), false);
+                            for (size_t i = 0; i < lists; ++i)
+                                slot("L" + std::to_string(i), true);
+                        } else if (n == "xyo.fixed.enter") {
+                            const size_t vars = size_t(op->attrInt("vars"));
+                            const size_t lists = size_t(op->attrInt("lists"));
+                            const size_t tail = size_t(op->attrInt("tail"));
+                            for (size_t i = 0; i < vars + lists + tail; ++i) {
+                                const std::string key = std::to_string(i);
+                                l.slotFor(std::string(op->attrStr("id" + key)),
+                                          std::string(op->attrStr("name" + key)),
+                                          i >= vars && i < vars + lists);
+                            }
+                        } else if (n == "xyo.call" &&
+                                   op->hasAttr("integerCall")) {
+                            const size_t count = size_t(op->attrInt("scalars"));
+                            for (size_t i = 0; i < count; ++i) {
+                                const std::string suffix = std::to_string(i);
+                                l.slotFor(
+                                    std::string(op->attrStr("scalarId" + suffix)),
+                                    std::string(op->attrStr("scalarName" + suffix)),
+                                    false);
+                            }
+                        }
+                        for (auto& r : op->regions)
+                            if (r)
+                                for (auto& rb : r->blocks) registerExtra(*rb);
+                    }
+                };
+            registerExtra(*f.body);
+        }
+    }
 
+    const auto afterProbe = std::chrono::steady_clock::now();
     // ---- 本番 emit ----
     if (wantAot) {
         sh.aotBuild = aotBuild;
@@ -2869,7 +3266,16 @@ NativeLowered lowerNative(mlir::Module& source, const std::string& entryName,
         e.bind(sh.win64shim);
         emitWin64shim(e);
     }
+    const auto afterEmit = std::chrono::steady_clock::now();
     e.resolve();
+    if (const char* dbg = std::getenv("XYO_NATIVE_TIMING"); dbg && dbg[0] == '1') {
+        const auto doneLower = std::chrono::steady_clock::now();
+        std::fprintf(stderr,
+            "[native-timing] %s lower-split probe=%.1f emit=%.1f resolve=%.1f ms\n",
+            entryName.c_str(), lowerElapsed(lowerStart, afterProbe),
+            lowerElapsed(afterProbe, afterEmit),
+            lowerElapsed(afterEmit, doneLower));
+    }
 #if defined(__arm__) && !defined(__EMSCRIPTEN__)
     if (wantAot && !a32AotState.ok) {
         out.error = "aot: unknown AArch32 adapter helper";

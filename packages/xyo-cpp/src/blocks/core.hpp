@@ -1,6 +1,7 @@
 // xyo-cpp: コアブロックパッケージ登録。
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@ struct Runtime;
 struct Target;
 struct Thread;
 struct Value;
+struct JoinCounter;
 
 /// Runtime 構築時に全 scratch3_* プリミティブとハットを登録する。
 void registerCoreBlocks(Runtime& rt);
@@ -29,8 +31,9 @@ void updateBubble(Target* t, const char* type, Value message);
 void setCostumeArg(Target* target, Value requestedCostume, bool optZeroIndex);
 
 /// _setBackdrop — stage 対象。開始された hat スレッドを返す。
-std::vector<Thread*> setBackdropArg(Runtime& rt, Target* stage,
-                                  Value requestedBackdrop, bool optZeroIndex);
+std::vector<Thread*> setBackdropArg(
+    Runtime& rt, Target* stage, Value requestedBackdrop, bool optZeroIndex,
+    std::shared_ptr<JoinCounter>* outJoin = nullptr);
 
 /// motion_movesteps の座標計算 + setXY。
 void moveSteps(double steps, Target* t);

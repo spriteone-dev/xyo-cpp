@@ -29,6 +29,7 @@ struct SDL_Window;
 struct SDL_Renderer;
 struct SDL_Texture;
 struct SDL_Cursor;
+struct SDL_Rect;
 union SDL_Event;
 
 namespace xyo {
@@ -227,6 +228,9 @@ private:
         };
         std::unordered_map<std::string, FxVariant> fx;
         SDL_Texture* gpuStampFxTex = nullptr;
+        std::string gpuStampFxKey;   // effects key baked into gpuStampFxTex
+        SDL_Texture* gpuStampFxTex2 = nullptr;
+        std::string gpuStampFxKey2;
     };
     struct Drawable {
         int id = -1;
@@ -311,6 +315,8 @@ private:
 
     // --- 描画 ---
     void drawStageArea();
+    /// 描画クリップをステージ矩形（inner 指定時はそれとの交差）に設定する。
+    void clipToStage(const SDL_Rect* inner = nullptr);
     void drawStageContent();
     void drawScaledStage();
     void ensureStageTarget(int w, int h);
@@ -521,6 +527,7 @@ private:
     bool hotSaveRequested_ = false;
     bool penDirty_ = false;
     int penSkinId_ = -1;
+
     struct PenKernel {
         double width = -1;
         double fx = 0, fy = 0;
@@ -544,6 +551,8 @@ private:
     bool initGlPen();
     bool penGpu() const;
     bool penStampGpu(const Drawable& drawable, const Skin& skin);
+    SDL_Texture* gpuStampFxTexture(const Skin& skin,
+                                   const GraphicEffects& effects);
 #if defined(XYO_NVSDK_DLSS_VK) && defined(__linux__) && defined(XYO_HAVE_SDL2)
     bool penReplayOnGpu(int outputW, int outputH, float jitterX,
                         float jitterY);

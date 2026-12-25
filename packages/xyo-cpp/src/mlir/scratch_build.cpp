@@ -13,6 +13,7 @@
 #include "../model/target.hpp"
 #include "../engine/runtime.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -144,6 +145,9 @@ private:
     int branchDepth_ = 0;
     /// 手続きが呼出しグラフ上で循環するかのメモ化（vkey → 0/1）。
     std::unordered_map<std::string, int> cyclicCache_;
+    std::unordered_map<std::string, bool> safeRecursiveCache_;
+    /// 手続きの proccode → 定義本体が直接呼ぶ proccode（重複なし）。
+    std::unordered_map<std::string, std::vector<std::string>> directCalls_;
     /// par-for ワーカー本体の emit 中は空でない。カウンタ変数 id を
     /// 保持し、data_variable 読み出しを xyo.pfctr へ差し替える。
     std::string pfCounterId_;
@@ -300,6 +304,41 @@ private:
         return true;
     }
 
+    /// `def` の本体（next 以下と入力）が直接呼ぶ手続きの proccode。
+    const std::vector<std::string>& directCalls(const std::string& code,
+                                                const xyo::Block* def) {
+        const auto [slot, fresh] = directCalls_.try_emplace(code);
+        // unordered_map の要素参照は rehash でも動かない。
+        std::vector<std::string>& calls = slot->second;
+        if (!fresh || !def) return calls;
+        std::unordered_set<const xyo::Block*> seen;
+        std::vector<const xyo::Block*> stack;
+        const auto push = [&](const std::string& id) {
+            if (!id.empty())
+                if (const xyo::Block* n = blocks_.getBlock(id))
+                    stack.push_back(n);
+        };
+        push(def->next);
+        while (!stack.empty()) {
+            const xyo::Block* blk = stack.back();
+            stack.pop_back();
+            if (!seen.insert(blk).second) continue;
+            if (blk->opcode == "procedures_call" && blk->mutation) {
+                const std::string& callee = blk->mutation->attr("proccode");
+                if (std::find(calls.begin(), calls.end(), callee) ==
+                    calls.end())
+                    calls.push_back(callee);
+            }
+            push(blk->next);
+            for (const auto& [name, in] : blk->inputs.items) {
+                (void)name;
+                push(in.block);
+                if (in.shadow != in.block) push(in.shadow);
+            }
+        }
+        return calls;
+    }
+
     /// 呼出し先が呼出しグラフ上で循環するか（legacy codegen の
     /// elideLeafProcFrames の cyclic 判定と同じ意味）。再帰・相互再帰は
     /// 呼出し時に interpreter スタックで再帰を検出して yield する必要が
@@ -308,49 +347,26 @@ private:
         const std::string& target = callee.vkey;
         auto it = cyclicCache_.find(target);
         if (it != cyclicCache_.end()) return it->second != 0;
-        // callee の定義本体から到達できる全 procedures_call を走査し、
-        // target 自身（vkey）へ戻る経路があるか調べる。
+        // callee から到達できる手続きを辿り、target 自身へ戻る経路があるか
+        // 調べる。手続き本体の走査は directCalls が 1 回だけ行う（呼出し先
+        // ごとに推移的な全本体を歩き直すと手続き数の二乗になる）。
         const std::string wantCode = target.substr(0, target.size() - 2);
-        std::unordered_set<std::string> seenBlocks;
-        std::vector<const xyo::Block*> stack;
-        if (callee.def && !callee.def->next.empty())
-            if (const xyo::Block* n = blocks_.getBlock(callee.def->next))
-                stack.push_back(n);
         bool cyclic = false;
-        size_t visited = 0;
-        while (!stack.empty() && !cyclic) {
-            const xyo::Block* blk = stack.back();
-            stack.pop_back();
-            if (!blk || !seenBlocks.insert(blk->id).second) continue;
-            if (++visited > 20000) break;
-            if (blk->opcode == "procedures_call" && blk->mutation) {
-                const std::string code = blk->mutation->attr("proccode");
+        std::unordered_set<std::string> seen;
+        std::vector<const std::vector<std::string>*> work{
+            &directCalls(wantCode, callee.def)};
+        while (!work.empty() && !cyclic) {
+            const std::vector<std::string>& calls = *work.back();
+            work.pop_back();
+            for (const std::string& code : calls) {
                 if (code == wantCode) {
                     cyclic = true;
                     break;
                 }
-                // 呼出し先の定義へ潜って推移的に辿る。
-                const std::string defId =
-                    blocks_.getProcedureDefinition(code);
+                if (!seen.insert(code).second) continue;
+                const std::string defId = blocks_.getProcedureDefinition(code);
                 if (!defId.empty())
-                    if (const xyo::Block* d = blocks_.getBlock(defId)) {
-                        if (!d->next.empty())
-                            if (const xyo::Block* n =
-                                    blocks_.getBlock(d->next))
-                                stack.push_back(n);
-                    }
-            }
-            if (!blk->next.empty())
-                if (const xyo::Block* n = blocks_.getBlock(blk->next))
-                    stack.push_back(n);
-            for (const auto& [name, in] : blk->inputs.items) {
-                (void)name;
-                if (!in.block.empty())
-                    if (const xyo::Block* n = blocks_.getBlock(in.block))
-                        stack.push_back(n);
-                if (!in.shadow.empty() && in.shadow != in.block)
-                    if (const xyo::Block* n = blocks_.getBlock(in.shadow))
-                        stack.push_back(n);
+                    work.push_back(&directCalls(code, blocks_.getBlock(defId)));
             }
         }
         cyclicCache_[target] = cyclic ? 1 : 0;
@@ -380,6 +396,9 @@ private:
         };
         const char* setting = std::getenv("XYO_JIT_RECURSIVE_FRAME_ELIDE");
         if (setting && setting[0] == '0') return false;
+        if (auto it = safeRecursiveCache_.find(sig.vkey);
+            it != safeRecursiveCache_.end())
+            return it->second;
         std::unordered_set<std::string> seenBlocks;
         std::unordered_map<std::string, bool> memo;
         std::unordered_set<std::string> visiting;
@@ -434,7 +453,7 @@ private:
             memo[s.vkey] = ok;
             return ok;
         };
-        return check(sig);
+        return safeRecursiveCache_[sig.vkey] = check(sig);
     }
 
     /// false: 未定義手続き（Scratch の no-op 呼出し）。fail() 済みなら
@@ -646,7 +665,9 @@ Value ScriptBuilder::emitReporter(Builder& b, const xyo::Block& blk) {
 }
 
 bool ScriptBuilder::emitCompatStatement(Builder& b, const xyo::Block& blk) {
-    if (std::getenv("XYO_MLIR_COMPAT_TRACE"))
+    static const bool compatTrace =
+        std::getenv("XYO_MLIR_COMPAT_TRACE") != nullptr;
+    if (compatTrace)
         std::fprintf(stderr, "[mlir-compat] %s\n", blk.opcode.c_str());
     // compat のプリミティブは内部で Fiber を yield し得る（xyo_rt_compat の
     // resume ループ）。コルーチンはそれを越えて停止できない。
@@ -679,7 +700,9 @@ bool ScriptBuilder::emitCompatStatement(Builder& b, const xyo::Block& blk) {
 }
 
 Value ScriptBuilder::emitCompatValue(Builder& b, const xyo::Block& blk) {
-    if (std::getenv("XYO_MLIR_COMPAT_TRACE"))
+    static const bool compatTrace =
+        std::getenv("XYO_MLIR_COMPAT_TRACE") != nullptr;
+    if (compatTrace)
         std::fprintf(stderr, "[mlir-compat-r] %s\n", blk.opcode.c_str());
     internalYield_ = true;
     if (!allowCompat_) {
@@ -1007,7 +1030,8 @@ Value ScriptBuilder::emitDirectGet(Builder& b, const xyo::Block& blk) {
 }
 
 bool ScriptBuilder::emitStatement(Builder& b, const xyo::Block& blk) {
-    if (std::getenv("XYO_MLIR_OP_TRACE"))
+    static const bool opTrace = std::getenv("XYO_MLIR_OP_TRACE") != nullptr;
+    if (opTrace)
         std::fprintf(stderr, "[op] %s\n", blk.opcode.c_str());
     if (forcedCompat(blk.opcode) && blk.opcode != "procedures_call")
         return emitCompatStatement(b, blk);

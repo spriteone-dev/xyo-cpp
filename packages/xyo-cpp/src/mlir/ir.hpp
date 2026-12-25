@@ -27,6 +27,7 @@ using ::xyo::mir::dialect::Type;
 using ::xyo::mir::dialect::Attr;
 using ::xyo::mir::dialect::AttrMap;
 using ::xyo::mir::dialect::Op;
+using ::xyo::mir::dialect::OpName;
 using ::xyo::mir::dialect::Block;
 using ::xyo::mir::dialect::Region;
 using ::xyo::mir::dialect::Module;

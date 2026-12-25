@@ -9,7 +9,7 @@
 namespace xyo::native {
 
 bool Lowerer::emitStringOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     if (n == "xyo.days2000" || n == "xyo.days2000.f64") {
         const bool wantF64 = n == "xyo.days2000.f64";
         // 高速路 0: ウォッチドッグが 1ms 毎にサンプルした days の NaN-box

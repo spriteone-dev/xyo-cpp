@@ -254,6 +254,30 @@ int test_x86_emit_main() {
         e.movzx8to64(Reg::rbx, Reg::rbx);
         expect("movzbq rbx,bl", e, {0x48, 0x0f, 0xb6, 0xdb});
     }
+    // Forward within a block, but never reuse a frame value after a
+    // merge or a helper call, even when the GPR itself is callee-saved.
+    {
+        Emitter e;
+        for (bool call : {false, true}) {
+            e.movImm(Reg::r12, 42);
+            e.movRM(Reg::rbp, -64, Reg::r12);
+            e.movsdStore(Reg::rbp, -32760, Xmm::xmm0);
+            auto start = e.offset();
+            e.movMR(Reg::r12, Reg::rbp, -64);
+            e.movsdLoad(Xmm::xmm0, Reg::rbp, -32760);
+            CHECK(e.offset() == start);
+            if (call) e.call(Reg::rax);
+            else e.bind(e.newLabel());
+            e.movImm(Reg::r12, 42);
+            start = e.offset();
+            e.movMR(Reg::r12, Reg::rbp, -64);
+            CHECK(e.offset() > start);
+            e.movsdLoad(Xmm::xmm0, Reg::rbp, -32760);
+            start = e.offset();
+            e.movsdLoad(Xmm::xmm0, Reg::rbp, -32760);
+            CHECK(e.offset() > start); // unknown slot cannot supply a tag
+        }
+    }
     // ---- branches with forward fixups ----
     {
         Emitter e;

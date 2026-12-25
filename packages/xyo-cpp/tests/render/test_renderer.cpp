@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include <SDL.h>
+
 #include "blocks/pen_api.hpp"
 #include "core/sstr.hpp"
 #include "engine/runtime.hpp"
@@ -1859,6 +1861,64 @@ int test_render_scale() {
     return g_fail;
 }
 
+// ウィンドウとステージのアスペクト比が違うとき、画面端のスプライトが
+// ステージ外の余白（レターボックス）へはみ出さないこと。
+int test_letterbox_clip() {
+    Runtime rt;
+    CHECK(loadProject(rt, R"JSON([{"assetId":"a","name":"a",
+        "dataFormat":"svg","md5ext":"a.svg","bitmapResolution":1,
+        "rotationCenterX":10,"rotationCenterY":5}])JSON"));
+    Target* sp = spriteOf(rt);
+    CHECK(sp != nullptr);
+    if (!sp) return g_fail;
+    setCostumeData(sp, 0, kSvgRect, std::strlen(kSvgRect));
+
+    SdlRenderer ren;
+    CHECK(ren.init(rt, 1));
+    rt.renderer = &ren;
+    sp->size = 500;
+
+    const char* path = "xyo_letterbox.ppm";
+    const struct { int w, h; double x, y; } cases[] = {
+        {680, 360, 240, 0}, {680, 360, -240, 0},   // 左右に余白
+        {480, 560, 0, 180}, {480, 560, 0, -180},   // 上下に余白
+    };
+    for (const auto& c : cases) {
+        SDL_SetWindowSize(ren.window(), c.w, c.h);
+        SDL_Event ev{};
+        ev.type = SDL_WINDOWEVENT;
+        ev.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+        ren.handleEvent(ev);
+        sp->x = c.x;
+        sp->y = c.y;
+        const IRect stage = ren.stageRect();
+        CHECK(stage.w < c.w || stage.h < c.h);
+        for (double scale : {1.0, 0.5}) {
+            ren.setRenderScale(scale);
+            ren.setFrameCapture([&] { CHECK(ren.savePPM(path)); });
+            ren.draw();
+            ren.setFrameCapture(nullptr);
+            int index = 0, inside = 0, outside = 0;
+            CHECK(ppmCount(path, [&](const uint8_t* p) {
+                const int x = index % c.w, y = index / c.w;
+                ++index;
+                if (p[0] <= 200 || p[1] >= 60 || p[2] >= 60) return false;
+                const bool in = x >= stage.x && x < stage.x + stage.w &&
+                                y >= stage.y && y < stage.y + stage.h;
+                ++(in ? inside : outside);
+                return true;
+            }) > 0);
+            CHECK_EQ(index, c.w * c.h);
+            CHECK(inside > 0);
+            CHECK_EQ(outside, 0);
+        }
+    }
+    std::remove(path);
+
+    std::printf("letterbox-clip: %d checks, %d failures\n", g_checks, g_fail);
+    return g_fail;
+}
+
 // 逆順合成（遅延バッチ + (T,P) 半群 + 早期終了）の回帰テスト。
 // 強制的に RC 経路を通し、前向き逐次合成との差が知覚閾値内であることを
 // 検証する。順序（描画順）が保たれることも併せて確認する。
@@ -2022,6 +2082,7 @@ int main() {
     test_pen_full_coverage();
     test_frame_capture();
     test_render_scale();
+    test_letterbox_clip();
     test_pen_reverse_composite();
     test_high_quality_pen();
 #if !XYO_TEST_RSVG

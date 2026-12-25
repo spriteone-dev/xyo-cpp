@@ -4,6 +4,7 @@
 
 #include "../jit/jit_rt_abi.hpp"
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -74,6 +75,21 @@ struct ReportedEntry {
     Value inputValue;
 };
 
+/// Shared pending-receiver counter for one broadcast-and-wait / backdrop
+/// join (xyo-pascal's TJoin design). The sender holds a reference; every
+/// receiver decrements exactly once when its activation ends by any path
+/// (normal finish, retire/kill, restart replacement, release, destruction).
+/// Completion is therefore an O(1) counter test instead of scanning the
+/// receiver Thread* list against Runtime::threads (previously O(N*M) per
+/// poll). Atomic because a receiver can finish on a scheduler worker while
+/// the sender polls on the main thread. Phase 1 keeps the startedThreads
+/// lists for allWaiting computation and reclaim retention; only the
+/// completion test is counter-based.
+struct JoinCounter {
+    std::atomic<int32_t> pending{0};
+    bool done() const { return pending.load(std::memory_order_acquire) <= 0; }
+};
+
 /// stackFrame.executionContext — ブロック内部状態（JS では自由形オブジェクト）。
 /// StackFrame 内の unique_ptr に完全型が必要なため thread.hpp に置く。
 struct ExecContext {
@@ -84,6 +100,10 @@ struct ExecContext {
     /// event_broadcastandwait
     Variable* broadcastVar = nullptr;
     std::vector<Thread*> startedThreads;
+    /// Shared join counter for the startedThreads snapshot above (null when
+    /// XYO_JOIN_COUNTER=0 or for a fire-and-forget/backdrop context that
+    /// never attached one). Completion polls test this first.
+    std::shared_ptr<JoinCounter> joinCounter;
     bool hasStartedThreads = false;
     /// procedures_call
     bool executed = false;
@@ -544,6 +564,15 @@ public:
         uint64_t stageGeneration = 0;
     };
     std::vector<WasmVarBindingEntry> wasmVarBindings;
+    // Append-only: compiled code may embed Thread member offsets (see the
+    // megaJoinRefs note above). Receiver-side join membership: non-null
+    // exactly while this activation is counted in a sender's JoinCounter.
+    // attachJoin()/leaveJoin() maintain the exactly-once decrement.
+    std::shared_ptr<JoinCounter> joinCounter_;
+    // Sender-side storage for a split begin/step join (JIT coro
+    // broadcast-and-wait / backdrop-and-wait), which has no ExecContext
+    // of its own. A thread has at most one suspended split join.
+    std::shared_ptr<JoinCounter> coroJoinCounter_;
     static std::string getIdFromTargetAndBlock(const Target* target,
                                              const std::string& topBlock);
     /// target.id&topBlock — target セット後は不変なので遅延キャッシュ
@@ -556,6 +585,17 @@ public:
     /// スケジューラが速くなってスレッド生成が増え、32 秒の実行で 100 万
     /// スレッド × 数 KB = RSS 3GB になっていた。
     void releaseFinished();
+
+    /// JoinCounter membership (receiver side). attachJoin leaves any prior
+    /// join first, then increments the new counter exactly once.
+    /// leaveJoin decrements exactly once and is idempotent afterwards;
+    /// it is called from every activation-end path (releaseFinished,
+    /// releaseFinishedShortWasm, Sequencer::retireThread, ~Thread), so
+    /// completion never depends on scheduler compaction timing alone.
+    void attachJoin(const std::shared_ptr<JoinCounter>& counter);
+    void leaveJoin();
+    JoinCounter* joinCounter() const { return joinCounter_.get(); }
+    bool inJoin() const { return joinCounter_ != nullptr; }
     // Reduced teardown for a completed straight-line single-segment WASM
     // activation. The caller proves that no interpreter, coroutine, numeric
     // continuation, loop resume or full-AOT state was entered; this clears

@@ -106,7 +106,7 @@ void Lowerer::emitIntIndexTree(const IntIndexExprPlan& plan) {
 // 未計算や非文字列タグは xyo_to_num へフォールバックする。
 // `slow` は不要（ヘルパ呼出しはこの中で完結）。rax/rcx/rdx/rdi を破壊。
 void Lowerer::emitListOp(mlir::Op& op) {
-    const std::string& n = op.name;
+    const mlir::OpName& n = op.name;
     // xyo.list.ptr: Variable* をスロット index 経由で引く。
     // 結果は ptr 型だが 8 バイトスロットにそのまま置く。
     if (n == "xyo.list.ptr") {
@@ -314,10 +314,7 @@ void Lowerer::emitListOp(mlir::Op& op) {
         } else if (!pinned) {
             loadListData(op.operands[0], Reg::rsi);
             e().testRR(Reg::rsi, Reg::rsi);
-            if (numVariant)
-                e().jcc(Cond::z, oob);
-            else
-                e().jcc(Cond::z, slow);
+            e().jcc(Cond::z, oob);
             // extra == null（非 contiguous は slow）
             nloadPtr(e(), Reg::rcx, Reg::rsi, kExtraOff);
             e().testRR(Reg::rcx, Reg::rcx);
@@ -329,13 +326,13 @@ void Lowerer::emitListOp(mlir::Op& op) {
         e().subImm(Reg::rcx, 1);
         if (pinned) {
             e().cmpRR(Reg::rcx, loopLen);
-            e().jcc(Cond::ae, slow);
+            e().jcc(Cond::ae, oob);
             e().movMRIdx(Reg::rax, loopItems, Reg::rcx, 0);
         } else {
             if (hdr) e().movMR32(Reg::rdx, Reg::rbp, hdr->lenSlot);
             else e().movMR32(Reg::rdx, Reg::rsi, kLenOff);
             e().cmpRR(Reg::rcx, Reg::rdx);
-            e().jcc(Cond::ae, numVariant ? oob : slow);
+            e().jcc(Cond::ae, oob);
             if (hdr) e().movMR(Reg::rdx, Reg::rbp, hdr->itemsSlot);
             else nloadPtr(e(), Reg::rdx, Reg::rsi, kItemsOff);
             e().movMRIdx(Reg::rax, Reg::rdx, Reg::rcx, 0);
@@ -599,13 +596,10 @@ void Lowerer::emitListOp(mlir::Op& op) {
         e().testRR(Reg::rcx, Reg::rcx);
         e().jcc(Cond::nz, slow);
         loadAsBits(op.operands[1]);
-        e().movImm64(Reg::rcx, static_cast<int64_t>(kNumBitsLimit));
-        e().cmpRR(Reg::rax, Reg::rcx);
-        e().jcc(Cond::ge, slow);
+        emitIndexBitsToXmm(slow);
         e().movMR32(Reg::rcx, Reg::rsi, kLenOff);
         e().testRR(Reg::rcx, Reg::rcx);
         e().jcc(Cond::e, slow);
-        e().movqToXmm(Xmm::xmm0, Reg::rax);
         e().cvtsi2sd(Xmm::xmm1, Reg::rcx);
         e().ucomisd(Xmm::xmm0, Xmm::xmm1);
         e().jcc(Cond::p, slow);
@@ -631,7 +625,38 @@ void Lowerer::emitListOp(mlir::Op& op) {
         return;
     }
     if (n == "xyo.list.deleteall") {
-        callList((void*)&xyo_list_deleteall, 0);
+        // Common case: flat storage (extra == nullptr) and no content-epoch
+        // auditing. clear() then only sets len = 0 and monitorDirty = true.
+        // Do it inline and keep the helper for adaptive/extra storage.
+        static const bool noInline = [] {
+            const char* v = std::getenv("XYO_NATIVE_NO_DELETEALL_INLINE");
+            return v && v[0] == '1';
+        }();
+        if (!noInline && xyo_list_storage_mode != 7 &&
+            !ir::listContentEpochEnabled()) {
+            Emitter::Label slow = e().newLabel();
+            Emitter::Label done = e().newLabel();
+            loadListData(op.operands[0], Reg::rsi);
+            e().testRR(Reg::rsi, Reg::rsi);
+            e().jcc(Cond::z, done);
+            e().movMR(Reg::rcx, Reg::rsi,
+                      static_cast<int32_t>(offsetof(SList, extra)));
+            e().testRR(Reg::rcx, Reg::rcx);
+            e().jcc(Cond::nz, slow);
+            e().xorRR(Reg::rdx, Reg::rdx);
+            e().movRM32(Reg::rsi,
+                        static_cast<int32_t>(offsetof(SList, len)), Reg::rdx);
+            e().movImm(Reg::rdx, 1);
+            e().movRM8(Reg::rsi,
+                       static_cast<int32_t>(offsetof(SList, monitorDirty)),
+                       Reg::rdx);
+            e().jmp(done);
+            e().bind(slow);
+            callList((void*)&xyo_list_deleteall, 0);
+            e().bind(done);
+        } else {
+            callList((void*)&xyo_list_deleteall, 0);
+        }
         return;
     }
     if (n == "xyo.list.insert") {
@@ -691,11 +716,7 @@ void Lowerer::emitListOp(mlir::Op& op) {
                 e().subImm(Reg::rax, 1);
             } else {
                 loadAsBits(op.operands[1]);
-                e().movImm64(Reg::rcx,
-                             static_cast<int64_t>(kNumBitsLimit));
-                e().cmpRR(Reg::rax, Reg::rcx);
-                e().jcc(Cond::ge, slow);   // tagged / NaN
-                e().movqToXmm(Xmm::xmm0, Reg::rax);
+                emitIndexBitsToXmm(slow);
                 e().cvttsd2si(Reg::rax, Xmm::xmm0);
                 e().subImm(Reg::rax, 1);
             }
@@ -816,12 +837,19 @@ void Lowerer::emitListOp(mlir::Op& op) {
         const bool hasIdx = op.operands.size() > 1;
         const ListIndexPlan ip =
             hasIdx ? planListIndex(op.operands[1]) : ListIndexPlan{};
+        const ModIndexPlan* modIdxPlan = nullptr;
+        if (n == "xyo.list.item") {
+            auto mipit = modIndexPlans.find(&op);
+            if (mipit != modIndexPlans.end())
+                modIdxPlan = &mipit->second;
+        }
         const IntIndexExprPlan* ipPlan = nullptr;
         {
             auto pit = intIndexPlans.find(&op);
             if (pit != intIndexPlans.end()) ipPlan = &pit->second;
         }
         Emitter::Label slow = e().newLabel();
+        Emitter::Label oob = e().newLabel();
         Emitter::Label done = e().newLabel();
         // 同一ブロック内の定数索引 list.item は CSE する（inline 展開
         // された rotr32 が同じ pow2 参照を 2 回読む等）。
@@ -877,11 +905,11 @@ void Lowerer::emitListOp(mlir::Op& op) {
                 e().movMR32(Reg::rcx, Reg::rsi, kLenOff);
             if (ip.uoff <= 0x7fffffffULL) {
                 e().cmpImm(Reg::rcx, static_cast<int32_t>(ip.uoff));
-                e().jcc(Cond::be, slow);
+                e().jcc(Cond::be, oob);
             } else {
                 e().movImm64(Reg::rax, static_cast<int64_t>(ip.uoff));
                 e().cmpRR(Reg::rax, Reg::rcx);
-                e().jcc(Cond::ae, slow);
+                e().jcc(Cond::ae, oob);
             }
             if (hdr)
                 e().movMR(Reg::rcx, Reg::rbp, hdr->itemsSlot);
@@ -898,47 +926,132 @@ void Lowerer::emitListOp(mlir::Op& op) {
                 e().movMR(Reg::rax, Reg::rcx, 0);
             }
         } else {
-            if (ipPlan) {
-                emitIntIndexTree(*ipPlan);
+            Emitter::Label idxReady = e().newLabel();
+            if (modIdxPlan) {
+                const ModFloorDivMatch& m = modIdxPlan->m;
+                const bool xIsElidedGetvar =
+                    m.x.valid() && m.x.op &&
+                    m.x.op->name == "xyo.getvar" &&
+                    elidedOps.count(m.x.op) != 0;
+                Emitter::Label fallback = e().newLabel();
+                loadFusedModX(m, xIsElidedGetvar);
+                e().movRR(Reg::rdx, Reg::rax);
+                e().shrImm(Reg::rdx, 52);
+                e().andImm(Reg::rdx, 0x7ff);
+                e().cmpImm(Reg::rdx, 0x433);
+                e().jcc(Cond::ae, fallback);
+                e().movqToXmm(Xmm::xmm0, Reg::rax);
+                e().roundsd(Xmm::xmm0, Xmm::xmm0, 1);
+                e().cvttsd2si(Reg::rax, Xmm::xmm0);
+                if (m.shift > 0) e().sarImm(Reg::rax, m.shift);
+                if (m.mask == 0) {
+                    e().xorRR(Reg::rax, Reg::rax);
+                } else if (m.mask <= 0x7fffffffULL) {
+                    e().andImm(Reg::rax,
+                               static_cast<int32_t>(m.mask));
+                } else {
+                    e().movImm64(Reg::rdx,
+                                 static_cast<int64_t>(m.mask));
+                    e().andRR(Reg::rax, Reg::rdx);
+                }
+                if (modIdxPlan->offset != 0) {
+                    const int64_t off = modIdxPlan->offset;
+                    if (off >= -2147483648LL && off <= 2147483647LL)
+                        e().addImm(Reg::rax, static_cast<int32_t>(off));
+                    else {
+                        e().movImm64(Reg::rcx, off);
+                        e().addRR(Reg::rax, Reg::rcx);
+                    }
+                }
                 e().subImm(Reg::rax, 1);
-            } else if (ip.kind == ListIndexPlan::BoxF) {
-                ldD(*ip.f64v, Xmm::xmm0);
-            } else if (ip.kind == ListIndexPlan::FromInt) {
-                loadIntNorm(*ip.intv, Reg::rax);
-                e().subImm(Reg::rax, 1);
-            } else if (hasIdx) {
-                loadAsBits(op.operands[1]);
-                if (!strongNonNanProof(op.operands[1])) {
+                e().jmp(idxReady);
+                e().bind(fallback);
+                if (xIsElidedGetvar) {
+                    const uint32_t vidx = slotFor(
+                        std::string(m.x.op->attrStr("id")),
+                        std::string(m.x.op->attrStr("name")), false);
+                    loadVarPtr(vidx, Reg::r8);
+                    e().movMR(Reg::rax, Reg::r8,
+                              static_cast<int32_t>(
+                                  offsetof(Variable, value)));
+                } else {
+                    ldBitsConst(m.x, Reg::rax);
+                }
+                e().movRR(Reg::rdi, Reg::rax);
+                uint64_t kbits = 0;
+                std::memcpy(&kbits, &m.kd, 8);
+                e().movImm64(Reg::rsi, static_cast<int64_t>(kbits));
+                callSym((void*)&xyo_div);
+                e().movRR(Reg::rdi, Reg::rax);
+                callSym((void*)&xyo_to_num);
+                e().roundsd(Xmm::xmm0, Xmm::xmm0, 1);
+                e().movqFromXmm(Reg::rax, Xmm::xmm0);
+                e().movRR(Reg::rdi, Reg::rax);
+                ldBitsConst(modIdxPlan->modOp->operands[1], Reg::rsi);
+                callSym((void*)&xyo_mod);
+                if (modIdxPlan->offset != 0) {
+                    e().movRR(Reg::rdi, Reg::rax);
+                    const double cd =
+                        static_cast<double>(modIdxPlan->offset);
+                    uint64_t cbits = 0;
+                    std::memcpy(&cbits, &cd, 8);
+                    e().movImm64(Reg::rsi,
+                                 static_cast<int64_t>(cbits));
+                    callSym((void*)&xyo_add);
+                }
+                const int32_t tIdx = allocSlot();
+                e().movRM(Reg::rbp, tIdx, Reg::rax);
+                e().movRR(Reg::rdi, Reg::rbx);
+                loadListPtr(op.operands[0], Reg::rsi);
+                e().movMR(Reg::rdx, Reg::rbp, tIdx);
+                callSym((void*)&xyo_list_item);
+                e().jmp(done);
+            } else {
+                if (ipPlan) {
+                    emitIntIndexTree(*ipPlan);
+                    e().subImm(Reg::rax, 1);
+                } else if (ip.kind == ListIndexPlan::BoxF) {
+                    ldD(*ip.f64v, Xmm::xmm0);
+                } else if (ip.kind == ListIndexPlan::FromInt) {
+                    loadIntNorm(*ip.intv, Reg::rax);
+                    e().subImm(Reg::rax, 1);
+                } else if (hasIdx) {
+                    loadAsBits(op.operands[1]);
+                    if (!strongNonNanProof(op.operands[1])) {
+                        emitIndexBitsToXmm(slow);
+                    } else {
+                        e().movqToXmm(Xmm::xmm0, Reg::rax);
+                    }
+                } else {
+                    e().movImm64(Reg::rax,
+                                 static_cast<int64_t>(val::kNan));
                     e().movImm64(Reg::rcx,
                                  static_cast<int64_t>(kNumBitsLimit));
                     e().cmpRR(Reg::rax, Reg::rcx);
                     e().jcc(Cond::ge, slow);
+                    e().movqToXmm(Xmm::xmm0, Reg::rax);
                 }
-                e().movqToXmm(Xmm::xmm0, Reg::rax);
-            } else {
-                e().movImm64(Reg::rax, static_cast<int64_t>(val::kNan));
-                e().movImm64(Reg::rcx,
-                             static_cast<int64_t>(kNumBitsLimit));
-                e().cmpRR(Reg::rax, Reg::rcx);
-                e().jcc(Cond::ge, slow);
-                e().movqToXmm(Xmm::xmm0, Reg::rax);
+                if (ip.kind != ListIndexPlan::FromInt && !ipPlan) {
+                    e().cvttsd2si(Reg::rax, Xmm::xmm0);
+                    e().subImm(Reg::rax, 1);
+                }
             }
-            if (ip.kind != ListIndexPlan::FromInt && !ipPlan) {
-                e().cvttsd2si(Reg::rax, Xmm::xmm0);
-                e().subImm(Reg::rax, 1);
-            }
+            e().bind(idxReady);
             if (hdr)
                 e().movMR32(Reg::rdx, Reg::rbp, hdr->lenSlot);
             else
                 e().movMR32(Reg::rdx, Reg::rsi, kLenOff);
             e().cmpRR(Reg::rax, Reg::rdx);
-            e().jcc(Cond::ae, slow);
+            e().jcc(Cond::ae, oob);
             if (hdr)
                 e().movMR(Reg::rcx, Reg::rbp, hdr->itemsSlot);
             else
                 nloadPtr(e(), Reg::rcx, Reg::rsi, kItemsOff);
             e().movMRIdx(Reg::rax, Reg::rcx, Reg::rax, 0);
         }
+        e().jmp(done);
+        e().bind(oob);
+        e().movImm64(Reg::rax, static_cast<int64_t>(xyo::val::kEmptyStr));
         e().jmp(done);
         e().bind(slow);
         {
@@ -1041,6 +1154,7 @@ void Lowerer::emitListOp(mlir::Op& op) {
             if (pit != intIndexPlans.end()) ipPlan = &pit->second;
         }
         Emitter::Label slow = e().newLabel();
+        Emitter::Label oob = e().newLabel();
         Emitter::Label done = e().newLabel();
         std::string cacheKey;
         if (!listReadCseOff() &&
@@ -1093,11 +1207,11 @@ void Lowerer::emitListOp(mlir::Op& op) {
                 e().movMR32(Reg::rcx, Reg::rsi, kLenOff);
             if (ip.uoff <= 0x7fffffffULL) {
                 e().cmpImm(Reg::rcx, static_cast<int32_t>(ip.uoff));
-                e().jcc(Cond::be, slow);
+                e().jcc(Cond::be, oob);
             } else {
                 e().movImm64(Reg::rax, static_cast<int64_t>(ip.uoff));
                 e().cmpRR(Reg::rax, Reg::rcx);
-                e().jcc(Cond::ae, slow);
+                e().jcc(Cond::ae, oob);
             }
             if (hdr)
                 e().movMR(Reg::rcx, Reg::rbp, hdr->itemsSlot);
@@ -1125,12 +1239,10 @@ void Lowerer::emitListOp(mlir::Op& op) {
             } else if (hasIdx) {
                 loadAsBits(op.operands[1]);
                 if (!strongNonNanProof(op.operands[1])) {
-                    e().movImm64(Reg::rcx,
-                                 static_cast<int64_t>(kNumBitsLimit));
-                    e().cmpRR(Reg::rax, Reg::rcx);
-                    e().jcc(Cond::ge, slow);
+                    emitIndexBitsToXmm(slow);
+                } else {
+                    e().movqToXmm(Xmm::xmm0, Reg::rax);
                 }
-                e().movqToXmm(Xmm::xmm0, Reg::rax);
             } else {
                 e().movImm64(Reg::rax, static_cast<int64_t>(val::kNan));
                 e().movImm64(Reg::rcx,
@@ -1148,7 +1260,7 @@ void Lowerer::emitListOp(mlir::Op& op) {
             else
                 e().movMR32(Reg::rdx, Reg::rsi, kLenOff);
             e().cmpRR(Reg::rax, Reg::rdx);
-            e().jcc(Cond::ae, slow);
+            e().jcc(Cond::ae, oob);
             if (hdr)
                 e().movMR(Reg::rcx, Reg::rbp, hdr->itemsSlot);
             else
@@ -1158,6 +1270,9 @@ void Lowerer::emitListOp(mlir::Op& op) {
         // 結果 bits を toNumber 意味論で xmm0 へ（数値文字列は
         // numCache 直読み、未キャッシュは xyo_to_num へ）。
         emitToNumFromBits(done);
+        e().bind(oob);
+        e().xorpdZero(Xmm::xmm0);
+        e().jmp(done);
         e().bind(slow);
         {
             if (ip.kind == ListIndexPlan::FromInt) {
@@ -1255,7 +1370,7 @@ void collectListHoistOps(Lowerer& l, const std::vector<mlir::Block*>& roots,
     std::unordered_set<const mlir::Op*> inLoop(all.begin(), all.end());
     std::unordered_set<const mlir::Op*> seen;
     for (mlir::Op* op : all) {
-        const std::string& n = op->name;
+        const mlir::OpName& n = op->name;
         if (n != "xyo.list.contains" && n != "xyo.list.itemnum") continue;
         if (op->operands.size() < 2 || op->resultTypes.empty()) continue;
         if (l.loopHoistedOps.count(op) || l.hoistedOps.count(op) ||
@@ -1270,7 +1385,7 @@ void collectListHoistOps(Lowerer& l, const std::vector<mlir::Block*>& roots,
         if (!l.directListPtr.count(ptr.op)) continue;
         const mlir::Value& needle = op->operands[1];
         if (!needle.valid() || !needle.op) continue;
-        const std::string& nn = needle.op->name;
+        const mlir::OpName& nn = needle.op->name;
         if (inLoop.count(needle.op) && nn != "xyo.const" &&
             nn != "xyo.const.f64" && nn != "xyo.const.i")
             continue;
@@ -1322,7 +1437,7 @@ void recomputeListHoistOps(Lowerer& l) {
     for (const ListHoistEntry& ent : stack) {
         if (ent.owner != &l || !ent.op) continue;
         mlir::Op& op = *ent.op;
-        const std::string& n = op.name;
+        const mlir::OpName& n = op.name;
         if (n != "xyo.list.contains" && n != "xyo.list.itemnum") continue;
         if (op.operands.size() < 2 || op.resultTypes.empty()) continue;
         const mlir::Value& item = op.operands[1];
