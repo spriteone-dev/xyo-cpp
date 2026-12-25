@@ -6243,7 +6243,10 @@ void SdlRenderer::draw() {
         return drv && (std::strcmp(drv, "offscreen") == 0 ||
                        std::strcmp(drv, "dummy") == 0);
     }();
-    if (skipHeadlessDraw && !embedded_ && !frameCapture_) return;
+    // Profiled frames still need the normal path so renderer state and
+    // profile counters (effectBuilds/gpuEffectPasses) are updated.
+    if (skipHeadlessDraw && !embedded_ && !frameCapture_ && !profileActive_)
+        return;
     if (std::getenv("XYO_DLSS_REAL_DEBUG")) {
         static bool reported = false;
         if (!reported) {
